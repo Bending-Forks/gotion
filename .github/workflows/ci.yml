@@ -2,7 +2,8 @@ name: CI
 
 on:
   pull_request:
-    # The default types, plus ready_for_review, so that marking a draft ready starts the run on every system
+    # The default types, plus ready_for_review, so that marking a draft ready starts the run with both releases of each runtime.
+    # Not labeled: the full-matrix label takes effect at the next push
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
@@ -39,8 +40,10 @@ jobs:
       site: ${{ steps.changes.outputs.site }}
       compose: ${{ steps.changes.outputs.compose }}
       kubernetes: ${{ steps.changes.outputs.kubernetes }}
-      # A pull request ready for review asks go and node for the three systems and two releases of their runtime; a draft runs them on Linux with one
-      full: ${{ !github.event.pull_request.draft }}
+      # go and node run on Linux, and on macOS and Windows too when the pull request has the full-matrix label
+      os: ${{ contains(github.event.pull_request.labels.*.name, 'full-matrix') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]' }}
+      # With one release of their runtime in a draft, with two, the oldest and the latest, once it is ready for review or has the label
+      releases: ${{ (!github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-matrix')) && 'both' || 'one' }}
     steps:
       # The whole history, to find where the pull request left its base
       - uses: actions/checkout@v7
@@ -53,8 +56,8 @@ jobs:
         shell: bash
         run: node .github/scripts/changes.mjs ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} | tee -a "$GITHUB_OUTPUT"
 
-  # The Go modules the pull request needs, all in one job, on Linux with the oldest Go we support, the go directive of go.work;
-  # once the pull request is ready for review, on the three systems and with the latest Go as well. One job per module would
+  # The Go modules the pull request needs, all in one job, with the oldest Go we support, the go directive of go.work, and the latest
+  # as well once the pull request is ready for review; on Linux, and on macOS and Windows with the full-matrix label. One job per module would
   # repeat the setup for little gain, since go test runs the packages of all the modules in parallel on the cores of the runner
   go:
     needs: changes
@@ -62,8 +65,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        go: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["oldest", "stable"]' || '["oldest"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
+        go: ${{ fromJSON(needs.changes.outputs.releases == 'both' && '["oldest", "stable"]' || '["oldest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -126,16 +129,17 @@ jobs:
           done
           echo "$out"
 
-  # The npm workspaces the pull request needs, all in one job, on Linux with the latest Node.js 24, which .nvmrc names; once the pull
-  # request is ready for review, on the three systems and with the first release of the range of engines in package.json, 24.15.0, as well
+  # The npm workspaces the pull request needs, all in one job, with the latest Node.js 24, which .nvmrc names, and once the pull request
+  # is ready for review with the first release of the range of engines in package.json, 24.15.0, as well; on Linux, and on macOS and
+  # Windows with the full-matrix label
   node:
     needs: changes
     if: needs.changes.outputs.node != '[]'
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        node: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["oldest", "latest"]' || '["latest"]') }}
+        os: ${{ fromJSON(needs.changes.outputs.os) }}
+        node: ${{ fromJSON(needs.changes.outputs.releases == 'both' && '["oldest", "latest"]' || '["latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -273,7 +277,7 @@ jobs:
       - run: exit 1
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
 
-  # Once a pull request ready for review has passed the full matrix, asks the rest of the team to review it; a draft asks no one.
+  # Once a pull request ready for review has passed the CI, asks the rest of the team to review it; a draft asks no one.
   # The ruleset dismisses an approval on every push, so a green run after a fix or a rebase asks again
   review:
     needs: success
