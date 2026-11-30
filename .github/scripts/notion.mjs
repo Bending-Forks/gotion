@@ -71,6 +71,7 @@ export const settled = (comments, url, merged) => comments.some((c) => c.startsW
 
 async function call(url, token, method = 'GET', body) {
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  // The same version as NOTION_VERSION in task-batch.sh, which digests the descriptions the proposals apply to
   if (url.includes('notion.com')) headers['Notion-Version'] = '2026-03-11';
   const res = await fetch(url, { method, headers, body: body && JSON.stringify(body) });
   if (!res.ok) throw new Error(`${method} ${url}: ${res.status} ${await res.text()}`);

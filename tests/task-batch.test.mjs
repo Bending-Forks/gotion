@@ -338,10 +338,15 @@ test('review-wait says running while the reviewer works, and fails with its erro
   assert.match(r.stderr, /boom/);
 });
 
-// ntn that gives the description of each task in pages, as the markdown endpoint returns it in Notion-flavored Markdown
+// The Notion-Version of the workflow: the script must read the descriptions with it, or the digests may differ
+const notionVersion = readFileSync(new URL('../.github/scripts/notion.mjs', import.meta.url), 'utf8')
+  .match(/\['Notion-Version'\] = '([^']+)'/)[1];
+
+// ntn that gives the description of each task in pages, as the markdown endpoint returns it in Notion-flavored Markdown,
+// only with the Notion-Version of the workflow
 function fakeMarkdown(s, pages) {
   for (const [id, markdown] of Object.entries(pages)) s.file(`md-${id}.json`, { object: 'page_markdown', id, markdown });
-  s.fake('ntn', `[[ -n $NOTION_API_TOKEN && "$1 $3" == "api markdown_version==v2" && $2 =~ ^v1/pages/([^/]+)/markdown$ ]] || exit 1
+  s.fake('ntn', `[[ -n $NOTION_API_TOKEN && "$1 $2 $3 $5" == "api --notion-version ${notionVersion} markdown_version==v2" && $4 =~ ^v1/pages/([^/]+)/markdown$ ]] || exit 1
 cat "${s.dir}/md-\${BASH_REMATCH[1]}.json"`);
 }
 

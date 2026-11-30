@@ -23,6 +23,8 @@ REVIEW_WAIT=${REVIEW_WAIT:-540}   # seconds review-wait waits: a foreground comm
 REPO=${GOTION_REPO:-$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)}
 REPO=${REPO%/.git}
 TRACKER=30cf720c-4b16-8292-af30-07ac9991dc17
+# The Notion-Version of .github/scripts/notion.mjs: the Markdown of a description, and so its digest, may change with it
+NOTION_VERSION=2026-03-11
 SCHEMA=$(cd "$(dirname "$0")" && pwd -P)/review-schema.json
 EFFORTS='low medium high xhigh max ultra' # every effort, in order
 
@@ -231,7 +233,7 @@ proposals() {
   local file=$1 pages='{}' task page problems
   need NOTION_API_TOKEN; export NOTION_API_TOKEN
   for task in $(jq -r '.[].task' "$file" | sort -u); do
-    page=$(ntn api "v1/pages/$task/markdown" markdown_version==v2 </dev/null) \
+    page=$(ntn api --notion-version "$NOTION_VERSION" "v1/pages/$task/markdown" markdown_version==v2 </dev/null) \
       || { echo "reading the task $task with ntn failed" >&2; return 2; }
     pages=$(jq -c --arg t "$task" --arg s "$(jq -j .markdown <<<"$page" | sha256)" --argjson p "$page" \
       '.[$t] = {markdown: $p.markdown, sha256: $s}' <<<"$pages")
