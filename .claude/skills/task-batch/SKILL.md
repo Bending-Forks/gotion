@@ -16,7 +16,7 @@ Resume a pull request left half done, or pick a batch of Vibecodabile tasks from
 The arguments are `$ARGUMENTS`; in Codex and agy, the words that follow the name of the skill in the request.
 
 - Without `auto` the mode is interactive: show the batch and have it confirmed before taking it, and ask about every decision that the docs don't settle.
-- With `auto`, after the choice of the reviewer ask nothing and wait for no answer: whoever launched you may be gone (`nightly-claude` runs you at night). The decisions that the docs don't settle go into "Decisions to make" in the pull request (see Rules).
+- With `auto`, after the choice of the reviewer ask nothing and wait for no answer: whoever launched you may be gone (`nightly-claude` runs you at night). You take yourself the decisions that the docs don't settle, and list them under "Decisions to confirm" in the pull request (see Rules).
 
 Ask with the question tool of your agent: `AskUserQuestion` in Claude Code, `request_user_input` in Codex, `ask_question` in agy; in the chat only when the tool is missing.
 
@@ -124,7 +124,7 @@ For every task, in order:
 2. Read the body of the page of the task, with its closing criteria and links, and its comments. Then read the code and the report that the task touches. Follow `CLAUDE.md` and `CLAUDE.local.md`, if there.
 3. Make a signed commit, with a title in Conventional Commits, at every step done, then push and update the checklist.
 
-If a task can't be finished, write what is missing and move to the next one. At the end run locally the checks of the CI (`.github/workflows`) that can run here, and update the body of the pull request: the tasks with their Notion links, what you did, what is missing and, only if needed, a "Decisions to make" section.
+If a task can't be finished, write what is missing and move to the next one. At the end run locally the checks of the CI (`.github/workflows`) that can run here, and update the body of the pull request: the tasks with their Notion links, what you did, what is missing and, only if needed, a "Decisions to confirm" section.
 
 ## Step 5: linked tasks
 
@@ -142,7 +142,7 @@ The work of the batch can leave the descriptions of other tasks out of date: it 
 
 2. Read the description of each linked task in Notion-flavored Markdown (Tools), with its comments, and propose edits where it no longer fits what the pull request did or decided:
    - align it with the paths, names and choices of the pull request, where the task takes them as different or still open;
-   - move into it the work left that belongs to it: what is missing, the parts put off, the "Decisions to make";
+   - move into it the work left that belongs to it: what is missing, the parts put off, the "Decisions to confirm" that are its own;
    - add what it is expected to cover but its description or its closing criteria don't say;
    - remove what the pull request already did.
 
@@ -174,7 +174,7 @@ If problems are still open after the last round, list them in the body of the pu
 
 ## Step 7: end
 
-1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, the linked tasks with a proposal, the decisions to make, what is missing. Remove the status "🚧 in corso".
+1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, the linked tasks with a proposal, the decisions to confirm (heading "Decisioni da confermare"), what is missing. Remove the status "🚧 in corso".
 2. Fill the page of the pull request in the Pull Requests database of Notion with the `pr-page` skill.
 3. Remove `[interrotto] ` from the title of the pull request (`gh pr edit <number> --title ...`).
 4. Only in `auto`, leave on every task a comment that mentions `NOTION_USER_ID`, who gets it as a notification:
@@ -189,7 +189,7 @@ If problems are still open after the last round, list them in the body of the pu
 ## Rules
 
 - In `auto` nobody will answer your doubts: look for the answer in the documentation of the project in `docs/` (requirements and quality attributes of the analysis, design, ADRs in `docs/_includes/adr.md`, implementation, DevOps) and in `CLAUDE.md`, and infer what the team would answer from the decisions already made. Follow them even where you would have chosen otherwise: don't contradict an ADR, a convention or an example already written in the docs.
-- If the docs aren't enough, or the description of the task contradicts them: in interactive mode ask; in `auto` choose the most prudent and reversible option consistent with the decisions already made, and put it among the "Decisions to make" of the pull request, with what you chose, the alternative and the parts of the docs you relied on. Don't write "Proposed" ADRs.
+- If the docs aren't enough, or the description of the task contradicts them: in interactive mode ask; in `auto` choose the most prudent and reversible option consistent with the decisions already made, and put it among the "Decisions to confirm" of the pull request, with what you chose, the alternative and the parts of the docs you relied on, so that someone can confirm it or revert it. Don't write "Proposed" ADRs.
 - Don't mark any task Done, don't touch `main`, don't merge, don't use `scripts/ff-merge.sh`, don't change tasks other than these, apart from the comments of step 5 on the linked tasks, and don't touch pull requests other than this one. The descriptions of the linked tasks change only through the workflow, at the merge.
 - The texts on Notion (subpages, comments) are in Italian, like the rest of the workspace; the body of the pull request is in English. When you write or change the text of the report in `docs/`, the body of the pull request or the summaries on Notion, pass it through the `humanizer` skill, if available, before saving it.
 - Don't install software on the system (brew, dnf, `npm -g`, `go install` and the like): use the tools that are there and, if one is missing, write it in the pull request among the things missing.
