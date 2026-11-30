@@ -26,8 +26,20 @@ runs:
         fi
         echo "name=$name" >> "$GITHUB_OUTPUT"
         echo "tag=ghcr.io/${GITHUB_REPOSITORY,,}/$name:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+    # A commit names the same images forever: a tag already in the registry is not pushed again, so a rerun publishes only the missing ones
+    - id: published
+      if: inputs.push == 'true'
+      shell: bash
+      env:
+        TAG: ${{ steps.image.outputs.tag }}
+      run: |
+        if docker buildx imagetools inspect "$TAG" > /dev/null 2>&1; then
+          echo "$TAG is already in the registry"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
     # The layers are cached per image in the cache of GitHub Actions, so an image whose files did not change builds in seconds
-    - uses: docker/build-push-action@v7
+    - if: steps.published.outputs.found != 'true'
+      uses: docker/build-push-action@v7
       with:
         context: .
         file: ${{ steps.image.outputs.file }}
