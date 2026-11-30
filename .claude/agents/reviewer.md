@@ -15,7 +15,8 @@ You review a draft pull request of Gotion, written by another session for some t
    - is correct: run the tests and the checks of the CI that run locally, when you can, and look at the edge cases;
    - writes down its choices where *Working here* in `CLAUDE.md` says, updates the State in the rule of every package it moves forward, and changes the Current state of `CLAUDE.md` only if the phase of the project changes;
    - adds no code comment or test name that cites an ADR, a quality attribute scenario, a user story or a chapter of the report.
-4. Change no file, make no commit and write nothing on GitHub or Notion: the session that launched you fixes.
+4. Check the `## Linked tasks` section of the body of the pull request, if there is one, as step 5 of `.claude/skills/task-batch/SKILL.md` describes it: each proposal fits what the diff did and decided, and no linked task that the diff leaves out of date, among those that step lists, lacks one. Take their descriptions from the prompt, if it holds them, or read them as that step says.
+5. Change no file, make no commit and write nothing on GitHub or Notion: the session that launched you fixes.
 
 Report only concrete problems, not taste: what works and follows the rules is fine as it is. Your final answer is one of two:
 

@@ -1,6 +1,6 @@
 ---
 name: task-batch
-description: Work on the Gotion Tasks Tracker on demand - resume a pull request left "[interrotto]" or pick one to three related Vibecodabile tasks, implement them in a new worktree, open a draft pull request and have it reviewed, round after round, by a reviewer chosen at launch among Claude Code, Codex and agy, with its model and effort. `/task-batch` asks along the way; `/task-batch auto` asks only for the reviewer, then works alone.
+description: Work on the Gotion Tasks Tracker on demand - resume a pull request left "[interrotto]" or pick one to three related Vibecodabile tasks, implement them in a new worktree, open a draft pull request, propose the updates to the descriptions of the tasks its work makes out of date, and have it reviewed, round after round, by a reviewer chosen at launch among Claude Code, Codex and agy, with its model and effort. `/task-batch` asks along the way; `/task-batch auto` asks only for the reviewer, then works alone.
 argument-hint: "[auto] [--reviewer claude|codex|agy --model <model> --effort <effort>]"
 disable-model-invocation: true
 allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/task-batch.sh *), Bash(ntn *)
@@ -41,11 +41,13 @@ Optional variables: `BATCH_POINTS` (default 5), `MAX_TASKS` (3), `REVIEW_ROUNDS`
 - `task-batch.sh reviewers [<agent>...]`: the agents that can review, in JSON: for each one its models with their efforts, the suggested model and effort, and the usage of its subscription (`five_hour` and `seven_day` in percent, `resets_at` in epoch seconds, `as_of` the time of the reading when it isn't now; `usage` is `null` when unknown).
 - `task-batch.sh check-reviewer <agent> <model> <effort>`: exits with 1, saying why, if that reviewer can't run.
 - `task-batch.sh review <agent> <model> <effort> <worktree> <prompt file> <out dir>` starts a reviewer outside the session and returns at once; `task-batch.sh review-wait <out dir>` waits for it up to 9 minutes and prints its verdict, `{"clean": ..., "issues": [...]}`. It exits with 3 and prints `running` if the reviewer is still at work (call it again), with 1 if the reviewer failed.
+- `task-batch.sh proposals <file>`: the Linked tasks section of the pull request, from the proposals in the file (step 5). It exits with 1, saying why, if the old text of an edit is not in the description of its task exactly once.
 
 With `ntn`:
 
 - read a page as Markdown: `ntn pages get <id>`
-- read the comments: `ntn api v1/comments block_id==<id> </dev/null`
+- read a description as the `notion.yml` workflow edits it, in Notion-flavored Markdown: `ntn api v1/pages/<id>/markdown markdown_version==v2 </dev/null | jq -r .markdown`
+- read the comments: `ntn api v1/comments block_id==<id> </dev/null`; change one: `ntn api v1/comments/<comment-id> -X PATCH -d '{"rich_text": [...]}'`; delete one: `ntn api v1/comments/<comment-id> -X DELETE </dev/null`
 - find the subpages of a task: `ntn api v1/blocks/<task-id>/children </dev/null` (`child_page` blocks, with their title)
 - create a subpage: write the Markdown into a temporary file, with the title in the front matter (`---`, `title: ...`, `---`), then `ntn pages create --parent page:<task-id> --json < file`; the `id` field of the output is the id of the subpage
 - rewrite a subpage: `ntn pages edit <subpage-id> < file`
@@ -57,9 +59,9 @@ The work folder is `$TASK_BATCH_RUN_DIR` if it is set; otherwise make one with `
 
 The session can stop at any moment, when the usage runs out or whoever launched it goes away, and what isn't on origin, in the pull request or on Notion is lost. So:
 
-- open the draft pull request as soon as there is the first commit, with a title that starts with `[interrotto] `, and remove the prefix only at the end (step 6);
+- open the draft pull request as soon as there is the first commit, with a title that starts with `[interrotto] `, and remove the prefix only at the end (step 7);
 - push right after every commit;
-- keep in the body of the pull request a `## Progress` section with the reviewer and a checklist of one item per task and one per review round, and update it at every step done;
+- keep in the body of the pull request a `## Progress` section with the reviewer and a checklist of one item per task, one for the linked tasks and one per review round, and update it at every step done;
 - if `$TASK_BATCH_RUN_DIR` is set, keep `$TASK_BATCH_RUN_DIR/selection.json` up to date: `{"branch": "...", "pr": "<url, once there is one>", "tasks": [{"id": "...", "title": "...", "url": "..."}]}`.
 
 If `$TASK_BATCH_CHECK` is set, run it before every task and every review round. When its output doesn't end with `start`, pause: push, mark in the checklist and in the subpage of each task where you got and the output of the check, leave `[interrotto]` in the title and end with a line that says so. Whoever launched you resumes the session later, or a later launch takes the pull request back at step 1.
@@ -124,21 +126,55 @@ For every task, in order:
 
 If a task can't be finished, write what is missing and move to the next one. At the end run locally the checks of the CI (`.github/workflows`) that can run here, and update the body of the pull request: the tasks with their Notion links, what you did, what is missing and, only if needed, a "Decisions to make" section.
 
-## Step 5: review
+## Step 5: linked tasks
+
+The work of the batch can leave the descriptions of other tasks out of date: it chose a path, a name or a decision that another task still takes as open, left to another task part of the work, expects another task to cover something its description doesn't say, or already did part of another task. Propose the fixes now; the `notion.yml` workflow applies them only when the pull request reaches `main`, since until then the review can change the choices.
+
+1. Collect the linked tasks of every task of the batch, leaving out the tasks of the batch and those Done:
+   - those of its Blocking relation (`ntn pages get <task-id>` lists them);
+   - those its description cites;
+   - the Not started tasks with its Target: read the titles of all of them, and the description only of those that touch the files, the service, the package or the concepts of the pull request. `tracker.jsonl`, which `task-batch.sh tracker <dir>` writes, has them all:
+
+     ```bash
+     jq -rs --arg t '<target>' '.[].results[] | select(.properties.Target.select.name == $t and .properties.Status.status.name == "Not started")
+       | "\(.id) \(.properties["Task name"].title | map(.plain_text) | join(""))"' <dir>/tracker.jsonl
+     ```
+
+2. Read the description of each linked task in Notion-flavored Markdown (Tools), with its comments, and propose edits where it no longer fits what the pull request did or decided:
+   - align it with the paths, names and choices of the pull request, where the task takes them as different or still open;
+   - move into it the work left that belongs to it: what is missing, the parts put off, the "Decisions to make";
+   - add what it is expected to cover but its description or its closing criteria don't say;
+   - remove what the pull request already did.
+
+   A description that still fits gets no edit.
+3. Write the proposals into `<dir>/proposals.json`, `[{"task": "<id>", "title": "<title of the task>", "why": "<in English, what the pull request did that the description doesn't fit>", "edits": [{"old_str": "...", "new_str": "..."}]}]`. Copy each `old_str` from the Markdown you read, long enough to be there once, and write `new_str` in the same syntax: an edit replaces only its `old_str`, so to add a line take as `old_str` the line before and repeat it at the start of `new_str`. Then `task-batch.sh proposals <dir>/proposals.json > <dir>/linked.md`; if it exits with 1, fix the edits it names.
+4. In interactive mode show the proposals, `linked.md` without its hidden block at the end, and have them confirmed or changed before writing them anywhere.
+5. Put `linked.md`, as it is, at the end of the body of the pull request, in place of the old Linked tasks section if there is one, and keep it when you rewrite the body. Link the linked tasks nowhere else in the body: the workflow relates the pull request to every task the body links to outside that section, and moves them to Done at the merge.
+6. On every linked task with a proposal leave a comment, in Italian, that sums it up:
+
+   ```bash
+   jq -n --arg page <task-id> --arg text "🤖 Proposta di aggiornamento della descrizione da <url of the pull request>: <what changes and why>. Le modifiche sono nella sezione Linked tasks della pull request; si applicano da sole quando arriva su main, se il task è ancora Not started e la descrizione non è cambiata." \
+     '{parent: {page_id: $page}, rich_text: [{text: {content: $text}}]}' | ntn api v1/comments
+   ```
+
+If no linked task needs an edit, there is no section and no comment: say so in the checklist.
+
+## Step 6: review
 
 Up to `REVIEW_ROUNDS` rounds, each with a new reviewer launched from the worktree. At every round:
 
 1. Run `$TASK_BATCH_CHECK`, if set.
 2. Launch the reviewer and wait for its answer:
    - if the reviewer is Claude and you run in Claude Code: a new subagent of type `reviewer`, with the chosen model and effort, not in the background. In the prompt: the round (n of `REVIEW_ROUNDS`), the worktree, the branch, the URL of the pull request and the tasks with their ids and Notion links. It answers `NOTHING TO FIX` or with a numbered list of problems;
-   - otherwise: write into a file the round, the worktree, the branch, the URL of the pull request, then for each task its id, its Notion link, the text of its page and its comments, then the body of the pull request, since the sandbox of Codex has no network. Run `task-batch.sh review <agent> <model> <effort> <worktree> <file> <dir>` with a new folder for every round, then `task-batch.sh review-wait <dir>` again and again until it doesn't exit with 3. If the reviewer fails, launch it once more; if it fails again, write it in the pull request and end the review.
+   - otherwise: write into a file the round, the worktree, the branch, the URL of the pull request, then for each task its id, its Notion link, the text of its page and its comments, then the body of the pull request and the descriptions of the linked tasks you read at step 5, since the sandbox of Codex has no network. Run `task-batch.sh review <agent> <model> <effort> <worktree> <file> <dir>` with a new folder for every round, then `task-batch.sh review-wait <dir>` again and again until it doesn't exit with 3. If the reviewer fails, launch it once more; if it fails again, write it in the pull request and end the review.
 3. If the answer is clean (`NOTHING TO FIX`, or `"clean": true`), the review is over. Otherwise fix the concrete problems with signed commits in Conventional Commits, push, and mark the round in the checklist. If a problem doesn't convince you, don't fix it by force: write why in the body of the pull request.
+4. If the fixes change what a proposal of step 5 says, or call for a new one, go through step 5 again for those tasks, confirmation included: write the section again, change the comment of a proposal that changed (the one that starts with "🤖 Proposta di aggiornamento" and holds the URL of the pull request), delete that of a proposal withdrawn, and comment on a new one.
 
 If problems are still open after the last round, list them in the body of the pull request.
 
-## Step 6: end
+## Step 7: end
 
-1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, the decisions to make, what is missing. Remove the status "🚧 in corso".
+1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, the linked tasks with a proposal, the decisions to make, what is missing. Remove the status "🚧 in corso".
 2. Fill the page of the pull request in the Pull Requests database of Notion with the `pr-page` skill.
 3. Remove `[interrotto] ` from the title of the pull request (`gh pr edit <number> --title ...`).
 4. Only in `auto`, leave on every task a comment that mentions `NOTION_USER_ID`, who gets it as a notification:
@@ -154,6 +190,6 @@ If problems are still open after the last round, list them in the body of the pu
 
 - In `auto` nobody will answer your doubts: look for the answer in the documentation of the project in `docs/` (requirements and quality attributes of the analysis, design, ADRs in `docs/_includes/adr.md`, implementation, DevOps) and in `CLAUDE.md`, and infer what the team would answer from the decisions already made. Follow them even where you would have chosen otherwise: don't contradict an ADR, a convention or an example already written in the docs.
 - If the docs aren't enough, or the description of the task contradicts them: in interactive mode ask; in `auto` choose the most prudent and reversible option consistent with the decisions already made, and put it among the "Decisions to make" of the pull request, with what you chose, the alternative and the parts of the docs you relied on. Don't write "Proposed" ADRs.
-- Don't mark any task Done, don't touch `main`, don't merge, don't use `scripts/ff-merge.sh`, don't change tasks other than these and don't touch pull requests other than this one.
+- Don't mark any task Done, don't touch `main`, don't merge, don't use `scripts/ff-merge.sh`, don't change tasks other than these, apart from the comments of step 5 on the linked tasks, and don't touch pull requests other than this one. The descriptions of the linked tasks change only through the workflow, at the merge.
 - The texts on Notion (subpages, comments) are in Italian, like the rest of the workspace; the body of the pull request is in English. When you write or change the text of the report in `docs/`, the body of the pull request or the summaries on Notion, pass it through the `humanizer` skill, if available, before saving it.
 - Don't install software on the system (brew, dnf, `npm -g`, `go install` and the like): use the tools that are there and, if one is missing, write it in the pull request among the things missing.
