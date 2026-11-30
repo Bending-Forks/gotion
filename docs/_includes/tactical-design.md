@@ -476,7 +476,7 @@ classDiagram
   }
   class MembershipLookupService {
     <<Domain Service>>
-    areMembers(users, workspace) Boolean
+    members(users, workspace) UserId[*]
   }
   class PageLookupService {
     <<Domain Service>>
@@ -498,8 +498,9 @@ A conversation attached to a page or to one of its blocks (US-09).
 - The anchor is fixed when the thread opens and never changes. A page anchor holds a thread on the whole page, a block anchor a thread on one block. Both name the page, because a `BlockId` alone does not tell Discussion which page the block is on, and the threads of a page must be found when it is shown or deleted.
 - The workspace of a thread is the one Editing gives for the page of its anchor, never one stated by the client: a member of one workspace could otherwise open a thread on a page of another and pass the membership check (QA-06). Before the factory opens a thread, the `PageLookupService` asks Editing, the owner of the pages, for the workspace of the page; the thread keeps it, since a page never changes workspace, so the later comments and Resolve thread do not ask again.
 - A thread is never empty: the `CommentThreadFactory` opens it together with its first comment and the mentions in it.
-- A resolved thread accepts no new comments.
-- A mention names a member of the workspace. The members live in Membership, so before the thread or its factory is called, the `MembershipLookupService` is asked whether the author of a comment, every user it mentions and whoever resolves the thread are members, all in one query to Membership ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)).
+- A resolved thread accepts no new comments and cannot be resolved again.
+- A comment is never blank and holds at most 10 000 characters. It mentions each member once and at most 99 of them, so that with its author Membership is asked about at most 100 users, the most its query takes.
+- A mention names a member of the workspace. The members live in Membership, so before the thread or its factory is called, the `MembershipLookupService` is asked whether the author of a comment, every user it mentions and whoever resolves the thread are members, all in one query to Membership ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). A user who is not a member gets, as author or as resolver, the same answer as for a page or thread that does not exist (QA-06), and a comment that mentions a non-member is refused.
 - Any member of the workspace posts and resolves, whatever their role: a comment does not
   change the content of the page, so a Viewer can take part in the discussion too.
 
