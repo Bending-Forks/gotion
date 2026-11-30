@@ -19,7 +19,7 @@
  * @module
  */
 
-import { compareIds, type BlockId, type Id, type IdRange } from './ids.ts';
+import { compareIds, idKey, type BlockId, type Id, type IdRange } from './ids.ts';
 import type { SequencePosition, Side } from './protocol.ts';
 
 type Element = {
@@ -36,8 +36,6 @@ type Element = {
 
 /** The text of a block that is not deleted. */
 export type BlockText = { readonly block: BlockId; readonly text: string };
-
-const key = (id: Id) => `${id.replica}:${id.counter}`;
 
 /**
  * The sequence of a page on one replica. It applies each operation once and in an order that
@@ -56,7 +54,7 @@ export class Sequence {
    * @throws {Error} if the parent of `at` is not in the sequence.
    */
   insertText(id: Id, at: SequencePosition, text: string): void {
-    if (this.#elements.has(key(id))) {
+    if (this.#elements.has(idKey(id))) {
       return;
     }
     let parent = this.#parent(at);
@@ -76,7 +74,7 @@ export class Sequence {
    * @throws {Error} if the parent of `at` is not in the sequence.
    */
   insertMarker(block: BlockId, at: SequencePosition, holdsText: boolean): void {
-    if (!this.#elements.has(key(block))) {
+    if (!this.#elements.has(idKey(block))) {
       this.#attach(block, this.#parent(at), at.side, null, holdsText);
     }
   }
@@ -92,7 +90,7 @@ export class Sequence {
       for (let offset = 0; offset < length; offset++) {
         const element = this.#get({ replica, counter: counter + offset });
         if (element.character === null) {
-          throw new Error(`${key(element.id)} is a marker, not a character`);
+          throw new Error(`${idKey(element.id)} is a marker, not a character`);
         }
         deleted.push(element);
       }
@@ -110,7 +108,7 @@ export class Sequence {
   deleteBlock(block: BlockId): void {
     const element = this.#get(block);
     if (element.character !== null) {
-      throw new Error(`${key(block)} is a character, not a marker`);
+      throw new Error(`${idKey(block)} is a character, not a marker`);
     }
     element.deleted = true;
   }
@@ -172,9 +170,9 @@ export class Sequence {
   }
 
   #get(id: Id): Element {
-    const element = this.#elements.get(key(id));
+    const element = this.#elements.get(idKey(id));
     if (element === undefined) {
-      throw new Error(`${key(id)} is not in the sequence`);
+      throw new Error(`${idKey(id)} is not in the sequence`);
     }
     return element;
   }
@@ -184,7 +182,7 @@ export class Sequence {
     const siblings = side === 'left' ? parent.left : parent.right;
     const index = siblings.findIndex((sibling) => compareIds(sibling.id, id) > 0);
     siblings.splice(index === -1 ? siblings.length : index, 0, element);
-    this.#elements.set(key(id), element);
+    this.#elements.set(idKey(id), element);
     return element;
   }
 }

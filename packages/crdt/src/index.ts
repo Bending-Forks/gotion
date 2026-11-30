@@ -50,6 +50,7 @@ export {
 } from './protocol.ts';
 export { keyBetween } from './keys.ts';
 export { Sequence, type BlockText } from './sequence.ts';
+export { Tree, type TreeNode } from './tree.ts';
 export {
   characterCount,
   decodeClientMessage,

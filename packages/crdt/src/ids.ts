@@ -40,6 +40,11 @@ export function compareIds(a: Id, b: Id): number {
   return a.counter - b.counter || a.replica - b.replica;
 }
 
+/** The text of an id, to use it as the key of a map. */
+export function idKey(id: Id): string {
+  return `${id.replica}:${id.counter}`;
+}
+
 /**
  * The `length` consecutive ids of one replica, from `counter` to `counter + length - 1`: the
  * characters of one insertion, or a part of them.

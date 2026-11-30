@@ -1,0 +1,209 @@
+/**
+ * The tree of the blocks of a page: every block has one parent, the page or another block, and a
+ * place among its siblings, given by its position key and, between equal keys, by the order of the
+ * markers in the sequence (see `PositionKey`). Moving or nesting a block touches only the
+ * tree, never its marker or its characters.
+ *
+ * Moves follow Kleppmann et al., "A highly-available move operation for replicated trees". The tree
+ * keeps the insertions and the moves in a log ordered by their ids, which are their timestamps (see
+ * {@link Id}). A move that arrives after moves with greater ids undoes them, takes effect and does
+ * them again, so every replica ends with the same tree in whatever order the moves reach it. A move
+ * that would put a block under itself or under a block nested in it has no effect. Editing refuses
+ * such a move, so a replica holds one only until the refusal arrives and it withdraws the move.
+ *
+ * Deleting a block marks it, and a block is deleted when it or a block it is nested in is marked.
+ * The moves ignore the marks, so they give the same tree on every replica, and a block moved under a
+ * deleted block is deleted with it. Editing refuses any update, move, deletion or join of a deleted
+ * block, and the insertion or the move of a block under one.
+ *
+ * @module
+ */
+
+import { compareIds, idKey, type BlockId, type Id } from './ids.ts';
+import type { TreePlace } from './protocol.ts';
+
+/** A block shown in the tree, with the blocks shown under it in their order. */
+export type TreeNode = { readonly block: BlockId; readonly children: readonly TreeNode[] };
+
+/** An insertion or a move, as the log keeps it to undo it and do it again. */
+type Move = {
+  readonly id: Id;
+  readonly block: BlockId;
+  readonly place: TreePlace;
+  /** The move that had put the block where it was before this one, `undefined` before its insertion. */
+  before: Move | undefined;
+  /** Whether the move would have closed a cycle, so that it had no effect. */
+  skipped: boolean;
+};
+
+/** The page, as the parent of the blocks at its top. */
+const PAGE = '';
+
+/**
+ * The tree of a page on one replica. It applies each operation once, as the session of the page
+ * delivers it or as the replica makes it; an operation whose id it already holds has no effect.
+ */
+export class Tree {
+  /** The move that put each block where it is. */
+  readonly #places = new Map<string, Move>();
+  /** The insertions and the moves, ordered by id. */
+  // ponytail: keeps every move forever, since a move with a smaller id may still arrive and undo the later ones; dropping old moves needs to know which ones every replica holds
+  readonly #log: Move[] = [];
+  readonly #moves = new Map<string, Move>();
+  /** The deletions, by their id, each with the key of the block it deletes. */
+  readonly #deletions = new Map<string, string>();
+
+  /**
+   * Inserts the block `block` at `place`; the id of the insertion is that of the block.
+   *
+   * @throws {Error} if the parent of `place` is not in the tree.
+   */
+  insert(block: BlockId, place: TreePlace): void {
+    if (!this.#moves.has(idKey(block))) {
+      this.#require(place.parent);
+      this.#add({ id: block, block, place, before: undefined, skipped: false });
+    }
+  }
+
+  /**
+   * Moves the block `block` to `place` with the move `id`.
+   *
+   * @returns the moves that have no effect because they would close a cycle: this one, or the
+   *   moves with greater ids that it undid and did again after it.
+   * @throws {Error} if `block` or the parent of `place` is not in the tree.
+   */
+  move(id: Id, block: BlockId, place: TreePlace): Id[] {
+    if (this.#moves.has(idKey(id))) {
+      return [];
+    }
+    this.#require(block);
+    this.#require(place.parent);
+    return this.#add({ id, block, place, before: undefined, skipped: false });
+  }
+
+  /**
+   * Deletes the block `block` with the deletion `id`, together with the blocks nested in it,
+   * whenever they get there. They stay in the tree, since later operations may name them.
+   *
+   * @throws {Error} if `block` is not in the tree.
+   */
+  delete(id: Id, block: BlockId): void {
+    this.#require(block);
+    this.#deletions.set(idKey(id), idKey(block));
+  }
+
+  /**
+   * Takes back the operations with the ids `ids`, as if the tree had never received them: those of
+   * a refusal, which lists the refused operation and those of its author that build on it. The
+   * moves with greater ids are done again, and one that a withdrawn move made skip may take effect.
+   * Withdrawing an insertion without the operations that build on it leaves them under a block
+   * that is not there.
+   */
+  withdraw(ids: readonly Id[]): void {
+    const withdrawn = new Set(ids.map(idKey));
+    for (const id of withdrawn) {
+      this.#deletions.delete(id);
+    }
+    const first = ids.flatMap((id) => this.#moves.get(idKey(id)) ?? []).sort((a, b) => compareIds(a.id, b.id))[0];
+    if (first === undefined) {
+      return;
+    }
+    for (const move of this.#undoFrom(first.id)) {
+      if (withdrawn.has(idKey(move.id))) {
+        this.#moves.delete(idKey(move.id));
+      } else {
+        this.#do(move);
+      }
+    }
+  }
+
+  /** Whether `block` is `ancestor` or nested in it: then a move of `ancestor` under `block` would close a cycle. */
+  isWithin(block: BlockId, ancestor: BlockId): boolean {
+    for (let at: BlockId | null = block; at !== null; at = this.#places.get(idKey(at))?.place.parent ?? null) {
+      if (compareIds(at, ancestor) === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The blocks that are not deleted, from the top of the page down, each with the blocks under it,
+   * ordered by key and, between equal keys, by the order of their markers.
+   *
+   * @param markers the blocks that are not deleted, in the order of their markers in the sequence.
+   * @throws {Error} if two siblings have the same key and one of them is not in `markers`.
+   */
+  blocks(markers: readonly BlockId[]): TreeNode[] {
+    const order = new Map(markers.map((block, index) => [idKey(block), index]));
+    const position = (block: BlockId): number => {
+      const index = order.get(idKey(block));
+      if (index === undefined) {
+        throw new Error(`${idKey(block)} has no marker`);
+      }
+      return index;
+    };
+    const deleted = new Set(this.#deletions.values());
+    const children = new Map<string, Move[]>();
+    for (const move of this.#places.values()) {
+      if (deleted.has(idKey(move.block))) {
+        continue;
+      }
+      const parent = move.place.parent === null ? PAGE : idKey(move.place.parent);
+      const siblings = children.get(parent);
+      if (siblings === undefined) {
+        children.set(parent, [move]);
+      } else {
+        siblings.push(move);
+      }
+    }
+    const build = (parent: string): TreeNode[] =>
+      (children.get(parent) ?? [])
+        .sort((a, b) => (a.place.key < b.place.key ? -1 : a.place.key > b.place.key ? 1 : position(a.block) - position(b.block)))
+        .map((move) => ({ block: move.block, children: build(idKey(move.block)) }));
+    return build(PAGE);
+  }
+
+  #require(block: BlockId | null): void {
+    if (block !== null && !this.#places.has(idKey(block))) {
+      throw new Error(`${idKey(block)} is not in the tree`);
+    }
+  }
+
+  /** Puts `move` in the log in the order of its id, and returns the moves done since that skip. */
+  #add(move: Move): Id[] {
+    const later = this.#undoFrom(move.id);
+    this.#moves.set(idKey(move.id), move);
+    return [move, ...later].flatMap((done) => {
+      this.#do(done);
+      return done.skipped ? [done.id] : [];
+    });
+  }
+
+  /** Undoes the moves of the log whose ids are not smaller than `id`, newest first, and returns them oldest first. */
+  #undoFrom(id: Id): Move[] {
+    const undone: Move[] = [];
+    for (let last = this.#log.at(-1); last !== undefined && compareIds(last.id, id) >= 0; last = this.#log.at(-1)) {
+      this.#log.pop();
+      if (!last.skipped) {
+        if (last.before === undefined) {
+          this.#places.delete(idKey(last.block));
+        } else {
+          this.#places.set(idKey(last.block), last.before);
+        }
+      }
+      undone.push(last);
+    }
+    return undone.reverse();
+  }
+
+  /** Applies `move` on top of the log, unless it would close a cycle, and appends it to the log. */
+  #do(move: Move): void {
+    move.before = this.#places.get(idKey(move.block));
+    move.skipped = move.place.parent !== null && this.isWithin(move.place.parent, move.block);
+    if (!move.skipped) {
+      this.#places.set(idKey(move.block), move);
+    }
+    this.#log.push(move);
+  }
+}
