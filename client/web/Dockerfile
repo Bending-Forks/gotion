@@ -12,6 +12,6 @@ COPY client/web client/web
 RUN npm run build --workspace client/web
 
 # Only the static files of the build, served by nginx as a user other than root on port 8080
-FROM nginxinc/nginx-unprivileged:1.30.6-alpine-slim
+FROM nginxinc/nginx-unprivileged:1.31.7-alpine-slim
 COPY client/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/client/web/dist /usr/share/nginx/html
