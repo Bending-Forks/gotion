@@ -10,7 +10,7 @@ const ready = { database: () => pool.query('SELECT 1'), kafka: () => kafka.reach
 
 const app = await buildServer({ logLevel: config.logLevel, ready });
 const pool = createPool(config.databaseUrl, app.log);
-const kafka = createProducer(config.kafkaBrokers, app.log);
+const kafka = createProducer(config.kafkaBrokers, 'editing', app.log);
 app.addHook('onClose', async () => {
   await kafka.disconnect();
   await pool.end();

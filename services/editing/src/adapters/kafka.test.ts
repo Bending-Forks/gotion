@@ -90,8 +90,10 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     const last = envelope(aggregate);
     const notUuid = { ...envelope(aggregate), eventId: 'not\u0000a uuid' };
     const noTime = { ...envelope(aggregate), occurredAt: 'yesterday' };
+    // A date that Date.parse reads, with no time of day, which the date-time of the envelope requires.
+    const noTimeOfDay = { ...envelope(aggregate), occurredAt: '2026-11-17' };
     const noBody = { ...envelope(aggregate), data: [] };
-    const values = [twice, 'not an envelope', notUuid, noTime, noBody, { ...twice, eventId: twice.eventId.toUpperCase() }, last];
+    const values = [twice, 'not an envelope', notUuid, noTime, noTimeOfDay, noBody, { ...twice, eventId: twice.eventId.toUpperCase() }, last];
     await send(topic, aggregate, values.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))));
 
     await eventually('the last event is applied', () => applied(last));
@@ -104,7 +106,8 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     let calls = 0;
     consumer.handle(topic, 'ThingHappened', 1, async (tx, event) => {
       await tx.query('INSERT INTO effects (event_id) VALUES ($1)', [event.eventId]);
-      if (++calls === 1) throw new Error('the database went away');
+      // A rejection with no Error at all, which the client could not read the stack of.
+      if (++calls === 1) throw undefined;
     });
     await consumer.run();
     after(() => consumer.disconnect());
@@ -150,15 +153,16 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
 
   test('every published event has the identity of its aggregate as its key', async () => {
     const topic = await createTopic();
-    const producer = createProducer(brokers!, log);
+    const producer = createProducer(brokers!, topic, log);
     await producer.connect();
     after(() => producer.disconnect());
     const pages = [crypto.randomUUID(), crypto.randomUUID()].sort();
     // The same page in upper case: its key and its aggregateId are in lower case, so its events stay in one partition.
     const pageDeleted = { pageId: pages[0]!.toUpperCase() };
     const blockDeleted = { pageId: pages[1]!, blockId: { replica: 1, counter: 7 }, pageBlocks: [] };
-    await producer.publish(topic, { type: 'PageDeleted', data: pageDeleted });
-    await producer.publish(topic, { type: 'BlockDeleted', data: blockDeleted });
+    await producer.publish({ type: 'PageDeleted', data: pageDeleted });
+    await producer.publish({ type: 'BlockDeleted', data: blockDeleted });
+    await assert.rejects(producer.publish({ type: 'PageDeleted', data: { pageId: 'not-a-uuid' } }));
 
     const received: { key: string; event: EventEnvelope }[] = [];
     const reader = kafka.consumer({ kafkaJS: { groupId: `editing-test-${crypto.randomUUID()}`, fromBeginning: true } });

@@ -16,8 +16,8 @@ function client(brokers: string[], log: FastifyBaseLogger) {
   return new confluent.KafkaJS.Kafka({ kafkaJS: { brokers, retry, logger: kafkaLogger(log) } });
 }
 
-// The producer of Editing, which publishes its events directly, with no outbox (ADR-05).
-export function createProducer(brokers: string[], log: FastifyBaseLogger) {
+// The producer of Editing, which publishes its events directly, with no outbox (ADR-05), on topic: editing, the one channel of its events.
+export function createProducer(brokers: string[], topic: string, log: FastifyBaseLogger) {
   // Every in-sync replica acknowledges an event; the idempotent producer keeps the events of a partition in order through its retries; with no message timeout an event stays in memory, sent again, until Kafka acknowledges it.
   const producer = client(brokers, log).producer({ kafkaJS: { acks: -1, idempotent: true }, 'message.timeout.ms': 0 });
   const admin = producer.dependentAdmin();
@@ -42,7 +42,9 @@ export function createProducer(brokers: string[], log: FastifyBaseLogger) {
     // Readiness requires Kafka, because an event Editing cannot publish is lost (Observability). Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
     reachable: () => admin.listTopics({ timeout: 2000 }),
     // Publishes an event in a new envelope, keyed by the PageId of its page in lower case so that the events of one page stay in one partition, and resolves once Kafka has acknowledged it.
-    publish(topic: string, { type, data }: EditingEvent): Promise<void> {
+    publish({ type, data }: EditingEvent): Promise<void> {
+      // A consumer skips an envelope whose aggregateId is not a UUID, so the event would be lost after its acknowledgement.
+      if (!UUID.test(data.pageId)) return Promise.reject(new Error(`the PageId of ${type} is not a UUID: ${data.pageId}`));
       const page = data.pageId.toLowerCase();
       const envelope: EventEnvelope = { eventId: crypto.randomUUID(), type, version: 1, aggregateId: page, occurredAt: new Date().toISOString(), data };
       const message = { key: page, value: JSON.stringify(envelope) };
@@ -97,9 +99,9 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
           try {
             await apply(pool, event, handler);
           } catch (err) {
-            // Tried again once a second, for instance while the database is down.
+            // Tried again once a second, for instance while the database is down. The client delivers the event again only when it can read the stack of the rejection, so it gets an Error.
             await sleep(1000);
-            throw err;
+            throw err instanceof Error ? err : new Error('the handler of an event failed', { cause: err });
           }
         },
       });
@@ -135,12 +137,14 @@ async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promis
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// The date-time of RFC 3339 that the envelope requires: Date.parse alone also reads a date with no time, or a bare number.
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
 
 // The fields of the envelope the consumer relies on before a handler reads the data it knows. The identifiers are UUIDs, in lower case as the Go chassis reads them, so an event has one identifier whatever case it was written in.
 function decode(value: Buffer | null): EventEnvelope | undefined {
   try {
     const e = JSON.parse(String(value));
-    const valid = UUID.test(e?.eventId) && typeof e.type === 'string' && Number.isInteger(e.version) && UUID.test(e.aggregateId) && typeof e.occurredAt === 'string' && !Number.isNaN(Date.parse(e.occurredAt)) && typeof e.data === 'object' && e.data !== null && !Array.isArray(e.data);
+    const valid = UUID.test(e?.eventId) && typeof e.type === 'string' && Number.isInteger(e.version) && UUID.test(e.aggregateId) && DATE_TIME.test(e.occurredAt) && !Number.isNaN(Date.parse(e.occurredAt)) && typeof e.data === 'object' && e.data !== null && !Array.isArray(e.data);
     return valid ? { ...e, eventId: e.eventId.toLowerCase(), aggregateId: e.aggregateId.toLowerCase() } : undefined;
   } catch {
     return undefined;
