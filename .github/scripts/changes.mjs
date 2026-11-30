@@ -2,6 +2,8 @@
 // - the Go modules of go.work and the npm workspaces to test: a module whose folder changed, every module
 //   of a language when a package of that language or a file they all build with changed, and the consumers of a service
 //   whose api/ changed, those with a folder in its api/contracts/;
+// - the images to build, those of the services and clients among those modules, and every image of a language when a file
+//   its images share changed;
 // - site for docs/, compose for compose.yaml, kubernetes for deploy/kubernetes/.
 // A change in the CI itself runs everything. It prints one output per line, as $GITHUB_OUTPUT takes them.
 import { execFileSync } from 'node:child_process';
@@ -14,6 +16,11 @@ const SHARED = {
   go: ['go.work', 'go.work.sum', '.golangci.yml', 'tests/fixtures/fitness/go/', 'compose.yaml'],
   node: ['package.json', 'package-lock.json', '.nvmrc', 'tsconfig.base.json', 'eslint.config.mjs', '.dependency-cruiser.mjs', 'compose.yaml'],
 };
+// The files outside the modules that every image of a language is built with
+const IMAGES = {
+  go: ['services/go.Dockerfile', '.dockerignore', '.github/actions/image/'],
+  node: ['.dockerignore', '.github/actions/image/'],
+};
 const CI = ['.github/workflows/ci.yml', '.github/scripts/changes.mjs'];
 
 // A path ending in / names a folder, any other a file
@@ -24,9 +31,15 @@ export function jobs(files, modules) {
   // A consumer of a service whose api/ changed: named by a folder in its api/contracts/, or by a changed path there, since a deleted contract may take its folder along
   const provider = (m) => modules.some((p) => (p.consumers.includes(basename(m.dir)) && changed(`${p.dir}/api/`)) || changed(`${p.dir}/api/contracts/${basename(m.dir)}/`));
   const tested = (lang) => modules.filter((m) => m.lang === lang && (all || shared(lang) || changed(`${m.dir}/`) || provider(m))).map((m) => m.dir);
+  // Every service and client has an image; the packages have none
+  const images = (lang) => {
+    const built = changed(...IMAGES[lang]) ? modules.filter((m) => m.lang === lang).map((m) => m.dir) : tested(lang);
+    return built.filter((dir) => /^(services|client)\//.test(dir));
+  };
   return {
     go: tested('go'),
     node: tested('node'),
+    images: [...images('go'), ...images('node')],
     site: all || changed('docs/'),
     compose: all || changed('compose.yaml'),
     kubernetes: all || changed('deploy/kubernetes/'),

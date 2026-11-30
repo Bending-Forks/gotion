@@ -1,0 +1,41 @@
+name: Image
+description: Builds the image of a service or of the client from the root of the repository, and pushes it to GHCR tagged with the commit when asked
+inputs:
+  dir:
+    description: The folder of the service or of the client, such as services/account
+    required: true
+  push:
+    description: Whether to push the image; the job logs in to GHCR first
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@v4
+    # The Go services share services/go.Dockerfile, Editing and the client have their own. GHCR takes only lowercase names
+    - id: image
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+      run: |
+        name=$(basename "$DIR")
+        if [ -f "$DIR/Dockerfile" ]; then
+          echo "file=$DIR/Dockerfile" >> "$GITHUB_OUTPUT"
+        else
+          echo "file=services/go.Dockerfile" >> "$GITHUB_OUTPUT"
+          echo "args=SERVICE=$name" >> "$GITHUB_OUTPUT"
+        fi
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+        echo "tag=ghcr.io/${GITHUB_REPOSITORY,,}/$name:$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+    # The layers are cached per image in the cache of GitHub Actions, so an image whose files did not change builds in seconds
+    - uses: docker/build-push-action@v7
+      with:
+        context: .
+        file: ${{ steps.image.outputs.file }}
+        build-args: ${{ steps.image.outputs.args }}
+        push: ${{ inputs.push }}
+        tags: ${{ steps.image.outputs.tag }}
+        labels: |
+          org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          org.opencontainers.image.revision=${{ github.sha }}
+        cache-from: type=gha,scope=${{ steps.image.outputs.name }}
+        cache-to: type=gha,mode=max,scope=${{ steps.image.outputs.name }}

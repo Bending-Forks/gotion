@@ -11,16 +11,23 @@ const repo = [
   { dir: 'services/editing', lang: 'node', consumers: ['discussion'] },
   { dir: 'client/web', lang: 'node', consumers: [] },
 ];
-const none = { go: [], node: [], site: false, compose: false, kubernetes: false };
+const none = { go: [], node: [], images: [], site: false, compose: false, kubernetes: false };
+const images = ['services/account', 'services/discussion', 'services/editing', 'client/web'];
 
-test('a change inside one module runs the tests of that module only', () => {
-  assert.deepEqual(jobs(['services/account/internal/domain/email.go'], repo), { ...none, go: ['services/account'] });
-  assert.deepEqual(jobs(['client/web/src/main.tsx'], repo), { ...none, node: ['client/web'] });
+test('a change inside one module runs the tests of that module only, and builds its image', () => {
+  assert.deepEqual(jobs(['services/account/internal/domain/email.go'], repo), { ...none, go: ['services/account'], images: ['services/account'] });
+  assert.deepEqual(jobs(['client/web/src/main.tsx'], repo), { ...none, node: ['client/web'], images: ['client/web'] });
 });
 
-test('a change in a package runs the tests of every module in its language', () => {
-  assert.deepEqual(jobs(['packages/chassis/outbox/outbox.go'], repo), { ...none, go: ['packages/chassis', 'services/account', 'services/discussion'] });
-  assert.deepEqual(jobs(['packages/crdt/src/sequence.ts'], repo), { ...none, node: ['packages/crdt', 'services/editing', 'client/web'] });
+test('a change in a package runs the tests of every module in its language, and builds their images', () => {
+  assert.deepEqual(jobs(['packages/chassis/outbox/outbox.go'], repo), { ...none, go: ['packages/chassis', 'services/account', 'services/discussion'], images: ['services/account', 'services/discussion'] });
+  assert.deepEqual(jobs(['packages/crdt/src/sequence.ts'], repo), { ...none, node: ['packages/crdt', 'services/editing', 'client/web'], images: ['services/editing', 'client/web'] });
+});
+
+test('a change in a file that the images share builds them without testing the modules', () => {
+  assert.deepEqual(jobs(['services/go.Dockerfile'], repo), { ...none, images: ['services/account', 'services/discussion'] });
+  assert.deepEqual(jobs(['.dockerignore'], repo), { ...none, images });
+  assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...none, images });
 });
 
 test('a change in a file that every module of a language builds with runs all of them', () => {
@@ -34,19 +41,21 @@ test('a change in the servers of compose.yaml runs the compose job and every mod
     ...none,
     go: ['packages/chassis', 'services/account', 'services/discussion'],
     node: ['packages/crdt', 'services/editing', 'client/web'],
+    images,
     compose: true,
   });
 });
 
 test('a change in the api of a service also runs the tests of the consumers that have a contract there', () => {
-  assert.deepEqual(jobs(['services/editing/api/events/page-deleted.v1.json'], repo), { ...none, go: ['services/discussion'], node: ['services/editing'] });
-  assert.deepEqual(jobs(['services/editing/api/contracts/discussion/page-deleted.json'], repo), { ...none, go: ['services/discussion'], node: ['services/editing'] });
-  assert.deepEqual(jobs(['services/editing/src/main.ts'], repo), { ...none, node: ['services/editing'] });
+  const both = { ...none, go: ['services/discussion'], node: ['services/editing'], images: ['services/discussion', 'services/editing'] };
+  assert.deepEqual(jobs(['services/editing/api/events/page-deleted.v1.json'], repo), both);
+  assert.deepEqual(jobs(['services/editing/api/contracts/discussion/page-deleted.json'], repo), both);
+  assert.deepEqual(jobs(['services/editing/src/main.ts'], repo), { ...none, node: ['services/editing'], images: ['services/editing'] });
 });
 
 test('a change in the contract of a consumer runs its tests even once the folder of the contract is gone', () => {
   const deleted = repo.map((m) => ({ ...m, consumers: [] }));
-  assert.deepEqual(jobs(['services/editing/api/contracts/discussion/page-deleted.json'], deleted), { ...none, go: ['services/discussion'], node: ['services/editing'] });
+  assert.deepEqual(jobs(['services/editing/api/contracts/discussion/page-deleted.json'], deleted), { ...none, go: ['services/discussion'], node: ['services/editing'], images: ['services/discussion', 'services/editing'] });
 });
 
 test('the report and the manifests run only their own job', () => {
@@ -55,7 +64,7 @@ test('the report and the manifests run only their own job', () => {
 });
 
 test('a change in the CI runs everything', () => {
-  const all = { go: ['packages/chassis', 'services/account', 'services/discussion'], node: ['packages/crdt', 'services/editing', 'client/web'], site: true, compose: true, kubernetes: true };
+  const all = { go: ['packages/chassis', 'services/account', 'services/discussion'], node: ['packages/crdt', 'services/editing', 'client/web'], images, site: true, compose: true, kubernetes: true };
   assert.deepEqual(jobs(['.github/workflows/ci.yml'], repo), all);
   assert.deepEqual(jobs(['.github/scripts/changes.mjs'], repo), all);
 });
