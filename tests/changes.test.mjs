@@ -68,4 +68,6 @@ test('finds the Go modules of go.work and the npm workspaces of the repository, 
   assert.ok(found.some((m) => m.dir === 'client/web' && m.lang === 'node'));
   assert.ok(!found.some((m) => m.dir === 'services/gateway' && m.lang === 'node'), 'a folder without package.json is no workspace');
   assert.ok(found.every((m) => Array.isArray(m.consumers) && !m.consumers.includes('.gitkeep')));
+  // The fitness test of Discussion reads the event schemas of Membership, so a change there must test Discussion too
+  assert.deepEqual(jobs(['services/membership/api/events/member-removed.v1.json'], found).go, ['services/discussion', 'services/membership']);
 });
