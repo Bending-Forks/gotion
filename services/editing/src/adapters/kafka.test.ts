@@ -39,7 +39,8 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
   // A topic of its own for each test, with three partitions as compose.yaml creates them.
   async function createTopic(): Promise<string> {
     const topic = `editing-test-${crypto.randomUUID()}`;
-    await admin.createTopics({ topics: [{ topic, numPartitions: 3 }] });
+    // A broker in a container on a busy machine may take longer than the 5 s the client waits by default.
+    await admin.createTopics({ topics: [{ topic, numPartitions: 3 }], timeout: 30_000 });
     topics.push(topic);
     return topic;
   }
@@ -66,7 +67,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
   const effects = async () => (await pool!.query<{ event_id: string }>('SELECT event_id FROM effects')).rows.map((r) => r.event_id).sort();
   const applied = async (event: EventEnvelope) => (await pool!.query('SELECT FROM applied_events WHERE event_id = $1', [event.eventId])).rowCount === 1;
 
-  test('an event delivered twice changes the state once, and a record that is not an envelope is skipped', async () => {
+  test('an event delivered twice changes the state once, its id in either case, and a record that is not an envelope is skipped', async () => {
     const topic = await createTopic();
     const consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool!, log);
     consumer.handle(topic, 'ThingHappened', 1, async (tx, event) => void (await tx.query('INSERT INTO effects (event_id) VALUES ($1)', [event.eventId])));
@@ -78,7 +79,8 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     const last = envelope(aggregate);
     const producer = kafka.producer();
     await producer.connect();
-    const values = [JSON.stringify(twice), 'not an envelope', JSON.stringify(twice), JSON.stringify(last)];
+    const notUuid = { ...envelope(aggregate), eventId: 'not\u0000a uuid' };
+    const values = [twice, 'not an envelope', notUuid, { ...twice, eventId: twice.eventId.toUpperCase() }, last].map((v) => (typeof v === 'string' ? v : JSON.stringify(v)));
     await producer.send({ topic, messages: values.map((value) => ({ key: aggregate, value })) });
     await producer.disconnect();
 
@@ -108,24 +110,64 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     assert.deepEqual((await effects()).filter((id) => id === event.eventId), [event.eventId]);
   });
 
+  test('the offset of an event is committed only after its transaction', async () => {
+    const topic = await createTopic();
+    const groupId = `editing-test-${crypto.randomUUID()}`;
+    const consumer = createConsumer(brokers!, groupId, pool!, log);
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    let started = false;
+    consumer.handle(topic, 'ThingHappened', 1, async (tx, event) => {
+      await tx.query('INSERT INTO effects (event_id) VALUES ($1)', [event.eventId]);
+      started = true;
+      await released;
+    });
+    await consumer.run();
+    // Released before the consumer disconnects, even when an assertion fails, or the disconnection would wait for the handler.
+    after(async () => {
+      release();
+      await consumer.disconnect();
+    });
+    const committed = async () => (await admin.fetchOffsets({ groupId, topics: [topic] })).flatMap((t) => t.partitions).reduce((sum, p) => sum + Math.max(Number(p.offset), 0), 0);
+
+    const event = envelope(crypto.randomUUID());
+    const producer = kafka.producer();
+    await producer.connect();
+    await producer.send({ topic, messages: [{ key: event.aggregateId, value: JSON.stringify(event) }] });
+    await producer.disconnect();
+
+    await eventually('the handler runs', async () => started);
+    // The client commits every 5 s: 6 s give it the chance to commit too early.
+    await sleep(6000);
+    assert.equal(await committed(), 0, 'an offset was committed while the transaction of the event was open');
+    release();
+    await eventually('the offset is committed after the transaction', async () => (await committed()) === 1);
+    assert.ok(await applied(event));
+  });
+
   test('every published event has the identity of its aggregate as its key', async () => {
     const topic = await createTopic();
     const producer = createProducer(brokers!, log);
     await producer.connect();
     after(() => producer.disconnect());
-    const pages = [crypto.randomUUID(), crypto.randomUUID()];
-    for (const page of pages) await producer.publish(topic, { type: 'PageDeleted', version: 1, aggregateId: page, data: { pageId: page } });
+    const pages = [crypto.randomUUID(), crypto.randomUUID()].sort();
+    const pageDeleted = { pageId: pages[0]! };
+    const blockDeleted = { pageId: pages[1]!, blockId: { replica: 1, counter: 7 }, pageBlocks: [] };
+    await producer.publish(topic, { type: 'PageDeleted', data: pageDeleted });
+    await producer.publish(topic, { type: 'BlockDeleted', data: blockDeleted });
 
     const received: { key: string; event: EventEnvelope }[] = [];
     const reader = kafka.consumer({ kafkaJS: { groupId: `editing-test-${crypto.randomUUID()}`, fromBeginning: true } });
     await reader.connect();
+    after(() => reader.disconnect());
     await reader.subscribe({ topics: [topic] });
     await reader.run({ eachMessage: async ({ message }) => void received.push({ key: String(message.key), event: JSON.parse(String(message.value)) }) });
     await eventually('both events are read', async () => received.length === 2);
-    await reader.disconnect();
 
     const sorted = received.sort((a, b) => a.key.localeCompare(b.key));
-    assert.deepEqual(sorted.map((r) => [r.key, r.event.aggregateId, r.event.type, r.event.data]), pages.sort().map((page) => [page, page, 'PageDeleted', { pageId: page }]));
+    assert.deepEqual(sorted.map((r) => [r.key, r.event.aggregateId, r.event.type, r.event.version, r.event.data]), [
+      [pages[0], pages[0], 'PageDeleted', 1, pageDeleted],
+      [pages[1], pages[1], 'BlockDeleted', 1, blockDeleted],
+    ]);
     for (const { event } of received) assert.ok(!Number.isNaN(Date.parse(event.occurredAt)) && /^[0-9a-f-]{36}$/.test(event.eventId));
   });
 });

@@ -2,7 +2,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import confluent from '@confluentinc/kafka-javascript';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
+import type { BlockDeletedV1 } from './events/block-deleted.v1.ts';
 import type { EventEnvelope } from './events/envelope.ts';
+import type { PageDeletedV1 } from './events/page-deleted.v1.ts';
+
+// The events Editing publishes, all at version 1. Both belong to a page, whose PageId is the identity of their aggregate.
+export type EditingEvent = { type: 'PageDeleted'; data: PageDeletedV1 } | { type: 'BlockDeleted'; data: BlockDeletedV1 };
 
 // The client gives up connecting after 5 retries by default, which would stop Editing while Kafka is down. As many retries as librdkafka takes keep it trying, the sends included, since Editing retries an event until Kafka acknowledges it.
 const retry = { retries: 2147483647 };
@@ -34,10 +39,19 @@ export function createProducer(brokers: string[], log: FastifyBaseLogger) {
     },
     // Readiness requires Kafka, because an event Editing cannot publish is lost (Observability). Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
     reachable: () => admin.listTopics({ timeout: 2000 }),
-    // Publishes an event in a new envelope, keyed by the identity of its aggregate so that the events of one aggregate stay in order, and resolves once Kafka has acknowledged it.
-    async publish(topic: string, { type, version, aggregateId, data }: Omit<EventEnvelope, 'eventId' | 'occurredAt'>): Promise<void> {
-      const envelope: EventEnvelope = { eventId: crypto.randomUUID(), type, version, aggregateId, occurredAt: new Date().toISOString(), data };
-      await producer.send({ topic, messages: [{ key: aggregateId, value: JSON.stringify(envelope) }] });
+    // Publishes an event in a new envelope, keyed by the PageId of its page so that the events of one page stay in order, and resolves once Kafka has acknowledged it.
+    async publish(topic: string, { type, data }: EditingEvent): Promise<void> {
+      const envelope: EventEnvelope = { eventId: crypto.randomUUID(), type, version: 1, aggregateId: data.pageId, occurredAt: new Date().toISOString(), data };
+      const message = { key: data.pageId, value: JSON.stringify(envelope) };
+      // A full queue of the client refuses the event before taking it: it is offered again until there is room.
+      for (;;) {
+        try {
+          return void (await producer.send({ topic, messages: [message] }));
+        } catch (err) {
+          if ((err as { code?: unknown }).code !== confluent.CODES.ERRORS.ERR__QUEUE_FULL) throw err;
+          await sleep(100);
+        }
+      }
     },
   };
 }
@@ -109,12 +123,14 @@ async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promis
   }
 }
 
-// The fields of the envelope the consumer relies on before a handler reads the data it knows.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// The fields of the envelope the consumer relies on before a handler reads the data it knows. The identifiers are UUIDs, in lower case as the Go chassis reads them, so an event has one identifier whatever case it was written in.
 function decode(value: Buffer | null): EventEnvelope | undefined {
   try {
     const e = JSON.parse(String(value));
-    const valid = typeof e?.eventId === 'string' && typeof e.type === 'string' && Number.isInteger(e.version) && typeof e.aggregateId === 'string' && typeof e.occurredAt === 'string' && typeof e.data === 'object' && e.data !== null;
-    return valid ? e : undefined;
+    const valid = UUID.test(e?.eventId) && typeof e.type === 'string' && Number.isInteger(e.version) && UUID.test(e.aggregateId) && typeof e.occurredAt === 'string' && typeof e.data === 'object' && e.data !== null;
+    return valid ? { ...e, eventId: e.eventId.toLowerCase(), aggregateId: e.aggregateId.toLowerCase() } : undefined;
   } catch {
     return undefined;
   }
