@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # The image of a Go service, from the root of the repository:
 #   docker build -f services/go.Dockerfile --build-arg SERVICE=account .
-FROM golang:1.25.14-alpine AS build
+FROM golang:1.27.4-alpine AS build
 ARG SERVICE
 WORKDIR /src
 # The workspace of go.work with only the go.mod and go.sum of its modules, so the modules download again only when one of those changes

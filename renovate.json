@@ -27,12 +27,6 @@
       "description": "Node.js 24: the Kafka client of Editing has prebuilt binaries only up to it",
       "matchPackageNames": ["node", "@types/node"],
       "allowedVersions": "24.x"
-    },
-    {
-      "description": "The images build the Go services with Go 1.25, the go directive and the oldest release the CI tests",
-      "matchDatasources": ["docker"],
-      "matchPackageNames": ["golang"],
-      "allowedVersions": "/^1\\.25\\./"
     }
   ]
 }
