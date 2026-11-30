@@ -8,4 +8,4 @@
 
 ## State
 
-Only the skeleton: `internal/proxy/` and `internal/directory/` hold just their `doc.go`, and `main.go` is empty.
+Only the skeleton: `internal/proxy/` and `internal/directory/` hold just their `doc.go`, and `main.go` is empty. The image builds from `services/go.Dockerfile`; while `main.go` is empty, the container exits as soon as it starts.

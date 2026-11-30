@@ -7,4 +7,4 @@
 
 ## State
 
-Sign-in and registration, the Workspace directory, the workspace with its sidebar, pages, settings and members. What has no client API yet, the page tree, the session, the threads and the notifications, shows empty.
+Sign-in and registration, the Workspace directory, the workspace with its sidebar, pages, settings and members. What has no client API yet, the page tree, the session, the threads and the notifications, shows empty. The image, `Dockerfile` in this folder, serves the build with nginx.

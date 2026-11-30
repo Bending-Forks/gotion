@@ -8,4 +8,4 @@
 
 ## State
 
-Only the skeleton and the fitness function of ADR-03 (`fitness_test.go`). No `api/` yet, and `main.go` is empty.
+Only the skeleton and the fitness function of ADR-03 (`fitness_test.go`). No `api/` yet, and `main.go` is empty. The image builds from `services/go.Dockerfile`; while `main.go` is empty, the container exits as soon as it starts.

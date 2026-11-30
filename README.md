@@ -40,7 +40,7 @@ docker build -f services/editing/Dockerfile -t gotion/editing .
 docker build -f client/web/Dockerfile -t gotion/web .
 ```
 
-Each image runs as a user other than root and listens on port 8080, the default of `PORT`; the `main` of the Go services is still empty, so for now their containers exit as soon as they start. Nothing about the environment is inside: the configuration, such as `DATABASE_URL` and `KAFKA_BROKERS`, arrives as environment variables when the container starts. On every push to `main` the CI publishes all the images to GitHub Container Registry, tagged with the commit: `ghcr.io/bending-forks/gotion/<name>:<commit>`, with the name of the folder (`account`, …, `gateway`, `web`).
+Each image runs as a user other than root. Editing and the Go services listen on `PORT`, 8080 by default, and the client on 8080, fixed in `client/web/nginx.conf`; the `main` of the Go services is still empty, so for now their containers exit as soon as they start. Nothing about the environment is inside: the configuration, such as `DATABASE_URL` and `KAFKA_BROKERS`, arrives as environment variables when the container starts. On every push to `main` the CI publishes all the images to GitHub Container Registry, tagged with the commit: `ghcr.io/bending-forks/gotion/<name>:<commit>`, with the name of the folder (`account`, …, `gateway`, `web`).
 
 ## Development environment
 

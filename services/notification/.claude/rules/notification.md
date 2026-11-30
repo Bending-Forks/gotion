@@ -7,4 +7,4 @@
 
 ## State
 
-Only the skeleton; `main.go` is empty.
+Only the skeleton; `main.go` is empty. The image builds from `services/go.Dockerfile`; while `main.go` is empty, the container exits as soon as it starts.

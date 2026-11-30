@@ -37,7 +37,7 @@ The project of `compose.yaml` is named `gotion`, so every checkout and worktree 
 - Declarative manifests, versioned in the repository; no change by hand with `kubectl`.
 - Each stateless service is a Deployment behind a ClusterIP Service, and a caller uses the DNS name of the Service.
 - Editing is a StatefulSet behind a headless Service, so that the gateway reaches each instance by its stable name; don't change its number of replicas outside the procedure in *State and scaling*. Kafka and each PostgreSQL are StatefulSets with a volume claim.
-- Liveness probe on `/health/live`, readiness probe on `/health/ready`, with a startup allowance for the replay of Editing (`observability` skill).
+- Liveness probe on `/health/live`, readiness probe on `/health/ready`, with a startup allowance for the replay of Editing (`observability` skill). The client is nginx with static files and has neither: nginx would answer those paths with `index.html` like any other that is no file, so its probes go to `/`, which checks that nginx serves the client.
 - Configuration from a ConfigMap, credentials and keys from a Secret, both as environment variables.
 - Requests and limits of CPU and memory on every container, so the scheduler can place each pod and none starves the node.
 - The Ingress leads only to the client and the gateway: the services trust `X-User-Id`, which only the gateway sets (ADR-09). It serves HTTPS, since the cookie of ADR-09 is `Secure`.

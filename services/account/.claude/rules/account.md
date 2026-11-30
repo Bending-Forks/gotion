@@ -7,4 +7,4 @@
 
 ## State
 
-The Register command and its first-workspace policy are in `domain/` and `app/` (US-01), tested with in-memory ports. `api/` has the OpenAPI and AsyncAPI specifications. No adapters yet, and `main.go` is empty.
+The Register command and its first-workspace policy are in `domain/` and `app/` (US-01), tested with in-memory ports. `api/` has the OpenAPI and AsyncAPI specifications. No adapters yet, and `main.go` is empty. The image builds from `services/go.Dockerfile`; while `main.go` is empty, the container exits as soon as it starts.
