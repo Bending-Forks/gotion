@@ -21,6 +21,7 @@ import {
   text,
   UnsupportedVersionError,
 } from './json.ts';
+import { integerLength, SMALLEST_KEY } from './keys.ts';
 import {
   PROTOCOL_VERSION,
   REFUSAL_REASONS,
@@ -316,19 +317,13 @@ function treePlace(value: unknown, path: string, self: Id): TreePlace {
 }
 
 const BASE_62 = /^[0-9A-Za-z]+$/u;
-// The smallest key, before which no key can be made.
-const SMALLEST_KEY = `A${'0'.repeat(26)}`;
 
 function positionKey(value: unknown, path: string): PositionKey {
   const key = name(value, path);
   if (!BASE_62.test(key)) {
     throw new ProtocolError(path, 'has a character that is not a base-62 digit');
   }
-  // The first letter gives the number of digits of the integer part: 2 for "a", up to 27 for "z",
-  // and 2 for "Z", up to 27 for "A".
-  const head = key.charCodeAt(0);
-  const integerDigits =
-    head >= 0x61 ? head - 0x61 + 2 : head >= 0x41 && head <= 0x5a ? 0x5a - head + 2 : Number.NaN;
+  const integerDigits = integerLength(key);
   if (Number.isNaN(integerDigits)) {
     throw new ProtocolError(path, 'does not start with a letter');
   }
