@@ -1,0 +1,4 @@
+# The team, one GitHub user per line. Once a pull request ready for review passes the CI, the review job of ci.yml asks every
+# member but its author for a review. Not a CODEOWNERS file on purpose: GitHub would ask those owners before the CI has run.
+@g-mainardi
+@elvisperlika
