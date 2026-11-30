@@ -98,7 +98,7 @@ jobs:
         with:
           version: v2.15.0
           install-only: true
-      # .golangci.yml: the standard linters, and the depguard rule that is the fitness function of ADR-07.
+      # .golangci.yml: the standard linters, and the depguard rule on what domain/ and app/ may import.
       # ./... does not reach into the modules of a workspace from its root, so list them
       - run: golangci-lint run $(go list -m -f '{{.Dir}}/...')
       # The rule must fail on each of its violations in tests/fixtures/fitness/go/, a module outside go.work
