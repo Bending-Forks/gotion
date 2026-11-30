@@ -30,6 +30,12 @@ test('a change in a file that the images share builds them without testing the m
   assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...none, images });
 });
 
+test('a change in the manifests of one module builds every image of its language, which copies them all', () => {
+  assert.deepEqual(jobs(['services/account/go.mod'], repo), { ...none, go: ['services/account'], images: ['services/account', 'services/discussion'] });
+  assert.deepEqual(jobs(['packages/chassis/go.sum'], repo).images, ['services/account', 'services/discussion']);
+  assert.deepEqual(jobs(['services/editing/package.json'], repo), { ...none, node: ['services/editing'], images: ['services/editing', 'client/web'] });
+});
+
 test('a change in a file that every module of a language builds with runs all of them', () => {
   assert.deepEqual(jobs(['go.work.sum'], repo).go, ['packages/chassis', 'services/account', 'services/discussion']);
   assert.deepEqual(jobs(['package-lock.json'], repo).node, ['packages/crdt', 'services/editing', 'client/web']);

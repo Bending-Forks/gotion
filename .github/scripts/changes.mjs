@@ -16,11 +16,13 @@ const SHARED = {
   go: ['go.work', 'go.work.sum', '.golangci.yml', 'tests/fixtures/fitness/go/', 'compose.yaml'],
   node: ['package.json', 'package-lock.json', '.nvmrc', 'tsconfig.base.json', 'eslint.config.mjs', '.dependency-cruiser.mjs', 'compose.yaml'],
 };
-// The files outside the modules that every image of a language is built with
+// The files outside the modules that every image of a language is built with, and the manifests of each module, which every
+// image of its language copies to resolve the whole workspace
 const IMAGES = {
   go: ['services/go.Dockerfile', '.dockerignore', '.github/actions/image/'],
   node: ['.dockerignore', '.github/actions/image/'],
 };
+const MANIFESTS = { go: ['go.mod', 'go.sum'], node: ['package.json'] };
 const CI = ['.github/workflows/ci.yml', '.github/scripts/changes.mjs'];
 
 // A path ending in / names a folder, any other a file
@@ -33,7 +35,9 @@ export function jobs(files, modules) {
   const tested = (lang) => modules.filter((m) => m.lang === lang && (all || shared(lang) || changed(`${m.dir}/`) || provider(m))).map((m) => m.dir);
   // Every service and client has an image; the packages have none
   const images = (lang) => {
-    const built = changed(...IMAGES[lang]) ? modules.filter((m) => m.lang === lang).map((m) => m.dir) : tested(lang);
+    const ours = modules.filter((m) => m.lang === lang);
+    const manifests = ours.flatMap((m) => MANIFESTS[lang].map((file) => `${m.dir}/${file}`));
+    const built = changed(...IMAGES[lang], ...manifests) ? ours.map((m) => m.dir) : tested(lang);
     return built.filter((dir) => /^(services|client)\//.test(dir));
   };
   return {
