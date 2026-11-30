@@ -11,6 +11,8 @@
 #                                                   starts a reviewer outside the session, in the background
 #   task-batch.sh review-wait OUT                   its verdict {clean, issues}; 3 and "running" if it is still at work
 #                                                   after REVIEW_WAIT seconds, 1 if it failed
+#   task-batch.sh proposals FILE                    the Linked tasks section of the pull request, from the proposals in
+#                                                   FILE; 1 and why if an edit does not fit its task, 2 if ntn fails
 set -uo pipefail
 
 BATCH_POINTS=${BATCH_POINTS:-5}   # the most story points (Effort) in a batch, that is in a pull request
@@ -210,6 +212,39 @@ review_wait() {
   fi
 }
 
+# Proposals [{task, title, why, edits: [{old_str, new_str}]}] → the Linked tasks section: each task with why and its
+# edits as a diff, then the hidden block that .github/scripts/notion.mjs applies at the merge, where each task carries the
+# digest of the description its edits were written on. A "-->" in the JSON would end the HTML comment, so it is escaped.
+read -r -d '' SECTION_JQ <<'EOF'
+def diff: [(.old_str | split("\n") | map("- " + .)), (.new_str | split("\n") | map("+ " + .))] | add | join("\n");
+"## Linked tasks\n\n" + $intro + "\n\n"
++ (map("### \(.title)\n\n\(.why)\n\n" + (.edits | map("````diff\n\(diff)\n````\n") | join("\n"))) | join("\n"))
++ "\n<!-- linked-tasks\n" + (map({task, sha256, edits}) | tojson | gsub("-->"; "--\\u003e")) + "\n-->"
+EOF
+INTRO='When this pull request reaches `main`, the `notion.yml` workflow applies these edits to the descriptions of the tasks below, to each task only if it is still Not started and its description has not changed since the proposal; otherwise it leaves a comment on the task. If the pull request is closed without a merge, nothing changes.'
+
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
+
+# Notion applies an edit only where its old_str is, and refuses one that matches several places: each must be in the
+# description of its task exactly once, the description read as the workflow reads it, in Notion-flavored Markdown.
+proposals() {
+  local file=$1 pages='{}' task page problems
+  need NOTION_API_TOKEN; export NOTION_API_TOKEN
+  for task in $(jq -r '.[].task' "$file" | sort -u); do
+    page=$(ntn api "v1/pages/$task/markdown" markdown_version==v2 </dev/null) \
+      || { echo "reading the task $task with ntn failed" >&2; return 2; }
+    pages=$(jq -c --arg t "$task" --arg s "$(jq -j .markdown <<<"$page" | sha256)" --argjson p "$page" \
+      '.[$t] = {markdown: $p.markdown, sha256: $s}' <<<"$pages")
+  done
+  problems=$(jq -r --argjson pages "$pages" '.[] | .task as $t | .edits[]
+    | if (.old_str | type) != "string" or .old_str == "" or (.new_str | type) != "string"
+      then "\($t): an edit without old_str or new_str"
+      else .old_str as $o | ($pages[$t].markdown | indices($o) | length) as $n
+        | select($n != 1) | "\($t): \($o | tojson) is in the description \($n) times, not once" end' "$file")
+  [[ -z $problems ]] || { echo "$problems" >&2; return 1; }
+  jq -r --argjson pages "$pages" --arg intro "$INTRO" "map(.sha256 = \$pages[.task].sha256) | $SECTION_JQ" "$file"
+}
+
 case ${1:-} in
   config)
     need NOTION_API_TOKEN; need NOTION_USER_ID
@@ -221,5 +256,6 @@ case ${1:-} in
   check-reviewer) check_reviewer "${2:?the agent}" "${3:?the model}" "${4:?the effort}" ;;
   review) review "${2:?the agent}" "${3:?the model}" "${4:?the effort}" "${5:?the worktree}" "${6:?the prompt}" "${7:?the output folder}" ;;
   review-wait) review_wait "${2:?the output folder}" ;;
-  *) sed -n '3,13s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  proposals) proposals "${2:?the file of the proposals}" ;;
+  *) sed -n '3,15s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

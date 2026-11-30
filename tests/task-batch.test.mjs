@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { digest, proposals } from '../.github/scripts/notion.mjs';
 
 const script = new URL('../.claude/skills/task-batch/scripts/task-batch.sh', import.meta.url).pathname;
 const tracker = '30cf720c-4b16-8292-af30-07ac9991dc17';
@@ -335,4 +336,52 @@ test('review-wait says running while the reviewer works, and fails with its erro
   r = s.run(['review-wait', out]);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /boom/);
+});
+
+// ntn that gives the description of each task in pages, as the markdown endpoint returns it in Notion-flavored Markdown
+function fakeMarkdown(s, pages) {
+  for (const [id, markdown] of Object.entries(pages)) s.file(`md-${id}.json`, { object: 'page_markdown', id, markdown });
+  s.fake('ntn', `[[ -n $NOTION_API_TOKEN && "$1 $3" == "api markdown_version==v2" && $2 =~ ^v1/pages/([^/]+)/markdown$ ]] || exit 1
+cat "${s.dir}/md-\${BASH_REMATCH[1]}.json"`);
+}
+
+test('proposals writes the Linked tasks section, with each edit as a diff and the digest the workflow checks at the merge', () => {
+  const s = sandbox();
+  const markdown = { a: '## Task description\nUsa <code>x</code> --> y.\n- uno', b: 'Il testo è qui' };
+  fakeMarkdown(s, markdown);
+  const input = [
+    { task: 'a', title: 'Task A', why: 'The path is now `z`.', edits: [{ old_str: 'Usa <code>x</code> --> y.', new_str: 'Usa <code>z</code> --> y.\nDue' }] },
+    { task: 'b', title: 'Task B', why: 'Done here.', edits: [{ old_str: ' è qui', new_str: '' }] },
+  ];
+  const r = s.run(['proposals', s.file('in.json', input)]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^## Linked tasks\n/);
+  assert.ok(r.stdout.includes('### Task A\n\nThe path is now `z`.\n\n````diff\n- Usa <code>x</code> --> y.\n+ Usa <code>z</code> --> y.\n+ Due\n````\n'));
+  assert.ok(r.stdout.includes('### Task B\n\nDone here.\n\n````diff\n-  è qui\n````\n'));
+  assert.deepEqual(proposals(r.stdout), [
+    { task: 'a', sha256: digest(markdown.a), edits: input[0].edits },
+    { task: 'b', sha256: digest(markdown.b), edits: input[1].edits },
+  ]);
+});
+
+test('proposals refuses an edit whose old text is not in the description exactly once, naming the task', () => {
+  const s = sandbox();
+  fakeMarkdown(s, { a: 'due due', b: 'x' });
+  const one = (task, edit) => ({ task, title: task, why: '.', edits: [edit] });
+  const r = s.run(['proposals', s.file('in.json', [
+    one('a', { old_str: 'due', new_str: 'n' }), one('b', { old_str: 'y', new_str: 'n' }), one('b', { new_str: 'n' }),
+  ])]);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /^a: "due" is in the description 2 times/m);
+  assert.match(r.stderr, /^b: "y" is in the description 0 times/m);
+  assert.match(r.stderr, /^b: an edit without old_str or new_str/m);
+});
+
+test('proposals exits 2 when ntn fails', () => {
+  const s = sandbox();
+  s.fake('ntn', 'exit 1');
+  const r = s.run(['proposals', s.file('in.json', [{ task: 'a', title: 'a', why: '.', edits: [] }])]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /reading the task a with ntn failed/);
 });
