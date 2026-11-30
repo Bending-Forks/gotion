@@ -11,9 +11,10 @@ let vite: ViteDevServer
 let origin: string
 
 beforeAll(async () => {
-  await new Promise<void>((resolve) => gateway.listen(0, resolve))
-  process.env.GOTION_GATEWAY = `http://localhost:${(gateway.address() as AddressInfo).port}`
-  vite = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), server: { port: 0 }, logLevel: 'silent' })
+  // 127.0.0.1 rather than localhost: on macOS localhost resolves to ::1 first, and a busy runner can miss the 250 ms Node.js gives that attempt before it falls back
+  await new Promise<void>((resolve) => gateway.listen(0, '127.0.0.1', resolve))
+  process.env.GOTION_GATEWAY = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`
+  vite = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), server: { host: '127.0.0.1', port: 0 }, logLevel: 'silent' })
   await vite.listen()
   origin = vite.resolvedUrls!.local[0]!.replace(/\/$/, '')
 })
