@@ -9,7 +9,7 @@ How the pipeline works and why is in *CI/CD* (`docs/devops.md`); the ruleset and
 
 ## Rules of the pipeline
 
-- **`success` collects every job.** A new job goes into its `needs`. It must always report, so a workflow is never filtered with `paths:` on its trigger: skip inside it, with a `changes` job and an `if:` on each job (the plan is in the comment under *CI/CD*). Renaming `success` breaks the ruleset of `main`.
+- **`success` collects every job.** A new job goes into its `needs`. It must always report, so a workflow is never filtered with `paths:` on its trigger: skip inside it: the `changes` job picks the jobs a pull request needs, with the rules of `.github/scripts/changes.mjs` (tested in `tests/changes.test.mjs`), and each job has an `if:` on its output. A job that runs only for its part gets a value in `jobs()` of the script, with a test, a line in the `outputs` of `changes`, and its `if:`; a new module needs nothing, since the script reads `go.work` and the npm workspaces. Renaming `success` breaks the ruleset of `main`.
 - **Pull requests verify, `main` delivers.** Checks run on `pull_request`. `main` only takes a fast-forward of a branch that is already green, so it doesn't run them again. Whatever publishes (the report, images, releases) runs on a push to `main`, after `success`, and nowhere else: a pull request never sees the secrets.
 - **A pull request rehearses the delivery.** It builds what it changes (an image, the site) without publishing, so a broken Dockerfile fails before the merge.
 - **Every run starts from a clean runner.** The workflow installs everything it needs, with the versions the repository declares (`go.work`, the lockfiles), and uses `npm ci`.

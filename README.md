@@ -23,12 +23,12 @@ The services need Go 1.25 or later and Node.js 24 or later. From the root of the
 npm install
 go vet $(go list -m -f '{{.Dir}}/...')
 go build $(go list -m -f '{{.Dir}}/...')
-go test $(go list -m -f '{{.Dir}}/...')
+go test -race $(go list -m -f '{{.Dir}}/...')
 npm run build -w services/editing -w packages/crdt
 npm test -w services/editing -w packages/crdt
 ```
 
-`go.work` joins the Go modules into one workspace, but `./...` from the root does not reach into them, hence the list of modules; for a single one, use its path, as in `go test ./services/account/...`. Editing and the CRDT package run their TypeScript sources directly on Node.js, so `npm run build` only checks their types.
+`go.work` joins the Go modules into one workspace, but `./...` from the root does not reach into them, hence the list of modules; for a single one, use its path, as in `go test ./services/account/...`. The race detector of `-race`, which the CI runs too, needs a C compiler. Editing and the CRDT package run their TypeScript sources directly on Node.js, so `npm run build` only checks their types.
 
 ## Development environment
 
