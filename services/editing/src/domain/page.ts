@@ -1,0 +1,106 @@
+import type { PageId } from '@gotion/crdt';
+
+export type WorkspaceId = string;
+
+/** The title, icon and cover of a page (US-05). */
+export type PageMetadata = {
+  /** Plain text on one line, of at most 200 characters; empty until one is set. */
+  readonly title: string;
+  /** The name of an icon of the Lucide set, which the client draws. */
+  readonly icon?: string;
+  /** An http or https link to an image. */
+  readonly cover?: string;
+};
+
+/** Why a page is deleted: the root page goes only with its workspace, a sub-page only with its page block. */
+export type DeletionCause = { readonly kind: 'workspaceDeleted'; readonly workspace: WorkspaceId } | { readonly kind: 'pageBlockDeleted' };
+
+/** Page Deleted: the page is gone for good, with its content. */
+export type PageDeleted = { readonly pageId: PageId };
+
+/** A command on a page broke one of its rules. */
+export class PageError extends Error {
+  override name = 'PageError';
+}
+
+// The same characters the contract of Set title, icon, cover refuses: C0, DEL, C1 and the line and paragraph separators.
+const CONTROL = /[\p{Cc}\u2028\u2029]/u;
+const ICON = /^[A-Z][A-Za-z0-9]{0,63}$/;
+
+function checked({ title, icon, cover }: PageMetadata): PageMetadata {
+  // A character is a code point, as maxLength counts it in the contract.
+  if (!title.isWellFormed() || CONTROL.test(title) || [...title].length > 200) throw new PageError('the title must be plain text on one line, of at most 200 characters');
+  if (icon !== undefined && !ICON.test(icon)) throw new PageError('the icon must be the name of a Lucide icon');
+  if (cover !== undefined && !(cover.length <= 2048 && /^https?:\/\//.test(cover) && URL.canParse(cover))) throw new PageError('the cover must be an http or https link of at most 2048 characters');
+  return { title, ...(icon === undefined ? {} : { icon }), ...(cover === undefined ? {} : { cover }) };
+}
+
+/**
+ * The root of the Page aggregate: a document of a workspace with its metadata (US-04, US-05). It
+ * has two forms, {@link RootPage} and {@link SubPage}, and a page never turns from one into the other.
+ */
+export abstract class Page {
+  readonly id: PageId;
+  /** The workspace of the page, which never changes: a `PageId` does not tell it. */
+  readonly workspace: WorkspaceId;
+  #metadata: PageMetadata;
+
+  protected constructor(id: PageId, workspace: WorkspaceId, metadata: PageMetadata) {
+    this.id = id;
+    this.workspace = workspace;
+    this.#metadata = checked(metadata);
+  }
+
+  get metadata(): PageMetadata {
+    return this.#metadata;
+  }
+
+  /** Set title, icon, cover: replaces the metadata, so leaving out the icon or the cover removes it. */
+  setMetadata(metadata: PageMetadata): void {
+    this.#metadata = checked(metadata);
+  }
+
+  /**
+   * Creates the sub-page whose page block, holding `id`, was inserted in the tree of this page: in
+   * the same workspace, with this page as its parent. This page does not change.
+   */
+  createSubPage(id: PageId): SubPage {
+    return new SubPage(id, this.workspace, this.id);
+  }
+
+  /** Delete page, final: throws {@link PageError} if `cause` may not delete this form of page. */
+  abstract delete(cause: DeletionCause): PageDeleted;
+}
+
+/**
+ * The one page of a workspace with no parent, created by the policy on Workspace Created; the
+ * database refuses a second one in the same workspace.
+ */
+export class RootPage extends Page {
+  constructor(id: PageId, workspace: WorkspaceId, metadata: PageMetadata = { title: '' }) {
+    super(id, workspace, metadata);
+  }
+
+  delete(cause: DeletionCause): PageDeleted {
+    if (cause.kind !== 'workspaceDeleted' || cause.workspace !== this.workspace) throw new PageError('a root page is deleted only together with its workspace');
+    return { pageId: this.id };
+  }
+}
+
+/**
+ * A page whose page block lives in the tree of its parent. A new one comes from
+ * {@link Page.createSubPage} on the parent; the constructor rebuilds a stored one.
+ */
+export class SubPage extends Page {
+  readonly parent: PageId;
+
+  constructor(id: PageId, workspace: WorkspaceId, parent: PageId, metadata: PageMetadata = { title: '' }) {
+    super(id, workspace, metadata);
+    this.parent = parent;
+  }
+
+  delete(cause: DeletionCause): PageDeleted {
+    if (cause.kind !== 'pageBlockDeleted') throw new PageError('a sub-page is deleted only together with its page block');
+    return { pageId: this.id };
+  }
+}
