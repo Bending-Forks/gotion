@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 
-const script = new URL('../check-bundle.mjs', import.meta.url).pathname
+const script = fileURLToPath(new URL('../check-bundle.mjs', import.meta.url))
 
 // Writes a bundle of a plain index.html and these files, and tells whether the check lets it through
 function passes(files: Record<string, string>) {

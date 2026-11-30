@@ -1,6 +1,7 @@
 // The client's dev server against the fake gateway, through the same proxy a developer uses
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import type { AddressInfo } from 'node:net'
+import { fileURLToPath } from 'node:url'
 import { createServer, type ViteDevServer } from 'vite'
 // @ts-expect-error: a plain ES module with no type declarations
 import { server as gateway } from '../fake-gateway.mjs'
@@ -12,7 +13,7 @@ let origin: string
 beforeAll(async () => {
   await new Promise<void>((resolve) => gateway.listen(0, resolve))
   process.env.GOTION_GATEWAY = `http://localhost:${(gateway.address() as AddressInfo).port}`
-  vite = await createServer({ root: new URL('..', import.meta.url).pathname, server: { port: 0 }, logLevel: 'silent' })
+  vite = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), server: { port: 0 }, logLevel: 'silent' })
   await vite.listen()
   origin = vite.resolvedUrls!.local[0]!.replace(/\/$/, '')
 })
