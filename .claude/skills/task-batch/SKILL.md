@@ -1,7 +1,7 @@
 ---
 name: task-batch
 description: Work on the Gotion Tasks Tracker on demand - resume a pull request left "[interrotto]" or pick one to three related Vibecodabile tasks, implement them in a new worktree, open a draft pull request, propose the updates to the descriptions of the tasks its work makes out of date, and have it reviewed, round after round, by a reviewer chosen at launch among Claude Code, Codex and agy, with its model and effort. `/task-batch` asks along the way; `/task-batch auto` asks only for the reviewer, then works alone.
-argument-hint: "[auto] [--reviewer claude|codex|agy --model <model> --effort <effort>]"
+argument-hint: "[auto] [--points <n>] [--reviewer claude|codex|agy --model <model> --effort <effort>]"
 disable-model-invocation: true
 allowed-tools: Bash(${CLAUDE_SKILL_DIR}/scripts/task-batch.sh *), Bash(ntn *)
 disallowed-tools: mcp__claude_ai_Notion
@@ -17,6 +17,7 @@ The arguments are `$ARGUMENTS`; in Codex and agy, the words that follow the name
 
 - Without `auto` the mode is interactive: show the batch and have it confirmed before taking it, and ask about every decision that the docs don't settle.
 - With `auto`, after the choice of the reviewer ask nothing and wait for no answer: whoever launched you may be gone (`nightly-claude` runs you at night). You take yourself the decisions that the docs don't settle, and list them under "Decisions to confirm" in the pull request (see Rules).
+- With `--points <n>`, a batch may hold up to n story points of Effort instead of `BATCH_POINTS`: pass it on to `task-batch.sh batch`.
 
 Ask with the question tool of your agent: `AskUserQuestion` in Claude Code, `request_user_input` in Codex, `ask_question` in agy; in the chat only when the tool is missing.
 
@@ -29,7 +30,7 @@ Check them first; if one is missing, say which and stop.
 - For the review, at least one of `claude`, `codex` and `agy`, logged in.
 - In Codex: `request_user_input` outside Plan mode (`features.default_mode_request_user_input = true` in `~/.codex/config.toml`, or `--enable default_mode_request_user_input`) and the network in the sandbox (`sandbox_workspace_write.network_access = true`), which `gh`, `ntn` and the reviewers need.
 
-Optional variables: `BATCH_POINTS` (default 5), `MAX_TASKS` (3), `REVIEW_ROUNDS` (3). A launcher may also set `TASK_BATCH_CHECK` and `TASK_BATCH_RUN_DIR` (see State and pauses).
+Optional variables: `BATCH_POINTS` (default 8), `MAX_TASKS` (3), `REVIEW_ROUNDS` (3). A launcher may also set `TASK_BATCH_CHECK` and `TASK_BATCH_RUN_DIR` (see State and pauses).
 
 ## Tools
 
@@ -37,7 +38,7 @@ Optional variables: `BATCH_POINTS` (default 5), `MAX_TASKS` (3), `REVIEW_ROUNDS`
 
 - `task-batch.sh config`: checks `NOTION_API_TOKEN` and `NOTION_USER_ID`, then prints `NOTION_USER_ID`, `GOTION_REPO` (the main checkout), `BATCH_POINTS`, `MAX_TASKS` and `REVIEW_ROUNDS`.
 - `task-batch.sh tracker <dir>`: reads the tracker and writes `candidates.json` and `in-progress.json` into the folder; exits with 1 if no task is eligible.
-- `task-batch.sh batch <dir> <id>...`: the prefix of the selection that keeps the rules of the batch, with its points.
+- `task-batch.sh batch [--points <n>] <dir> <id>...`: the prefix of the selection that keeps the rules of the batch, with at most n points (`BATCH_POINTS` without `--points`), and its points.
 - `task-batch.sh reviewers [<agent>...]`: the agents that can review, in JSON: for each one its models with their efforts, the suggested model and effort, and the usage of its subscription (`five_hour` and `seven_day` in percent, `resets_at` in epoch seconds, `as_of` the time of the reading when it isn't now; `usage` is `null` when unknown).
 - `task-batch.sh check-reviewer <agent> <model> <effort>`: exits with 1, saying why, if that reviewer can't run.
 - `task-batch.sh review <agent> <model> <effort> <worktree> <prompt file> <out dir>` starts a reviewer outside the session and returns at once; `task-batch.sh review-wait <out dir>` waits for it up to 9 minutes and prints its verdict, `{"clean": ..., "issues": [...]}`. It exits with 3 and prints `running` if the reviewer is still at work (call it again), with 1 if the reviewer failed.
@@ -95,12 +96,12 @@ If there is none, go to step 2.
 2. `candidates.json` lists, in timeline order (Due date, then Priority), the Not started Vibecodabile tasks that are free or assigned to `NOTION_USER_ID`. `eligible` is true if all their "Blocked by" are Done, `open_blockers` lists the others, `estimate` is the Effort in story points (1, 2, 3, 5, 8) and `target` the area of the project. `in-progress.json` lists the tasks In progress with their assignees.
 3. Compose the batch, which becomes a single pull request:
    - the first task is the first one with `eligible` true in the timeline, whatever its estimate;
-   - add another task only if it has the same `target` as the first, if the batch stays within `MAX_TASKS` tasks and `BATCH_POINTS` points, and if it is eligible or has among its `open_blockers` only earlier tasks of the same batch. Don't skip an eligible task with an earlier Due date;
+   - add another task only if it has the same `target` as the first, if the batch stays within `MAX_TASKS` tasks and the points of `--points`, or of `BATCH_POINTS`, and if it is eligible or has among its `open_blockers` only earlier tasks of the same batch. Don't skip an eligible task with an earlier Due date;
    - the same target is not enough: add it only if it is related to the rest of the batch, that is it touches the same files, the same service, package or chapter of the report, or it continues a task of the batch, so that the same context and the same pull request serve all of them. When in doubt, fewer tasks;
    - a task without `estimate` or `target` goes alone.
 4. Don't pick or add a task that needs decisions belonging to a task In progress of another person, such as the folder structure of the services while someone builds the skeleton of the repository. You may read the pages of the tasks In progress.
 5. Read the body of the page of every task you consider, with its closing criteria and links, and its comments. In `auto`, confirm that it can be done without a person answering: a doubt that the documentation in `docs/` settles is no obstacle. If a task can't be done, drop it and move to the next one of the timeline.
-6. `task-batch.sh batch <dir> <id>...`, with the ids in the order you will work on them: keep only the tasks it returns.
+6. `task-batch.sh batch <dir> <id>...`, with `--points <n>` before `<dir>` if the arguments give it, and the ids in the order you will work on them: keep only the tasks it returns.
 7. In interactive mode show the batch, with titles, points and why the tasks belong together, and have it confirmed or changed. If the user names a task that is not among the candidates, or that `batch` rejects, say what keeps it out (not Vibecodabile, not Not started, someone else's, open blockers, another target) and take it only if they confirm.
 8. Choose the name of the branch: `<type>/<slug>`, with the type among feat, fix, docs, ci, build, test, refactor and chore as in Conventional Commits, and a short English slug, lowercase, with hyphens.
 9. Set every task In progress and assign it to `NOTION_USER_ID`, then write `selection.json`:

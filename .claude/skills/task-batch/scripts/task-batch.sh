@@ -4,7 +4,8 @@
 #   task-batch.sh config                            the configuration, after checking NOTION_API_TOKEN and NOTION_USER_ID
 #   task-batch.sh tracker DIR                       reads the Tasks Tracker into DIR/candidates.json and DIR/in-progress.json;
 #                                                   1 if no task is eligible, 2 if ntn fails
-#   task-batch.sh batch DIR ID...                   the longest prefix of the IDs that keeps the rules of the batch
+#   task-batch.sh batch [--points N] DIR ID...      the longest prefix of the IDs that keeps the rules of the batch, with
+#                                                   at most N points (BATCH_POINTS otherwise)
 #   task-batch.sh reviewers [AGENT...]              the agents that can review (claude, codex, agy): models, efforts, usage
 #   task-batch.sh check-reviewer AGENT MODEL EFFORT 1 and why, if AGENT cannot review with MODEL at EFFORT
 #   task-batch.sh review AGENT MODEL EFFORT WORKTREE PROMPT OUT
@@ -15,7 +16,7 @@
 #                                                   FILE; 1 and why if an edit does not fit its task, 2 if ntn fails
 set -uo pipefail
 
-BATCH_POINTS=${BATCH_POINTS:-5}   # the most story points (Effort) in a batch, that is in a pull request
+BATCH_POINTS=${BATCH_POINTS:-8}   # the most story points (Effort) in a batch, that is in a pull request
 MAX_TASKS=${MAX_TASKS:-3}         # the most tasks in a batch
 REVIEW_ROUNDS=${REVIEW_ROUNDS:-3} # the most review rounds; 0: no review
 REVIEW_WAIT=${REVIEW_WAIT:-540}   # seconds review-wait waits: a foreground command of Claude Code lasts 10 minutes at most
@@ -89,6 +90,10 @@ tracker() {
 }
 
 batch() {
+  if [[ ${1:-} == --points ]]; then
+    [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "--points takes a number of story points" >&2; return 2; }
+    BATCH_POINTS=$2; shift 2
+  fi
   local dir=$1 bad; shift
   bad=$(jq -nr --slurpfile c "$dir/candidates.json" '[$c[0][].id] as $ok | $ARGS.positional[] | select(IN($ok[]) | not)' --args "$@")
   [[ -z $bad ]] || { echo "not among the candidates: $bad" >&2; return 1; }
@@ -262,5 +267,5 @@ case ${1:-} in
   review) review "${2:?the agent}" "${3:?the model}" "${4:?the effort}" "${5:?the worktree}" "${6:?the prompt}" "${7:?the output folder}" ;;
   review-wait) review_wait "${2:?the output folder}" ;;
   proposals) proposals "${2:?the file of the proposals}" ;;
-  *) sed -n '3,15s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  *) sed -n '3,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

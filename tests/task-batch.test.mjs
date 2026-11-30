@@ -134,6 +134,20 @@ test('batch keeps the longest prefix with the Target of the first task, within t
   assert.deepEqual(batch(['a', 'b', 'f'], { BATCH_POINTS: '20', MAX_TASKS: '2' }), { tasks: ['a', 'b'], points: 6 });
 });
 
+test('batch allows 8 points by default, and --points sets another limit, over BATCH_POINTS too', () => {
+  const s = sandbox();
+  s.file('candidates.json', [
+    { id: 'a', target: 'X', estimate: 3 }, { id: 'b', target: 'X', estimate: 5 }, { id: 'c', target: 'X', estimate: 5 },
+  ]);
+  const batch = (args, env) => JSON.parse(s.run(['batch', ...args, s.dir, 'a', 'b', 'c'], env).stdout);
+  assert.deepEqual(batch([]), { tasks: ['a', 'b'], points: 8 });
+  assert.deepEqual(batch(['--points', '13'], { BATCH_POINTS: '5' }), { tasks: ['a', 'b', 'c'], points: 13 });
+  assert.deepEqual(batch(['--points', '3']), { tasks: ['a'], points: 3 });
+  const r = s.run(['batch', '--points', 'many', s.dir, 'a']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--points/);
+});
+
 test('batch rejects an id that is not a candidate', () => {
   const s = sandbox();
   s.file('candidates.json', [{ id: 'a', target: 'X', estimate: 3 }]);
