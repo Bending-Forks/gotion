@@ -1,5 +1,5 @@
 // Picks the jobs of ci.yml that a pull request needs from the files it changes, for the changes job:
-// - the Go modules of go.work and the npm workspaces to test, each in a matrix: a module whose folder changed, every module
+// - the Go modules of go.work and the npm workspaces to test: a module whose folder changed, every module
 //   of a language when a package of that language or a file they all build with changed, and the consumers of a service
 //   whose api/ changed, those with a folder in its api/contracts/;
 // - site for docs/, compose for compose.yaml, kubernetes for deploy/kubernetes/.

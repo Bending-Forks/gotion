@@ -53,15 +53,15 @@ jobs:
         shell: bash
         run: node .github/scripts/changes.mjs ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} | tee -a "$GITHUB_OUTPUT"
 
-  # Each Go module the pull request needs, on Linux with the oldest Go we support, the go directive of go.work;
-  # once the pull request is ready for review, on the three systems and with the latest Go as well
+  # The Go modules the pull request needs, all in one job, on Linux with the oldest Go we support, the go directive of go.work;
+  # once the pull request is ready for review, on the three systems and with the latest Go as well. One job per module would
+  # repeat the setup for little gain, since go test runs the packages of all the modules in parallel on the cores of the runner
   go:
     needs: changes
     if: needs.changes.outputs.go != '[]'
     strategy:
       fail-fast: false
       matrix:
-        module: ${{ fromJSON(needs.changes.outputs.go) }}
         os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
         go: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["oldest", "stable"]' || '["oldest"]') }}
     runs-on: ${{ matrix.os }}
@@ -83,10 +83,12 @@ jobs:
       - env:
           TEST_DATABASE_URL: ${{ runner.os == 'Linux' && 'postgres://account:account@localhost:5433/account' || '' }}
           TEST_KAFKA_BROKERS: ${{ runner.os == 'Linux' && 'localhost:9094' || '' }}
+          MODULES: ${{ join(fromJSON(needs.changes.outputs.go), ' ') }}
         run: |
-          go vet ./${{ matrix.module }}/...
-          go build ./${{ matrix.module }}/...
-          go test -race ./${{ matrix.module }}/...
+          packages=$(printf './%s/... ' $MODULES)
+          go vet $packages
+          go build $packages
+          go test -race $packages
 
   # golangci-lint on every Go module, whenever the pull request needs one of them
   go-lint:
@@ -124,21 +126,22 @@ jobs:
           done
           echo "$out"
 
-  # Each npm workspace the pull request needs, on Linux with the latest Node.js 24, which .nvmrc names; once the pull request is ready
-  # for review, on the three systems and with the first release of the range of engines in package.json, 24.15.0, as well
+  # The npm workspaces the pull request needs, all in one job, on Linux with the latest Node.js 24, which .nvmrc names; once the pull
+  # request is ready for review, on the three systems and with the first release of the range of engines in package.json, 24.15.0, as well
   node:
     needs: changes
     if: needs.changes.outputs.node != '[]'
     strategy:
       fail-fast: false
       matrix:
-        workspace: ${{ fromJSON(needs.changes.outputs.node) }}
         os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
         node: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["oldest", "latest"]' || '["latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
+    env:
+      WORKSPACES: ${{ join(fromJSON(needs.changes.outputs.node), ' ') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -150,12 +153,12 @@ jobs:
       - if: runner.os == 'Linux'
         run: docker compose up -d --wait --quiet-pull editing-db
       - run: npm ci
-      - run: npm run build -w ${{ matrix.workspace }}
+      - run: npm run build $(printf -- '-w %s ' $WORKSPACES)
       - env:
           TEST_DATABASE_URL: ${{ runner.os == 'Linux' && 'postgres://editing:editing@localhost:5435/editing' || '' }}
-        run: npm test -w ${{ matrix.workspace }}
+        run: npm test $(printf -- '-w %s ' $WORKSPACES)
       # Only the web client has it
-      - run: npm run check:bundle --if-present -w ${{ matrix.workspace }}
+      - run: npm run check:bundle --if-present $(printf -- '-w %s ' $WORKSPACES)
 
   # ESLint and the fitness functions of dependency-cruiser on the TypeScript packages; tests/fitness.test.mjs, in the test job, checks that each rule fails on a violation. Then the duplicates in package-lock.json
   lint:

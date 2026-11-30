@@ -15,7 +15,7 @@ How the pipeline works and why is in *CI/CD* (`docs/devops.md`); the ruleset and
 - **A pull request rehearses the delivery.** It builds what it changes (an image, the site) without publishing, so a broken Dockerfile fails before the merge.
 - **Every run starts from a clean runner.** The workflow installs everything it needs, with the versions the repository declares (`go.work`, the lockfiles), and uses `npm ci`.
 - **Caching** goes through the setup actions (`cache: npm`, `cache-dependency-path` for Go), never by hand.
-- **Matrices** over operating systems and runtime versions only where the result can differ, as for the services (ADR-04). `go` and `node` run the full matrix once the pull request is ready for review (the `full` output of `changes`), and on Linux with one release while it is a draft.
+- **Matrices** over operating systems and runtime versions only where the result can differ, as for the services (ADR-04). `go` and `node` run the full matrix once the pull request is ready for review (the `full` output of `changes`), and on Linux with one release while it is a draft. Each tests all the modules `changes` picked in one job per system and release, not one job per module: the setup would repeat for each, and the macOS runners are few.
 - **Least privilege.** `permissions: contents: read` at the top of the workflow, widened only in the job that needs it (`pages: write`, `packages: write`).
 - **Repeated steps** become a composite action in `.github/actions/<name>/action.yml`; repeated jobs become a reusable workflow.
 - **No `schedule:` trigger in `ci.yml`.** In a public repository GitHub disables a workflow with a scheduled trigger after 60 days without activity, and a disabled workflow runs on no event at all: the CI would stop.
