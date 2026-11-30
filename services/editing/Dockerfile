@@ -7,7 +7,7 @@ ENV NODE_ENV=production
 WORKDIR /app
 # The manifests of every workspace, which npm ci checks against the lockfile, then the dependencies of Editing alone. The root
 # runs no script, since its prepare installs the Git hooks
-COPY --parents package.json package-lock.json */*/package.json ./
+COPY --parents package.json package-lock.json client/*/package.json packages/*/package.json services/*/package.json ./
 RUN npm pkg delete scripts.prepare \
  && npm ci --omit=dev --workspace services/editing \
  && npm cache clean --force

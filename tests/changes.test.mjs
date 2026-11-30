@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { jobs, modules } from '../.github/scripts/changes.mjs';
+import { deployables, jobs, modules } from '../.github/scripts/changes.mjs';
 
 const repo = [
   { dir: 'packages/chassis', lang: 'go', consumers: [] },
@@ -34,6 +35,18 @@ test('a change in the manifests of one module builds every image of its language
   assert.deepEqual(jobs(['services/account/go.mod'], repo), { ...none, go: ['services/account'], images: ['services/account', 'services/discussion'] });
   assert.deepEqual(jobs(['packages/chassis/go.sum'], repo).images, ['services/account', 'services/discussion']);
   assert.deepEqual(jobs(['services/editing/package.json'], repo), { ...none, node: ['services/editing'], images: ['services/editing', 'client/web'] });
+});
+
+test('a deleted manifest builds the images of its language too, though its module is gone', () => {
+  const withoutCrdt = repo.filter((m) => m.dir !== 'packages/crdt');
+  assert.deepEqual(jobs(['packages/crdt/package.json'], withoutCrdt).images, ['services/editing', 'client/web']);
+});
+
+test('publish pushes the image of every service and client that a pull request can build', () => {
+  const found = modules(fileURLToPath(new URL('..', import.meta.url)));
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const published = ci.match(/^ {8}dir: \[(.+)\]$/m)[1].split(',').map((dir) => dir.trim());
+  assert.deepEqual(published.toSorted(), deployables(found).toSorted());
 });
 
 test('a change in a file that every module of a language builds with runs all of them', () => {

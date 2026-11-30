@@ -338,7 +338,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Every service and the client, the folders in which changes.mjs finds the images of a pull request
+        # Every service and the client: tests/changes.test.mjs fails if the list differs from the images changes.mjs can pick
         dir: [services/account, services/discussion, services/editing, services/gateway, services/membership, services/notification, client/web]
     runs-on: ubuntu-latest
     permissions:

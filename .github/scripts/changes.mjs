@@ -16,13 +16,17 @@ const SHARED = {
   go: ['go.work', 'go.work.sum', '.golangci.yml', 'tests/fixtures/fitness/go/', 'compose.yaml'],
   node: ['package.json', 'package-lock.json', '.nvmrc', 'tsconfig.base.json', 'eslint.config.mjs', '.dependency-cruiser.mjs', 'compose.yaml'],
 };
-// The files outside the modules that every image of a language is built with, and the manifests of each module, which every
-// image of its language copies to resolve the whole workspace
+// The files outside the modules that every image of a language is built with
 const IMAGES = {
   go: ['services/go.Dockerfile', '.dockerignore', '.github/actions/image/'],
   node: ['.dockerignore', '.github/actions/image/'],
 };
-const MANIFESTS = { go: ['go.mod', 'go.sum'], node: ['package.json'] };
+// The manifests of the modules, which every image of their language copies to resolve the whole workspace: the paths of the COPY
+// lines of the Dockerfiles, matched as patterns, so a manifest deleted with its module counts too
+const MANIFESTS = {
+  go: /^(packages|services)\/[^/]+\/go\.(mod|sum)$/,
+  node: /^(client|packages|services)\/[^/]+\/package\.json$/,
+};
 const CI = ['.github/workflows/ci.yml', '.github/scripts/changes.mjs'];
 
 // A path ending in / names a folder, any other a file
@@ -33,12 +37,11 @@ export function jobs(files, modules) {
   // A consumer of a service whose api/ changed: named by a folder in its api/contracts/, or by a changed path there, since a deleted contract may take its folder along
   const provider = (m) => modules.some((p) => (p.consumers.includes(basename(m.dir)) && changed(`${p.dir}/api/`)) || changed(`${p.dir}/api/contracts/${basename(m.dir)}/`));
   const tested = (lang) => modules.filter((m) => m.lang === lang && (all || shared(lang) || changed(`${m.dir}/`) || provider(m))).map((m) => m.dir);
-  // Every service and client has an image; the packages have none
   const images = (lang) => {
     const ours = modules.filter((m) => m.lang === lang);
-    const manifests = ours.flatMap((m) => MANIFESTS[lang].map((file) => `${m.dir}/${file}`));
-    const built = changed(...IMAGES[lang], ...manifests) ? ours.map((m) => m.dir) : tested(lang);
-    return built.filter((dir) => /^(services|client)\//.test(dir));
+    const every = changed(...IMAGES[lang]) || files.some((file) => MANIFESTS[lang].test(file));
+    const built = new Set(every ? ours.map((m) => m.dir) : tested(lang));
+    return deployables(ours).filter((dir) => built.has(dir));
   };
   return {
     go: tested('go'),
@@ -48,6 +51,11 @@ export function jobs(files, modules) {
     compose: all || changed('compose.yaml'),
     kubernetes: all || changed('deploy/kubernetes/'),
   };
+}
+
+// Every service and client has an image, which publish in ci.yml pushes; the packages have none
+export function deployables(modules) {
+  return modules.map((m) => m.dir).filter((dir) => /^(services|client)\//.test(dir));
 }
 
 export function modules(root = '.') {

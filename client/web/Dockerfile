@@ -5,7 +5,7 @@ FROM node:24.22.3-slim AS build
 WORKDIR /app
 # The manifests of every workspace, which npm ci checks against the lockfile, then the dependencies of the client alone. The root
 # runs no script, since its prepare installs the Git hooks
-COPY --parents package.json package-lock.json */*/package.json ./
+COPY --parents package.json package-lock.json client/*/package.json packages/*/package.json services/*/package.json ./
 RUN npm pkg delete scripts.prepare && npm ci --workspace client/web
 COPY tsconfig.base.json ./
 COPY client/web client/web
