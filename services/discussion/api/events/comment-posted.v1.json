@@ -1,0 +1,28 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CommentPostedV1",
+  "description": "A member has posted a comment in a comment thread, the first one when the comment opened the thread.",
+  "type": "object",
+  "required": ["threadId", "commentId", "workspaceId", "pageId", "authorId", "mentions"],
+  "properties": {
+    "threadId": { "description": "The thread of the comment, the aggregate of the event.", "type": "string", "format": "uuid" },
+    "commentId": { "type": "string", "format": "uuid" },
+    "workspaceId": { "description": "The workspace of the page of the thread.", "type": "string", "format": "uuid" },
+    "pageId": { "description": "The page the thread is anchored to, or the page of its block.", "type": "string", "format": "uuid" },
+    "blockId": {
+      "description": "The block the thread is anchored to, as in Block Deleted of Editing; absent for a thread on the whole page.",
+      "type": "object",
+      "required": ["replica", "counter"],
+      "properties": {
+        "replica": { "type": "integer", "minimum": 1 },
+        "counter": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "authorId": { "description": "The UserId of the member who posted the comment.", "type": "string", "format": "uuid" },
+    "mentions": {
+      "description": "The UserId of every member mentioned in the comment, each once; Notification tells each of them except the author. Empty when the comment mentions nobody.",
+      "type": "array",
+      "items": { "type": "string", "format": "uuid" }
+    }
+  }
+}

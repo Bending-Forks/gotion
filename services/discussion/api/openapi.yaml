@@ -1,0 +1,272 @@
+openapi: 3.1.0
+info:
+  title: Discussion
+  version: 1.0.0
+  description: >-
+    Comment threads on pages and blocks (US-09). The client API under /v1 is forwarded by the API
+    gateway, which sets X-User-Id from the sign-in token (ADR-09). Any member of the workspace of the
+    page posts and resolves, whatever their role. Before each command Discussion asks Membership, in
+    one query, whether the author, the users mentioned and whoever resolves are members; before it
+    opens a thread it asks Editing for the workspace of the page, never taking one from the client. A
+    page or thread of a workspace the user is not a member of is answered as one that does not exist
+    (QA-06).
+tags:
+  - name: client
+    description: The client API, through the API gateway
+paths:
+  /v1/pages/{pageId}/threads:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+      - $ref: '#/components/parameters/PageId'
+    get:
+      tags: [client]
+      operationId: listThreads
+      summary: The threads of a page
+      description: >-
+        Every thread anchored to the page or to one of its blocks, resolved ones included, each with
+        its comments in the order they were posted. A page with no thread, and a page of a workspace
+        the user is not a member of, are both answered with no thread (QA-06).
+      responses:
+        '200':
+          description: The threads of the page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [threads]
+                properties:
+                  threads:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Thread'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      tags: [client]
+      operationId: openThread
+      summary: Post comment, opening a thread
+      description: >-
+        Opens a thread on the page, or on one of its blocks, with its first comment. The anchor never
+        changes afterwards, and the thread belongs to the workspace Editing gives for the page.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/NewComment'
+                - type: object
+                  properties:
+                    blockId:
+                      description: The block the thread is anchored to; without it the thread is on the whole page
+                      $ref: '#/components/schemas/BlockId'
+      responses:
+        '201':
+          description: The thread is open, with its first comment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Thread'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/PageNotFound'
+        '422':
+          $ref: '#/components/responses/NotMember'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/threads/{threadId}/comments:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+      - $ref: '#/components/parameters/ThreadId'
+    post:
+      tags: [client]
+      operationId: postComment
+      summary: Post comment in an open thread
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewComment'
+      responses:
+        '201':
+          description: The comment is in the thread
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/ThreadNotFound'
+        '409':
+          $ref: '#/components/responses/Resolved'
+        '422':
+          $ref: '#/components/responses/NotMember'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /v1/threads/{threadId}/resolve:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+      - $ref: '#/components/parameters/ThreadId'
+    post:
+      tags: [client]
+      operationId: resolveThread
+      summary: Resolve thread
+      description: Marks the thread as resolved; it accepts no further comments.
+      responses:
+        '204':
+          description: The thread is resolved
+        '404':
+          $ref: '#/components/responses/ThreadNotFound'
+        '409':
+          $ref: '#/components/responses/Resolved'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  parameters:
+    XUserId:
+      name: X-User-Id
+      in: header
+      required: true
+      description: The signed-in user, set by the API gateway from the sign-in token
+      schema:
+        $ref: '#/components/schemas/Id'
+    PageId:
+      name: pageId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    ThreadId:
+      name: threadId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  responses:
+    BadRequest:
+      description: The request does not match its schema
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PageNotFound:
+      description: >-
+        The page does not exist or the user is not a member of its workspace; the two are answered
+        alike (QA-06)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ThreadNotFound:
+      description: >-
+        The thread does not exist or the user is not a member of its workspace; the two are answered
+        alike (QA-06)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Resolved:
+      description: The thread is resolved and accepts no further comments
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotMember:
+      description: A user mentioned in the comment is not a member of the workspace
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unavailable:
+      description: Membership or Editing did not answer, so the command is refused (fail closed)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Id:
+      type: string
+      format: uuid
+    BlockId:
+      description: >-
+        A block, unique in its page: the replica that inserted it and the Lamport counter of that
+        insertion, as in the protocol of the CRDT package and in Block Deleted of Editing.
+      type: object
+      required: [replica, counter]
+      properties:
+        replica:
+          type: integer
+          minimum: 1
+        counter:
+          type: integer
+          minimum: 1
+    NewComment:
+      type: object
+      required: [text]
+      properties:
+        text:
+          description: The comment, in Markdown
+          type: string
+          minLength: 1
+          maxLength: 10000
+        mentions:
+          description: >-
+            The users mentioned in the comment, each a member of the workspace. With the author they
+            are at most 100, the most Membership is asked about in one query.
+          type: array
+          maxItems: 99
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/Id'
+    Comment:
+      type: object
+      required: [commentId, authorId, text, mentions]
+      properties:
+        commentId:
+          $ref: '#/components/schemas/Id'
+        authorId:
+          $ref: '#/components/schemas/Id'
+        text:
+          type: string
+        mentions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Id'
+    Thread:
+      type: object
+      required: [threadId, pageId, resolved, comments]
+      properties:
+        threadId:
+          $ref: '#/components/schemas/Id'
+        pageId:
+          $ref: '#/components/schemas/Id'
+        blockId:
+          description: The block of the anchor; absent for a thread on the whole page
+          $ref: '#/components/schemas/BlockId'
+        resolved:
+          type: boolean
+        comments:
+          description: The comments in the order they were posted, the first one opened the thread
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Comment'
+    Problem:
+      description: An error, as in RFC 9457
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

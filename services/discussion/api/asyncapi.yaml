@@ -1,0 +1,48 @@
+asyncapi: 3.0.0
+info:
+  title: Discussion events
+  version: 1.0.0
+  description: >-
+    The events Discussion publishes, in the envelope of api/envelope.schema.json at the root of the
+    repository, keyed on Kafka by the identity of their aggregate.
+defaultContentType: application/json
+channels:
+  discussion:
+    address: discussion
+    description: Every event of Discussion, so that the events of one aggregate stay in order.
+    messages:
+      CommentPostedV1:
+        $ref: '#/components/messages/CommentPostedV1'
+operations:
+  publishDiscussionEvents:
+    action: send
+    channel:
+      $ref: '#/channels/discussion'
+    messages:
+      - $ref: '#/channels/discussion/messages/CommentPostedV1'
+components:
+  messages:
+    CommentPostedV1:
+      name: CommentPosted
+      title: Comment Posted
+      summary: Consumed by Notification, to tell each member mentioned in the comment other than its author.
+      bindings:
+        kafka:
+          key:
+            $ref: '#/components/schemas/ThreadKey'
+      payload:
+        allOf:
+          - $ref: '../../../api/envelope.schema.json'
+          - type: object
+            properties:
+              type:
+                const: CommentPosted
+              version:
+                const: 1
+              data:
+                $ref: './events/comment-posted.v1.json'
+  schemas:
+    ThreadKey:
+      description: The aggregateId of the envelope, the ThreadId
+      type: string
+      format: uuid
