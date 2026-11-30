@@ -29,6 +29,11 @@ describe('a page', () => {
     assert.throws(() => new RootPage('', workspace), PageError);
   });
 
+  test('refuses a sub-page that would be its own parent', () => {
+    const root = new RootPage(rootId, workspace);
+    assert.throws(() => root.createSubPage(rootId), PageError);
+  });
+
   test('replaces its metadata, and leaving out the icon or the cover removes it', () => {
     const page = new RootPage(rootId, workspace);
     const changed = page.setMetadata({ title: 'Lab notes 🧪', icon: 'FlaskConical', cover: 'https://example.com/my%20cover.png' });
@@ -65,6 +70,8 @@ describe('a page', () => {
     'a relative cover': { title: '', cover: '/cover.png' },
     'a cover that is not a URL': { title: '', cover: 'https://exa mple.com/cover.png' },
     'a cover with a space': { title: '', cover: 'https://example.com/my cover.png' },
+    'a cover with a backslash': { title: '', cover: 'https://example.com/a\\b.png' },
+    'a cover with a character a URI does not allow': { title: '', cover: 'https://example.com/<cover>.png' },
     'a cover with a malformed percent-encoding': { title: '', cover: 'https://example.com/cover%zz.png' },
     'a cover with a NUL': { title: '', cover: 'https://example.com/cover\u0000.png' },
     'a cover of 2049 characters': { title: '', cover: `https://example.com/${'a'.repeat(2029)}` },
@@ -87,6 +94,7 @@ describe('a page', () => {
 describe('deleting a page', () => {
   test('deletes the root page together with its workspace', () => {
     assert.deepEqual(new RootPage(rootId, workspace).delete({ kind: 'workspaceDeleted', workspace }), { pageId: rootId });
+    assert.deepEqual(new RootPage(rootId, workspace).delete({ kind: 'workspaceDeleted', workspace: workspace.toUpperCase() }), { pageId: rootId });
   });
 
   test('refuses to delete the root page for any other reason', () => {

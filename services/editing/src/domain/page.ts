@@ -29,8 +29,8 @@ export class PageError extends Error {
 // The same characters the contract of Set title, icon, cover refuses: C0, DEL, C1 and the line and paragraph separators.
 const CONTROL = /[\p{Cc}\u2028\u2029]/u;
 const ICON = /^[A-Z][A-Za-z0-9]{0,63}$/;
-// A URI has only printable ASCII, so no space and no NUL, which PostgreSQL could not store either, and a % starts a percent-encoded byte.
-const COVER = /^https?:\/\/(?:[!-$&-~]|%[0-9A-Fa-f]{2})+$/;
+// The characters RFC 3986 allows in a URI, with a % only before a percent-encoded byte: no space, no backslash, and no NUL, which PostgreSQL could not store either.
+const COVER = /^https?:\/\/(?:[\w\-.~:/?#[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+$/;
 // The form crypto.randomUUID and PostgreSQL write, so that an id has one spelling only.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -91,7 +91,8 @@ export class RootPage extends Page {
   }
 
   delete(cause: DeletionCause): PageDeleted {
-    if (cause.kind !== 'workspaceDeleted' || cause.workspace !== this.workspace) throw new PageError('a root page is deleted only together with its workspace');
+    // A UUID may come in upper case, as the event allows, while PostgreSQL gives it back in lower case.
+    if (cause.kind !== 'workspaceDeleted' || cause.workspace.toLowerCase() !== this.workspace.toLowerCase()) throw new PageError('a root page is deleted only together with its workspace');
     return { pageId: this.id };
   }
 }
@@ -105,6 +106,7 @@ export class SubPage extends Page {
 
   constructor(id: PageId, workspace: WorkspaceId, parent: PageId, metadata: PageMetadata = { title: '' }) {
     super(id, workspace, metadata);
+    if (id === parent) throw new PageError('a sub-page cannot be its own parent');
     this.parent = parent;
   }
 
