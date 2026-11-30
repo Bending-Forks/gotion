@@ -74,7 +74,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      # The integration tests of the chassis create and drop their own databases on account-db, and their own topics on the Kafka of compose.yaml.
+      # The integration tests of the chassis and of Discussion create and drop their own databases on account-db; those of the chassis also their own topics on the Kafka of compose.yaml.
       # The runners of macOS and Windows have no Linux containers: there the tests skip them
       - if: runner.os == 'Linux'
         run: docker compose up -d --wait --quiet-pull account-db kafka

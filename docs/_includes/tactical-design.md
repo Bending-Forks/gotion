@@ -507,7 +507,7 @@ A conversation attached to a page or to one of its blocks (US-09).
 | Command | Issued by | Event |
 |---|---|---|
 | Post comment | Collaborator | Comment Posted |
-| Resolve thread | Collaborator | Thread Resolved |
+| Resolve thread | Collaborator | — |
 | Delete thread | Policies *whenever a page is deleted, delete its comment threads* and *whenever a block is deleted, delete its comment threads* | Thread Deleted |
 
 ### Notification
