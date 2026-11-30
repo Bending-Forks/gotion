@@ -25,6 +25,17 @@ const envelope = (aggregateId: string): EventEnvelope => ({
   data: { thingId: aggregateId },
 });
 
+// Writes raw records to topic, as another service would; the producer is closed even when the send fails, or it would keep the process alive.
+async function send(topic: string, key: string, values: string[]): Promise<void> {
+  const producer = kafka.producer();
+  await producer.connect();
+  try {
+    await producer.send({ topic, messages: values.map((value) => ({ key, value })) });
+  } finally {
+    await producer.disconnect();
+  }
+}
+
 async function eventually(what: string, check: () => Promise<boolean>): Promise<void> {
   for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(100)) if (await check()) return;
   assert.fail(`timed out waiting until ${what}`);
@@ -77,12 +88,11 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     const aggregate = crypto.randomUUID();
     const twice = envelope(aggregate);
     const last = envelope(aggregate);
-    const producer = kafka.producer();
-    await producer.connect();
     const notUuid = { ...envelope(aggregate), eventId: 'not\u0000a uuid' };
-    const values = [twice, 'not an envelope', notUuid, { ...twice, eventId: twice.eventId.toUpperCase() }, last].map((v) => (typeof v === 'string' ? v : JSON.stringify(v)));
-    await producer.send({ topic, messages: values.map((value) => ({ key: aggregate, value })) });
-    await producer.disconnect();
+    const noTime = { ...envelope(aggregate), occurredAt: 'yesterday' };
+    const noBody = { ...envelope(aggregate), data: [] };
+    const values = [twice, 'not an envelope', notUuid, noTime, noBody, { ...twice, eventId: twice.eventId.toUpperCase() }, last];
+    await send(topic, aggregate, values.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))));
 
     await eventually('the last event is applied', () => applied(last));
     assert.deepEqual(await effects(), [twice.eventId, last.eventId].sort());
@@ -100,10 +110,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     after(() => consumer.disconnect());
 
     const event = envelope(crypto.randomUUID());
-    const producer = kafka.producer();
-    await producer.connect();
-    await producer.send({ topic, messages: [{ key: event.aggregateId, value: JSON.stringify(event) }] });
-    await producer.disconnect();
+    await send(topic, event.aggregateId, [JSON.stringify(event)]);
 
     await eventually('the event is applied', () => applied(event));
     assert.equal(calls, 2);
@@ -130,10 +137,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     const committed = async () => (await admin.fetchOffsets({ groupId, topics: [topic] })).flatMap((t) => t.partitions).reduce((sum, p) => sum + Math.max(Number(p.offset), 0), 0);
 
     const event = envelope(crypto.randomUUID());
-    const producer = kafka.producer();
-    await producer.connect();
-    await producer.send({ topic, messages: [{ key: event.aggregateId, value: JSON.stringify(event) }] });
-    await producer.disconnect();
+    await send(topic, event.aggregateId, [JSON.stringify(event)]);
 
     await eventually('the handler runs', async () => started);
     // The client commits every 5 s: 6 s give it the chance to commit too early.
@@ -150,7 +154,8 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     await producer.connect();
     after(() => producer.disconnect());
     const pages = [crypto.randomUUID(), crypto.randomUUID()].sort();
-    const pageDeleted = { pageId: pages[0]! };
+    // The same page in upper case: its key and its aggregateId are in lower case, so its events stay in one partition.
+    const pageDeleted = { pageId: pages[0]!.toUpperCase() };
     const blockDeleted = { pageId: pages[1]!, blockId: { replica: 1, counter: 7 }, pageBlocks: [] };
     await producer.publish(topic, { type: 'PageDeleted', data: pageDeleted });
     await producer.publish(topic, { type: 'BlockDeleted', data: blockDeleted });

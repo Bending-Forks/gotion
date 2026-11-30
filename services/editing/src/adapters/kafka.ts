@@ -21,6 +21,8 @@ export function createProducer(brokers: string[], log: FastifyBaseLogger) {
   // Every in-sync replica acknowledges an event; the idempotent producer keeps the events of a partition in order through its retries; with no message timeout an event stays in memory, sent again, until Kafka acknowledges it.
   const producer = client(brokers, log).producer({ kafkaJS: { acks: -1, idempotent: true }, 'message.timeout.ms': 0 });
   const admin = producer.dependentAdmin();
+  // The last event of each page not yet acknowledged.
+  const queues = new Map<string, Promise<void>>();
   let closing = false;
   return {
     // The client retries until a broker answers; a stop in the meantime aborts the connection, which is then no error.
@@ -39,19 +41,28 @@ export function createProducer(brokers: string[], log: FastifyBaseLogger) {
     },
     // Readiness requires Kafka, because an event Editing cannot publish is lost (Observability). Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
     reachable: () => admin.listTopics({ timeout: 2000 }),
-    // Publishes an event in a new envelope, keyed by the PageId of its page so that the events of one page stay in order, and resolves once Kafka has acknowledged it.
-    async publish(topic: string, { type, data }: EditingEvent): Promise<void> {
-      const envelope: EventEnvelope = { eventId: crypto.randomUUID(), type, version: 1, aggregateId: data.pageId, occurredAt: new Date().toISOString(), data };
-      const message = { key: data.pageId, value: JSON.stringify(envelope) };
-      // A full queue of the client refuses the event before taking it: it is offered again until there is room.
-      for (;;) {
-        try {
-          return void (await producer.send({ topic, messages: [message] }));
-        } catch (err) {
-          if ((err as { code?: unknown }).code !== confluent.CODES.ERRORS.ERR__QUEUE_FULL) throw err;
-          await sleep(100);
+    // Publishes an event in a new envelope, keyed by the PageId of its page in lower case so that the events of one page stay in one partition, and resolves once Kafka has acknowledged it.
+    publish(topic: string, { type, data }: EditingEvent): Promise<void> {
+      const page = data.pageId.toLowerCase();
+      const envelope: EventEnvelope = { eventId: crypto.randomUUID(), type, version: 1, aggregateId: page, occurredAt: new Date().toISOString(), data };
+      const message = { key: page, value: JSON.stringify(envelope) };
+      // An event of a page waits for the one before it, so a retry below never lets a later event of the page pass it.
+      const sent = (queues.get(page) ?? Promise.resolve()).then(async () => {
+        // A send can fail before Kafka takes the event, on a full queue of the client or a topic missing for a while: it is tried again, from memory, until Kafka acknowledges it or Editing stops.
+        for (;;) {
+          try {
+            return void (await producer.send({ topic, messages: [message] }));
+          } catch (err) {
+            if (closing) throw err;
+            log.warn({ err, page, type }, 'an event was not published, trying again');
+            await sleep(1000);
+          }
         }
-      }
+      });
+      const queued = sent.catch(() => {});
+      queues.set(page, queued);
+      void queued.then(() => queues.get(page) === queued && queues.delete(page));
+      return sent;
     },
   };
 }
@@ -129,7 +140,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function decode(value: Buffer | null): EventEnvelope | undefined {
   try {
     const e = JSON.parse(String(value));
-    const valid = UUID.test(e?.eventId) && typeof e.type === 'string' && Number.isInteger(e.version) && UUID.test(e.aggregateId) && typeof e.occurredAt === 'string' && typeof e.data === 'object' && e.data !== null;
+    const valid = UUID.test(e?.eventId) && typeof e.type === 'string' && Number.isInteger(e.version) && UUID.test(e.aggregateId) && typeof e.occurredAt === 'string' && !Number.isNaN(Date.parse(e.occurredAt)) && typeof e.data === 'object' && e.data !== null && !Array.isArray(e.data);
     return valid ? { ...e, eventId: e.eventId.toLowerCase(), aggregateId: e.aggregateId.toLowerCase() } : undefined;
   } catch {
     return undefined;

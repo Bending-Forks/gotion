@@ -154,8 +154,8 @@ jobs:
           node-version: ${{ matrix.node == 'oldest' && '24.15.0' || '' }}
           node-version-file: ${{ matrix.node == 'latest' && '.nvmrc' || '' }}
           cache: npm
-      # The integration tests of Editing create and drop their own databases on editing-db, the server of compose.yaml they use in development, and their own topics on its Kafka; elsewhere they are skipped
-      - if: runner.os == 'Linux'
+      # The integration tests of Editing create and drop their own databases on editing-db, the server of compose.yaml they use in development, and their own topics on its Kafka; elsewhere they are skipped, and no other workspace needs the servers
+      - if: runner.os == 'Linux' && matrix.workspace == 'services/editing'
         run: docker compose up -d --wait --quiet-pull editing-db kafka
       - run: npm ci
       - run: npm run build $(printf -- '-w %s ' $WORKSPACES)
