@@ -2,8 +2,8 @@ name: CI
 
 on:
   pull_request:
-    # The default types, plus labeled, so that adding the full-matrix label starts the run on every system
-    types: [opened, synchronize, reopened, labeled]
+    # The default types, plus ready_for_review, so that marking a draft ready starts the run on every system
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -39,8 +39,8 @@ jobs:
       site: ${{ steps.changes.outputs.site }}
       compose: ${{ steps.changes.outputs.compose }}
       kubernetes: ${{ steps.changes.outputs.kubernetes }}
-      # The full-matrix label asks go and node for the three systems and two releases of their runtime; without it they run on Linux with one
-      full: ${{ contains(github.event.pull_request.labels.*.name, 'full-matrix') }}
+      # A pull request ready for review asks go and node for the three systems and two releases of their runtime; a draft runs them on Linux with one
+      full: ${{ !github.event.pull_request.draft }}
     steps:
       # The whole history, to find where the pull request left its base
       - uses: actions/checkout@v7
@@ -54,7 +54,7 @@ jobs:
         run: node .github/scripts/changes.mjs ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} | tee -a "$GITHUB_OUTPUT"
 
   # Each Go module the pull request needs, on Linux with the oldest Go we support, the go directive of go.work;
-  # with the full-matrix label, on the three systems and with the latest Go as well
+  # once the pull request is ready for review, on the three systems and with the latest Go as well
   go:
     needs: changes
     if: needs.changes.outputs.go != '[]'
@@ -124,8 +124,8 @@ jobs:
           done
           echo "$out"
 
-  # Each npm workspace the pull request needs, on Linux with the latest Node.js 24, which .nvmrc names; with the full-matrix label,
-  # on the three systems and with the first release of the range of engines in package.json, 24.15.0, as well
+  # Each npm workspace the pull request needs, on Linux with the latest Node.js 24, which .nvmrc names; once the pull request is ready
+  # for review, on the three systems and with the first release of the range of engines in package.json, 24.15.0, as well
   node:
     needs: changes
     if: needs.changes.outputs.node != '[]'
@@ -269,6 +269,26 @@ jobs:
     steps:
       - run: exit 1
         if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+
+  # Once a pull request ready for review has passed the full matrix, asks the rest of the team to review it; a draft asks no one.
+  # The ruleset dismisses an approval on every push, so a green run after a fix or a rebase asks again
+  review:
+    needs: success
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.success.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AUTHOR: ${{ github.event.pull_request.user.login }}
+      PR: ${{ github.event.pull_request.number }}
+      TEAM: g-mainardi elvisperlika
+    steps:
+      # GitHub refuses to request a review from the author
+      - run: |
+          for reviewer in $TEAM; do
+            [ "$reviewer" = "$AUTHOR" ] || gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/requested_reviewers" -X POST -f "reviewers[]=$reviewer" --silent
+          done
 
   deploy:
     needs: success
