@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/main.ts",
     "build": "tsc",
-    "test": "node --test",
+    "test": "node --test \"src/**/*.test.ts\"",
     "gen:events": "node gen-events.mjs"
   },
   "dependencies": {
