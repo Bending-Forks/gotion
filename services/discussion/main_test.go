@@ -1,0 +1,249 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/rest"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/testdb"
+)
+
+const (
+	alice    = "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
+	bob      = "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
+	carol    = "8e9f0a1b-2c3d-4e5f-9a6b-7c8d9e0f1a2b"
+	research = "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+	page     = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+)
+
+// service is Discussion on a database of its own, with a Membership where Alice is an Editor and Bob a Viewer of "Research", and an Editing where the page belongs to "Research".
+type service struct {
+	t              *testing.T
+	api            http.Handler
+	membershipDown atomic.Bool
+	countOutbox    func() int
+}
+
+func newService(t *testing.T) *service {
+	t.Helper()
+	pool := testdb.Open(t)
+	s := &service{t: t}
+	roles := map[string]string{alice: "Editor", bob: "Viewer"}
+	membershipStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.membershipDown.Load() {
+			http.Error(w, "down", http.StatusInternalServerError)
+			return
+		}
+		if r.URL.Path != "/internal/v1/workspaces/"+research+"/members" {
+			t.Errorf("Membership asked %s", r.URL)
+		}
+		members := []map[string]string{}
+		for _, user := range r.URL.Query()["userId"] {
+			if role, ok := roles[user]; ok {
+				members = append(members, map[string]string{"userId": user, "role": role})
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"members": members})
+	}))
+	t.Cleanup(membershipStub.Close)
+	editingStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/v1/pages/"+page+"/workspace" {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"title":"Not Found","status":404}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"workspaceId":%q}`, research)
+	}))
+	t.Cleanup(editingStub.Close)
+
+	server, err := newAPI(pool, membershipStub.URL, editingStub.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.api = rest.NewHandler(server, http.NewServeMux(), slog.New(slog.DiscardHandler))
+	s.countOutbox = func() int {
+		var n int
+		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM watermill_outbox").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	return s
+}
+
+// do sends a request as user and returns the status and the decoded body.
+func (s *service) do(method, path, user, body string, out any) int {
+	s.t.Helper()
+	req := httptest.NewRequestWithContext(s.t.Context(), method, path, strings.NewReader(body))
+	req.Header.Set("X-User-Id", user)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	s.api.ServeHTTP(rec, req)
+	if out != nil && rec.Code < 300 {
+		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+			s.t.Fatalf("%s %s: %v in %s", method, path, err, rec.Body)
+		}
+	}
+	return rec.Code
+}
+
+type thread struct {
+	ThreadID string `json:"threadId"`
+	BlockID  *struct {
+		Replica, Counter int
+	} `json:"blockId"`
+	Resolved bool `json:"resolved"`
+	Comments []struct {
+		AuthorID string   `json:"authorId"`
+		Text     string   `json:"text"`
+		Mentions []string `json:"mentions"`
+	} `json:"comments"`
+}
+
+func (s *service) threads(user string) []thread {
+	s.t.Helper()
+	var body struct{ Threads []thread }
+	if code := s.do(http.MethodGet, "/v1/pages/"+page+"/threads", user, "", &body); code != http.StatusOK {
+		s.t.Fatalf("list threads: %d", code)
+	}
+	return body.Threads
+}
+
+func (s *service) open(user string) string {
+	s.t.Helper()
+	var opened thread
+	if code := s.do(http.MethodPost, "/v1/pages/"+page+"/threads", user, `{"text":"Is this right?"}`, &opened); code != http.StatusCreated {
+		s.t.Fatalf("open thread: %d", code)
+	}
+	return opened.ThreadID
+}
+
+func TestOpenADiscussionAsAViewer(t *testing.T) {
+	t.Parallel()
+	for _, anchor := range []struct{ name, body string }{
+		{"the page", `{"text":"Can we check this?"}`},
+		{"a block of that page", `{"text":"Can we check this?","blockId":{"replica":3,"counter":12}}`},
+	} {
+		t.Run(anchor.name, func(t *testing.T) {
+			t.Parallel()
+			s := newService(t)
+			var opened thread
+			if code := s.do(http.MethodPost, "/v1/pages/"+page+"/threads", bob, anchor.body, &opened); code != http.StatusCreated {
+				t.Fatalf("status %d, want 201", code)
+			}
+			threads := s.threads(alice)
+			if len(threads) != 1 || threads[0].ThreadID != opened.ThreadID || threads[0].Resolved ||
+				len(threads[0].Comments) != 1 || threads[0].Comments[0].AuthorID != bob || threads[0].Comments[0].Text != "Can we check this?" {
+				t.Errorf("threads = %+v, want one with Bob's comment", threads)
+			}
+			if onBlock := threads[0].BlockID != nil; onBlock != strings.Contains(anchor.body, "blockId") {
+				t.Errorf("block = %+v", threads[0].BlockID)
+			}
+			if n := s.countOutbox(); n != 1 {
+				t.Errorf("%d events in the outbox, want Comment Posted", n)
+			}
+		})
+	}
+}
+
+func TestReplyAndMentionAnotherMember(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	id := s.open(bob)
+	body := fmt.Sprintf(`{"text":"@Bob what do you think?","mentions":[%q]}`, bob)
+	if code := s.do(http.MethodPost, "/v1/threads/"+id+"/comments", alice, body, nil); code != http.StatusCreated {
+		t.Fatalf("status %d, want 201", code)
+	}
+	comments := s.threads(bob)[0].Comments
+	if len(comments) != 2 || comments[1].AuthorID != alice || !slices.Equal(comments[1].Mentions, []string{bob}) {
+		t.Errorf("comments = %+v, want Alice's reply mentioning Bob", comments)
+	}
+	if n := s.countOutbox(); n != 2 {
+		t.Errorf("%d events in the outbox, want 2", n)
+	}
+}
+
+func TestResolveAThreadAsAViewer(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	id := s.open(alice)
+	if code := s.do(http.MethodPost, "/v1/threads/"+id+"/resolve", bob, "", nil); code != http.StatusNoContent {
+		t.Fatalf("status %d, want 204", code)
+	}
+	if !s.threads(alice)[0].Resolved {
+		t.Error("the thread is not resolved")
+	}
+	if code := s.do(http.MethodPost, "/v1/threads/"+id+"/comments", alice, `{"text":"One more thing"}`, nil); code != http.StatusConflict {
+		t.Errorf("comment on a resolved thread: status %d, want 409", code)
+	}
+}
+
+func TestRefusals(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	id := s.open(alice)
+	for _, tc := range []struct {
+		name, method, path, user, body string
+		want                           int
+	}{
+		{"a non-member cannot tell a page from one that does not exist", http.MethodPost, "/v1/pages/" + page + "/threads", carol, `{"text":"Hi"}`, http.StatusNotFound},
+		{"a page Editing does not know is not found", http.MethodPost, "/v1/pages/" + carol + "/threads", alice, `{"text":"Hi"}`, http.StatusNotFound},
+		{"a non-member cannot tell a thread from one that does not exist", http.MethodPost, "/v1/threads/" + id + "/comments", carol, `{"text":"Hi"}`, http.StatusNotFound},
+		{"a non-member cannot resolve", http.MethodPost, "/v1/threads/" + id + "/resolve", carol, "", http.StatusNotFound},
+		{"a mention of a non-member is refused", http.MethodPost, "/v1/threads/" + id + "/comments", alice, fmt.Sprintf(`{"text":"Hi","mentions":[%q]}`, carol), http.StatusUnprocessableEntity},
+		{"a blank comment is refused", http.MethodPost, "/v1/threads/" + id + "/comments", alice, `{"text":"  "}`, http.StatusBadRequest},
+		{"a block counted from 0 is refused", http.MethodPost, "/v1/pages/" + page + "/threads", alice, `{"text":"Hi","blockId":{"replica":0,"counter":1}}`, http.StatusBadRequest},
+		{"an identity that is not a UUID is refused", http.MethodPost, "/v1/threads/42/resolve", alice, "", http.StatusBadRequest},
+		{"a request without a user is refused", http.MethodPost, "/v1/threads/" + id + "/resolve", "", "", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if code := s.do(tc.method, tc.path, tc.user, tc.body, nil); code != tc.want {
+				t.Errorf("status %d, want %d", code, tc.want)
+			}
+		})
+	}
+	if got := s.threads(alice); len(got) != 1 || len(got[0].Comments) != 1 || got[0].Resolved {
+		t.Errorf("threads = %+v, want the first one unchanged", got)
+	}
+	if got := s.threads(carol); len(got) != 0 {
+		t.Errorf("a non-member reads %+v, want no thread", got)
+	}
+}
+
+func TestMembershipThatDoesNotAnswerRefusesTheCommand(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	id := s.open(alice)
+	s.membershipDown.Store(true)
+	for _, tc := range []struct{ name, path, body string }{
+		{"open a thread", "/v1/pages/" + page + "/threads", `{"text":"Hi"}`},
+		{"post a comment", "/v1/threads/" + id + "/comments", `{"text":"Hi"}`},
+		{"resolve the thread", "/v1/threads/" + id + "/resolve", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if code := s.do(http.MethodPost, tc.path, bob, tc.body, nil); code != http.StatusServiceUnavailable {
+				t.Errorf("status %d, want 503", code)
+			}
+		})
+	}
+	s.membershipDown.Store(false)
+	if got := s.threads(alice); len(got) != 1 || len(got[0].Comments) != 1 || got[0].Resolved {
+		t.Errorf("threads = %+v, want the first one unchanged", got)
+	}
+	if n := s.countOutbox(); n != 1 {
+		t.Errorf("%d events in the outbox, want only the first", n)
+	}
+}

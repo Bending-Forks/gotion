@@ -1,0 +1,213 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/packages/chassis/outbox"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/domain"
+)
+
+// Topic is the channel of every event of Discussion.
+const Topic = "discussion"
+
+// Store keeps the comment threads and writes their events into the outbox, in the transaction of InTransaction.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+var (
+	_ app.CommentThreadRepository = (*Store)(nil)
+	_ app.EventPublisher          = (*Store)(nil)
+	_ app.Transactor              = (*Store)(nil)
+)
+
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+type txKey struct{}
+
+// InTransaction takes the lock of the thread before fn writes anything, so the outbox sends the events of a thread in order.
+func (s *Store) InTransaction(ctx context.Context, thread domain.ThreadID, fn func(ctx context.Context) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := New(tx).LockThread(ctx, string(thread)); err != nil {
+			return fmt.Errorf("lock thread %s: %w", thread, err)
+		}
+		return fn(context.WithValue(ctx, txKey{}, tx))
+	})
+}
+
+func (s *Store) queries(ctx context.Context) *Queries {
+	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		return New(tx)
+	}
+	return New(s.pool)
+}
+
+func (s *Store) Find(ctx context.Context, id domain.ThreadID) (*domain.CommentThread, error) {
+	q := s.queries(ctx)
+	row, err := q.GetThread(ctx, string(id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrThreadNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load thread %s: %w", id, err)
+	}
+	threads, err := s.withComments(ctx, q, []GetThreadRow{row})
+	if err != nil {
+		return nil, err
+	}
+	return threads[0], nil
+}
+
+func (s *Store) FindByPage(ctx context.Context, page domain.PageID) ([]*domain.CommentThread, error) {
+	q := s.queries(ctx)
+	rows, err := q.ListThreadsOfPage(ctx, string(page))
+	if err != nil {
+		return nil, fmt.Errorf("load the threads of page %s: %w", page, err)
+	}
+	threads := make([]GetThreadRow, len(rows))
+	for i, row := range rows {
+		threads[i] = GetThreadRow(row)
+	}
+	return s.withComments(ctx, q, threads)
+}
+
+func (s *Store) withComments(ctx context.Context, q *Queries, rows []GetThreadRow) ([]*domain.CommentThread, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ThreadID
+	}
+	commentRows, err := q.ListComments(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load the comments of threads %v: %w", ids, err)
+	}
+	comments := map[string][]domain.Comment{}
+	for _, c := range commentRows {
+		text, err := domain.NewCommentText(c.Text)
+		if err != nil {
+			return nil, fmt.Errorf("comment %s: %w", c.CommentID, err)
+		}
+		mentions := make([]domain.UserID, len(c.Mentions))
+		for i, m := range c.Mentions {
+			mentions[i] = domain.UserID(m)
+		}
+		comment, err := domain.NewComment(domain.CommentID(c.CommentID), domain.UserID(c.AuthorID), text, mentions)
+		if err != nil {
+			return nil, fmt.Errorf("comment %s: %w", c.CommentID, err)
+		}
+		comments[c.ThreadID] = append(comments[c.ThreadID], comment)
+	}
+	threads := make([]*domain.CommentThread, len(rows))
+	for i, row := range rows {
+		anchor := domain.PageAnchor(domain.PageID(row.PageID))
+		if row.BlockReplica.Valid {
+			block, err := domain.NewBlockID(int(row.BlockReplica.Int32), int(row.BlockCounter.Int32))
+			if err != nil {
+				return nil, fmt.Errorf("thread %s: %w", row.ThreadID, err)
+			}
+			anchor = domain.BlockAnchor(anchor.Page(), block)
+		}
+		threads[i] = domain.RestoreThread(domain.ThreadID(row.ThreadID), anchor, domain.WorkspaceID(row.WorkspaceID), comments[row.ThreadID], row.Resolved)
+	}
+	return threads, nil
+}
+
+// Save writes the thread and the comments it does not hold yet; a comment, once posted, never changes.
+func (s *Store) Save(ctx context.Context, thread *domain.CommentThread) error {
+	q := s.queries(ctx)
+	params := SaveThreadParams{
+		ThreadID:    string(thread.ID()),
+		WorkspaceID: string(thread.Workspace()),
+		PageID:      string(thread.Anchor().Page()),
+		Resolved:    thread.Resolved(),
+	}
+	if block, ok := thread.Anchor().Block(); ok {
+		params.BlockReplica = pgtype.Int4{Int32: int32(block.Replica()), Valid: true}
+		params.BlockCounter = pgtype.Int4{Int32: int32(block.Counter()), Valid: true}
+	}
+	if err := q.SaveThread(ctx, params); err != nil {
+		return err
+	}
+	for i, c := range thread.Comments() {
+		mentions := make([]string, 0, len(c.Mentions()))
+		for _, m := range c.Mentions() {
+			mentions = append(mentions, string(m))
+		}
+		err := q.AddComment(ctx, AddCommentParams{
+			CommentID: string(c.ID()),
+			ThreadID:  string(thread.ID()),
+			Position:  int32(i),
+			AuthorID:  string(c.Author()),
+			Text:      c.Text().String(),
+			Mentions:  mentions,
+		})
+		if err != nil {
+			return fmt.Errorf("add comment %s: %w", c.ID(), err)
+		}
+	}
+	return nil
+}
+
+// PublishCommentPosted writes the event into the outbox; it must run inside InTransaction.
+func (s *Store) PublishCommentPosted(ctx context.Context, e domain.CommentPosted) error {
+	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
+	if !ok {
+		return errors.New("publish Comment Posted outside a transaction")
+	}
+	body := CommentPostedV1{
+		ThreadId:    string(e.Thread),
+		CommentId:   string(e.Comment),
+		WorkspaceId: string(e.Workspace),
+		PageId:      string(e.Anchor.Page()),
+		AuthorId:    string(e.Author),
+		Mentions:    make([]string, 0, len(e.Mentions)),
+	}
+	if block, ok := e.Anchor.Block(); ok {
+		body.BlockId = &CommentPostedV1BlockId{Replica: block.Replica(), Counter: block.Counter()}
+	}
+	for _, m := range e.Mentions {
+		body.Mentions = append(body.Mentions, string(m))
+	}
+	data, err := toData(body)
+	if err != nil {
+		return err
+	}
+	envelope := event.EventEnvelope{
+		EventId:     uuid.NewString(),
+		Type:        "CommentPosted",
+		Version:     1,
+		AggregateId: string(e.Thread),
+		OccurredAt:  time.Now().UTC(),
+		Data:        data,
+	}
+	if err := outbox.Publish(ctx, tx, Topic, envelope); err != nil {
+		return fmt.Errorf("write Comment Posted of thread %s into the outbox: %w", e.Thread, err)
+	}
+	return nil
+}
+
+// toData turns the generated body of an event into the data of the envelope.
+func toData(body any) (event.EventEnvelopeData, error) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	var data event.EventEnvelopeData
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
