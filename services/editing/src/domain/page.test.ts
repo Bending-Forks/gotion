@@ -31,6 +31,12 @@ describe('a page', () => {
     assert.deepEqual(page.metadata, { title: 'Lab notes' });
   });
 
+  test('changes its metadata only through Set title, icon, cover', () => {
+    const page = new RootPage(rootId, workspace);
+    assert.throws(() => Object.assign(page.metadata, { title: 'one\ntwo' }), TypeError);
+    assert.deepEqual(page.metadata, { title: '' });
+  });
+
   test('takes a title of 200 characters, however many UTF-16 units they need', () => {
     const page = new RootPage(rootId, workspace);
     page.setMetadata({ title: '🧪'.repeat(200) });
@@ -49,6 +55,8 @@ describe('a page', () => {
     'a cover that is not an http or https link': { title: '', cover: 'javascript:alert(1)' },
     'a relative cover': { title: '', cover: '/cover.png' },
     'a cover that is not a URL': { title: '', cover: 'https://exa mple.com/cover.png' },
+    'a cover with a space': { title: '', cover: 'https://example.com/my cover.png' },
+    'a cover with a NUL': { title: '', cover: 'https://example.com/cover\u0000.png' },
     'a cover of 2049 characters': { title: '', cover: `https://example.com/${'a'.repeat(2029)}` },
   };
   for (const [name, metadata] of Object.entries(refused)) {

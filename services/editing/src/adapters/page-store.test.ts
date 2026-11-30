@@ -12,9 +12,10 @@ import { createTestDatabase } from './database-fixture.ts';
 const server = process.env.TEST_DATABASE_URL;
 
 describe('the pages on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not set' }, () => {
-  let pool: Pool;
+  // Undefined when before failed halfway, so after still drops what it created.
+  let pool: Pool | undefined;
   let pages: PageRepository;
-  let drop: () => Promise<void>;
+  let drop: (() => Promise<void>) | undefined;
 
   before(async () => {
     let url: string;
@@ -25,8 +26,11 @@ describe('the pages on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not
     pages = createPageRepository(pool);
   });
   after(async () => {
-    await pool.end();
-    await drop();
+    try {
+      await pool?.end();
+    } finally {
+      await drop?.();
+    }
   });
 
   test('a root page and its sub-page load in the form they were stored in, with their metadata', async () => {

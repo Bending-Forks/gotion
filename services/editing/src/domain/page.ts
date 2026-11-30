@@ -2,7 +2,7 @@ import type { PageId } from '@gotion/crdt';
 
 export type WorkspaceId = string;
 
-/** The title, icon and cover of a page (US-05). */
+/** The title, icon and cover of a page. */
 export type PageMetadata = {
   /** Plain text on one line, of at most 200 characters; empty until one is set. */
   readonly title: string;
@@ -31,12 +31,13 @@ function checked({ title, icon, cover }: PageMetadata): PageMetadata {
   // A character is a code point, as maxLength counts it in the contract.
   if (!title.isWellFormed() || CONTROL.test(title) || [...title].length > 200) throw new PageError('the title must be plain text on one line, of at most 200 characters');
   if (icon !== undefined && !ICON.test(icon)) throw new PageError('the icon must be the name of a Lucide icon');
-  if (cover !== undefined && !(cover.length <= 2048 && /^https?:\/\//.test(cover) && URL.canParse(cover))) throw new PageError('the cover must be an http or https link of at most 2048 characters');
-  return { title, ...(icon === undefined ? {} : { icon }), ...(cover === undefined ? {} : { cover }) };
+  // A URI has only printable ASCII, so no space and no NUL, which PostgreSQL could not store either.
+  if (cover !== undefined && !(cover.length <= 2048 && /^https?:\/\/[!-~]+$/.test(cover) && URL.canParse(cover))) throw new PageError('the cover must be an http or https link of at most 2048 characters');
+  return Object.freeze({ title, ...(icon === undefined ? {} : { icon }), ...(cover === undefined ? {} : { cover }) });
 }
 
 /**
- * The root of the Page aggregate: a document of a workspace with its metadata (US-04, US-05). It
+ * The root of the Page aggregate: a document of a workspace with its metadata. It
  * has two forms, {@link RootPage} and {@link SubPage}, and a page never turns from one into the other.
  */
 export abstract class Page {
