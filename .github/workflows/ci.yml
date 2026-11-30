@@ -125,7 +125,7 @@ jobs:
           echo "$out"
 
   # Each npm workspace the pull request needs, on Linux with the latest Node.js 24, which .nvmrc names; with the full-matrix label,
-  # on the three systems and with the first release of the range of engines in package.json, 24.0.0, as well
+  # on the three systems and with the first release of the range of engines in package.json, 24.15.0, as well
   node:
     needs: changes
     if: needs.changes.outputs.node != '[]'
@@ -143,7 +143,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node == 'oldest' && '24.0.0' || '' }}
+          node-version: ${{ matrix.node == 'oldest' && '24.15.0' || '' }}
           node-version-file: ${{ matrix.node == 'latest' && '.nvmrc' || '' }}
           cache: npm
       # The integration tests of Editing create and drop their own databases on editing-db, the server of compose.yaml they use in development; elsewhere they are skipped
