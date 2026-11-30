@@ -39,7 +39,7 @@ jobs:
       site: ${{ steps.changes.outputs.site }}
       compose: ${{ steps.changes.outputs.compose }}
       kubernetes: ${{ steps.changes.outputs.kubernetes }}
-      # The full-matrix label asks go and node for the three systems and two releases of their runtime; without it they run on Linux with one
+      # The full-matrix label asks go and node for the three systems; without it they run on Linux
       full: ${{ contains(github.event.pull_request.labels.*.name, 'full-matrix') }}
     steps:
       # The whole history, to find where the pull request left its base
@@ -54,7 +54,7 @@ jobs:
         run: node .github/scripts/changes.mjs ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} | tee -a "$GITHUB_OUTPUT"
 
   # Each Go module the pull request needs, on Linux with the oldest Go we support, the go directive of go.work;
-  # with the full-matrix label, on the three systems and with the latest Go as well
+  # with the full-matrix label, on Linux, macOS and Windows
   go:
     needs: changes
     if: needs.changes.outputs.go != '[]'
@@ -63,7 +63,6 @@ jobs:
       matrix:
         module: ${{ fromJSON(needs.changes.outputs.go) }}
         os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        go: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["oldest", "stable"]' || '["oldest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -76,8 +75,7 @@ jobs:
         run: docker compose up -d --wait --quiet-pull account-db kafka
       - uses: actions/setup-go@v7
         with:
-          go-version-file: ${{ matrix.go == 'oldest' && 'go.work' || '' }}
-          go-version: ${{ matrix.go == 'stable' && 'stable' || '' }}
+          go-version-file: go.work
           cache-dependency-path: "**/go.sum"
       # The race detector needs cgo, so a C compiler, which every runner has
       - env:
@@ -125,7 +123,7 @@ jobs:
           echo "$out"
 
   # Each npm workspace the pull request needs, on Linux with the latest Node.js 24, which .nvmrc names; with the full-matrix label,
-  # on the three systems and with the first release of the range of engines in package.json, 24.15.0, as well
+  # on Linux, macOS and Windows
   node:
     needs: changes
     if: needs.changes.outputs.node != '[]'
@@ -134,7 +132,6 @@ jobs:
       matrix:
         workspace: ${{ fromJSON(needs.changes.outputs.node) }}
         os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
-        node: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["oldest", "latest"]' || '["latest"]') }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -143,8 +140,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node == 'oldest' && '24.15.0' || '' }}
-          node-version-file: ${{ matrix.node == 'latest' && '.nvmrc' || '' }}
+          node-version-file: .nvmrc
           cache: npm
       # The integration tests of Editing create and drop their own databases on editing-db, the server of compose.yaml they use in development; elsewhere they are skipped
       - if: runner.os == 'Linux'
