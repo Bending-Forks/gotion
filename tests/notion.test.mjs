@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { properties, state, taskIds, type } from '../.github/scripts/notion.mjs';
+import { comment, digest, properties, proposals, settled, state, taskIds, type, verdict } from '../.github/scripts/notion.mjs';
 
 const id = '41bf720c4b16817aac38e36d2d0cecf0';
 
@@ -43,4 +43,41 @@ test('builds the properties of the page, with no merge date until the merge', ()
   assert.deepEqual(p.Tasks.relation, [{ id }]);
   assert.deepEqual(p.Labels.multi_select, [{ name: 'editing' }, { name: 'crdt' }]);
   assert.deepEqual(properties({ ...pr, labels: [] }, []).Labels.multi_select, []);
+});
+
+const url = 'https://github.com/x/y/pull/7';
+const section = (json) => `## Linked tasks\n\nAs [the other task](https://app.notion.com/p/Other-${'0'.repeat(32)}) says.\n\n<!-- linked-tasks\n${json}\n-->`;
+
+test('leaves out the links of the Linked tasks section, so the pull request does not take those tasks', () => {
+  const body = `Tasks: https://app.notion.com/p/Task-${id}\n\n${section('[]')}\n\n## Progress\n- [x] https://www.notion.so/${'1'.repeat(32)}`;
+  assert.deepEqual(taskIds(body), [id, '1'.repeat(32)]);
+});
+
+test('reads the proposals of the hidden block, with the end of a comment escaped, and none without the block', () => {
+  const edits = [{ old_str: 'a --> b', new_str: 'c' }];
+  const json = JSON.stringify([{ task: id, sha256: 'abc', edits }]).replaceAll('-->', '--\\u003e');
+  assert.deepEqual(proposals(`intro\n\n${section(json)}\n\nmore`), [{ task: id, sha256: 'abc', edits }]);
+  assert.deepEqual(proposals('no block'), []);
+  assert.deepEqual(proposals(null), []);
+  assert.throws(() => proposals(section('[{')), SyntaxError);
+});
+
+test('applies a proposal only on a merge, to a task still Not started whose description is the one it was written on', () => {
+  const markdown = '## Task description\nè così';
+  const sha256 = digest(markdown);
+  assert.equal(verdict({ merged: true, status: 'Not started', markdown, sha256 }), null);
+  assert.match(verdict({ merged: false, status: 'Not started', markdown, sha256 }), /caduta/);
+  assert.match(verdict({ merged: true, status: 'In progress', markdown, sha256 }), /In progress/);
+  assert.match(verdict({ merged: true, status: 'Not started', markdown: `${markdown}.`, sha256 }), /cambiata/);
+});
+
+test('settles a proposal once per outcome: a later run finds the comment of the merge or of the closing', () => {
+  const said = (merged, rest) => comment(url, merged, rest).map((r) => r.text.content).join('');
+  const merge = said(true, ': descrizione aggiornata.');
+  assert.ok(settled([merge], url, true));
+  assert.ok(!settled([merge], url, false));
+  assert.ok(!settled([said(false, ': caduta.')], url, true), 'a pull request closed, reopened and then merged still applies');
+  assert.ok(settled(['other', said(false, ': caduta.')], url, false));
+  assert.ok(!settled([`🤖 Proposta di aggiornamento da ${url}: caduta`, merge.replace(url, `${url}0`)], url, true));
+  assert.equal(comment(url, true, '.').find((r) => r.text.link).text.link.url, url);
 });

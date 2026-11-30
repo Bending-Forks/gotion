@@ -2,8 +2,9 @@ name: Notion
 
 # Labels each pull request by the parts of the repository it changes (.github/labeler.yml), keeps the Pull Requests
 # database on Notion in step with GitHub, related to the Tasks Tracker through the Notion links in the description of each
-# pull request, and moves to Done the tasks a merged pull request completes. The logic is in .github/scripts/notion.mjs.
-# Separate from the CI: it checks nothing, and a Notion outage must not turn `success` red.
+# pull request, moves to Done the tasks a merged pull request completes, and applies to the descriptions of other tasks
+# the proposals of its Linked tasks section, or drops them if it is closed without a merge. The logic is in
+# .github/scripts/notion.mjs. Separate from the CI: it checks nothing, and a Notion outage must not turn `success` red.
 on:
   pull_request:
     types: [opened, edited, synchronize, labeled, unlabeled, reopened, closed, ready_for_review, converted_to_draft]
@@ -14,9 +15,11 @@ permissions:
   contents: read
   pull-requests: read
 
-# One run at a time per pull request: each writes the whole page from its event, so a newer event can replace a waiting one
+# One run at a time per pull request: each writes the whole page from its event, so a newer event can replace a waiting one.
+# A merge comes both as the push of the head of the pull request onto main and as its closed event: grouped by that head,
+# the two never run together, or both would apply the proposals before either leaves the comment that settles them.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.merged && github.event.pull_request.head.sha || github.event.pull_request.number || github.sha }}
 
 jobs:
   pull-requests:
