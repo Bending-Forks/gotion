@@ -154,13 +154,14 @@ jobs:
           node-version: ${{ matrix.node == 'oldest' && '24.15.0' || '' }}
           node-version-file: ${{ matrix.node == 'latest' && '.nvmrc' || '' }}
           cache: npm
-      # The integration tests of Editing create and drop their own databases on editing-db, the server of compose.yaml they use in development; elsewhere they are skipped
+      # The integration tests of Editing create and drop their own databases on editing-db, the server of compose.yaml they use in development, and their own topics on its Kafka; elsewhere they are skipped
       - if: runner.os == 'Linux'
-        run: docker compose up -d --wait --quiet-pull editing-db
+        run: docker compose up -d --wait --quiet-pull editing-db kafka
       - run: npm ci
       - run: npm run build $(printf -- '-w %s ' $WORKSPACES)
       - env:
           TEST_DATABASE_URL: ${{ runner.os == 'Linux' && 'postgres://editing:editing@localhost:5435/editing' || '' }}
+          TEST_KAFKA_BROKERS: ${{ runner.os == 'Linux' && 'localhost:9094' || '' }}
         run: npm test $(printf -- '-w %s ' $WORKSPACES)
       # Only the web client has it
       - run: npm run check:bundle --if-present $(printf -- '-w %s ' $WORKSPACES)
