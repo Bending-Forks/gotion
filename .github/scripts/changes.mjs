@@ -21,7 +21,8 @@ export function jobs(files, modules) {
   const changed = (...paths) => files.some((file) => paths.some((path) => (path.endsWith('/') ? file.startsWith(path) : file === path)));
   const all = changed(...CI);
   const shared = (lang) => changed(...SHARED[lang]) || modules.some((m) => m.lang === lang && m.dir.startsWith('packages/') && changed(`${m.dir}/`));
-  const provider = (m) => modules.some((p) => p.consumers.includes(basename(m.dir)) && changed(`${p.dir}/api/`));
+  // A consumer of a service whose api/ changed: named by a folder in its api/contracts/, or by a changed path there, since a deleted contract may take its folder along
+  const provider = (m) => modules.some((p) => (p.consumers.includes(basename(m.dir)) && changed(`${p.dir}/api/`)) || changed(`${p.dir}/api/contracts/${basename(m.dir)}/`));
   const tested = (lang) => modules.filter((m) => m.lang === lang && (all || shared(lang) || changed(`${m.dir}/`) || provider(m))).map((m) => m.dir);
   return {
     go: tested('go'),
@@ -51,9 +52,10 @@ export function modules(root = '.') {
 }
 
 // node changes.mjs BASE HEAD: the changes of the pull request since it left its base. --no-renames lists a moved file under both
-// its old and its new path, so the module it left is tested too
+// its old and its new path, so the module it left is tested too; -z gives the paths as they are, which git otherwise quotes when
+// they hold a character outside ASCII
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [base, head] = process.argv.slice(2);
-  const files = execFileSync('git', ['diff', '--name-only', '--no-renames', `${base}...${head}`], { encoding: 'utf8' }).split('\n').filter(Boolean);
+  const files = execFileSync('git', ['diff', '--name-only', '--no-renames', '-z', `${base}...${head}`], { encoding: 'utf8' }).split('\0').filter(Boolean);
   for (const [name, value] of Object.entries(jobs(files, modules()))) console.log(`${name}=${JSON.stringify(value)}`);
 }

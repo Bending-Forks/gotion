@@ -44,6 +44,11 @@ test('a change in the api of a service also runs the tests of the consumers that
   assert.deepEqual(jobs(['services/editing/src/main.ts'], repo), { ...none, node: ['services/editing'] });
 });
 
+test('a change in the contract of a consumer runs its tests even once the folder of the contract is gone', () => {
+  const deleted = repo.map((m) => ({ ...m, consumers: [] }));
+  assert.deepEqual(jobs(['services/editing/api/contracts/discussion/page-deleted.json'], deleted), { ...none, go: ['services/discussion'], node: ['services/editing'] });
+});
+
 test('the report and the manifests run only their own job', () => {
   assert.deepEqual(jobs(['docs/devops.md'], repo), { ...none, site: true });
   assert.deepEqual(jobs(['deploy/kubernetes/kafka.yaml'], repo), { ...none, kubernetes: true });
@@ -68,6 +73,8 @@ test('finds the Go modules of go.work and the npm workspaces of the repository, 
   assert.ok(found.some((m) => m.dir === 'client/web' && m.lang === 'node'));
   assert.ok(!found.some((m) => m.dir === 'services/gateway' && m.lang === 'node'), 'a folder without package.json is no workspace');
   assert.ok(found.every((m) => Array.isArray(m.consumers) && !m.consumers.includes('.gitkeep')));
-  // The fitness test of Discussion reads the event schemas of Membership, so a change there must test Discussion too
-  assert.ok(jobs(['services/membership/api/events/member-removed.v1.json'], found).go.includes('services/discussion'));
+  // The fitness test of Discussion and the lint rules of Editing read the event schemas of Membership, so a change there must test both
+  const membership = jobs(['services/membership/api/events/member-removed.v1.json'], found);
+  assert.ok(membership.go.includes('services/discussion'));
+  assert.ok(membership.node.includes('services/editing'));
 });
