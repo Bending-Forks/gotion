@@ -330,3 +330,28 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  # Every image, changed or not, tagged with the commit, so that one tag names the whole system; the cache builds again only what changed
+  publish:
+    needs: success
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.success.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every service and the client, the folders in which changes.mjs finds the images of a pull request
+        dir: [services/account, services/discussion, services/editing, services/gateway, services/membership, services/notification, client/web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: ./.github/actions/image
+        with:
+          dir: ${{ matrix.dir }}
+          push: true
