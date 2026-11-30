@@ -22,10 +22,19 @@ describe('a page', () => {
     assert.deepEqual([subSub.workspace, subSub.parent], [workspace, subId]);
   });
 
+  test('refuses an id that is not a UUID in lower case', () => {
+    const root = new RootPage(rootId, workspace);
+    assert.throws(() => root.createSubPage('not-a-uuid'), PageError);
+    assert.throws(() => root.createSubPage(subId.toUpperCase()), PageError);
+    assert.throws(() => new RootPage('', workspace), PageError);
+  });
+
   test('replaces its metadata, and leaving out the icon or the cover removes it', () => {
     const page = new RootPage(rootId, workspace);
-    page.setMetadata({ title: 'Lab notes 🧪', icon: 'FlaskConical', cover: 'https://example.com/cover.png' });
-    assert.deepEqual(page.metadata, { title: 'Lab notes 🧪', icon: 'FlaskConical', cover: 'https://example.com/cover.png' });
+    const changed = page.setMetadata({ title: 'Lab notes 🧪', icon: 'FlaskConical', cover: 'https://example.com/my%20cover.png' });
+    const metadata = { title: 'Lab notes 🧪', icon: 'FlaskConical', cover: 'https://example.com/my%20cover.png' };
+    assert.deepEqual(page.metadata, metadata);
+    assert.deepEqual(changed, { pageId: rootId, metadata });
 
     page.setMetadata({ title: 'Lab notes' });
     assert.deepEqual(page.metadata, { title: 'Lab notes' });
@@ -56,6 +65,7 @@ describe('a page', () => {
     'a relative cover': { title: '', cover: '/cover.png' },
     'a cover that is not a URL': { title: '', cover: 'https://exa mple.com/cover.png' },
     'a cover with a space': { title: '', cover: 'https://example.com/my cover.png' },
+    'a cover with a malformed percent-encoding': { title: '', cover: 'https://example.com/cover%zz.png' },
     'a cover with a NUL': { title: '', cover: 'https://example.com/cover\u0000.png' },
     'a cover of 2049 characters': { title: '', cover: `https://example.com/${'a'.repeat(2029)}` },
   };

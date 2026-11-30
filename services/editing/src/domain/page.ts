@@ -15,6 +15,9 @@ export type PageMetadata = {
 /** Why a page is deleted: the root page goes only with its workspace, a sub-page only with its page block. */
 export type DeletionCause = { readonly kind: 'workspaceDeleted'; readonly workspace: WorkspaceId } | { readonly kind: 'pageBlockDeleted' };
 
+/** Page Metadata Changed: the page has new metadata. */
+export type PageMetadataChanged = { readonly pageId: PageId; readonly metadata: PageMetadata };
+
 /** Page Deleted: the page is gone for good, with its content. */
 export type PageDeleted = { readonly pageId: PageId };
 
@@ -26,13 +29,16 @@ export class PageError extends Error {
 // The same characters the contract of Set title, icon, cover refuses: C0, DEL, C1 and the line and paragraph separators.
 const CONTROL = /[\p{Cc}\u2028\u2029]/u;
 const ICON = /^[A-Z][A-Za-z0-9]{0,63}$/;
+// A URI has only printable ASCII, so no space and no NUL, which PostgreSQL could not store either, and a % starts a percent-encoded byte.
+const COVER = /^https?:\/\/(?:[!-$&-~]|%[0-9A-Fa-f]{2})+$/;
+// The form crypto.randomUUID and PostgreSQL write, so that an id has one spelling only.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function checked({ title, icon, cover }: PageMetadata): PageMetadata {
   // A character is a code point, as maxLength counts it in the contract.
   if (!title.isWellFormed() || CONTROL.test(title) || [...title].length > 200) throw new PageError('the title must be plain text on one line, of at most 200 characters');
   if (icon !== undefined && !ICON.test(icon)) throw new PageError('the icon must be the name of a Lucide icon');
-  // A URI has only printable ASCII, so no space and no NUL, which PostgreSQL could not store either.
-  if (cover !== undefined && !(cover.length <= 2048 && /^https?:\/\/[!-~]+$/.test(cover) && URL.canParse(cover))) throw new PageError('the cover must be an http or https link of at most 2048 characters');
+  if (cover !== undefined && !(cover.length <= 2048 && COVER.test(cover) && URL.canParse(cover))) throw new PageError('the cover must be an http or https link of at most 2048 characters');
   return Object.freeze({ title, ...(icon === undefined ? {} : { icon }), ...(cover === undefined ? {} : { cover }) });
 }
 
@@ -47,6 +53,7 @@ export abstract class Page {
   #metadata: PageMetadata;
 
   protected constructor(id: PageId, workspace: WorkspaceId, metadata: PageMetadata) {
+    if (!UUID.test(id)) throw new PageError('the id of a page must be a UUID in lower case');
     this.id = id;
     this.workspace = workspace;
     this.#metadata = checked(metadata);
@@ -57,8 +64,9 @@ export abstract class Page {
   }
 
   /** Set title, icon, cover: replaces the metadata, so leaving out the icon or the cover removes it. */
-  setMetadata(metadata: PageMetadata): void {
+  setMetadata(metadata: PageMetadata): PageMetadataChanged {
     this.#metadata = checked(metadata);
+    return { pageId: this.id, metadata: this.#metadata };
   }
 
   /**
