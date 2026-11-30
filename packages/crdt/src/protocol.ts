@@ -78,8 +78,10 @@ export type UpdateBlock = {
 
 /**
  * Moves or nests a block, with the move operation of Kleppmann et al. for replicated trees. The id
- * is its timestamp: of two concurrent moves that would make a cycle, the later one has no effect.
- * The marker and the characters of the block stay where they are.
+ * is its timestamp: a replica orders the moves by it, and a move that would put the block under
+ * itself or under a block nested in it has no effect. Editing refuses such a move, also when a
+ * concurrent move made it so: of two concurrent moves that would make a cycle, the one that reaches
+ * Editing first stays. The marker and the characters of the block stay where they are.
  */
 export type MoveBlock = {
   readonly type: 'moveBlock';
@@ -93,6 +95,9 @@ export type MoveBlock = {
  * Deletes a block, the blocks nested in it and their characters, and keeps its marker, so that a
  * character typed in it meanwhile stays in the deleted block instead of moving to the one before.
  * A block that is joined and deleted at the same time is deleted, with its characters (ADR-01).
+ * A block moved under it before the deletion is in the log is deleted with it. Editing refuses any
+ * later update, move, deletion or join of a block that is deleted or nested in a deleted one, and
+ * the insertion or the move of a block under one; text typed in it is accepted and stays hidden.
  */
 export type DeleteBlock = {
   readonly type: 'deleteBlock';
