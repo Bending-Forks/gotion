@@ -10,7 +10,7 @@ export async function createTestDatabase(server: string): Promise<{ url: string;
   const url = new URL(server);
   url.pathname = `/${name}`;
   const drop = async () => {
-    await admin.query(`DROP DATABASE ${name} WITH (FORCE)`);
+    await admin.query(`DROP DATABASE ${name}`);
     await admin.end();
   };
   return { url: url.href, drop };
