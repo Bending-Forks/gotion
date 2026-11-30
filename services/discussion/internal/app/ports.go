@@ -39,7 +39,7 @@ type PageLookupService interface {
 	WorkspaceOf(ctx context.Context, page domain.PageID) (domain.WorkspaceID, error)
 }
 
-// checkMembers asks Membership whether the user and everyone the comment mentions are members of the workspace. A user who is not a member gets notFound, the answer for something that does not exist (QA-06).
+// checkMembers asks Membership whether the user and everyone the comment mentions are members of the workspace. A user who is not a member gets notFound, the answer for something that does not exist.
 func checkMembers(ctx context.Context, members MembershipLookupService, workspace domain.WorkspaceID, user domain.UserID, mentions []domain.UserID, notFound error) error {
 	users := []domain.UserID{user}
 	for _, m := range mentions {

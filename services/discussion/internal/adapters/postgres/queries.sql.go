@@ -48,8 +48,8 @@ type GetThreadRow struct {
 	ThreadID     string
 	WorkspaceID  string
 	PageID       string
-	BlockReplica pgtype.Int4
-	BlockCounter pgtype.Int4
+	BlockReplica pgtype.Int8
+	BlockCounter pgtype.Int8
 	Resolved     bool
 }
 
@@ -119,8 +119,8 @@ type ListThreadsOfPageRow struct {
 	ThreadID     string
 	WorkspaceID  string
 	PageID       string
-	BlockReplica pgtype.Int4
-	BlockCounter pgtype.Int4
+	BlockReplica pgtype.Int8
+	BlockCounter pgtype.Int8
 	Resolved     bool
 }
 
@@ -170,8 +170,8 @@ type SaveThreadParams struct {
 	ThreadID     string
 	WorkspaceID  string
 	PageID       string
-	BlockReplica pgtype.Int4
-	BlockCounter pgtype.Int4
+	BlockReplica pgtype.Int8
+	BlockCounter pgtype.Int8
 	Resolved     bool
 }
 

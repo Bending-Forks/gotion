@@ -44,7 +44,8 @@ func TestStore(t *testing.T) {
 	pool := testdb.Open(t)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
-	block, err := domain.NewBlockID(2, 9)
+	// A counter past the range of a 32-bit integer, which the CRDT reaches on a long-lived page.
+	block, err := domain.NewBlockID(2, 1<<32+9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +133,7 @@ func TestStore(t *testing.T) {
 			t.Errorf("envelope = %+v", reply)
 		}
 		d := reply.Data
-		wantBlock := map[string]any{"replica": float64(2), "counter": float64(9)}
+		wantBlock := map[string]any{"replica": float64(2), "counter": float64(1<<32 + 9)}
 		if d["threadId"] != string(threadID) || d["commentId"] != string(replyID) || d["workspaceId"] != string(research) ||
 			d["pageId"] != string(page) || d["authorId"] != string(alice) || !slices.Equal(d["mentions"].([]any), []any{string(bob)}) ||
 			d["blockId"].(map[string]any)["replica"] != wantBlock["replica"] || d["blockId"].(map[string]any)["counter"] != wantBlock["counter"] {

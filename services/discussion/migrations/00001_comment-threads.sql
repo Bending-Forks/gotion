@@ -3,9 +3,9 @@ CREATE TABLE comment_threads (
     thread_id uuid PRIMARY KEY,
     workspace_id uuid NOT NULL,
     page_id uuid NOT NULL,
-    -- The block of a block anchor, both null for a page anchor.
-    block_replica integer CHECK (block_replica >= 1),
-    block_counter integer CHECK (block_counter >= 1),
+    -- The block of a block anchor, both null for a page anchor; a counter of the CRDT may pass 2^31.
+    block_replica bigint CHECK (block_replica >= 1),
+    block_counter bigint CHECK (block_counter >= 1),
     resolved boolean NOT NULL DEFAULT false,
     opened_at timestamptz NOT NULL DEFAULT now(),
     CHECK ((block_replica IS NULL) = (block_counter IS NULL))

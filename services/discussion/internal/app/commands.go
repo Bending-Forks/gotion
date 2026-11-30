@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/Bending-Forks/gotion/services/discussion/internal/domain"
@@ -123,7 +124,7 @@ func (s *ResolveThread) Handle(ctx context.Context, id domain.ThreadID, user dom
 	})
 }
 
-// ThreadsOfPage answers the threads of a page to a member of its workspace, and no thread to anyone else, as for a page that has none (QA-06).
+// ThreadsOfPage answers the threads of a page to a member of its workspace, and no thread to anyone else, as for a page that has none.
 type ThreadsOfPage struct {
 	threads CommentThreadRepository
 	members MembershipLookupService
@@ -143,7 +144,7 @@ func (s *ThreadsOfPage) Handle(ctx context.Context, page domain.PageID, user dom
 	}
 	// Every thread of a page has the workspace of the page.
 	err = checkMembers(ctx, s.members, threads[0].Workspace(), user, nil, domain.ErrPageNotFound)
-	if err == domain.ErrPageNotFound {
+	if errors.Is(err, domain.ErrPageNotFound) {
 		return nil, nil
 	}
 	if err != nil {

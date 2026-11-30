@@ -120,6 +120,8 @@ paths:
       responses:
         '204':
           description: The thread is resolved
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/ThreadNotFound'
         '409':

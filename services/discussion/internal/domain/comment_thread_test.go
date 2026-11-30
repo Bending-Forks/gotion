@@ -50,6 +50,7 @@ func TestCommentText(t *testing.T) {
 		{"a blank comment is refused", " \n\t", false},
 		{"a comment longer than the limit is refused", strings.Repeat("a", domain.MaxCommentLength+1), false},
 		{"text that is not UTF-8 is refused", "\xff", false},
+		{"a NUL character, which PostgreSQL cannot store, is refused", "a\x00b", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

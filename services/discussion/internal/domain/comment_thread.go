@@ -23,7 +23,7 @@ const (
 )
 
 var (
-	ErrInvalidCommentText = errors.New("a comment must not be blank and must be at most 10000 characters")
+	ErrInvalidCommentText = errors.New("a comment must not be blank, must hold no NUL character and must be at most 10000 characters")
 	ErrInvalidBlockID     = errors.New("a block is named by a replica and a counter, both from 1")
 	ErrTooManyMentions    = errors.New("a comment mentions at most 99 members")
 	ErrThreadResolved     = errors.New("the comment thread is resolved")
@@ -71,7 +71,7 @@ type CommentText struct {
 }
 
 func NewCommentText(text string) (CommentText, error) {
-	if !utf8.ValidString(text) || strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > MaxCommentLength {
+	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) || strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > MaxCommentLength {
 		return CommentText{}, ErrInvalidCommentText
 	}
 	return CommentText{value: text}, nil

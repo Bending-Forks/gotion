@@ -114,7 +114,7 @@ func (s *Store) withComments(ctx context.Context, q *Queries, rows []GetThreadRo
 	for i, row := range rows {
 		anchor := domain.PageAnchor(domain.PageID(row.PageID))
 		if row.BlockReplica.Valid {
-			block, err := domain.NewBlockID(int(row.BlockReplica.Int32), int(row.BlockCounter.Int32))
+			block, err := domain.NewBlockID(int(row.BlockReplica.Int64), int(row.BlockCounter.Int64))
 			if err != nil {
 				return nil, fmt.Errorf("thread %s: %w", row.ThreadID, err)
 			}
@@ -135,8 +135,8 @@ func (s *Store) Save(ctx context.Context, thread *domain.CommentThread) error {
 		Resolved:    thread.Resolved(),
 	}
 	if block, ok := thread.Anchor().Block(); ok {
-		params.BlockReplica = pgtype.Int4{Int32: int32(block.Replica()), Valid: true}
-		params.BlockCounter = pgtype.Int4{Int32: int32(block.Counter()), Valid: true}
+		params.BlockReplica = pgtype.Int8{Int64: int64(block.Replica()), Valid: true}
+		params.BlockCounter = pgtype.Int8{Int64: int64(block.Counter()), Valid: true}
 	}
 	if err := q.SaveThread(ctx, params); err != nil {
 		return err
