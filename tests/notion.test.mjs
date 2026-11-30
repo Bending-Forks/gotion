@@ -57,6 +57,9 @@ test('reads the proposals of the hidden block, with the end of a comment escaped
   const edits = [{ old_str: 'a --> b', new_str: 'c' }];
   const json = JSON.stringify([{ task: id, sha256: 'abc', edits }]).replaceAll('-->', '--\\u003e');
   assert.deepEqual(proposals(`intro\n\n${section(json)}\n\nmore`), [{ task: id, sha256: 'abc', edits }]);
+  const crlf = `intro\n\n${section(json)}\n\nmore`.replaceAll('\n', '\r\n');
+  assert.deepEqual(proposals(crlf), [{ task: id, sha256: 'abc', edits }], 'a description edited on github.com has CRLF line ends');
+  assert.deepEqual(taskIds(crlf), []);
   assert.deepEqual(proposals('no block'), []);
   assert.deepEqual(proposals(null), []);
   assert.throws(() => proposals(section('[{')), SyntaxError);

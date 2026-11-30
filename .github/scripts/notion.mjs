@@ -12,11 +12,13 @@ const TRACKER = '30cf720c-4b16-8292-af30-07ac9991dc17'; // data source of the Ta
 const PULLS = '41df720c-4b16-8170-9dac-000beab87160'; // data source of the Pull Requests
 // The Linked tasks section of a description: what a merge changes in other tasks, ending with the hidden block
 const LINKED = /^## Linked tasks$[\s\S]*?<!-- linked-tasks\n([\s\S]*?)\n-->/m;
+// A description edited on github.com comes back with CRLF line ends
+const lines = (body) => (body ?? '').replaceAll('\r\n', '\n');
 
 // The page ID is the last 32 hex digits of the path of a Notion link, once the dashes are gone. The links of the Linked
 // tasks section are left out: a merge does not complete those tasks.
 export function taskIds(body) {
-  const ids = (body ?? '').replace(LINKED, '').match(/https:\/\/[a-z.]*notion\.(?:so|com)\/[^\]\s)>"]+/g) ?? [];
+  const ids = lines(body).replace(LINKED, '').match(/https:\/\/[a-z.]*notion\.(?:so|com)\/[^\]\s)>"]+/g) ?? [];
   return [...new Set(ids.map((url) => url.replace(/[?#].*/, '').replaceAll('-', '').match(/[0-9a-f]{32}$/)?.[0]).filter(Boolean))];
 }
 
@@ -47,7 +49,7 @@ export function properties(pr, tasks) {
 
 // The proposals of the Linked tasks section, as `task-batch.sh proposals` writes them: [{task, sha256, edits}], with
 // sha256 the digest of the description the edits were written on and edits the content_updates of the Notion API
-export const proposals = (body) => JSON.parse((body ?? '').match(LINKED)?.[1] ?? '[]');
+export const proposals = (body) => JSON.parse(lines(body).match(LINKED)?.[1] ?? '[]');
 
 export const digest = (markdown) => createHash('sha256').update(markdown).digest('hex');
 

@@ -376,6 +376,7 @@ test('proposals refuses an edit whose old text is not in the description exactly
   assert.match(r.stderr, /^a: "due" is in the description 2 times/m);
   assert.match(r.stderr, /^b: "y" is in the description 0 times/m);
   assert.match(r.stderr, /^b: an edit without old_str or new_str/m);
+  assert.match(r.stderr, /^b: 2 entries/m, 'the workflow would apply the first entry and skip the second');
 });
 
 test('proposals exits 2 when ntn fails', () => {
