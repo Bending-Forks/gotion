@@ -30,6 +30,18 @@ npm test -w services/editing -w packages/crdt
 
 `go.work` joins the Go modules into one workspace, but `./...` from the root does not reach into them, hence the list of modules; for a single one, use its path, as in `go test ./services/account/...`. The race detector of `-race`, which the CI runs too, needs a C compiler. Editing and the CRDT package run their TypeScript sources directly on Node.js, so `npm run build` only checks their types.
 
+## Container images
+
+Every service, the gateway and the client has an image of its own, built from the root of the repository: a Go service needs the chassis through `go.work`, Editing and the client their npm workspaces. The Go services share `services/go.Dockerfile`, which takes the service as a build argument; Editing and the client have their own `Dockerfile`:
+
+```sh
+docker build -f services/go.Dockerfile --build-arg SERVICE=account -t gotion/account .
+docker build -f services/editing/Dockerfile -t gotion/editing .
+docker build -f client/web/Dockerfile -t gotion/web .
+```
+
+Each image runs as a user other than root and listens on port 8080. Nothing about the environment is inside: the configuration, such as `DATABASE_URL` and `KAFKA_BROKERS`, arrives as environment variables when the container starts.
+
 ## Development environment
 
 `compose.yaml` starts what the services run against during development and in the integration tests: Kafka in KRaft mode, with a topic for each upstream context (`account`, `membership`, `editing`, `discussion`), and one PostgreSQL server per service. The services themselves are not in it yet. From the root of the repository, with Docker Compose:

@@ -1,0 +1,10 @@
+# Every image is built from the root of the repository and copies only what it runs; this keeps out of the context what is
+# installed or built locally, the tests, the history, the report and the local settings
+**/node_modules
+**/dist
+**/*.test.*
+**/*_test.go
+.git
+.agents
+.claude
+docs

@@ -9,7 +9,7 @@ The target is in *Deployment* (`docs/devops.md`, with its picture) and in *State
 
 ## Images
 
-- One image per deployable (each service, the gateway, the client), and one process per container.
+- One image per deployable (each service, the gateway, the client), and one process per container. The Go services share `services/go.Dockerfile`, with the service as the build argument `SERVICE`; Editing and the client have their own `Dockerfile`, in their folder; the README has the commands.
 - Build from the root of the repository: a Go service needs the chassis module through `go.work`, and Editing needs the CRDT package through the npm workspaces.
 - Order the Dockerfile for the cache: first the dependency manifests (`go.work`, `go.mod` and `go.sum`; `package.json` and `package-lock.json`), then the download, then the sources. A `.dockerignore` keeps out `node_modules`, build outputs and anything secret.
 - Ship only what runs: the Go binary built in one stage and copied into a minimal runtime image; Editing on the official Node.js image, for the native binding of Kafka (ADR-07); the client as static files.
