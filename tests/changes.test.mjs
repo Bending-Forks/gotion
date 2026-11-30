@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { jobs, modules } from '../.github/scripts/changes.mjs';
+
+const repo = [
+  { dir: 'packages/chassis', lang: 'go', consumers: [] },
+  { dir: 'services/account', lang: 'go', consumers: [] },
+  { dir: 'services/discussion', lang: 'go', consumers: [] },
+  { dir: 'packages/crdt', lang: 'node', consumers: [] },
+  { dir: 'services/editing', lang: 'node', consumers: ['discussion'] },
+  { dir: 'client/web', lang: 'node', consumers: [] },
+];
+const none = { go: [], node: [], site: false, compose: false, kubernetes: false };
+
+test('a change inside one module runs the tests of that module only', () => {
+  assert.deepEqual(jobs(['services/account/internal/domain/email.go'], repo), { ...none, go: ['services/account'] });
+  assert.deepEqual(jobs(['client/web/src/main.tsx'], repo), { ...none, node: ['client/web'] });
+});
+
+test('a change in a package runs the tests of every module in its language', () => {
+  assert.deepEqual(jobs(['packages/chassis/outbox/outbox.go'], repo), { ...none, go: ['packages/chassis', 'services/account', 'services/discussion'] });
+  assert.deepEqual(jobs(['packages/crdt/src/sequence.ts'], repo), { ...none, node: ['packages/crdt', 'services/editing', 'client/web'] });
+});
+
+test('a change in a file that every module of a language builds with runs all of them', () => {
+  assert.deepEqual(jobs(['go.work.sum'], repo).go, ['packages/chassis', 'services/account', 'services/discussion']);
+  assert.deepEqual(jobs(['package-lock.json'], repo).node, ['packages/crdt', 'services/editing', 'client/web']);
+  assert.deepEqual(jobs(['.golangci.yml'], repo).node, []);
+});
+
+test('a change in the servers of compose.yaml runs the compose job and every module, whose integration tests use them', () => {
+  assert.deepEqual(jobs(['compose.yaml'], repo), {
+    ...none,
+    go: ['packages/chassis', 'services/account', 'services/discussion'],
+    node: ['packages/crdt', 'services/editing', 'client/web'],
+    compose: true,
+  });
+});
+
+test('a change in the api of a service also runs the tests of the consumers that have a contract there', () => {
+  assert.deepEqual(jobs(['services/editing/api/events/page-deleted.v1.json'], repo), { ...none, go: ['services/discussion'], node: ['services/editing'] });
+  assert.deepEqual(jobs(['services/editing/api/contracts/discussion/page-deleted.json'], repo), { ...none, go: ['services/discussion'], node: ['services/editing'] });
+  assert.deepEqual(jobs(['services/editing/src/main.ts'], repo), { ...none, node: ['services/editing'] });
+});
+
+test('the report and the manifests run only their own job', () => {
+  assert.deepEqual(jobs(['docs/devops.md'], repo), { ...none, site: true });
+  assert.deepEqual(jobs(['deploy/kubernetes/kafka.yaml'], repo), { ...none, kubernetes: true });
+});
+
+test('a change in the CI runs everything', () => {
+  const all = { go: ['packages/chassis', 'services/account', 'services/discussion'], node: ['packages/crdt', 'services/editing', 'client/web'], site: true, compose: true, kubernetes: true };
+  assert.deepEqual(jobs(['.github/workflows/ci.yml'], repo), all);
+  assert.deepEqual(jobs(['.github/scripts/changes.mjs'], repo), all);
+});
+
+test('a change outside every part runs none of these jobs', () => {
+  assert.deepEqual(jobs(['README.md', '.github/workflows/notion.yml', 'docsy.md', 'services/accounting/x.go'], repo), none);
+  assert.deepEqual(jobs([], repo), none);
+});
+
+test('finds the Go modules of go.work and the npm workspaces of the repository, with the consumers in their contracts', () => {
+  const found = modules(fileURLToPath(new URL('..', import.meta.url)));
+  assert.ok(found.some((m) => m.dir === 'packages/chassis' && m.lang === 'go'));
+  assert.ok(found.some((m) => m.dir === 'services/account' && m.lang === 'go'));
+  assert.ok(found.some((m) => m.dir === 'services/editing' && m.lang === 'node'));
+  assert.ok(found.some((m) => m.dir === 'client/web' && m.lang === 'node'));
+  assert.ok(!found.some((m) => m.dir === 'services/gateway' && m.lang === 'node'), 'a folder without package.json is no workspace');
+  assert.ok(found.every((m) => Array.isArray(m.consumers) && !m.consumers.includes('.gitkeep')));
+});
