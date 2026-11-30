@@ -4,6 +4,7 @@
 **/dist
 **/*.test.*
 **/*_test.go
+**/.env*
 .git
 .agents
 .claude
