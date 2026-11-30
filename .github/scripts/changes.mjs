@@ -16,9 +16,10 @@ const SHARED = {
   go: ['go.work', 'go.work.sum', '.golangci.yml', 'tests/fixtures/fitness/go/', 'compose.yaml'],
   node: ['package.json', 'package-lock.json', '.nvmrc', 'tsconfig.base.json', 'eslint.config.mjs', '.dependency-cruiser.mjs', 'compose.yaml'],
 };
-// The files outside the modules that every image of a language is built with
+// The files outside the modules that every image of a language is built with; Docker reads the .dockerignore next to a
+// Dockerfile, if there is one, instead of the one at the root
 const IMAGES = {
-  go: ['services/go.Dockerfile', '.dockerignore', '.github/actions/image/'],
+  go: ['services/go.Dockerfile', 'services/go.Dockerfile.dockerignore', '.dockerignore', '.github/actions/image/'],
   node: ['.dockerignore', '.github/actions/image/'],
 };
 // The manifests of the modules, which every image of their language copies to resolve the whole workspace: the paths of the COPY

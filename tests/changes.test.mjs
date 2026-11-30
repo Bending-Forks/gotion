@@ -27,6 +27,7 @@ test('a change in a package runs the tests of every module in its language, and 
 
 test('a change in a file that the images share builds them without testing the modules', () => {
   assert.deepEqual(jobs(['services/go.Dockerfile'], repo), { ...none, images: ['services/account', 'services/discussion'] });
+  assert.deepEqual(jobs(['services/go.Dockerfile.dockerignore'], repo), { ...none, images: ['services/account', 'services/discussion'] });
   assert.deepEqual(jobs(['.dockerignore'], repo), { ...none, images });
   assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...none, images });
 });
