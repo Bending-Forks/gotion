@@ -238,13 +238,14 @@ proposals() {
     pages=$(jq -c --arg t "$task" --arg s "$(jq -j .markdown <<<"$page" | sha256)" --argjson p "$page" \
       '.[$t] = {markdown: $p.markdown, sha256: $s}' <<<"$pages")
   done
-  # The workflow settles a task once, so the edits of a second entry for the same task would be lost
+  # The workflow settles a task once, so the edits of a second entry for the same task, with or without the dashes of
+  # its id, would be lost
   problems=$(jq -r --argjson pages "$pages" '(.[] | .task as $t | .edits[]
     | if (.old_str | type) != "string" or .old_str == "" or (.new_str | type) != "string"
       then "\($t): an edit without old_str or new_str"
       else .old_str as $o | ($pages[$t].markdown | indices($o) | length) as $n
         | select($n != 1) | "\($t): \($o | tojson) is in the description \($n) times, not once" end),
-    (group_by(.task)[] | select(length > 1) | "\(.[0].task): \(length) entries, put all its edits in one")' "$file")
+    (group_by(.task | gsub("-"; ""))[] | select(length > 1) | "\(.[0].task): \(length) entries, put all its edits in one")' "$file")
   [[ -z $problems ]] || { echo "$problems" >&2; return 1; }
   jq -r --argjson pages "$pages" --arg intro "$INTRO" "map(.sha256 = \$pages[.task].sha256) | $SECTION_JQ" "$file"
 }

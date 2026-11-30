@@ -371,10 +371,11 @@ test('proposals writes the Linked tasks section, with each edit as a diff and th
 
 test('proposals refuses an edit whose old text is not in the description exactly once, naming the task', () => {
   const s = sandbox();
-  fakeMarkdown(s, { a: 'due due', b: 'x' });
+  fakeMarkdown(s, { a: 'due due', b: 'x', 'c-1': 'z', c1: 'z' });
   const one = (task, edit) => ({ task, title: task, why: '.', edits: [edit] });
   const r = s.run(['proposals', s.file('in.json', [
     one('a', { old_str: 'due', new_str: 'n' }), one('b', { old_str: 'y', new_str: 'n' }), one('b', { new_str: 'n' }),
+    one('c-1', { old_str: 'z', new_str: 'n' }), one('c1', { old_str: 'z', new_str: 'n' }),
   ])]);
   assert.equal(r.status, 1);
   assert.equal(r.stdout, '');
@@ -382,6 +383,7 @@ test('proposals refuses an edit whose old text is not in the description exactly
   assert.match(r.stderr, /^b: "y" is in the description 0 times/m);
   assert.match(r.stderr, /^b: an edit without old_str or new_str/m);
   assert.match(r.stderr, /^b: 2 entries/m, 'the workflow would apply the first entry and skip the second');
+  assert.match(r.stderr, /^c-1: 2 entries/m, 'a Notion id with or without dashes is the same task');
 });
 
 test('proposals exits 2 when ntn fails', () => {
