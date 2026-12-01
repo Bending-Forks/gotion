@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"hash/fnv"
 	"log/slog"
 	"net"
 	"net/http"
@@ -15,10 +16,15 @@ import (
 // Services are the base URLs of the services whose client API the gateway forwards.
 type Services struct {
 	Account, Membership, Editing, Discussion *url.URL
+	// EditingInstances are the instances of Editing in the order of their ordinals, each the one relay of its pages.
+	EditingInstances []*url.URL
 }
 
 // New routes the client API of each service by the resource at the start of its path; any other path, /internal/ included, gets a 404. A service that refuses the connection, or does not answer within timeout, gets a 502, logged on logger; the gateway writes its own 404 and 502 as problem bodies.
 func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux {
+	if len(s.EditingInstances) == 0 {
+		panic("proxy: Editing has no instance")
+	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DialContext = (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext
 	transport.ResponseHeaderTimeout = timeout
@@ -40,21 +46,7 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 		{s.Editing, []string{"/v1/pages/"}},
 		{s.Discussion, []string{"/v1/pages/{pageId}/threads", "/v1/pages/{pageId}/threads/", "/v1/threads/"}},
 	} {
-		forward := &httputil.ReverseProxy{
-			Rewrite: func(r *httputil.ProxyRequest) {
-				r.SetURL(route.target)
-				// The proxy drops the headers that the Connection header of the client names, the identity included.
-				if user := r.In.Header.Get("X-User-Id"); user != "" {
-					r.Out.Header.Set("X-User-Id", user)
-				}
-			},
-			Transport: transport,
-			ErrorLog:  slog.NewLogLogger(logger.Handler(), slog.LevelError),
-			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-				logger.Error("forward to a service", "path", r.URL.Path, "error", err)
-				problem.Write(w, http.StatusBadGateway, "The service did not answer")
-			},
-		}
+		forward := forwarder(func(*http.Request) *url.URL { return route.target }, transport, logger)
 		// A deadline on the whole exchange, so a service that stops reading the body is cut off too.
 		bounded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
@@ -65,5 +57,30 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 			mux.Handle(pattern, bounded)
 		}
 	}
+	// The session of page P goes to the instance hash(P) mod N, the one relay of P. No deadline: the WebSocket lasts as long as the page stays open.
+	mux.Handle("/v1/pages/{pageId}/session", forwarder(func(r *http.Request) *url.URL {
+		h := fnv.New32a()
+		h.Write([]byte(r.PathValue("pageId")))
+		return s.EditingInstances[h.Sum32()%uint32(len(s.EditingInstances))]
+	}, transport, logger))
 	return mux
+}
+
+// forwarder forwards each request to the base URL that target picks for it.
+func forwarder(target func(*http.Request) *url.URL, transport http.RoundTripper, logger *slog.Logger) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target(r.In))
+			// The proxy drops the headers that the Connection header of the client names, the identity included.
+			if user := r.In.Header.Get("X-User-Id"); user != "" {
+				r.Out.Header.Set("X-User-Id", user)
+			}
+		},
+		Transport: transport,
+		ErrorLog:  slog.NewLogLogger(logger.Handler(), slog.LevelError),
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			logger.Error("forward to a service", "path", r.URL.Path, "error", err)
+			problem.Write(w, http.StatusBadGateway, "The service did not answer")
+		},
+	}
 }

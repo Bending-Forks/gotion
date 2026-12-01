@@ -60,11 +60,13 @@ func noContent(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.Stat
 func newProxy(t *testing.T) (http.Handler, *arrivals) {
 	t.Helper()
 	got := &arrivals{}
+	editing := fakeService(t, "editing", got, noContent)
 	return proxy.New(proxy.Services{
-		Account:    fakeService(t, "account", got, noContent),
-		Membership: fakeService(t, "membership", got, noContent),
-		Editing:    fakeService(t, "editing", got, noContent),
-		Discussion: fakeService(t, "discussion", got, noContent),
+		Account:          fakeService(t, "account", got, noContent),
+		Membership:       fakeService(t, "membership", got, noContent),
+		Editing:          editing,
+		Discussion:       fakeService(t, "discussion", got, noContent),
+		EditingInstances: []*url.URL{editing},
 	}, timeout, slog.New(slog.DiscardHandler)), got
 }
 
@@ -156,7 +158,7 @@ func TestServiceThatDoesNotAnswerGetsABadGateway(t *testing.T) {
 	silent := fakeService(t, "membership", got, func(http.ResponseWriter, *http.Request) { <-answered })
 	// Registered after the server, so it runs before the server closes and waits for this handler.
 	t.Cleanup(func() { close(answered) })
-	handler := proxy.New(proxy.Services{Account: refused, Membership: silent, Editing: refused, Discussion: refused}, 100*time.Millisecond, slog.New(slog.DiscardHandler))
+	handler := proxy.New(proxy.Services{Account: refused, Membership: silent, Editing: refused, Discussion: refused, EditingInstances: []*url.URL{refused}}, 100*time.Millisecond, slog.New(slog.DiscardHandler))
 
 	for name, uri := range map[string]string{
 		"refuses the connection": "/v1/sessions",

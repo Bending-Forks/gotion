@@ -71,6 +71,17 @@ func run(logger *slog.Logger) error {
 			return err
 		}
 	}
+	instances, err := config.InstanceURLs("editing")
+	if err != nil {
+		return err
+	}
+	for _, raw := range instances {
+		instance, err := url.Parse(raw)
+		if err != nil {
+			return err
+		}
+		services.EditingInstances = append(services.EditingInstances, instance)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
