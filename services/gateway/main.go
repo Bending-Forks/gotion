@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 	"github.com/Bending-Forks/gotion/packages/chassis/server"
 	"github.com/Bending-Forks/gotion/packages/chassis/token"
 	"github.com/Bending-Forks/gotion/services/gateway/internal/auth"
+	"github.com/Bending-Forks/gotion/services/gateway/internal/proxy"
 )
 
 func main() {
@@ -46,6 +48,19 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	var services proxy.Services
+	for name, target := range map[string]**url.URL{
+		"account": &services.Account, "membership": &services.Membership,
+		"editing": &services.Editing, "discussion": &services.Discussion,
+	} {
+		raw, err := config.ServiceURL(name)
+		if err != nil {
+			return err
+		}
+		if *target, err = url.Parse(raw); err != nil {
+			return err
+		}
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -54,8 +69,7 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux)
 	mux.Handle("GET /metrics", m.Handler())
-	// The routes to the services come with the forwarding
-	mux.Handle("/v1/", m.Instrument("client", auth.Require(verifier, origin, http.NotFoundHandler())))
+	mux.Handle("/v1/", m.Instrument("client", auth.Require(verifier, origin, proxy.New(services, logger))))
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
