@@ -81,7 +81,7 @@ A page opens over its WebSocket, with the snapshot in the answer to Join session
 | Responsibility | Comment threads on pages and blocks (`Comment Thread`), US-09 |
 | Client API | Post comment, which opens a new thread with its first comment or adds one to an open thread, Resolve thread; the threads of a page |
 | Answers | Nothing |
-| Asks | Membership: whether the author, the users mentioned and whoever resolves are members, in one query per command; Editing: the workspace of the page, once, when a thread opens on it |
+| Asks | Membership: whether the author, the users mentioned and whoever resolves are members, in one query per command, and whether whoever reads the threads of a page is one, when the page has any; Editing: the workspace of the page, once, when a thread opens on it |
 | Publishes | Comment Posted, for Notification |
 | Consumes | Page Deleted and Block Deleted, as a conformist, to delete the threads anchored to them |
 | Owns | The comment threads, as current state |
@@ -107,11 +107,11 @@ A synchronous call couples the caller to the callee in time: the caller's comman
 | Account | Membership | Role of a user | Rename, Open, Delete workspace | The command is refused; an unanswered Open leaves the main workspace as it was |
 | Membership | Account | `UserId` of an email address | Invite member | The command is refused |
 | Editing | Membership | Role of a user, only without a row in the local copy | Join session, Submit edit, Set title, icon, cover | The command is denied |
-| Discussion | Membership | Which users are members | Post comment, Resolve thread | The command is refused |
+| Discussion | Membership | Which users are members | Post comment, Resolve thread, the threads of a page that has some | The command is refused; the threads are not answered |
 | Discussion | Editing | The workspace of a page | Post comment that opens a thread | The command is refused |
 | API Gateway | Membership, then Account | The workspaces of a user with their roles; the names of those workspaces and the main workspace | Workspace directory | The request fails |
 
-Membership is the one service asked by three others and by the gateway. Editing is asked only by Discussion, for the workspace of a page, and no service calls Discussion or Notification. A crash of Membership therefore stops renaming and deleting workspaces, inviting, commenting and listing the workspaces of a user, but not the editing of the pages whose roles Editing already holds. A crash of Editing also stops opening threads, while comments on the threads already open go on. Account and Membership call each other, so each one's availability depends on the other's, as ADR-03 records.
+Membership is the one service asked by three others and by the gateway. Editing is asked only by Discussion, for the workspace of a page, and no service calls Discussion or Notification. A crash of Membership therefore stops renaming and deleting workspaces, inviting, commenting, reading the comments of a page that has some and listing the workspaces of a user, but not the editing of the pages whose roles Editing already holds. A crash of Editing also stops opening threads, while comments on the threads already open go on. Account and Membership call each other, so each one's availability depends on the other's, as ADR-03 records.
 
 Every call is made by the adapter of a port, before the command reaches the aggregate (see [Building blocks](#building-blocks)), so the policy for a failure lives in that adapter, and the domain never waits on the network:
 
