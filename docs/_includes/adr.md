@@ -391,7 +391,7 @@ The last release of go-kit is v0.13.0, of August 2023, and its last commit is of
 
 **Decision.** Each runtime will have a thin chassis of its own, assembled from libraries:
 
-- One shared Go module is the chassis of the API gateway and of Account, Membership, Discussion and Notification, on Go 1.25 or later. Fastify with its plugins is the chassis of Editing.
+- One shared Go module is the chassis of the API gateway and of Account, Membership, Discussion and Notification, on Go 1.26 or later. Fastify with its plugins is the chassis of Editing.
 - Each concern is covered by these libraries:
 
 | Concern | Go services and API gateway | Editing |
@@ -437,7 +437,7 @@ On the bad side:
 - More dependencies to keep up to date. Renovate finds them in `go.mod` and `package.json`.
 - The `Message` type of Watermill must stay inside the adapters.
 - The Kafka client of Confluent for Node.js is a native binding, so the image of Editing is built from an official Node.js image.
-- Every Go module needs Go 1.25 or later.
+- Every Go module needs Go 1.26 or later.
 - The cleanup of the outbox and its metrics, the pending rows and the age of the oldest one promised in [Observability](#observability), stay our code, which reads the tables of Watermill.
 
 **Compliance.**

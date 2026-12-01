@@ -17,7 +17,7 @@ Then open <http://127.0.0.1:4000/gotion/>. The `/gotion` path comes from `baseur
 
 ## Build and test
 
-The services need Go 1.25 or later and Node.js 24, from 24.15. From the root of the repository:
+The services need Go 1.26 or later and Node.js 24, from 24.15. From the root of the repository:
 
 ```sh
 npm install

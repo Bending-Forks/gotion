@@ -44,7 +44,7 @@ the GPL-3.0 of Gotion (BR-06).
 
 ### Go services and API gateway
 
-The API gateway and Account, Membership, Discussion and Notification share one Go module, their chassis ([ADR-07](design.html#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries)), on Go 1.25 or later. Each library sits in an adapter of [Hexagonal Architecture](design.html#hexagonal-architecture) or in `main`, never in the domain model or in the application services:
+The API gateway and Account, Membership, Discussion and Notification share one Go module, their chassis ([ADR-07](design.html#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries)), on Go 1.26 or later. Each library sits in an adapter of [Hexagonal Architecture](design.html#hexagonal-architecture) or in `main`, never in the domain model or in the application services:
 
 | Adapter or concern | Library | Purpose |
 |---|---|---|
@@ -199,7 +199,7 @@ The tests need a JSON Schema validator in each runtime, `santhosh-tekuri/jsonsch
 
 ## Multiplatform
 
-Gotion runs on two runtimes ([ADR-04](design.html#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go)). Account, Membership, Discussion, Notification and the API gateway are written in Go, and every Go module needs Go 1.25 or later. Editing is written in TypeScript on Node.js, and the web client in TypeScript with React. Everything that runs on Node.js uses Node.js 24, the version in `.nvmrc`, which the CI reads, from 24.15, the first release jsdom, a test dependency of the web client, supports: the Kafka client of Confluent, a native binding, publishes prebuilt binaries up to Node.js 24, and on a later version npm compiles it from source, which needs a C and C++ toolchain. Editing and the client import the same CRDT package.
+Gotion runs on two runtimes ([ADR-04](design.html#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go)). Account, Membership, Discussion, Notification and the API gateway are written in Go, and every Go module needs Go 1.26 or later. Editing is written in TypeScript on Node.js, and the web client in TypeScript with React. Everything that runs on Node.js uses Node.js 24, the version in `.nvmrc`, which the CI reads, from 24.15, the first release jsdom, a test dependency of the web client, supports: the Kafka client of Confluent, a native binding, publishes prebuilt binaries up to Node.js 24, and on a later version npm compiles it from source, which needs a C and C++ toolchain. Editing and the client import the same CRDT package.
 
 Editing and the CRDT package run their TypeScript sources as they are: Node.js strips the types when it loads a file, so there is no build step and no compiled copy to keep in step with the sources. The CRDT package exports its sources, which Node.js reads in Editing and Vite in the web client. The price is that only TypeScript syntax that can be erased is allowed: no `enum`, no `namespace`, no parameter properties, and relative imports end in `.ts`. `tsc` checks the types without emitting anything and refuses that syntax, with the strict options every package takes from `tsconfig.base.json`. The build checks the library code of the CRDT package with neither the DOM nor the types of Node.js (`tsconfig.lib.json`), so it refuses any use of the browser or of Node.js in it; `tsconfig.json`, which adds the Node types for the tests, is the one an editor opens. The tests of both run on `node:test`, the test runner built into Node.js.
 
