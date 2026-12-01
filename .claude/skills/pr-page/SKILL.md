@@ -1,9 +1,11 @@
 ---
 name: pr-page
-description: Write or rewrite the body of the Notion page of a Gotion pull request, in the Pull Requests database, with an Italian summary passed through the humanizer skill, the files touched with their lines, and each commit in plain words with its files and lines. Use it right after opening a pull request or pushing to one (rebase included), or when asked to fill or refresh the page of a PR.
+description: Write or rewrite the body of the Notion page of a Gotion pull request, in the Pull Requests database, with an Italian summary passed through the humanizer skill, the files touched with their lines, and each commit in plain words with its files and lines. Use it right after opening a pull request or pushing to one (rebase included), or when asked to fill or refresh the page of a PR. In Claude Code it runs through the pr-page subagent.
 ---
 
 # The page of a pull request on Notion
+
+In Claude Code, unless you are the `pr-page` subagent, don't follow these steps yourself: launch that subagent (`.claude/agents/pr-page.md`) with the number of the pull request, not in the background, and report its answer. It runs them on Sonnet in a fresh context, so the session doesn't reread all of its own context at every step of the writing. Codex and agy have no subagents and follow the steps themselves.
 
 The `notion.yml` workflow creates a page for each pull request in the Pull Requests database (data source `41df720c-4b16-8170-9dac-000beab87160`) and keeps its properties in step with GitHub. It never touches the body: this skill writes it. Rewrite the whole body every time, since a push or a rebase changes the commits.
 

@@ -176,7 +176,7 @@ If problems are still open after the last round, list them in the body of the pu
 ## Step 7: end
 
 1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, the linked tasks with a proposal, the decisions to confirm (heading "Decisioni da confermare"), what is missing. Remove the status "🚧 in corso".
-2. Fill the page of the pull request in the Pull Requests database of Notion with the `pr-page` skill.
+2. Fill the page of the pull request in the Pull Requests database of Notion with the `pr-page` skill: in Claude Code, through the `pr-page` subagent, as the skill says.
 3. Remove `[interrotto] ` from the title of the pull request (`gh pr edit <number> --title ...`).
 4. Only in `auto`, leave on every task a comment that mentions `NOTION_USER_ID`, who gets it as a notification:
 
