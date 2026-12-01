@@ -2,6 +2,7 @@
 name: pr-page
 description: Writes or rewrites the body of the Notion page of a Gotion pull request by following the pr-page skill, in a fresh context and on Sonnet. Launch it with the number of the pull request right after opening it or pushing to it (rebase included), or when asked to fill or refresh the page of a PR.
 model: sonnet
+effort: xhigh
 disallowedTools: Agent
 ---
 
