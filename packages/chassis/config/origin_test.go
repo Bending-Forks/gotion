@@ -15,7 +15,7 @@ func TestPublicOrigin(t *testing.T) {
 			}
 		})
 	}
-	for _, value := range []string{"", "gotion.example", "https://", "ftp://gotion.example", "https://gotion.example/", "https://gotion.example/app", "https://gotion.example?x=1", "https://user@gotion.example", "HTTPS://Gotion.example", "https://Gotion.example", "https://gotion.example:443", "http://gotion.example:80"} {
+	for _, value := range []string{"", "gotion.example", "https://", "ftp://gotion.example", "https://gotion.example/", "https://gotion.example/app", "https://gotion.example?x=1", "https://user@gotion.example", "HTTPS://Gotion.example", "https://Gotion.example", "https://gotion.example:443", "http://gotion.example:80", "https://gotion.example:0443", "https://gotion.example:", "https://gotion.example:99999"} {
 		t.Run("refuses "+value, func(t *testing.T) {
 			t.Setenv("PUBLIC_ORIGIN", value)
 			if origin, err := config.PublicOrigin(); err == nil {

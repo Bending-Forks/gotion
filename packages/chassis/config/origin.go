@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -11,11 +12,18 @@ import (
 func PublicOrigin() (string, error) {
 	value := os.Getenv("PUBLIC_ORIGIN")
 	u, err := url.Parse(value)
-	// A browser writes the origin in lower case and leaves out the default port of its scheme.
-	defaultPort := map[string]string{"http": "80", "https": "443"}
-	if err != nil || defaultPort[u.Scheme] == "" || u.Host == "" || u.Scheme+"://"+u.Host != value ||
-		value != strings.ToLower(value) || u.Port() == defaultPort[u.Scheme] {
-		return "", errors.New("PUBLIC_ORIGIN must be an origin in lower case, with no path and no default port, such as https://gotion.example")
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || value != serialize(u) {
+		return "", errors.New("PUBLIC_ORIGIN must be an origin as a browser writes it, in lower case, with no path and no default port, such as https://gotion.example")
 	}
 	return value, nil
+}
+
+// serialize writes the origin of u as a browser does: in lower case, with the port only if it is not the default one of the scheme.
+func serialize(u *url.URL) string {
+	origin := u.Scheme + "://" + strings.ToLower(u.Hostname())
+	port, err := strconv.Atoi(u.Port())
+	if err == nil && port > 0 && port < 1<<16 && port != map[string]int{"http": 80, "https": 443}[u.Scheme] {
+		origin += ":" + strconv.Itoa(port)
+	}
+	return origin
 }
