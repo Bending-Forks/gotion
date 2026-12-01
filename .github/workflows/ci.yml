@@ -207,12 +207,17 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      # The tracked Go files of the modules of go.work; Go reads the header that marks a generated file only before the package clause
       - run: |
-          git grep -l --null '^// Code generated .* DO NOT EDIT\.$' -- $(go list -m -f '{{.Dir}}') ':(exclude)**/testdata/**' | xargs -0 rm -f
+          files=$(git ls-files -- $(go list -m -f '{{.Dir}}'))
+          for file in $(grep '\.go$' <<< "$files" | grep -v /testdata/); do
+            if sed '/^package /q' "$file" | grep -q '^// Code generated .* DO NOT EDIT\.$'; then rm "$file"; fi
+          done
           go generate $(go list -m -f '{{.Dir}}/...')
       - run: npm run generate --workspaces --if-present
       - run: |
-          if [ -n "$(git status --porcelain)" ]; then
+          changes=$(git status --porcelain)
+          if [ -n "$changes" ]; then
             git status --short
             git diff
             echo "::error::The generated code differs from what its sources give: run go generate ./... in the Go module, npm run generate in the npm workspace, and commit the result"
@@ -247,11 +252,12 @@ jobs:
             pkg:golang/github.com/pressly/goose/v3, pkg:golang/github.com/fatih/structtag, pkg:npm/%40fontsource-variable/inter,
             pkg:npm/%40apidevtools/json-schema-ref-parser
       # The action only lists a dependency whose license neither the dependency graph nor its GitHub repository knows: fail on it, so
-      # someone checks it by hand. Our own modules and workspaces have no license of their own, and GitHub knows none for the actions
+      # someone checks it by hand. Our own modules and workspaces, at version 0.0.0, have no license of their own, and GitHub knows
+      # none for the actions
       - env:
           INVALID: ${{ steps.review.outputs.invalid-license-changes }}
         run: |
-          unknown=$(jq -r '.unlicensed[]? | select(.ecosystem != "actions" and (.name | test("^(@gotion/|[.][.]/|packages/|services/|client/)") | not)) | "\(.manifest) » \(.name)@\(.version)"' <<< "$INVALID")
+          unknown=$(jq -r '.unlicensed[]? | select(.ecosystem != "actions" and ((.name | test("^(@gotion/|[.][.]/|packages/|services/|client/)")) and .version == "0.0.0" | not)) | "\(.manifest) » \(.name)@\(.version)"' <<< "$INVALID")
           if [ -n "$unknown" ]; then
             echo "$unknown"
             echo "::error::GitHub knows no license for these dependencies: check each one by hand, and allow it by name in allow-dependencies-licenses if it is compatible"
