@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -18,9 +19,16 @@ func PublicOrigin() (string, error) {
 	return value, nil
 }
 
-// serialize writes the origin of u as a browser does: in lower case, with the port only if it is not the default one of the scheme.
+// serialize writes the origin of u as a browser does: in lower case, an IP address in its canonical form, with the port only if it is not the default one of the scheme.
 func serialize(u *url.URL) string {
-	origin := u.Scheme + "://" + strings.ToLower(u.Hostname())
+	host := strings.ToLower(u.Hostname())
+	if addr, err := netip.ParseAddr(host); err == nil && addr.Is6() {
+		host = "[" + addr.String() + "]"
+	} else if strings.Trim(host, "0123456789.") == "" && err != nil {
+		// A short or padded IPv4 address, such as 127.1, which a browser writes in full
+		return ""
+	}
+	origin := u.Scheme + "://" + host
 	port, err := strconv.Atoi(u.Port())
 	if err == nil && port > 0 && port < 1<<16 && port != map[string]int{"http": 80, "https": 443}[u.Scheme] {
 		origin += ":" + strconv.Itoa(port)
