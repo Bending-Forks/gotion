@@ -1,0 +1,200 @@
+package directory_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+
+	"github.com/Bending-Forks/gotion/services/gateway/internal/directory"
+)
+
+const alice = "a11ce000-0000-4000-8000-000000000001"
+
+func workspaceID(n int) string { return fmt.Sprintf("0b4f3c1e-0000-4000-8000-%012d", n) }
+
+type membership struct{ WorkspaceID, Role string }
+
+// fakes holds what the fake Membership and Account answer about Alice, and the batches of names Account was asked.
+type fakes struct {
+	memberships       []membership
+	names             map[string]string // a workspace without a name is deleted in Account
+	main              string
+	membershipFails   bool
+	namesFail         bool
+	mainFails         bool
+	batches           [][]string
+	accountWasReached bool
+}
+
+func (f *fakes) membership(t *testing.T) *httptest.Server {
+	return f.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if f.membershipFails || r.URL.Path != "/internal/v1/users/"+alice+"/workspaces" {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		workspaces := []map[string]string{}
+		for _, m := range f.memberships {
+			workspaces = append(workspaces, map[string]string{"workspaceId": m.WorkspaceID, "role": m.Role})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"workspaces": workspaces})
+	})
+}
+
+func (f *fakes) account(t *testing.T) *httptest.Server {
+	return f.serve(t, func(w http.ResponseWriter, r *http.Request) {
+		f.accountWasReached = true
+		switch {
+		case r.URL.Path == "/internal/v1/workspaces" && !f.namesFail:
+			ids := r.URL.Query()["id"]
+			f.batches = append(f.batches, ids)
+			workspaces := []map[string]string{}
+			for _, id := range ids {
+				if name, ok := f.names[id]; ok {
+					workspaces = append(workspaces, map[string]string{"workspaceId": id, "name": name})
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"workspaces": workspaces})
+		case r.URL.Path == "/internal/v1/users/"+alice+"/main-workspace" && !f.mainFails:
+			main := map[string]string{}
+			if f.main != "" {
+				main["workspaceId"] = f.main
+			}
+			_ = json.NewEncoder(w).Encode(main)
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+}
+
+func (f *fakes) serve(t *testing.T, handle http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		handle(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+type entry struct {
+	WorkspaceID string `json:"workspaceId"`
+	Name        string `json:"name"`
+	Role        string `json:"role"`
+	Main        bool   `json:"main"`
+}
+
+// get asks the directory of Alice, as the gateway does once her token is checked.
+func get(t *testing.T, f *fakes) (int, []entry) {
+	t.Helper()
+	dir, err := directory.New(f.membership(t).URL, http.DefaultClient, f.account(t).URL, http.DefaultClient, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/directory", nil)
+	req.Header.Set("X-User-Id", alice)
+	rec := httptest.NewRecorder()
+	dir.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		return rec.Code, nil
+	}
+	var body struct{ Workspaces []entry }
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || body.Workspaces == nil {
+		t.Fatalf("body %q: %v", rec.Body, err)
+	}
+	return rec.Code, body.Workspaces
+}
+
+func TestDirectoryJoinsTheMembershipsWithTheirNamesAndMarksTheMain(t *testing.T) {
+	f := &fakes{
+		memberships: []membership{{workspaceID(1), "Admin"}, {workspaceID(2), "Editor"}},
+		names:       map[string]string{workspaceID(1): "Alice", workspaceID(2): "Product"},
+		main:        workspaceID(2),
+	}
+
+	_, workspaces := get(t, f)
+
+	want := []entry{{workspaceID(1), "Alice", "Admin", false}, {workspaceID(2), "Product", "Editor", true}}
+	if !slices.Equal(workspaces, want) {
+		t.Fatalf("directory %+v, want %+v", workspaces, want)
+	}
+}
+
+func TestEmptyDirectoryAsksNothingOfAccount(t *testing.T) {
+	f := &fakes{main: workspaceID(1)}
+
+	code, workspaces := get(t, f)
+
+	if code != http.StatusOK || len(workspaces) != 0 || f.accountWasReached {
+		t.Fatalf("status %d, directory %+v, Account reached %v", code, workspaces, f.accountWasReached)
+	}
+}
+
+func TestMainWorkspaceTheUserNoLongerBelongsToIsNotMarked(t *testing.T) {
+	f := &fakes{
+		memberships: []membership{{workspaceID(1), "Viewer"}},
+		names:       map[string]string{workspaceID(1): "Alice", workspaceID(2): "Lost"},
+		main:        workspaceID(2),
+	}
+
+	_, workspaces := get(t, f)
+
+	if want := []entry{{workspaceID(1), "Alice", "Viewer", false}}; !slices.Equal(workspaces, want) {
+		t.Fatalf("directory %+v, want %+v", workspaces, want)
+	}
+}
+
+func TestWorkspaceDeletedInAccountIsLeftOut(t *testing.T) {
+	f := &fakes{
+		memberships: []membership{{workspaceID(1), "Admin"}, {workspaceID(2), "Admin"}},
+		names:       map[string]string{workspaceID(2): "Product"},
+		main:        workspaceID(1),
+	}
+
+	_, workspaces := get(t, f)
+
+	if want := []entry{{workspaceID(2), "Product", "Admin", false}}; !slices.Equal(workspaces, want) {
+		t.Fatalf("directory %+v, want %+v", workspaces, want)
+	}
+}
+
+func TestNamesAreAskedInBatchesOfAtMostAHundred(t *testing.T) {
+	f := &fakes{names: map[string]string{}}
+	for n := range 201 {
+		f.memberships = append(f.memberships, membership{workspaceID(n), "Editor"})
+		f.names[workspaceID(n)] = fmt.Sprint("W", n)
+	}
+
+	_, workspaces := get(t, f)
+
+	sizes := []int{}
+	for _, batch := range f.batches {
+		sizes = append(sizes, len(batch))
+	}
+	if len(workspaces) != 201 || !slices.Equal(sizes, []int{100, 100, 1}) {
+		t.Fatalf("%d workspaces, batches of %v", len(workspaces), sizes)
+	}
+}
+
+func TestDirectoryFailsWhenAServiceDoesNotAnswer(t *testing.T) {
+	for name, fail := range map[string]func(*fakes){
+		"Membership":                      func(f *fakes) { f.membershipFails = true },
+		"Account, for the names":          func(f *fakes) { f.namesFail = true },
+		"Account, for the main workspace": func(f *fakes) { f.mainFails = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakes{
+				memberships: []membership{{workspaceID(1), "Admin"}},
+				names:       map[string]string{workspaceID(1): "Alice"},
+			}
+			fail(f)
+
+			if code, workspaces := get(t, f); code != http.StatusServiceUnavailable {
+				t.Fatalf("status %d, directory %+v", code, workspaces)
+			}
+		})
+	}
+}

@@ -12,15 +12,22 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/sony/gobreaker/v2"
+
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
 	"github.com/Bending-Forks/gotion/packages/chassis/logging"
 	"github.com/Bending-Forks/gotion/packages/chassis/metrics"
+	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/packages/chassis/server"
 	"github.com/Bending-Forks/gotion/packages/chassis/token"
 	"github.com/Bending-Forks/gotion/services/gateway/internal/auth"
+	"github.com/Bending-Forks/gotion/services/gateway/internal/directory"
 	"github.com/Bending-Forks/gotion/services/gateway/internal/proxy"
 )
+
+// shortcut: one timeout for every query, until the services are measured on the reference deployment.
+const queryTimeout = 2 * time.Second
 
 // shortcut: one timeout for the answer of every service, until the services are measured on the reference deployment.
 const forwardTimeout = 10 * time.Second
@@ -69,7 +76,17 @@ func run(logger *slog.Logger) error {
 	defer stop()
 
 	m := metrics.New()
-	mux := routes(verifier, origin, proxy.New(services, forwardTimeout, logger), m)
+	api := proxy.New(services, forwardTimeout, logger)
+	dir, err := directory.New(
+		services.Membership.String(), queryclient.New(queryTimeout, gobreaker.Settings{Name: "membership"}),
+		services.Account.String(), queryclient.New(queryTimeout, gobreaker.Settings{Name: "account"}),
+		logger,
+	)
+	if err != nil {
+		return err
+	}
+	api.Handle("GET /v1/directory", dir)
+	mux := routes(verifier, origin, api, m)
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {

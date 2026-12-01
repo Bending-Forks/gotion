@@ -1,0 +1,9 @@
+package: account
+output: client.gen.go
+generate:
+  client: true
+  models: true
+output-options:
+  include-operation-ids:
+    - getWorkspaceNames
+    - getMainWorkspace
