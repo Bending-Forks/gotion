@@ -6,7 +6,7 @@
 - Membership is asked with one query per command whether the users involved are members; Discussion consumes no event of Membership (ADR-03), and `fitness_test.go` fails if a Go file of Discussion names one, by the file of its schema or by its type.
 - Editing is asked for the workspace of a page once, when a thread opens on it; the thread keeps it.
 - Page Deleted and Block Deleted from Editing are consumed as a conformist, to delete the threads anchored to them.
-- Code generated with `go generate ./services/discussion/...`: the strict server from `api/openapi.yaml` (`internal/adapters/rest`), the clients of Membership and Editing from their `api/openapi.yaml` (`internal/adapters/membership`, `internal/adapters/editing`), the access to the data with sqlc and the types of the events from `api/events` (`internal/adapters/postgres`). oapi-codegen stays on v2.8.0 and its runtime on v1.8.0, the last releases that run on `go 1.25.0`.
+- Code generated with `go generate ./services/discussion/...`: the strict server from `api/openapi.yaml` (`internal/adapters/rest`), the clients of Membership and Editing from their `api/openapi.yaml` (`internal/adapters/membership`, `internal/adapters/editing`), the access to the data with sqlc and the types of the events from `api/events` (`internal/adapters/postgres`).
 
 ## State
 
