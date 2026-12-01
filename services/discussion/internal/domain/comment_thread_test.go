@@ -75,6 +75,9 @@ func TestBlockID(t *testing.T) {
 		{"a block is named by its replica and counter", 1, 1, true},
 		{"the replica starts at 1", 0, 1, false},
 		{"the counter starts at 1", 1, 0, false},
+		{"replica and counter go up to the largest safe integer of JavaScript", 1<<53 - 1, 1<<53 - 1, true},
+		{"the replica is a safe integer of JavaScript", 1 << 53, 1, false},
+		{"the counter is a safe integer of JavaScript", 1, 1 << 53, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -115,11 +118,10 @@ func TestAnchor(t *testing.T) {
 func TestComment(t *testing.T) {
 	t.Parallel()
 
-	t.Run("a member mentioned twice is mentioned once", func(t *testing.T) {
+	t.Run("a comment mentions each member once", func(t *testing.T) {
 		t.Parallel()
-		c := comment(t, firstID, alice, bob, alice, bob)
-		if got := c.Mentions(); !slices.Equal(got, []domain.UserID{bob, alice}) {
-			t.Errorf("Mentions() = %v, want [bob alice]", got)
+		if _, err := domain.NewComment(firstID, alice, text(t, "Hi"), []domain.UserID{bob, alice, bob}); !errors.Is(err, domain.ErrRepeatedMention) {
+			t.Errorf("NewComment mentioning bob twice: error = %v, want ErrRepeatedMention", err)
 		}
 	})
 	t.Run("a comment mentions at most MaxMentions members", func(t *testing.T) {

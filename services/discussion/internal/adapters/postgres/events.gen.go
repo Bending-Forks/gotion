@@ -59,8 +59,14 @@ func (j *CommentPostedV1BlockId) UnmarshalJSON(value []byte) error {
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
+	if 9007199254740991 < plain.Counter {
+		return fmt.Errorf("field %s: must be <= %v", "counter", 9007199254740991)
+	}
 	if 1 > plain.Counter {
 		return fmt.Errorf("field %s: must be >= %v", "counter", 1)
+	}
+	if 9007199254740991 < plain.Replica {
+		return fmt.Errorf("field %s: must be <= %v", "replica", 9007199254740991)
 	}
 	if 1 > plain.Replica {
 		return fmt.Errorf("field %s: must be >= %v", "replica", 1)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -82,7 +83,7 @@ func newService(t *testing.T) *service {
 	return s
 }
 
-// do sends a request as user and returns the status and the decoded body.
+// do sends a request as user and returns the status, decoding the body, if any, into out.
 func (s *service) do(method, path, user, body string, out any) int {
 	s.t.Helper()
 	req := httptest.NewRequestWithContext(s.t.Context(), method, path, strings.NewReader(body))
@@ -92,7 +93,7 @@ func (s *service) do(method, path, user, body string, out any) int {
 	}
 	rec := httptest.NewRecorder()
 	s.api.ServeHTTP(rec, req)
-	if out != nil && rec.Code < 300 {
+	if out != nil && rec.Body.Len() > 0 {
 		if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
 			s.t.Fatalf("%s %s: %v in %s", method, path, err, rec.Body)
 		}
@@ -206,12 +207,27 @@ func TestRefusals(t *testing.T) {
 		{"a mention of a non-member is refused", http.MethodPost, "/v1/threads/" + id + "/comments", alice, fmt.Sprintf(`{"text":"Hi","mentions":[%q]}`, carol), http.StatusUnprocessableEntity},
 		{"a blank comment is refused", http.MethodPost, "/v1/threads/" + id + "/comments", alice, `{"text":"  "}`, http.StatusBadRequest},
 		{"a block counted from 0 is refused", http.MethodPost, "/v1/pages/" + page + "/threads", alice, `{"text":"Hi","blockId":{"replica":0,"counter":1}}`, http.StatusBadRequest},
+		{"a block past the safe integers of JavaScript is refused", http.MethodPost, "/v1/pages/" + page + "/threads", alice, `{"text":"Hi","blockId":{"replica":9007199254740992,"counter":1}}`, http.StatusBadRequest},
+		{"a member mentioned twice is refused", http.MethodPost, "/v1/threads/" + id + "/comments", alice, fmt.Sprintf(`{"text":"Hi","mentions":[%q,%q]}`, bob, bob), http.StatusBadRequest},
 		{"an identity that is not a UUID is refused", http.MethodPost, "/v1/threads/42/resolve", alice, "", http.StatusBadRequest},
 		{"a request without a user is refused", http.MethodPost, "/v1/threads/" + id + "/resolve", "", "", http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if code := s.do(tc.method, tc.path, tc.user, tc.body, nil); code != tc.want {
 				t.Errorf("status %d, want %d", code, tc.want)
+			}
+		})
+	}
+	for _, pair := range []struct{ name, missing, notMember string }{
+		{"a page", "/v1/pages/" + carol + "/threads", "/v1/pages/" + page + "/threads"},
+		{"a thread", "/v1/threads/" + carol + "/comments", "/v1/threads/" + id + "/comments"},
+	} {
+		t.Run("a non-member gets the same answer as for "+pair.name+" that does not exist", func(t *testing.T) {
+			var missing, notMember map[string]any
+			s.do(http.MethodPost, pair.missing, alice, `{"text":"Hi"}`, &missing)
+			s.do(http.MethodPost, pair.notMember, carol, `{"text":"Hi"}`, &notMember)
+			if !maps.Equal(missing, notMember) {
+				t.Errorf("missing: %v, not a member: %v", missing, notMember)
 			}
 		})
 	}

@@ -14,8 +14,8 @@
       "type": "object",
       "required": ["replica", "counter"],
       "properties": {
-        "replica": { "type": "integer", "minimum": 1 },
-        "counter": { "type": "integer", "minimum": 1 }
+        "replica": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "counter": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
       }
     },
     "authorId": { "description": "The UserId of the member who posted the comment.", "type": "string", "format": "uuid" },

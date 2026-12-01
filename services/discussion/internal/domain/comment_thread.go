@@ -20,12 +20,15 @@ const (
 	MaxCommentLength = 10000
 	// MaxMentions is the most members a comment mentions: with its author, the most Membership is asked about at once.
 	MaxMentions = 99
+	// maxBlockPart is the largest replica or counter of a block, the largest safe integer of JavaScript, where the CRDT package numbers the blocks.
+	maxBlockPart = 1<<53 - 1
 )
 
 var (
 	ErrInvalidCommentText = errors.New("a comment must not be blank, must hold no NUL character and must be at most 10000 characters")
-	ErrInvalidBlockID     = errors.New("a block is named by a replica and a counter, both from 1")
+	ErrInvalidBlockID     = errors.New("a block is named by a replica and a counter, both from 1 to 2^53 - 1")
 	ErrTooManyMentions    = errors.New("a comment mentions at most 99 members")
+	ErrRepeatedMention    = errors.New("a comment mentions each member once")
 	ErrThreadResolved     = errors.New("the comment thread is resolved")
 	ErrThreadNotFound     = errors.New("no comment thread with this identity in a workspace of the user")
 	ErrPageNotFound       = errors.New("no page with this identity in a workspace of the user")
@@ -38,7 +41,7 @@ type BlockID struct {
 }
 
 func NewBlockID(replica, counter int) (BlockID, error) {
-	if replica < 1 || counter < 1 {
+	if replica < 1 || counter < 1 || replica > maxBlockPart || counter > maxBlockPart {
 		return BlockID{}, ErrInvalidBlockID
 	}
 	return BlockID{replica: replica, counter: counter}, nil
@@ -86,18 +89,16 @@ type Comment struct {
 	mentions []UserID
 }
 
-// NewComment keeps each mentioned member once, in the order of their first mention.
 func NewComment(id CommentID, author UserID, text CommentText, mentions []UserID) (Comment, error) {
-	unique := make([]UserID, 0, len(mentions))
-	for _, user := range mentions {
-		if !slices.Contains(unique, user) {
-			unique = append(unique, user)
-		}
-	}
-	if len(unique) > MaxMentions {
+	if len(mentions) > MaxMentions {
 		return Comment{}, ErrTooManyMentions
 	}
-	return Comment{id: id, author: author, text: text, mentions: unique}, nil
+	for i, user := range mentions {
+		if slices.Contains(mentions[:i], user) {
+			return Comment{}, ErrRepeatedMention
+		}
+	}
+	return Comment{id: id, author: author, text: text, mentions: slices.Clone(mentions)}, nil
 }
 
 func (c Comment) ID() CommentID      { return c.id }

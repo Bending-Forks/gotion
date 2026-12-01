@@ -73,7 +73,7 @@ func (s *Server) OpenThread(ctx context.Context, req OpenThreadRequestObject) (O
 	case invalid(err):
 		return OpenThread400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
 	case errors.Is(err, domain.ErrPageNotFound):
-		return OpenThread404ApplicationProblemPlusJSONResponse{PageNotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+		return OpenThread404ApplicationProblemPlusJSONResponse{PageNotFoundApplicationProblemPlusJSONResponse(notFound(domain.ErrPageNotFound))}, nil
 	case errors.Is(err, domain.ErrMentionNotMember):
 		return OpenThread422ApplicationProblemPlusJSONResponse{NotMemberApplicationProblemPlusJSONResponse(problem(http.StatusUnprocessableEntity, err.Error()))}, nil
 	case errors.Is(err, app.ErrUnavailable):
@@ -91,7 +91,7 @@ func (s *Server) PostComment(ctx context.Context, req PostCommentRequestObject) 
 	case invalid(err):
 		return PostComment400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
 	case errors.Is(err, domain.ErrThreadNotFound):
-		return PostComment404ApplicationProblemPlusJSONResponse{ThreadNotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+		return PostComment404ApplicationProblemPlusJSONResponse{ThreadNotFoundApplicationProblemPlusJSONResponse(notFound(domain.ErrThreadNotFound))}, nil
 	case errors.Is(err, domain.ErrThreadResolved):
 		return PostComment409ApplicationProblemPlusJSONResponse{ResolvedApplicationProblemPlusJSONResponse(problem(http.StatusConflict, err.Error()))}, nil
 	case errors.Is(err, domain.ErrMentionNotMember):
@@ -109,7 +109,7 @@ func (s *Server) ResolveThread(ctx context.Context, req ResolveThreadRequestObje
 	case err == nil:
 		return ResolveThread204Response{}, nil
 	case errors.Is(err, domain.ErrThreadNotFound):
-		return ResolveThread404ApplicationProblemPlusJSONResponse{ThreadNotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+		return ResolveThread404ApplicationProblemPlusJSONResponse{ThreadNotFoundApplicationProblemPlusJSONResponse(notFound(domain.ErrThreadNotFound))}, nil
 	case errors.Is(err, domain.ErrThreadResolved):
 		return ResolveThread409ApplicationProblemPlusJSONResponse{ResolvedApplicationProblemPlusJSONResponse(problem(http.StatusConflict, err.Error()))}, nil
 	case errors.Is(err, app.ErrUnavailable):
@@ -120,7 +120,7 @@ func (s *Server) ResolveThread(ctx context.Context, req ResolveThreadRequestObje
 }
 
 func invalid(err error) bool {
-	return errors.Is(err, domain.ErrInvalidCommentText) || errors.Is(err, domain.ErrTooManyMentions)
+	return errors.Is(err, domain.ErrInvalidCommentText) || errors.Is(err, domain.ErrTooManyMentions) || errors.Is(err, domain.ErrRepeatedMention)
 }
 
 func user(id XUserId) domain.UserID { return domain.UserID(id.String()) }
@@ -168,6 +168,9 @@ func toComment(c domain.Comment) Comment {
 func problem(status int, detail string) Problem {
 	return Problem{Title: http.StatusText(status), Status: status, Detail: &detail}
 }
+
+// notFound gives the message of the domain error alone, so that a non-member cannot tell from the detail whether the page or the thread exists.
+func notFound(err error) Problem { return problem(http.StatusNotFound, err.Error()) }
 
 func unavailable() Problem {
 	return problem(http.StatusServiceUnavailable, "Membership or Editing did not answer, so the command is refused")

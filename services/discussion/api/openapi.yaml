@@ -204,9 +204,11 @@ components:
         replica:
           type: integer
           minimum: 1
+          maximum: 9007199254740991
         counter:
           type: integer
           minimum: 1
+          maximum: 9007199254740991
     NewComment:
       type: object
       required: [text]
