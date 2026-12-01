@@ -16,11 +16,8 @@ func Require(verifier *token.Verifier, origin string, next http.Handler) http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("X-User-Id")
 		// Any Upgrade header, not only websocket: httputil.ReverseProxy forwards every kind of upgrade.
-		if r.Header.Get("Upgrade") != "" && r.Header.Get("Origin") != origin {
-			problem(w, http.StatusForbidden, "The WebSocket opens only from the origin of Gotion")
-			return
-		}
-		if r.Method == http.MethodPost && (r.URL.Path == "/v1/users" || r.URL.Path == "/v1/sessions") {
+		upgrade := r.Header.Get("Upgrade") != ""
+		if !upgrade && r.Method == http.MethodPost && (r.URL.Path == "/v1/users" || r.URL.Path == "/v1/sessions") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -32,6 +29,10 @@ func Require(verifier *token.Verifier, origin string, next http.Handler) http.Ha
 		user, err := verifier.Verify(cookie.Value)
 		if err != nil {
 			problem(w, http.StatusUnauthorized, "Sign in again")
+			return
+		}
+		if origins := r.Header.Values("Origin"); upgrade && (len(origins) != 1 || origins[0] != origin) {
+			problem(w, http.StatusForbidden, "The WebSocket opens only from the origin of Gotion")
 			return
 		}
 		r.Header.Set("X-User-Id", user)

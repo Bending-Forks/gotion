@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/token"
@@ -107,14 +108,29 @@ func TestRegisterAndSignInNeedNoTokenAndGetNoUserID(t *testing.T) {
 	}
 }
 
+func TestTokenLastsItsTTL(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		signer, verifier := keys(t)
+		signed := sign(t, signer, alice, time.Now())
+
+		time.Sleep(token.TTL - time.Second)
+		if rec, _ := send(t, verifier, httptest.NewRequest(http.MethodGet, "/v1/directory", nil), signed); rec.Code != http.StatusNoContent {
+			t.Fatalf("before it expires: status %d", rec.Code)
+		}
+		time.Sleep(2 * time.Second)
+		if rec, svc := send(t, verifier, httptest.NewRequest(http.MethodGet, "/v1/directory", nil), signed); rec.Code != http.StatusUnauthorized || svc.reached {
+			t.Fatalf("once expired: status %d, reached the service %v", rec.Code, svc.reached)
+		}
+	})
+}
+
 func TestRequestWithoutAValidTokenIsRefused(t *testing.T) {
-	signer, verifier := keys(t)
+	_, verifier := keys(t)
 	other, _ := keys(t)
 	for name, signed := range map[string]string{
 		"no token":          "",
 		"a malformed token": "not-a-jwt",
 		"another key":       sign(t, other, alice, time.Now()),
-		"an expired token":  sign(t, signer, alice, time.Now().Add(-token.TTL-time.Minute)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, req := range []*http.Request{
@@ -122,6 +138,12 @@ func TestRequestWithoutAValidTokenIsRefused(t *testing.T) {
 				// Only POST is Register and Sign in
 				httptest.NewRequest(http.MethodGet, "/v1/users", nil),
 				httptest.NewRequest(http.MethodPost, "/v1/sessions/", nil),
+				// Register and Sign in are REST requests, not upgrades
+				upgrade("/v1/users", origin, http.MethodPost),
+				upgrade("/v1/sessions", origin, http.MethodPost),
+				upgrade(page, origin, http.MethodGet),
+				// A missing token is answered as such, whatever the origin
+				upgrade(page, "https://evil.example", http.MethodGet),
 			} {
 				req.Header.Set("X-User-Id", alice)
 
@@ -135,9 +157,11 @@ func TestRequestWithoutAValidTokenIsRefused(t *testing.T) {
 	}
 }
 
-// upgrade is the request with which a browser opens a WebSocket from a page of from.
-func upgrade(from string) *http.Request {
-	req := httptest.NewRequest(http.MethodGet, "/v1/pages/7a9e0000-0000-4000-8000-000000000001/session", nil)
+const page = "/v1/pages/7a9e0000-0000-4000-8000-000000000001/session"
+
+// upgrade is a request to open a WebSocket on path from the origins in from, as a browser sends it with one origin.
+func upgrade(path, from, method string) *http.Request {
+	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
 	if from != "" {
@@ -150,27 +174,25 @@ func TestWebSocketOpensOnlyFromTheOriginOfGotion(t *testing.T) {
 	signer, verifier := keys(t)
 	signed := sign(t, signer, alice, time.Now())
 
-	rec, svc := send(t, verifier, upgrade(origin), signed)
+	rec, svc := send(t, verifier, upgrade(page, origin, http.MethodGet), signed)
 	if !svc.reached || len(svc.userIDs) != 1 || svc.userIDs[0] != alice {
 		t.Fatalf("from Gotion: status %d, the service got X-User-Id %q", rec.Code, svc.userIDs)
 	}
 
-	for _, from := range []string{"", "https://evil.example", "http://gotion.example", "https://gotion.example.evil.example"} {
-		t.Run("refused from "+from, func(t *testing.T) {
-			rec, svc := send(t, verifier, upgrade(from), signed)
+	twice := upgrade(page, origin, http.MethodGet)
+	twice.Header.Add("Origin", "https://evil.example")
+	for name, req := range map[string]*http.Request{
+		"no origin":                upgrade(page, "", http.MethodGet),
+		"another site":             upgrade(page, "https://evil.example", http.MethodGet),
+		"another scheme":           upgrade(page, "http://gotion.example", http.MethodGet),
+		"a longer host":            upgrade(page, "https://gotion.example.evil.example", http.MethodGet),
+		"a second, foreign origin": twice,
+	} {
+		t.Run("refused from "+name, func(t *testing.T) {
+			rec, svc := send(t, verifier, req, signed)
 			if rec.Code != http.StatusForbidden || svc.reached {
 				t.Fatalf("status %d, reached the service %v", rec.Code, svc.reached)
 			}
 		})
-	}
-}
-
-func TestWebSocketNeedsAValidToken(t *testing.T) {
-	_, verifier := keys(t)
-
-	rec, svc := send(t, verifier, upgrade(origin), "")
-
-	if rec.Code != http.StatusUnauthorized || svc.reached {
-		t.Fatalf("status %d, reached the service %v", rec.Code, svc.reached)
 	}
 }
