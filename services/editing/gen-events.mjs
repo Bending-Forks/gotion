@@ -3,15 +3,18 @@ import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { compileFromFile } from 'json-schema-to-typescript'
 
-// The folder holds only generated files, so it starts empty and the types of a deleted schema go with it
+const events = new URL('./api/events/', import.meta.url)
+const schemas = readdirSync(events).filter((f) => f.endsWith('.json')).map((f) => new URL(f, events))
+const types = []
+for (const schema of [...schemas, new URL('../../api/envelope.schema.json', import.meta.url)]) {
+  const out = `src/adapters/events/${schema.pathname.split('/').pop().replace(/(\.schema)?\.json$/, '.ts')}`
+  types.push([out, await compileFromFile(fileURLToPath(schema), { cwd: fileURLToPath(new URL('.', schema)), additionalProperties: false })])
+}
+// The folder holds only generated files: emptied once every schema has compiled, so the types of a deleted schema go with it
 const folder = new URL('./src/adapters/events/', import.meta.url)
 rmSync(folder, { recursive: true, force: true })
 mkdirSync(folder)
-const events = new URL('./api/events/', import.meta.url)
-const schemas = readdirSync(events).filter((f) => f.endsWith('.json')).map((f) => new URL(f, events))
-for (const schema of [...schemas, new URL('../../api/envelope.schema.json', import.meta.url)]) {
-  const out = `src/adapters/events/${schema.pathname.split('/').pop().replace(/(\.schema)?\.json$/, '.ts')}`
-  const types = await compileFromFile(fileURLToPath(schema), { cwd: fileURLToPath(new URL('.', schema)), additionalProperties: false })
-  writeFileSync(new URL(out, import.meta.url), types)
+for (const [out, ts] of types) {
+  writeFileSync(new URL(out, import.meta.url), ts)
   console.log(out)
 }

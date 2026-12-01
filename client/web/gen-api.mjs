@@ -2,14 +2,17 @@
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import openapiTS, { astToString } from 'openapi-typescript'
 
-// The folder holds only generated files, so it starts empty and the types of a removed specification go with it
+const services = new URL('../../services/', import.meta.url)
+const types = []
+for (const service of readdirSync(services)) {
+  const spec = new URL(`${service}/api/openapi.yaml`, services)
+  if (existsSync(spec)) types.push([`src/api/generated/${service}.ts`, astToString(await openapiTS(spec))])
+}
+// The folder holds only generated files: emptied once every specification has compiled, so the types of a removed one go with it
 const folder = new URL('./src/api/generated/', import.meta.url)
 rmSync(folder, { recursive: true, force: true })
 mkdirSync(folder)
-const services = new URL('../../services/', import.meta.url)
-for (const service of readdirSync(services)) {
-  const spec = new URL(`${service}/api/openapi.yaml`, services)
-  if (!existsSync(spec)) continue
-  writeFileSync(new URL(`./src/api/generated/${service}.ts`, import.meta.url), astToString(await openapiTS(spec)))
-  console.log(`src/api/generated/${service}.ts`)
+for (const [out, ts] of types) {
+  writeFileSync(new URL(out, import.meta.url), ts)
+  console.log(out)
 }
