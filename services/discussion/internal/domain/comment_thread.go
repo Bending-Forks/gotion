@@ -90,6 +90,10 @@ type Comment struct {
 }
 
 func NewComment(id CommentID, author UserID, text CommentText, mentions []UserID) (Comment, error) {
+	// Only the zero CommentText, which NewCommentText never returns, is empty.
+	if text.value == "" {
+		return Comment{}, ErrInvalidCommentText
+	}
 	if len(mentions) > MaxMentions {
 		return Comment{}, ErrTooManyMentions
 	}

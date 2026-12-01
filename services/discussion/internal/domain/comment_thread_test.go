@@ -118,6 +118,12 @@ func TestAnchor(t *testing.T) {
 func TestComment(t *testing.T) {
 	t.Parallel()
 
+	t.Run("a comment has a text", func(t *testing.T) {
+		t.Parallel()
+		if _, err := domain.NewComment(firstID, alice, domain.CommentText{}, nil); !errors.Is(err, domain.ErrInvalidCommentText) {
+			t.Errorf("NewComment without a text: error = %v, want ErrInvalidCommentText", err)
+		}
+	})
 	t.Run("a comment mentions each member once", func(t *testing.T) {
 		t.Parallel()
 		if _, err := domain.NewComment(firstID, alice, text(t, "Hi"), []domain.UserID{bob, alice, bob}); !errors.Is(err, domain.ErrRepeatedMention) {
