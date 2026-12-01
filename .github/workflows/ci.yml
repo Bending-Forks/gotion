@@ -189,8 +189,9 @@ jobs:
           fi
 
   # The code generated from the specifications and from SQL, generated again from them: a source changed without generating again,
-  # or generated code edited by hand, leaves a difference. go generate skips testdata/, like every Go pattern, so the fixtures
-  # of the fitness tests are not generated
+  # or generated code edited by hand, leaves a difference. The generated Go files, those with the header Go reserves for them, are
+  # deleted first, so one the generators no longer write shows up as deleted, as the npm generators do with their folders.
+  # go generate skips testdata/, like every Go pattern, so the fixtures of the fitness tests are neither deleted nor generated
   generated:
     needs: changes
     if: needs.changes.outputs.go != '[]' || needs.changes.outputs.node != '[]'
@@ -206,7 +207,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - run: go generate $(go list -m -f '{{.Dir}}/...')
+      - run: |
+          git grep -l --null '^// Code generated .* DO NOT EDIT\.$' -- $(go list -m -f '{{.Dir}}') ':(exclude)**/testdata/**' | xargs -0 rm -f
+          go generate $(go list -m -f '{{.Dir}}/...')
       - run: npm run generate --workspaces --if-present
       - run: |
           if [ -n "$(git status --porcelain)" ]; then

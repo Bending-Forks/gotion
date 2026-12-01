@@ -15,7 +15,7 @@ What a service shows to the others is its published language: shaped for its con
 4. Before changing a message that exists, classify the change:
    - **compatible**, the version stays: adding an optional field;
    - **breaking**, a new version published next to the old one until every consumer has moved: removing or renaming a field, changing its type or its meaning. The paths under `api/contracts/` name the consumers to agree it with.
-5. Generate again the code that comes from the specification (the tools are in the tables of `docs/implementation.md`) and commit it. Never edit generated code by hand.
+5. Generate again the code that comes from the specification (the tools are in the tables of `docs/implementation.md`) and commit it: `go generate ./...` in a Go module, `npm run generate` in an npm workspace, in the consumers too. Never edit generated code by hand. The `generated` job of the CI generates everything again and fails on any difference.
 
 ## Contract examples
 
