@@ -219,12 +219,13 @@ jobs:
   # GitHub's dependency review: the Go modules and npm packages that the pull request adds or updates, with their licenses as
   # GitHub's dependency graph knows them, must have one compatible with the GPL-3.0 of Gotion. Only those that ship with Gotion count:
   # the npm devDependencies are left out, while every module in a go.mod counts, tools included, since go.mod does not tell them apart.
-  # A dependency whose license GitHub does not know is reported but passes. The vulnerabilities are left to Dependabot and Renovate
+  # The vulnerabilities are left to Dependabot and Renovate
   licenses:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/dependency-review-action@v5
+      - id: review
+        uses: actions/dependency-review-action@v5
         with:
           vulnerability-check: false
           # The licenses compatible with the GPL-3.0, and the patent grant of the Go project in golang.org/x. GPL-3.0 is the deprecated
@@ -238,6 +239,17 @@ jobs:
           # structtag is the Go gopher drawn in their README and LICENSE, the OFL-1.1 of Inter covers the font files the client serves
           allow-dependencies-licenses: >-
             pkg:golang/github.com/pressly/goose/v3, pkg:golang/github.com/fatih/structtag, pkg:npm/%40fontsource-variable/inter
+      # The action only lists a dependency whose license neither the dependency graph nor its GitHub repository knows: fail on it, so
+      # someone checks it by hand. Our own modules and workspaces have no license of their own, and GitHub knows none for the actions
+      - env:
+          INVALID: ${{ steps.review.outputs.invalid-license-changes }}
+        run: |
+          unknown=$(jq -r '.unlicensed[]? | select(.ecosystem != "actions" and (.name | test("^(@gotion/|[.][.]/|packages/|services/|client/)") | not)) | "\(.manifest) » \(.name)@\(.version)"' <<< "$INVALID")
+          if [ -n "$unknown" ]; then
+            echo "$unknown"
+            echo "::error::GitHub knows no license for these dependencies: check each one by hand, and allow it by name in allow-dependencies-licenses if it is compatible"
+            exit 1
+          fi
 
   # The image of every service and client the pull request changes, built without publishing it, so a broken Dockerfile fails before the merge
   images:
