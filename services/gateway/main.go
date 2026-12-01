@@ -22,6 +22,9 @@ import (
 	"github.com/Bending-Forks/gotion/services/gateway/internal/proxy"
 )
 
+// shortcut: one timeout for the answer of every service, until the services are measured on the reference deployment.
+const forwardTimeout = 10 * time.Second
+
 func main() {
 	logger := logging.New("gateway")
 	if err := run(logger); err != nil {
@@ -69,7 +72,7 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux)
 	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/v1/", m.Instrument("client", auth.Require(verifier, origin, proxy.New(services, logger))))
+	mux.Handle("/v1/", m.Instrument("client", auth.Require(verifier, origin, proxy.New(services, forwardTimeout, logger))))
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {

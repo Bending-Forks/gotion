@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"time"
 )
 
 // Services are the base URLs of the services whose client API the gateway forwards.
@@ -12,9 +13,14 @@ type Services struct {
 	Account, Membership, Editing, Discussion *url.URL
 }
 
-// New routes the client API of each service by the resource at the start of its path; any other path, /internal/ included, gets a 404. A service that does not answer gets a 502, logged on logger.
-func New(s Services, logger *slog.Logger) *http.ServeMux {
+// New routes the client API of each service by the resource at the start of its path; any other path, /internal/ included, gets a 404. A service that refuses the connection, or sends no response headers within timeout, gets a 502, logged on logger.
+func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = timeout
 	mux := http.NewServeMux()
+	// Without these, the subtrees below would redirect the bare collection to its subtree.
+	mux.Handle("/v1/pages", http.NotFoundHandler())
+	mux.Handle("/v1/threads", http.NotFoundHandler())
 	for _, route := range []struct {
 		target   *url.URL
 		patterns []string
@@ -29,8 +35,15 @@ func New(s Services, logger *slog.Logger) *http.ServeMux {
 		{s.Discussion, []string{"/v1/pages/{pageId}/threads", "/v1/pages/{pageId}/threads/", "/v1/threads/"}},
 	} {
 		forward := &httputil.ReverseProxy{
-			Rewrite:  func(r *httputil.ProxyRequest) { r.SetURL(route.target) },
-			ErrorLog: slog.NewLogLogger(logger.Handler(), slog.LevelError),
+			Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(route.target)
+				// The proxy drops the headers that the Connection header of the client names, the identity included.
+				if user := r.In.Header.Get("X-User-Id"); user != "" {
+					r.Out.Header.Set("X-User-Id", user)
+				}
+			},
+			Transport: transport,
+			ErrorLog:  slog.NewLogLogger(logger.Handler(), slog.LevelError),
 		}
 		for _, pattern := range route.patterns {
 			mux.Handle(pattern, forward)
