@@ -216,6 +216,28 @@ jobs:
             exit 1
           fi
 
+  # GitHub's dependency review: the Go modules and npm packages that the pull request adds or updates, with their licenses as
+  # GitHub's dependency graph knows them, must have one compatible with the GPL-3.0 of Gotion. Only those that ship with Gotion count:
+  # the npm devDependencies are left out, while every module in a go.mod counts, tools included, since go.mod does not tell them apart.
+  # A dependency whose license GitHub does not know is reported but passes. The vulnerabilities are left to Dependabot and Renovate
+  licenses:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/dependency-review-action@v5
+        with:
+          vulnerability-check: false
+          # The licenses compatible with the GPL-3.0, and the patent grant of the Go project in golang.org/x. GPL-3.0 is the deprecated
+          # identifier of GPL-3.0-only, which some npm packages still use
+          allow-licenses: >-
+            0BSD, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause, CC-BY-4.0, CC0-1.0, GPL-2.0-or-later,
+            GPL-3.0, GPL-3.0-only, GPL-3.0-or-later, ISC, LGPL-2.1-only, LGPL-2.1-or-later, LGPL-3.0-only, LGPL-3.0-or-later, MIT, MPL-2.0,
+            PSF-2.0, Python-2.0, Unlicense, Zlib, LicenseRef-scancode-google-patent-license-golang
+          # Code under a compatible license, with something else alongside that is not linked into Gotion: the CC-BY-3.0 of goose and
+          # structtag is the Go gopher drawn in their README and LICENSE, the OFL-1.1 of Inter covers the font files the client serves
+          allow-dependencies-licenses: >-
+            pkg:golang/github.com/pressly/goose/v3, pkg:golang/github.com/fatih/structtag, pkg:npm/%40fontsource-variable/inter
+
   # The image of every service and client the pull request changes, built without publishing it, so a broken Dockerfile fails before the merge
   images:
     needs: changes
@@ -315,7 +337,7 @@ jobs:
           done
 
   success:
-    needs: [changes, test, go, go-lint, node, lint, generated, images, compose, kubernetes, site, commits]
+    needs: [changes, test, go, go-lint, node, lint, generated, licenses, images, compose, kubernetes, site, commits]
     if: always()
     runs-on: ubuntu-latest
     steps:
