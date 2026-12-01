@@ -24,14 +24,22 @@ func Open(t *testing.T) *pgxpool.Pool {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
 	ctx := t.Context()
+	// t.Context() is cancelled before the cleanups run.
+	cleanup := context.WithoutCancel(ctx)
 	admin, err := pgx.Connect(ctx, server)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = admin.Close(cleanup) })
 	name := fmt.Sprintf("discussion_test_%d", time.Now().UnixNano())
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(cleanup, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
+			t.Error(err)
+		}
+	})
 	u, err := url.Parse(server)
 	if err != nil {
 		t.Fatal(err)
@@ -41,14 +49,6 @@ func Open(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		pool.Close()
-		// t.Context() is cancelled before the cleanup runs.
-		ctx := context.WithoutCancel(ctx)
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-		_ = admin.Close(ctx)
-	})
+	t.Cleanup(pool.Close)
 	return pool
 }
