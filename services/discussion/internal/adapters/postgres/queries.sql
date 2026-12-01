@@ -23,6 +23,9 @@ INSERT INTO comment_threads (thread_id, workspace_id, page_id, block_replica, bl
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (thread_id) DO UPDATE SET resolved = EXCLUDED.resolved;
 
+-- name: CountComments :one
+SELECT count(*) FROM comments WHERE thread_id = $1;
+
 -- name: AddComment :exec
 INSERT INTO comments (comment_id, thread_id, position, author_id, text, mentions)
 VALUES ($1, $2, $3, $4, $5, $6)

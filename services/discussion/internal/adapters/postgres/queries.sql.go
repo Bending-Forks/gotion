@@ -38,6 +38,17 @@ func (q *Queries) AddComment(ctx context.Context, arg AddCommentParams) error {
 	return err
 }
 
+const countComments = `-- name: CountComments :one
+SELECT count(*) FROM comments WHERE thread_id = $1
+`
+
+func (q *Queries) CountComments(ctx context.Context, threadID string) (int64, error) {
+	row := q.db.QueryRow(ctx, countComments, threadID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const getThread = `-- name: GetThread :one
 SELECT thread_id, workspace_id, page_id, block_replica, block_counter, resolved
 FROM comment_threads

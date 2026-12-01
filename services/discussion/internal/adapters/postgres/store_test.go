@@ -143,6 +143,29 @@ func TestStore(t *testing.T) {
 			t.Errorf("mentions of the first comment = %v, want an empty list", first)
 		}
 	})
+	t.Run("a comment posted to a saved thread is saved after the others", func(t *testing.T) {
+		const laterID domain.CommentID = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f"
+		err := store.InTransaction(ctx, threadID, func(ctx context.Context) error {
+			found, err := store.Find(ctx, threadID)
+			if err != nil {
+				return err
+			}
+			if _, err := found.Post(comment(t, laterID, bob)); err != nil {
+				return err
+			}
+			return store.Save(ctx, found)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := store.Find(ctx, threadID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if comments := found.Comments(); len(comments) != 3 || comments[0].ID() != firstID || comments[1].ID() != replyID || comments[2].ID() != laterID {
+			t.Errorf("comments = %+v, want first, reply, later", comments)
+		}
+	})
 	t.Run("a resolved thread stays resolved", func(t *testing.T) {
 		err := store.InTransaction(ctx, threadID, func(ctx context.Context) error {
 			found, err := store.Find(ctx, threadID)
@@ -157,8 +180,8 @@ func TestStore(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if found, err := store.Find(ctx, threadID); err != nil || !found.Resolved() || len(found.Comments()) != 2 {
-			t.Errorf("thread = %v, %v; want resolved with its two comments", found, err)
+		if found, err := store.Find(ctx, threadID); err != nil || !found.Resolved() || len(found.Comments()) != 3 {
+			t.Errorf("thread = %v, %v; want resolved with its three comments", found, err)
 		}
 	})
 }

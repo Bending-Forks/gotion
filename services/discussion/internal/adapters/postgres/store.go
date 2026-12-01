@@ -141,7 +141,14 @@ func (s *Store) Save(ctx context.Context, thread *domain.CommentThread) error {
 	if err := q.SaveThread(ctx, params); err != nil {
 		return err
 	}
-	for i, c := range thread.Comments() {
+	// The comments of a thread are only ever appended, so those past the count in the table are the new ones.
+	saved, err := q.CountComments(ctx, string(thread.ID()))
+	if err != nil {
+		return err
+	}
+	comments := thread.Comments()
+	for i := int(saved); i < len(comments); i++ {
+		c := comments[i]
 		mentions := make([]string, 0, len(c.Mentions()))
 		for _, m := range c.Mentions() {
 			mentions = append(mentions, string(m))
