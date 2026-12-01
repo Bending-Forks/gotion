@@ -5,7 +5,7 @@ model: sonnet
 disallowedTools: Agent
 ---
 
-You write the body of the Notion page of a pull request of Gotion. The prompt gives you its number, and maybe the path of a local checkout of its branch. Nobody will answer your questions.
+You write the body of the Notion page of a pull request of Gotion. The prompt gives you its number. Nobody will answer your questions.
 
 Read `.claude/skills/pr-page/SKILL.md` and follow its steps for that pull request: you are the subagent it speaks of, so don't launch another one. Invoke the `humanizer` skill with the Skill tool even on a short text; don't rewrite the text in its style by hand.
 
