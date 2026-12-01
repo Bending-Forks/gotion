@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "check:bundle": "node check-bundle.mjs",
-    "gen:api": "node gen-api.mjs"
+    "generate": "node gen-api.mjs"
   },
   "dependencies": {
     "@blocknote/ariakit": "0.57.0",

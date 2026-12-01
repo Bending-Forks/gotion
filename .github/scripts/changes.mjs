@@ -11,9 +11,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// The files outside the modules that every module of a language builds or is checked with; the integration tests run against compose.yaml
+// The files outside the modules that every module of a language builds or is checked with; the integration tests run against compose.yaml,
+// and the chassis generates the type of the event envelope from api/
 const SHARED = {
-  go: ['go.work', 'go.work.sum', '.golangci.yml', 'tests/fixtures/fitness/go/', 'compose.yaml'],
+  go: ['go.work', 'go.work.sum', '.golangci.yml', 'tests/fixtures/fitness/go/', 'compose.yaml', 'api/'],
   node: ['package.json', 'package-lock.json', '.nvmrc', 'tsconfig.base.json', 'eslint.config.mjs', '.dependency-cruiser.mjs', 'compose.yaml'],
 };
 // The files outside the modules that every image of a language is built with; Docker reads the .dockerignore next to a

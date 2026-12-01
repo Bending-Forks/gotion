@@ -1,4 +1,4 @@
-// The types of src/api/generated/ come from the OpenAPI specifications of the services through `npm run gen:api`, and are never edited by hand (ADR-08)
+// The types of src/api/generated/ come from the OpenAPI specifications of the services through `npm run generate`, and are never edited by hand
 import type { components as account } from './generated/account'
 import type { components as membership } from './generated/membership'
 

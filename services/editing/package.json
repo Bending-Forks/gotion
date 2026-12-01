@@ -7,7 +7,7 @@
     "start": "node src/main.ts",
     "build": "tsc",
     "test": "node --test \"src/**/*.test.ts\"",
-    "gen:events": "node gen-events.mjs"
+    "generate": "node gen-events.mjs"
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "1.11.0",

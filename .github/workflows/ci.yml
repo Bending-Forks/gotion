@@ -188,6 +188,34 @@ jobs:
             exit 1
           fi
 
+  # The code generated from the specifications and from SQL, generated again from them: a source changed without generating again,
+  # or generated code edited by hand, leaves a difference. go generate skips testdata/, like every Go pattern, so the fixtures
+  # of the fitness tests are not generated
+  generated:
+    needs: changes
+    if: needs.changes.outputs.go != '[]' || needs.changes.outputs.node != '[]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: go generate $(go list -m -f '{{.Dir}}/...')
+      - run: npm run generate --workspaces --if-present
+      - run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff
+            echo "::error::The generated code differs from what its sources give: run go generate ./... in the Go module, npm run generate in the npm workspace, and commit the result"
+            exit 1
+          fi
+
   # The image of every service and client the pull request changes, built without publishing it, so a broken Dockerfile fails before the merge
   images:
     needs: changes
@@ -287,7 +315,7 @@ jobs:
           done
 
   success:
-    needs: [changes, test, go, go-lint, node, lint, images, compose, kubernetes, site, commits]
+    needs: [changes, test, go, go-lint, node, lint, generated, images, compose, kubernetes, site, commits]
     if: always()
     runs-on: ubuntu-latest
     steps:

@@ -54,6 +54,8 @@ test('a change in a file that every module of a language builds with runs all of
   assert.deepEqual(jobs(['go.work.sum'], repo).go, ['packages/chassis', 'services/account', 'services/discussion']);
   assert.deepEqual(jobs(['package-lock.json'], repo).node, ['packages/crdt', 'services/editing', 'client/web']);
   assert.deepEqual(jobs(['.golangci.yml'], repo).node, []);
+  assert.deepEqual(jobs(['api/envelope.schema.json'], repo).go, ['packages/chassis', 'services/account', 'services/discussion']);
+  assert.deepEqual(jobs(['services/account/api/openapi.yaml'], repo).go, ['services/account']);
 });
 
 test('a change in the servers of compose.yaml runs the compose job and every module, whose integration tests use them', () => {
