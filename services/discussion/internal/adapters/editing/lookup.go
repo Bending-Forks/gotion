@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -42,7 +43,8 @@ func (l *Lookup) WorkspaceOf(ctx context.Context, page domain.PageID) (domain.Wo
 	switch {
 	case resp.StatusCode() == http.StatusOK && resp.JSON200 != nil:
 		return domain.WorkspaceID(resp.JSON200.WorkspaceId.String()), nil
-	case resp.StatusCode() == http.StatusNotFound:
+	// Only the problem of the specification is an answer about the page: a 404 of a route Editing does not serve is not.
+	case resp.StatusCode() == http.StatusNotFound && strings.HasPrefix(resp.HTTPResponse.Header.Get("Content-Type"), "application/problem+json"):
 		return "", domain.ErrPageNotFound
 	default:
 		return "", fmt.Errorf("%w: get the workspace of page %s: Editing answered %s", app.ErrUnavailable, page, resp.Status())
