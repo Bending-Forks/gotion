@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -13,9 +14,10 @@ type Services struct {
 	Account, Membership, Editing, Discussion *url.URL
 }
 
-// New routes the client API of each service by the resource at the start of its path; any other path, /internal/ included, gets a 404. A service that refuses the connection, or sends no response headers within timeout, gets a 502, logged on logger.
+// New routes the client API of each service by the resource at the start of its path; any other path, /internal/ included, gets a 404. A service that refuses the connection, or does not accept it or send the response headers within timeout each, gets a 502, logged on logger.
 func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.DialContext = (&net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}).DialContext
 	transport.ResponseHeaderTimeout = timeout
 	mux := http.NewServeMux()
 	// Without these, the subtrees below would redirect the bare collection to its subtree.
