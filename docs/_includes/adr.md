@@ -1,12 +1,10 @@
 ## Architecture Decision Records
 
-Each architecturally significant decision is recorded after Nygard and Richards: Title, Status,
-Context, Decision, Consequences and Compliance. A record stays *Proposed* until it is reviewed,
-and is never edited once *Accepted*: a later decision supersedes it.
+Each architecturally significant decision is recorded after Nygard and Richards: Title, Status, Context, Decision, Consequences and Compliance. A record stays *Proposed* until it is reviewed, and is never edited once *Accepted*: a later decision supersedes it, in whole or in part, and the Status of the older record is the only part that changes, to point to it.
 
 ### ADR-01: Replicas merge concurrent edits with our own CRDT, Editing relays the operations
 
-**Status:** Accepted.
+**Status:** Accepted. Its join of blocks is superseded by [ADR-11](#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before).
 
 **Context.** Pages are edited together in real time (US-08). Concurrent edits must converge
 without dropping an acknowledged one (QA-05), the local render must stay within 50 ms (QA-01),
@@ -571,3 +569,79 @@ On the bad side:
 
 - A test of the gateway opens the sessions of several pages with one and with three instances, and checks that each reaches the instance `FNV-1a(P) mod N`.
 - The gateway and Editing test their hash on the same page ids with the same expected instances, so the two sides cannot drift apart.
+
+### ADR-11: Joining a block leaves a join point in the text of the block before
+
+**Status:** Accepted. It supersedes the join of blocks in [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations).
+
+**Context.** ADR-01 joins a block to the one before it (Backspace at its start) by removing its marker, so that its characters belong to the block of the previous marker. That block is the one before it only while the two are neighbours in the sequence too, which two common cases break:
+
+- once a block has been moved or nested, the block before it in the tree may own another marker: in the sequence `[mA] aaa [mB] bbb [mC] ccc`, with C moved between A and B, removing the marker of B gives "bbb" to A instead of C;
+- once the block between two others is deleted, its marker stays between them, so removing the marker of the next block gives its characters to the deleted one, where they are hidden.
+
+Editing refuses such joins for now. The second case follows every deletion of a block, so the refusal leaves the blocks around a deleted one unable to be joined. ADR-01 also leaves open what a join does to the blocks nested in the joined block and to the comment threads anchored to it. The alternatives were:
+
+- copy the characters of the joined block to the end of the block before, when the two are not neighbours;
+- move those characters in the sequence, with a move operation for lists (Kleppmann, "Moving elements in list CRDTs");
+- keep the marker of the joined block and point it at the block it is joined to, whose text becomes its own followed by that of the blocks joined to it, in the order of the joins;
+- keep the marker of the joined block and insert, at the end of the text of the block before, an element of the sequence where the text of the joined block is shown.
+
+Copying brings back, for these joins, what made ADR-01 give up the copy: an edit made meanwhile on the copied characters still targets the old ones and stays, hidden, with the joined block. The move of that paper moves one element at a time; the paper shows that moving a range of characters one by one leaves a concurrent edit inside the range at the old place, and leaves the move of a range as an open problem, with partially overlapping ranges and a destination inside a range that is being moved among its hard cases. Pointing the marker at a block breaks once that block is divided: the joined text follows the block, not a place in its text, so it stays with the first part even when the division falls before it. An element of the sequence is a place in the text, which a division leaves on its side like the characters around it. It moves a range too, but only the characters of one marker, which never overlap those of another, and a destination inside that range is a loop that Editing can refuse.
+
+The blocks nested in the joined block could become children of the block it is joined to, or take its place. BlockNote, the editor of the client, lifts them into the place of the joined block when it merges the text, so with the second the replica shows what the editor already shows.
+
+The threads of the joined block could be deleted with it, moved to the block it is joined to by a new event that Discussion consumes, or left on their anchor. Deleting them loses a discussion to a Backspace. Moving them breaks the rule that the anchor of a thread never changes, and adds a contract and a consumer.
+
+**Decision.** We will join a block by leaving a join point in the text of the block before it:
+
+- Joining a block B keeps its marker and inserts a *join point* that names B: an element of the sequence, placed like a character at the position that the operation carries; Backspace gives the position where a character typed at the end of the block before would go. B leaves the tree and is joined to the block that shows the join point.
+- The characters of a marker are still those after it up to the next marker of a block that holds text (ADR-01). Those of B are shown at its join point instead of after its marker, and a join point among them shows in turn the text of the block joined there. No character is copied or moved, so an edit made meanwhile on the text of B stays on the same characters and shows at the join point.
+- Every join works this way, between neighbours too, and no marker is ever removed: removing one would add the characters before it to the text of the previous marker, and so to the join point that may show that text elsewhere.
+- Dividing a block is unchanged: the new marker takes the characters after it and the join points among them, so a text joined at the end of a block stays at the end of the second part.
+- The blocks nested in B take its place in the tree, in their order, whenever they got under it: a block inserted or moved under B at the same time as the join takes it as well, and a concurrent move of B moves them. A concurrent update of B has no effect.
+- A deletion of B at the same time as the join wins, as in ADR-01, and deletes its characters and the blocks nested in it. Otherwise the text of B follows the block that shows it: deleting that block deletes it, while deleting the old parent of B does not. A join to a block deleted at the same time is not refused: its join point is hidden like a character typed in a deleted block, so the text of B is deleted in either order.
+- A join emits no event, and the comment threads of B keep their anchor: the client shows them on the block that shows the join point of B. Once the text of B is deleted, with B or with the block that shows it, Editing emits a Block Deleted for B, and Discussion deletes its threads.
+- Editing refuses joining a page block, joining a block that is already joined, and a join whose join point would land in the text of B itself, directly or through other joins. The last two can happen only with another join or a move at the same time. A replica that holds both orders the joins by their identities, as it orders the moves: the one that would join a block a second time or close a loop has no effect and is reported, and Editing refuses the join that arrived when the report names any join.
+
+```txt
+sequence:  [mA] aaa  [mB] bbb  [mC] ccc ⟨B⟩      ⟨B⟩ is the join point of B
+tree:      A, C                                  B joined to C
+shown:     A "aaa", C "cccbbb"
+```
+
+**Consequences.** On the good side:
+
+- A block can be joined to the one before whatever moves, nestings and deletions came first: Editing refuses no join because of them.
+- No character is copied, so an edit made meanwhile on the text of a joined block keeps its effect (QA-05), as with the divisions of ADR-01.
+- A join point is placed like a character, and which joins take effect depends only on the operations a replica holds and on their identities, not on the order it applied them in: two replicas that hold the same operations show the same page (QA-05), although each applies its own operations before those of the others.
+- A marker is never removed, so a character changes marker only when a division inserts a new one before it.
+- Discussion does not change, and neither does the schema of Block Deleted: the anchor of a thread still never changes.
+- No block nested in a joined one is lost, not even one inserted under it at the same time, and the join needs no move for them.
+
+On the bad side:
+
+- The sequence gets a third kind of element, and reading the text of a block follows its join points: the index over the sequence that long pages need ([Editing client](implementation.html#editing-client)) has to follow them too.
+- The blocks that took the place of a joined block still have it as their parent, with keys among its children, so the place of a block inserted next to them may be under the joined block: the tree has to give that place to the client.
+- The join carries the position of its join point, so its form in the protocol changes, and with it the operations in the session log (ADR-02).
+- The text of a joined block follows the block that shows it, while the blocks nested in it follow its place in the tree: a deletion reaches the two in different ways.
+- A join to a block deleted at the same time loses the text of the joined block, as QA-05 allows for an edit to a deleted block.
+- Join points stay for good, like markers and deleted characters, and no operation removes one, so undoing a join is still to be settled.
+
+**Compliance.**
+
+- The test of QA-05 also joins blocks that are not neighbours in the sequence: after moves, after nestings, after the block between them is deleted, and blocks with others nested in them, inserted or moved there at the same time included. It checks what ADR-01 lists, counting as deleted a block whose text is shown by a deleted block.
+- Tests on the CRDT module check that, of two joins of the same block or of two joins that would close a loop, the one with the greater identity has no effect on every replica and is reported. Tests of the domain of Editing check that it refuses the join that arrived in both cases, and that deleting a block emits a Block Deleted for each block whose text it shows.
+
+Deterministic tests on the CRDT module check that the rows of the table of ADR-01 still hold, and pin down these outcomes too. As there, Alice and Bob start from the blocks shown, act at the same time, and every replica ends with the last column; the blocks were typed one after the other, before the moves, nestings, joins or deletions that the first column lists after them.
+
+| Blocks | Alice | Bob | Every replica |
+|---|---|---|---|
+| "red", "green", "blue", then "blue" moved before "green" | Joins "green" to "blue" | Types "!" at the end of "green" | "red" and "bluegreen!" |
+| "red", "green", "blue", then "blue" nested in "red" | Joins "green" to "blue" | Types "!" at the end of "green" | "red", with "bluegreen!" nested in it |
+| "red", "green", "blue", then "green" deleted | Joins "blue" to "red" | Types "!" at the end of "blue" | "redblue!" |
+| "red", "green", "blue", then "blue" moved before "green" | Joins "green" to "blue" | Divides "blue" before "ue" | "red", "bl" and "uegreen" |
+| "red", "green", "blue", then "blue" moved before "green" and "green" joined to it | Divides "bluegreen" before "green" | Types "!" at the end of "green" | "red", "blue" and "green!" |
+| "red", "green", with "blue" nested in "green" | Joins "green" to "red" | Inserts "pink" under "green", after "blue" | "redgreen", "blue" and "pink" |
+| "red", "green", "pink", with "blue" nested in "green" | Joins "green" to "red" | Moves "green" after "pink" | "redgreen", "pink" and "blue" |
+| "red", "green", with "blue" nested in "green" | Joins "green" to "red" | Deletes the block "green" | "red" |
+| "pink", "red", "green" | Joins "green" to "red" | Deletes the block "red" | "pink" |

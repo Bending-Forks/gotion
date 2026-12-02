@@ -408,7 +408,7 @@ Feature: US-08 Collaborate in real time
     And Gotion does not silently discard either acknowledged edit
     But an edit to a block that the other one deleted has no effect
     And of two changes to the type or a property of that block, or of two moves of it, only one keeps its effect, the same for both collaborators
-    And a change to the type or the place of a block that the other one joined has no effect
+    And a change to the type of a block that the other one joined has no effect, while a move of it moves only the blocks nested in it
 
   Scenario Outline: Keep the edits made while blocks are divided or joined
     Given Alice and Bob are Editors with the same page open
@@ -419,10 +419,11 @@ Feature: US-08 Collaborate in real time
     Then both collaborators see <after>
 
     Examples:
-      | before                         | alice                             | bob                             | after                                 |
-      | the block "Hello world"        | divides it before "world"         | types "!" at its end            | the blocks "Hello " and "world!"      |
-      | the blocks "Hello" and "world" | joins "world" to the block before | types "!" at the end of "world" | the block "Helloworld!"               |
-      | the block "one two three"      | divides it before "two"           | divides it before "three"       | the blocks "one ", "two " and "three" |
+      | before                                                                 | alice                             | bob                             | after                                 |
+      | the block "Hello world"                                                | divides it before "world"         | types "!" at its end            | the blocks "Hello " and "world!"      |
+      | the blocks "Hello" and "world"                                         | joins "world" to the block before | types "!" at the end of "world" | the block "Helloworld!"               |
+      | the block "one two three"                                              | divides it before "two"           | divides it before "three"       | the blocks "one ", "two " and "three" |
+      | the blocks "red", "green" and "blue", with "blue" moved before "green" | joins "green" to the block before | types "!" at the end of "green" | the blocks "red" and "bluegreen!"     |
 
   Scenario: Follow edits as a Viewer
     Given Alice is an Editor and Bob is a Viewer in "Research"
