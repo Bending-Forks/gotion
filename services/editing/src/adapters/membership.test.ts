@@ -58,6 +58,10 @@ describe('the query to Membership', () => {
     // Another user of the workspace is a question of its own.
     assert.equal(await lookup(client).canRead(crypto.randomUUID(), workspace), false);
     assert.equal(asked.length, 2);
+    // Checks of the same pair at once share one call.
+    const other = crypto.randomUUID();
+    assert.deepEqual(await Promise.all(Array.from({ length: 10 }, () => lookup(client).canRead(other, workspace))), Array(10).fill(false));
+    assert.equal(asked.length, 3);
 
     await sleep(150);
     answers = [role('Editor')];
@@ -100,7 +104,9 @@ describe('the query to Membership', () => {
 
   test('denies an answer outside the contract, and does not keep it', async () => {
     const plain = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(200, { 'content-type': 'text/plain' }).end(JSON.stringify({ role: 'Editor' }));
-    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain]) {
+    // A redirect to where an Editor is found.
+    const moved = (req: IncomingMessage, res: ServerResponse) => (req.url === '/elsewhere' ? role('Editor')(req, res) : void res.writeHead(302, { location: '/elsewhere' }).end());
+    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain, moved]) {
       answers = [answer];
       const client = createMembershipClient(url, log, { timeout: 200 });
       assert.equal(await lookup(client).canRead(user, workspace), false);
@@ -117,5 +123,12 @@ describe('the query to Membership', () => {
     answers = [role('Editor')];
     assert.equal(await lookup(client).canRead(user, workspace), false);
     assert.equal(asked.length, 12);
+
+    // Answers outside the contract are failures too.
+    asked = [];
+    answers = [status(400)];
+    const another = createMembershipClient(url, log, { timeout: 200 });
+    for (let i = 0; i < 7; i++) assert.equal(await lookup(another).canRead(user, workspace), false);
+    assert.equal(asked.length, 6);
   });
 });
