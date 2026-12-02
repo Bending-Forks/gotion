@@ -298,7 +298,8 @@ func TestDeleteByAnchor(t *testing.T) {
 // Post comment reads the thread and saves it in one transaction: deleting the thread in between must not let the save bring it back.
 func TestDeleteByAnchorWaitsForACommentPostedMeanwhile(t *testing.T) {
 	t.Parallel()
-	store := postgres.NewStore(testdb.Open(t))
+	pool := testdb.Open(t)
+	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	thread, _ := domain.OpenThread(threadID, domain.PageAnchor(page), research, comment(t, firstID, bob))
 	if err := store.InTransaction(ctx, threadID, func(ctx context.Context) error { return store.Save(ctx, thread) }); err != nil {
@@ -329,12 +330,27 @@ func TestDeleteByAnchorWaitsForACommentPostedMeanwhile(t *testing.T) {
 	}
 	deleted := make(chan error, 1)
 	go func() { deleted <- store.DeleteByAnchor(ctx, domain.PageAnchor(page)) }()
-	// Long enough for a deletion that does not wait to finish first.
-	select {
-	case err := <-deleted:
-		t.Errorf("the threads were deleted while a comment was being posted (%v)", err)
-		deleted <- err
-	case <-time.After(300 * time.Millisecond):
+	// The comment goes on only once the deletion waits for the lock of the thread in this database.
+	waits := func() bool {
+		var n int
+		err := pool.QueryRow(ctx, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())").Scan(&n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n > 0
+	}
+	for deadline := time.Now().Add(10 * time.Second); !waits(); {
+		select {
+		case err := <-deleted:
+			t.Errorf("the threads were deleted while a comment was being posted (%v)", err)
+			deleted <- err
+		case <-time.After(10 * time.Millisecond):
+			if time.Now().Before(deadline) {
+				continue
+			}
+			t.Error("the deletion did not wait for the lock of the thread")
+		}
+		break
 	}
 	close(release)
 	if err := <-posted; err != nil {
