@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/password"
-	pg "github.com/Bending-Forks/gotion/services/account/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/rest"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
@@ -104,7 +103,7 @@ func TestRegistration(t *testing.T) {
 			t.Fatalf("Alice's registration: status %d", code)
 		}
 		hash := s.passwordHash("alice@example.com")
-		for _, address := range []string{"alice@example.com", "alice@EXAMPLE.com"} {
+		for _, address := range []string{"alice@example.com", "Alice@Example.com"} {
 			if code, _ := s.register(`{"email":"` + address + `","password":"another password"}`); code != http.StatusConflict {
 				t.Errorf("%s: status %d, want 409", address, code)
 			}
@@ -154,7 +153,7 @@ func TestRegistration(t *testing.T) {
 	})
 }
 
-func TestAFirstWorkspaceThatFailedIsCreatedLater(t *testing.T) {
+func TestAFailedFirstWorkspaceLeavesTheUserRegisteredWithNoWorkspace(t *testing.T) {
 	t.Parallel()
 	pool := testdb.Open(t)
 	down := func(context.Context, domain.UserRegistered) error { return errors.New("the database went away") }
@@ -163,53 +162,7 @@ func TestAFirstWorkspaceThatFailedIsCreatedLater(t *testing.T) {
 		t.Fatalf("status %d, want 201: Alice is registered even without her first workspace", code)
 	}
 	if users, workspaces, events := s.rows(); users != 1 || workspaces != 0 || events != 0 {
-		t.Fatalf("%d users, %d workspaces, %d events, want Alice alone", users, workspaces, events)
-	}
-
-	for range 2 {
-		if err := applyUnapplied(t.Context(), pg.NewUsers(pool), newFirstWorkspace(pool)); err != nil {
-			t.Fatal(err)
-		}
-		if users, workspaces, events := s.rows(); users != 1 || workspaces != 1 || events != 1 {
-			t.Errorf("%d users, %d workspaces, %d events, want Alice, her first workspace and its Workspace Created", users, workspaces, events)
-		}
-	}
-}
-
-func TestAStuckFirstWorkspaceDoesNotHoldUpTheNextOne(t *testing.T) {
-	t.Parallel()
-	pool := testdb.Open(t)
-	down := func(context.Context, domain.UserRegistered) error { return errors.New("the database went away") }
-	s := newServiceOn(t, pool, password.Argon2id{}, down)
-	_, alice := s.register(aliceCredentials)
-	if code, _ := s.register(`{"email":"bob@example.com","password":"Bob's password"}`); code != http.StatusCreated {
-		t.Fatalf("Bob's registration: status %d", code)
-	}
-
-	// Another transaction holds the record of Alice's event, so her attempt waits until its timeout.
-	blocker, err := pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = blocker.Rollback(context.WithoutCancel(t.Context())) }()
-	if _, err := blocker.Exec(t.Context(), "INSERT INTO user_registered_applied (user_id) VALUES ($1)", alice); err != nil {
-		t.Fatal(err)
-	}
-	if err := applyUnapplied(t.Context(), pg.NewUsers(pool), newFirstWorkspace(pool)); err == nil {
-		t.Error("Alice's stuck attempt returned no error")
-	}
-	if _, workspaces, _ := s.rows(); workspaces != 1 {
-		t.Errorf("%d workspaces, want Bob's", workspaces)
-	}
-
-	if err := blocker.Rollback(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := applyUnapplied(t.Context(), pg.NewUsers(pool), newFirstWorkspace(pool)); err != nil {
-		t.Fatal(err)
-	}
-	if _, workspaces, events := s.rows(); workspaces != 2 || events != 2 {
-		t.Errorf("%d workspaces, %d events, want Alice's and Bob's", workspaces, events)
+		t.Errorf("%d users, %d workspaces, %d events, want Alice alone", users, workspaces, events)
 	}
 }
 

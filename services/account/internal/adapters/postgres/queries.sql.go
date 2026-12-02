@@ -64,33 +64,6 @@ func (q *Queries) IsEmailAvailable(ctx context.Context, email string) (bool, err
 	return not_exists, err
 }
 
-const listUnappliedRegistrations = `-- name: ListUnappliedRegistrations :many
-SELECT user_id
-FROM users
-WHERE NOT EXISTS (SELECT 1 FROM user_registered_applied a WHERE a.user_id = users.user_id)
-ORDER BY user_id
-`
-
-func (q *Queries) ListUnappliedRegistrations(ctx context.Context) ([]string, error) {
-	rows, err := q.db.Query(ctx, listUnappliedRegistrations)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var user_id string
-		if err := rows.Scan(&user_id); err != nil {
-			return nil, err
-		}
-		items = append(items, user_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const markUserRegisteredApplied = `-- name: MarkUserRegisteredApplied :execrows
 INSERT INTO user_registered_applied (user_id)
 VALUES ($1)

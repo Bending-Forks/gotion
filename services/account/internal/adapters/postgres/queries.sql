@@ -18,9 +18,3 @@ VALUES ($1, $2);
 INSERT INTO user_registered_applied (user_id)
 VALUES ($1)
 ON CONFLICT (user_id) DO NOTHING;
-
--- name: ListUnappliedRegistrations :many
-SELECT user_id
-FROM users
-WHERE NOT EXISTS (SELECT 1 FROM user_registered_applied a WHERE a.user_id = users.user_id)
-ORDER BY user_id;

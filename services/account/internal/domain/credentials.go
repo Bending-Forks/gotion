@@ -25,9 +25,8 @@ func NewEmail(address string) (Email, error) {
 	if err != nil || parsed.Name != "" || parsed.Address != address {
 		return Email{}, ErrInvalidEmail
 	}
-	// The domain of an address is case-insensitive, its local part is not (RFC 5321), so one mailbox has one Email.
-	at := strings.LastIndex(address, "@")
-	return Email{address: address[:at] + strings.ToLower(address[at:])}, nil
+	// Gotion sends no email, so the address is only the name a user signs in with: written in any case, it is one account.
+	return Email{address: strings.ToLower(address)}, nil
 }
 
 func (e Email) String() string { return e.address }
