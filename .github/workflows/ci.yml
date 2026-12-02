@@ -379,7 +379,7 @@ jobs:
       # Nothing is reachable from outside but through the Ingress, which leads only to the client and the gateway; the gateway answers inside the cluster, and refuses a request with no sign-in token
       - run: |
           [ "$(kubectl get services --namespace gotion -o jsonpath='{.items[*].spec.type}' | tr ' ' '\n' | sort -u)" = ClusterIP ]
-          [ "$(kubectl get ingress gotion --namespace gotion -o jsonpath='{.spec.tls[*].hosts[*]} {range .spec.rules[*]}{.host}{range .http.paths[*]} {.path}={.backend.service.name}{end}{end}')" = "localhost localhost /v1=gateway /=web" ]
+          [ "$(kubectl get ingress gotion --namespace gotion -o jsonpath='{.spec.tls[*].secretName} {.spec.tls[*].hosts[*]} {range .spec.rules[*]}{.host}{range .http.paths[*]} {.path} {.pathType} {.backend.service.name}:{.backend.service.port.name}{end}{end}')" = "tls localhost localhost /v1 Prefix gateway:http / Prefix web:http" ]
           kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://gateway:8080/v1/directory 2>&1 | grep -q 401
       # The data must outlive the pod: write a message and a row with the credentials of the Secret, delete the pods, read both back from their replacements. One PostgreSQL stands for the five, which share their manifest.
       - run: |

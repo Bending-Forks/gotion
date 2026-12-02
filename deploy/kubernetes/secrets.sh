@@ -10,28 +10,30 @@ kept() {
   fi
 }
 
+# The credentials go to kubectl as files, readable only by us, since the arguments of a process are visible to every user of the host
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+
 kubectl apply -f "$(dirname "$0")/namespace.yaml"
 for service in account membership editing discussion notification; do
   kept "$service-db" && continue
   # Hexadecimal, so the password goes into a connection URL as it is
+  od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$dir/password"
   kubectl create secret generic "$service-db" --namespace gotion \
     --from-literal=POSTGRES_USER="$service" \
     --from-literal=POSTGRES_DB="$service" \
-    --from-literal=POSTGRES_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+    --from-file=POSTGRES_PASSWORD="$dir/password"
 done
 
 if ! kept token; then
-  # Both keys before the Secret: set -e stops at a failure here, not inside a command substitution in an argument of kubectl
-  key=$(openssl genpkey -algorithm ed25519)
-  public=$(printf '%s\n' "$key" | openssl pkey -pubout)
+  openssl genpkey -algorithm ed25519 -out "$dir/private"
+  openssl pkey -in "$dir/private" -pubout -out "$dir/public"
   kubectl create secret generic token --namespace gotion \
-    --from-literal=TOKEN_PRIVATE_KEY="$key" \
-    --from-literal=TOKEN_PUBLIC_KEY="$public"
+    --from-file=TOKEN_PRIVATE_KEY="$dir/private" \
+    --from-file=TOKEN_PUBLIC_KEY="$dir/public"
 fi
 
 if ! kept tls; then
-  dir=$(mktemp -d)
-  trap 'rm -rf "$dir"' EXIT
   # P-256, which every browser takes, unlike an Ed25519 certificate
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
     -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$dir/key" -out "$dir/crt"
