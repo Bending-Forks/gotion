@@ -11,16 +11,16 @@ const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 function parse({ sha, title, body }) {
   const [, type, scope, bang, description] = title.match(TITLE) ?? [];
-  // The footers are the last paragraph, when it starts with one, such as Refs: #12, and not with the end of an example
-  const footers = body.trim().split(/\n\s*\n/).pop();
+  // The footers are the last paragraph outside the code blocks, when it starts with one, such as Refs: #12
+  const footers = body.replace(/^```[^]*?^```/gm, '').trim().split(/\n\s*\n/).pop();
   const breaking = Boolean(bang) || (/^(BREAKING CHANGE|[\w-]+)(: | #)/.test(footers) && /^BREAKING[ -]CHANGE: /m.test(footers));
   return { sha, type, scope, description, breaking };
 }
 
-// The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, the Dockerfile the Go services share, and the .dockerignore Docker reads, the one next to that Dockerfile if there is one, otherwise the one at the root
+// The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, the Dockerfile the Go services share, the .dockerignore Docker reads, the one next to that Dockerfile if there is one, otherwise the one at the root, and the action of the CI that builds them
 const SHARED = {
-  go: ['go.work', 'go.work.sum', ':(glob)packages/*/go.*', ':(glob)services/*/go.*', 'services/go.Dockerfile', 'services/go.Dockerfile.dockerignore', '.dockerignore'],
-  node: ['package.json', 'package-lock.json', ':(glob)*/*/package.json', 'tsconfig.base.json', '.dockerignore'],
+  go: ['go.work', 'go.work.sum', ':(glob)packages/*/go.*', ':(glob)services/*/go.*', 'services/go.Dockerfile', 'services/go.Dockerfile.dockerignore', '.dockerignore', '.github/actions/image/'],
+  node: ['package.json', 'package-lock.json', ':(glob)*/*/package.json', 'tsconfig.base.json', '.dockerignore', '.github/actions/image/'],
 };
 
 // What the image of DIR is built from: its folder, the packages of its language and the files its language shares
@@ -66,7 +66,8 @@ export function changelog(commits) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [dir, notes] = process.argv.slice(2);
   const name = basename(dir);
-  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
+  // A large buffer, since the bodies of the dependency updates since the last release can add up to megabytes
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 28 });
   const list = (...args) => git('tag', '--list', `${name}/v*`, ...args).split('\n').filter(Boolean);
   // A tag already on HEAD is a release that a run of this job made before it failed: a rerun finishes that one, even once later releases exist
   const done = list('--points-at', 'HEAD');

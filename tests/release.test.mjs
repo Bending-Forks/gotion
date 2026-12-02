@@ -31,6 +31,7 @@ test('a breaking change makes a major release, or a minor one while the major is
   assert.equal(bump('1.4.2', [commit('fix: mention a BREAKING CHANGE: in passing')]), '1.4.3');
   assert.equal(bump('1.4.2', [commit('fix: explain the footer', 'An example:\n\nBREAKING CHANGE: the field is now name\n\nRefs: #12')]), '1.4.3');
   assert.equal(bump('1.4.2', [commit('docs: show the footer', 'For example:\n\n```\nBREAKING CHANGE: the field is now name\n```')]), null);
+  assert.equal(bump('1.4.2', [commit('docs: show the footers', 'For example:\n\n```\nfix: rename the field\n\nRefs: #12\nBREAKING CHANGE: the field is now name\n```')]), null);
   assert.equal(bump('1.4.2', [commit('fix: rename the field', 'Why.\n\nRefs: #12\nBREAKING CHANGE: the field is now name')]), '2.0.0');
 });
 
@@ -67,11 +68,11 @@ test('an image is built from its folder, the packages of its language and the fi
   const root = fileURLToPath(new URL('..', import.meta.url));
   const account = paths('services/account', root);
   assert.deepEqual(account.slice(0, 2), ['services/account/', 'packages/chassis/']);
-  assert.ok(['go.work.sum', ':(glob)services/*/go.*', 'services/go.Dockerfile'].every((path) => account.includes(path)));
+  assert.ok(['go.work.sum', ':(glob)services/*/go.*', 'services/go.Dockerfile', '.dockerignore', '.github/actions/image/'].every((path) => account.includes(path)));
   assert.ok(!account.includes('package-lock.json'));
   const web = paths('client/web', root);
   assert.deepEqual(web.slice(0, 2), ['client/web/', 'packages/crdt/']);
-  assert.ok(['package-lock.json', ':(glob)*/*/package.json'].every((path) => web.includes(path)));
+  assert.ok(['package-lock.json', ':(glob)*/*/package.json', '.github/actions/image/'].every((path) => web.includes(path)));
   assert.ok(!web.includes('go.work.sum'));
 });
 

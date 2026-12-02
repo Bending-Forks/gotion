@@ -547,8 +547,17 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      # A version names one image for good: a rerun leaves an existing tag as it is, and fails if the commit now names another image
       - if: steps.next.outputs.version
+        shell: bash
         env:
           NAME: ${{ steps.next.outputs.name }}
           VERSION: ${{ steps.next.outputs.version }}
-        run: docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY,,}/$NAME:$VERSION" "ghcr.io/${GITHUB_REPOSITORY,,}/$NAME:$GITHUB_SHA"
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/$NAME"
+          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
+          if released=$(digest "$image:$VERSION" 2> /dev/null); then
+            [ "$released" = "$(digest "$image:$GITHUB_SHA")" ]
+          else
+            docker buildx imagetools create --tag "$image:$VERSION" "$image:$GITHUB_SHA"
+          fi
