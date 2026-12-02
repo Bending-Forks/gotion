@@ -376,11 +376,13 @@ jobs:
       - run: kubectl wait --namespace gotion --for=condition=Complete job/kafka-topics --timeout=300s
       # Account, Membership and Notification exit at once until their main is written, and join the wait with it
       - run: kubectl wait --namespace gotion --for=condition=Ready pods --selector='app.kubernetes.io/name,app.kubernetes.io/name notin (account,membership,notification)' --timeout=300s
-      # Nothing is reachable from outside but through the Ingress, which leads only to the client and the gateway; the gateway answers inside the cluster, and refuses a request with no sign-in token
+      # Nothing is reachable from outside but through the Ingress, which leads only to the client and the gateway; both Services reach their pods, and the gateway refuses a request with no sign-in token
       - run: |
           [ "$(kubectl get services --namespace gotion -o jsonpath='{.items[*].spec.type}' | tr ' ' '\n' | sort -u)" = ClusterIP ]
+          [ -z "$(kubectl get services --namespace gotion -o jsonpath='{.items[*].spec.externalIPs}')" ]
           [ "$(kubectl get ingress gotion --namespace gotion -o jsonpath='{.spec.tls[*].secretName} {.spec.tls[*].hosts[*]} {range .spec.rules[*]}{.host}{range .http.paths[*]} {.path} {.pathType} {.backend.service.name}:{.backend.service.port.name}{end}{end}')" = "tls localhost localhost /v1 Prefix gateway:http / Prefix web:http" ]
           kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://gateway:8080/v1/directory 2>&1 | grep -q 401
+          kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://web:8080/
       # The data must outlive the pod: write a message and a row with the credentials of the Secret, delete the pods, read both back from their replacements. One PostgreSQL stands for the five, which share their manifest.
       - run: |
           echo survived | kubectl exec --stdin kafka-0 --namespace gotion -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic account

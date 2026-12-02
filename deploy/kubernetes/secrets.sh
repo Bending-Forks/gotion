@@ -34,8 +34,10 @@ if ! kept token; then
 fi
 
 if ! kept tls; then
-  # P-256, which every browser takes, unlike an Ed25519 certificate
+  # P-256, which every browser takes, unlike an Ed25519 certificate; a server certificate and no authority, so trusting it trusts nothing else
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-    -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$dir/key" -out "$dir/crt"
+    -subj /CN=localhost -addext subjectAltName=DNS:localhost \
+    -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
+    -keyout "$dir/key" -out "$dir/crt"
   kubectl create secret tls tls --namespace gotion --cert "$dir/crt" --key "$dir/key"
 fi
