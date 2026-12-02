@@ -502,7 +502,7 @@ An opaque token puts Account on the path of every request. With a shared secret,
 - After a successful Sign in, the REST adapter of Account signs a JWT with `alg: EdDSA` whose claims are only `sub`, the `UserId`, `iat` and `exp`, 8 hours later: no role (ADR-03) and no email address. The domain and the application services of Account do not know the token.
 - Account sets it in the cookie `__Host-gotion-token`, with `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/` and a `Max-Age` of 8 hours.
 - The gateway checks the cookie on every REST request but Register and Sign in, and on the upgrade of every WebSocket: the signature against the public key of Account, `EdDSA` as the only algorithm accepted, and `exp`, which is required. A missing, invalid or expired token gets a 401, and the client shows the sign-in. The gateway also refuses the upgrade of a WebSocket whose `Origin` is not the one of Gotion.
-- The gateway removes any `X-User-Id` header from the request of the client and sets it to the `sub` of the token. The services take the identity of the user only from that header: no client reaches them but through the gateway, since the Ingress routes only to the web client and to the gateway.
+- The gateway removes any `X-User-Id` header from the request of the client and sets it to the `sub` of the token. The services take the identity of the user only from that header. For traffic from outside the cluster, the Ingress routes only to the web client and the gateway.
 - Only Account holds the private key, from a Secret; the gateway reads the public key from its configuration. The installation generates the key pair, which is never committed. The keys are not rotated.
 - Both sides use `golang-jwt/jwt/v5` with `crypto/ed25519`, in a `token/` package of the Go chassis ([ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries)) that only Account and the gateway import. Editing reads the header and has no JWT code.
 - No refresh token and no sign-out: US-01 asks for neither.
@@ -521,7 +521,7 @@ On the bad side:
 - The user signs in again every 8 hours.
 - The client and the API must stay on one site. Serving them from different sites reopens this record.
 - Changing the key pair signs every user out.
-- The services trust `X-User-Id`: whatever reaches a service without going through the gateway can act as any user. The choice holds only while the gateway is the one way in.
+- The services trust `X-User-Id`. Without NetworkPolicies, any pod inside the cluster can reach a service directly and supply another user's identity. A NetworkPolicy can restrict which pods may connect to each service and on which ports. A pod allowed to connect to a port can reach every HTTP route served on that port.
 
 **Compliance.**
 
