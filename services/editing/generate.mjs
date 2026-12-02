@@ -1,4 +1,4 @@
-// Generates the TypeScript types of the contracts Editing reads or writes, into the adapters that use them: they are committed and never edited by hand (ADR-08).
+// Generates the TypeScript types of the contracts Editing reads or writes, into the adapters that use them: they are committed and never edited by hand.
 // - the events Editing publishes, from the JSON Schema of their bodies in api/events/, and the envelope of every event, from api/envelope.schema.json at the root of the repository, into src/adapters/events/;
 // - the events it consumes, from the api/events/ of Account and Membership, into the folder of the consumer of each;
 // - the queries of Membership, from its OpenAPI specification, into src/adapters/membership-api.ts.
