@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comment, digest, properties, proposals, settled, state, taskIds, type, verdict } from '../.github/scripts/notion.mjs';
+import { ci, comment, digest, properties, proposals, review, settled, state, taskIds, type, verdict } from '../.github/scripts/notion.mjs';
 
 const id = '41bf720c4b16817aac38e36d2d0cecf0';
 
@@ -30,19 +30,42 @@ test('takes the Conventional Commits type of the title, with or without scope, b
   assert.equal(type('Update the README'), null);
 });
 
+test('maps the success check of the head to the CI: pending until it completes, passed only when it succeeds', () => {
+  assert.equal(ci(undefined), 'Pending');
+  assert.equal(ci({ status: 'in_progress', conclusion: null }), 'Pending');
+  assert.equal(ci({ status: 'completed', conclusion: 'success' }), 'Passed');
+  assert.equal(ci({ status: 'completed', conclusion: 'failure' }), 'Failed');
+  assert.equal(ci({ status: 'completed', conclusion: 'cancelled' }), 'Failed');
+});
+
+test('maps the review decision, and to none when the base requires no review', () => {
+  assert.equal(review('REVIEW_REQUIRED'), 'Waiting');
+  assert.equal(review('APPROVED'), 'Approved');
+  assert.equal(review('CHANGES_REQUESTED'), 'Changes requested');
+  assert.equal(review(null), null);
+});
+
 test('builds the properties of the page, with no merge date until the merge', () => {
   const pr = { number: 7, title: 'feat: "quoted"', html_url: 'https://github.com/x/y/pull/7', state: 'open', draft: false,
-    user: { login: 'someone' }, head: { ref: 'feat/x' }, created_at: '2026-11-19T09:00:00Z', merged_at: null,
-    labels: [{ id: 1, name: 'editing', color: 'ededed' }, { id: 2, name: 'crdt', color: 'ededed' }] };
+    user: { login: 'someone' }, head: { ref: 'feat/x' }, base: { ref: 'main' }, created_at: '2026-11-19T09:00:00Z', merged_at: null,
+    labels: [{ id: 1, name: 'editing', color: 'ededed' }, { id: 2, name: 'crdt', color: 'ededed' }],
+    additions: 120, deletions: 4, changed_files: 3, check: { status: 'completed', conclusion: 'success' }, decision: 'APPROVED',
+    reviews: [{ state: 'APPROVED', author: { login: 'other' } }, { state: 'CHANGES_REQUESTED', author: { login: 'third' } }] };
   const p = properties(pr, [id]);
   assert.equal(p.Title.title[0].text.content, '#7 feat: "quoted"');
   assert.equal(p.State.status.name, 'Open');
   assert.equal(p.Type.select.name, 'feat');
   assert.equal(properties({ ...pr, title: 'no type' }, []).Type.select, null);
+  assert.equal(p.Base.rich_text[0].text.content, 'main');
   assert.equal(p.Merged.date, null);
   assert.deepEqual(p.Tasks.relation, [{ id }]);
   assert.deepEqual(p.Labels.multi_select, [{ name: 'editing' }, { name: 'crdt' }]);
   assert.deepEqual(properties({ ...pr, labels: [] }, []).Labels.multi_select, []);
+  assert.deepEqual([p.Additions.number, p.Deletions.number, p.Files.number], [120, 4, 3]);
+  assert.equal(p.CI.select.name, 'Passed');
+  assert.equal(p.Review.select.name, 'Approved');
+  assert.equal(properties({ ...pr, decision: null }, []).Review.select, null);
+  assert.deepEqual(p['Approved by'].multi_select, [{ name: 'other' }]);
 });
 
 const url = 'https://github.com/x/y/pull/7';

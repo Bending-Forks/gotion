@@ -1,13 +1,20 @@
 name: Notion
 
 # Labels each pull request by the parts of the repository it changes (.github/labeler.yml), keeps the Pull Requests
-# database on Notion in step with GitHub, related to the Tasks Tracker through the Notion links in the description of each
-# pull request, moves to Done the tasks a merged pull request completes, and applies to the descriptions of other tasks
-# the proposals of its Linked tasks section, or drops them if it is closed without a merge. The logic is in
-# .github/scripts/notion.mjs. Separate from the CI: it checks nothing, and a Notion outage must not turn `success` red.
+# database on Notion in step with GitHub, its reviews and the outcome of its CI included, related to the Tasks Tracker
+# through the Notion links in the description of each pull request, moves to Done the tasks a merged pull request
+# completes, and applies to the descriptions of other tasks the proposals of its Linked tasks section, or drops them if it
+# is closed without a merge. The logic is in .github/scripts/notion.mjs. Separate from the CI: it checks nothing, and a
+# Notion outage must not turn `success` red; it learns the outcome of the CI from workflow_run instead.
 on:
   pull_request:
     types: [opened, edited, synchronize, labeled, unlabeled, reopened, closed, ready_for_review, converted_to_draft]
+  # The ruleset dismisses an approval on every push
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
   push:
     branches: [main]
 
@@ -15,18 +22,24 @@ permissions:
   contents: read
   pull-requests: read
 
-# One run at a time per pull request: each writes the whole page from its event, so a newer event can replace a waiting one.
+# One run at a time per pull request: each writes the whole page as GitHub has it then, so a newer event can replace a
+# waiting one.
 # A merge comes both as the push of the head of the pull request onto main and as its closed event: grouped by that head,
 # the two never run together, or both would apply the proposals before either leaves the comment that settles them.
+# A run of the CI goes with its pull request; one on main with nothing, since its github.sha, the head of main, may be
+# that of a merge.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.merged && github.event.pull_request.head.sha || github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.merged && github.event.pull_request.head.sha || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || github.event_name == 'workflow_run' && github.run_id || github.sha }}
 
 jobs:
   pull-requests:
+    # A run of the CI on main concerns no pull request
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write # the labeler
+      checks: read # the `success` check of the CI
     steps:
       - uses: actions/checkout@v7
         with:

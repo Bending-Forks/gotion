@@ -1,6 +1,7 @@
 // Keeps the Pull Requests database on Notion in step with GitHub, for the notion.yml workflow:
-// - on every pull_request event the page of the pull request gets its title, state, author, branch, labels and dates,
-//   and its Tasks relation becomes the tasks of the Tasks Tracker that the description links to;
+// - on every event of a pull request, its reviews and the CI runs on it included, the page of the pull request gets its
+//   title, state, author, branches, labels, dates, size, the outcome of the CI and the review, and its Tasks relation
+//   becomes the tasks of the Tasks Tracker that the description links to;
 // - when a pull request is merged, each of its tasks moves to Done once none of the task's pull requests is still open;
 // - when a pull request is merged or closed, the proposals of its Linked tasks section, which the task-batch skill
 //   writes, are applied to the descriptions of those tasks or dropped, with a comment on each task.
@@ -31,6 +32,14 @@ export function state(pr) {
 // The Conventional Commits type of the title, after a prefix in brackets such as the "[interrotto]" of the nightly job
 export const type = (title) => title.match(/^(?:\[[^\]]*\]\s*)?([a-z]+)(?:\([^)]*\))?!?:/)?.[1] ?? null;
 
+// The `success` check of the CI on the head of the pull request: Pending until it completes, as when a push has just
+// started a new run
+export const ci = (check) => (check?.status !== 'completed' ? 'Pending' : check.conclusion === 'success' ? 'Passed' : 'Failed');
+
+// The reviewDecision of GitHub, null when the base branch requires no review
+export const review = (decision) => ({ REVIEW_REQUIRED: 'Waiting', APPROVED: 'Approved', CHANGES_REQUESTED: 'Changes requested' })[decision] ?? null;
+
+// pr is the pull request of the REST API with the check of `ci`, the decision of `review` and its latest reviews
 export function properties(pr, tasks) {
   return {
     Title: { title: [{ text: { content: `#${pr.number} ${pr.title}` } }] },
@@ -40,10 +49,17 @@ export function properties(pr, tasks) {
     State: { status: { name: state(pr) } },
     Author: { select: { name: pr.user.login } },
     Branch: { rich_text: [{ text: { content: pr.head.ref } }] },
+    Base: { rich_text: [{ text: { content: pr.base.ref } }] },
     Opened: { date: { start: pr.created_at } },
     Merged: { date: pr.merged_at ? { start: pr.merged_at } : null },
     Tasks: { relation: tasks.map((id) => ({ id })) },
     Labels: { multi_select: pr.labels.map(({ name }) => ({ name })) },
+    Additions: { number: pr.additions },
+    Deletions: { number: pr.deletions },
+    Files: { number: pr.changed_files },
+    CI: { select: { name: ci(pr.check) } },
+    Review: { select: review(pr.decision) && { name: review(pr.decision) } },
+    'Approved by': { multi_select: pr.reviews.filter((r) => r.state === 'APPROVED' && r.author).map((r) => ({ name: r.author.login })) },
   };
 }
 
@@ -147,19 +163,39 @@ async function settle(pr) {
   }
 }
 
+// The pull request as GitHub has it now rather than as the event saw it: the labeler step of notion.yml has just changed
+// its labels, and the review and the CI come from other events
+async function current(number) {
+  const { GH_TOKEN, GITHUB_REPOSITORY } = process.env;
+  const github = (path, method, body) => call(`https://api.github.com/${path}`, GH_TOKEN, method, body);
+  const pr = await github(`repos/${GITHUB_REPOSITORY}/pulls/${number}`);
+  const [owner, name] = GITHUB_REPOSITORY.split('/');
+  const query = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    reviewDecision latestOpinionatedReviews(first: 50, writersOnly: true) { nodes { state author { login } } } } } }`;
+  const { data, errors } = await github('graphql', 'POST', { query, variables: { owner, name, number } });
+  if (errors) throw new Error(`GraphQL: ${JSON.stringify(errors)}`);
+  const { reviewDecision, latestOpinionatedReviews } = data.repository.pullRequest;
+  const { check_runs } = await github(`repos/${GITHUB_REPOSITORY}/commits/${pr.head.sha}/check-runs?check_name=success&filter=latest`);
+  return { ...pr, check: check_runs[0], decision: reviewDecision, reviews: latestOpinionatedReviews.nodes };
+}
+
 async function main() {
   const { NOTION_API_TOKEN, GH_TOKEN, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
   if (!NOTION_API_TOKEN) return console.log('::notice::NOTION_API_TOKEN is not set: nothing to do');
-  if (GITHUB_EVENT_NAME === 'pull_request') {
-    const { pull_request } = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
-    // The labeler step of notion.yml has just changed the labels, so those in the event are out of date
-    const labels = await call(`${pull_request.issue_url}/labels?per_page=100`, GH_TOKEN);
-    return sync({ ...pull_request, labels });
+  const event = JSON.parse(await readFile(GITHUB_EVENT_PATH, 'utf8'));
+  if (GITHUB_EVENT_NAME !== 'push') {
+    // A run of the CI names the pull requests whose head it ran on
+    const numbers = event.pull_request ? [event.pull_request.number] : event.workflow_run.pull_requests.map((p) => p.number);
+    for (const number of numbers) await sync(await current(number));
+    return;
   }
   // scripts/ff-merge.sh moves main onto the head of the pull request, so the pushed commit is that head. GitHub may not
   // have marked the pull request merged yet, so the push itself says it is.
   const prs = await call(`https://api.github.com/repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls`, GH_TOKEN);
-  for (const pr of prs.filter((p) => p.head.sha === GITHUB_SHA)) await sync({ ...pr, merged_at: pr.merged_at ?? new Date().toISOString() });
+  for (const pr of prs.filter((p) => p.head.sha === GITHUB_SHA)) {
+    const merged = await current(pr.number);
+    await sync({ ...merged, merged_at: merged.merged_at ?? new Date().toISOString() });
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
