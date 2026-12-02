@@ -17,6 +17,7 @@ import (
 	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
+	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
 	"github.com/Bending-Forks/gotion/packages/chassis/logging"
 	"github.com/Bending-Forks/gotion/packages/chassis/metrics"
@@ -25,6 +26,7 @@ import (
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/packages/chassis/server"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/editing"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/kafka"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/membership"
 	pg "github.com/Bending-Forks/gotion/services/discussion/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/rest"
@@ -79,6 +81,8 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("start the outbox: %w", err)
 	}
+	consumers := consumer.NewRouter(brokers, "discussion", pool, logger)
+	kafka.Register(consumers, app.NewDeleteThreads(pg.NewStore(pool)), logger)
 	api, err := newAPI(pool, membershipURL, editingURL)
 	if err != nil {
 		return err
@@ -98,12 +102,17 @@ func run(logger *slog.Logger) error {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
-	// The Forwarder runs beside the server; the failure of either stops both.
+	// The Forwarder and the consumers run beside the server; the failure of any of them stops all.
 	ctx, cancel := context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		if err := forwarder.Run(ctx); err != nil && ctx.Err() == nil {
 			cancel(fmt.Errorf("outbox forwarder: %w", err))
+		}
+	})
+	wg.Go(func() {
+		if err := consumers.Run(ctx); err != nil && ctx.Err() == nil {
+			cancel(fmt.Errorf("consumers: %w", err))
 		}
 	})
 	logger.Info("HTTP server listening", "addr", listener.Addr().String())

@@ -1,0 +1,76 @@
+package kafka
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
+	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/postgres"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/domain"
+)
+
+// Topic is the channel of every event of Editing.
+const Topic = "editing"
+
+// Register has router apply Page Deleted and Block Deleted.
+func Register(router *consumer.Router, deletions *app.DeleteThreads, logger *slog.Logger) {
+	router.Handle(Topic, "PageDeleted", 1, PageDeleted(deletions, logger))
+	router.Handle(Topic, "BlockDeleted", 1, BlockDeleted(deletions, logger))
+}
+
+// PageDeleted deletes the threads of the page, those on its blocks included. Each sub-page deleted with it has a Page Deleted of its own.
+func PageDeleted(deletions *app.DeleteThreads, logger *slog.Logger) consumer.Handler {
+	return handler(deletions, logger, func(data []byte) (domain.Anchor, error) {
+		var body PageDeletedV1
+		if err := json.Unmarshal(data, &body); err != nil {
+			return domain.Anchor{}, err
+		}
+		page, err := pageID(body.PageId)
+		return domain.PageAnchor(page), err
+	})
+}
+
+// BlockDeleted deletes the threads on the block. The sub-pages of its page blocks have a Page Deleted of their own.
+func BlockDeleted(deletions *app.DeleteThreads, logger *slog.Logger) consumer.Handler {
+	return handler(deletions, logger, func(data []byte) (domain.Anchor, error) {
+		var body BlockDeletedV1
+		if err := json.Unmarshal(data, &body); err != nil {
+			return domain.Anchor{}, err
+		}
+		page, err := pageID(body.PageId)
+		if err != nil {
+			return domain.Anchor{}, err
+		}
+		block, err := domain.NewBlockID(body.BlockId.Replica, body.BlockId.Counter)
+		return domain.BlockAnchor(page, block), err
+	})
+}
+
+// handler deletes the threads of the anchor that deleted reads in the data of the event, in the transaction of the router.
+// An event outside the schema of Editing is logged and skipped: delivered again, it would fail the same way and hold up its partition.
+func handler(deletions *app.DeleteThreads, logger *slog.Logger, deleted func(data []byte) (domain.Anchor, error)) consumer.Handler {
+	return func(ctx context.Context, tx pgx.Tx, e event.EventEnvelope) error {
+		data, err := json.Marshal(e.Data)
+		var anchor domain.Anchor
+		if err == nil {
+			anchor, err = deleted(data)
+		}
+		if err != nil {
+			logger.ErrorContext(ctx, "skip an event of Editing outside its schema", "type", e.Type, "eventId", e.EventId, "err", err)
+			return nil
+		}
+		return deletions.Handle(postgres.WithTransaction(ctx, tx), anchor)
+	}
+}
+
+// pageID takes a UUID only, the type of the page of a thread in the database.
+func pageID(id string) (domain.PageID, error) {
+	u, err := uuid.Parse(id)
+	return domain.PageID(u.String()), err
+}

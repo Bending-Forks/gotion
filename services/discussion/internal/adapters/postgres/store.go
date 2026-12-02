@@ -36,13 +36,18 @@ func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 type txKey struct{}
 
+// WithTransaction returns a context in which the Store works in tx, as in the transaction a consumer of the chassis gives its handler.
+func WithTransaction(ctx context.Context, tx pgx.Tx) context.Context {
+	return context.WithValue(ctx, txKey{}, tx)
+}
+
 // InTransaction takes the lock of the thread before fn writes anything, so the outbox sends the events of a thread in order.
 func (s *Store) InTransaction(ctx context.Context, thread domain.ThreadID, fn func(ctx context.Context) error) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := New(tx).LockThread(ctx, string(thread)); err != nil {
 			return fmt.Errorf("lock thread %s: %w", thread, err)
 		}
-		return fn(context.WithValue(ctx, txKey{}, tx))
+		return fn(WithTransaction(ctx, tx))
 	})
 }
 

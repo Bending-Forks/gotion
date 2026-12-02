@@ -12,8 +12,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
+	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/kafka"
+	pg "github.com/Bending-Forks/gotion/services/discussion/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/rest"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/testdb"
 )
 
@@ -31,6 +40,9 @@ type service struct {
 	api            http.Handler
 	membershipDown atomic.Bool
 	countOutbox    func() int
+	// handlers are those of the events of Editing, by type.
+	handlers map[string]consumer.Handler
+	consume  func(h consumer.Handler, e event.EventEnvelope) error
 }
 
 func newService(t *testing.T) *service {
@@ -73,6 +85,15 @@ func newService(t *testing.T) *service {
 		t.Fatal(err)
 	}
 	s.api = rest.NewHandler(server, http.NewServeMux(), slog.New(slog.DiscardHandler))
+	deletions := app.NewDeleteThreads(pg.NewStore(pool))
+	s.handlers = map[string]consumer.Handler{
+		"PageDeleted":  kafka.PageDeleted(deletions, slog.New(slog.DiscardHandler)),
+		"BlockDeleted": kafka.BlockDeleted(deletions, slog.New(slog.DiscardHandler)),
+	}
+	// As the router of the chassis does, without the record of the applied events: each delivery runs the handler again.
+	s.consume = func(h consumer.Handler, e event.EventEnvelope) error {
+		return pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error { return h(t.Context(), tx, e) })
+	}
 	s.countOutbox = func() int {
 		var n int
 		if err := pool.QueryRow(t.Context(), "SELECT count(*) FROM watermill_outbox").Scan(&n); err != nil {
@@ -262,4 +283,61 @@ func TestMembershipThatDoesNotAnswerRefusesTheCommand(t *testing.T) {
 	if n := s.countOutbox(); n != 1 {
 		t.Errorf("%d events in the outbox, want only the first", n)
 	}
+}
+
+// deliver hands an event of Editing with data to its handler.
+func (s *service) deliver(eventType, data string) {
+	s.t.Helper()
+	e := event.EventEnvelope{EventId: uuid.NewString(), Type: eventType, Version: 1, AggregateId: page, OccurredAt: time.Now().UTC()}
+	if err := json.Unmarshal([]byte(data), &e.Data); err != nil {
+		s.t.Fatal(err)
+	}
+	if err := s.consume(s.handlers[eventType], e); err != nil {
+		s.t.Fatalf("%s: %v", eventType, err)
+	}
+}
+
+func TestRemoveDiscussionsWhenTheirAnchorIsDeleted(t *testing.T) {
+	t.Parallel()
+	for _, anchor := range []struct {
+		name, eventType, data string
+		// keepsPageThread is whether the thread on the whole page outlives the deletion.
+		keepsPageThread bool
+	}{
+		{"a sub-page", "PageDeleted", fmt.Sprintf(`{"pageId":%q}`, page), false},
+		{"a block", "BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":3,"counter":12},"pageBlocks":[]}`, page), true},
+	} {
+		t.Run(anchor.name, func(t *testing.T) {
+			t.Parallel()
+			s := newService(t)
+			onPage := s.open(alice)
+			if code := s.do(http.MethodPost, "/v1/pages/"+page+"/threads", bob, `{"text":"And this?","blockId":{"replica":3,"counter":12}}`, nil); code != http.StatusCreated {
+				t.Fatalf("open a thread on the block: status %d", code)
+			}
+			// Kafka delivers at least once: the same deletion twice removes the threads once.
+			for range 2 {
+				s.deliver(anchor.eventType, anchor.data)
+			}
+			threads := s.threads(alice)
+			if anchor.keepsPageThread {
+				if len(threads) != 1 || threads[0].ThreadID != onPage {
+					t.Errorf("threads = %+v, want only the one on the page", threads)
+				}
+			} else if len(threads) != 0 {
+				t.Errorf("threads = %+v, want none", threads)
+			}
+		})
+	}
+
+	t.Run("an event outside the schema of Editing is skipped", func(t *testing.T) {
+		t.Parallel()
+		s := newService(t)
+		s.open(alice)
+		s.deliver("PageDeleted", `{"pageId":"page"}`)
+		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":0,"counter":12},"pageBlocks":[]}`, page))
+		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q}`, page))
+		if threads := s.threads(alice); len(threads) != 1 {
+			t.Errorf("threads = %+v, want the open one", threads)
+		}
+	})
 }
