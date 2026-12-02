@@ -45,11 +45,12 @@ test('a deleted manifest builds the images of its language too, though its modul
   assert.deepEqual(jobs(['packages/crdt/package.json'], withoutCrdt).images, ['services/editing', 'client/web']);
 });
 
-test('publish pushes the image of every service and client that a pull request can build', () => {
+test('publish pushes, and release releases, the image of every service and client that a pull request can build', () => {
   const found = modules(fileURLToPath(new URL('..', import.meta.url)));
   const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
-  const published = ci.match(/^ {8}dir: \[(.+)\]$/m)[1].split(',').map((dir) => dir.trim());
-  assert.deepEqual(published.toSorted(), deployables(found).toSorted());
+  const lists = [...ci.matchAll(/^ {8}dir: \[(.+)\]$/gm)].map(([, list]) => list.split(',').map((dir) => dir.trim()).toSorted());
+  assert.equal(lists.length, 2);
+  for (const list of lists) assert.deepEqual(list, deployables(found).toSorted());
 });
 
 test('a change in a file that every module of a language builds with runs all of them', () => {

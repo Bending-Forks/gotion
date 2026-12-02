@@ -504,3 +504,48 @@ jobs:
         with:
           dir: ${{ matrix.dir }}
           push: true
+
+  # Once every image of the commit is published, a release of each service and of the client that has a feature or a fix since its last one, with the rules of .github/scripts/release.mjs: it tags the commit <name>/v<version>, writes the changelog into a GitHub Release and adds the version to the image already published for the commit, without building it again
+  release:
+    needs: publish
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same list as publish: tests/changes.test.mjs fails if they differ
+        dir: [services/account, services/discussion, services/editing, services/gateway, services/membership, services/notification, client/web]
+    # One release of a service at a time, so two pushes in a row cannot compute the same version
+    concurrency:
+      group: release-${{ matrix.dir }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      # The whole history, with the tags of the earlier releases
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - id: next
+        run: node .github/scripts/release.mjs ${{ matrix.dir }} notes.md | tee -a "$GITHUB_OUTPUT"
+      - if: steps.next.outputs.version
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - if: steps.next.outputs.version
+        env:
+          NAME: ${{ steps.next.outputs.name }}
+          VERSION: ${{ steps.next.outputs.version }}
+        run: docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY,,}/$NAME:$VERSION" "ghcr.io/${GITHUB_REPOSITORY,,}/$NAME:$GITHUB_SHA"
+      - if: steps.next.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.next.outputs.name }}
+          VERSION: ${{ steps.next.outputs.version }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes-file notes.md
