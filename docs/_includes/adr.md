@@ -142,7 +142,7 @@ keystroke, against the 500 ms (p95) of QA-01.
   tree;
 - the log is the Event Sourcing of Editing: after a restart Editing replays it onto the tree
   from the last snapshot;
-- the ack is where the timer of the QA-01 SLI stops, and where the timer of QA-02 starts;
+- the instant of the ack is when Editing sends it, once the append has committed, and the relays to the other collaborators leave at that same instant: there the interval of QA-01 ends and the one of QA-02 starts. Taking instead the instant the author receives it would start QA-02 on the client of the author, which gets the ack in no fixed order with the others getting the relays. Since the clocks of the clients and of Editing differ, each interval is timed on one clock, in a way that errs on the long side ([Observability](#observability));
 - the ack names the operation by its identity and gives its sequence number in the log. A replica that reconnects, after its connection drops or Editing crashes, submits again the operations it has no ack for, and Editing acknowledges again, without appending it twice, one that is already in the log, provided it is the same operation, and closes the connection as malformed otherwise (QA-04).
 
 **Consequences.** On the good side:
@@ -166,8 +166,7 @@ On the bad side:
 
 - The chaos test of QA-04 kills Editing under load and checks that every acknowledged operation
   is in the page after the restart.
-- The SLI of QA-01 is measured from the submit to the ack, so an ack sent before the append
-  shows up as a broken test, not as a better number.
+- The SLI of QA-01 is measured from the keystroke to the arrival of the ack, and a test of the application service holds back the commit of an append and checks that no ack leaves before it, so an ack sent before the append shows up as a broken test, not as a better number.
 
 ### ADR-03: Editing keeps a local copy of the roles, Account and Discussion ask Membership
 

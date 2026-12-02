@@ -43,12 +43,14 @@ Readiness leaves out the services a service queries: a Membership that is down i
 
 | Scenario | Metric | Measured in |
 |---|---|---|
-| QA-01 | Time from a keystroke to its render; time from an operation to its ack | The client; Editing |
-| QA-02 | Time from the ack of an operation to its render in another client | The client |
+| QA-01 | Time from a keystroke to its render, and to the arrival of its ack; time from receiving an operation to sending its ack | The client; Editing |
+| QA-02 | Time from receiving the operation of another collaborator to its render, plus the last round trip the client timed | The client |
 | QA-03 | Time from opening a page to the page accepting input | The client |
 | QA-04 | Restarts; time to replay the session logs; time from a crash to readiness | Every service; Editing |
 | QA-06 | Lag from the change in Membership to its application in the local copy of the roles, including the wait in the outbox | Membership; Editing |
 | QA-07 | Failed and throttled sign-ins | Account |
+
+QA-01 ends and QA-02 starts when Editing sends the ack, at the same instant as the relays ([ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)). The clocks of the browsers and of Editing are not synchronized, so no interval that starts on one machine and ends on another is timed directly: each measure runs on one clock, and errs on the long side. For QA-01 the client times from the keystroke to the arrival of the ack, which adds the way back of the ack to the interval; the share of Editing, from receiving the operation to sending its ack, tells a slow server from a slow network. For QA-02 the client cannot see when Editing sent an operation, so it times from its arrival to the render and adds the last round trip it timed, from Submit edit to its ack, or from Join session to Session Joined before it has submitted anything: a round trip covers the way from Editing to the client, and the way there too.
 
 The client sends its measures to Editing through the gateway, off the WebSocket of the session, so they never delay the operations they measure. The dashboards and alerts are in [Monitoring](implementation.html#monitoring).
 
