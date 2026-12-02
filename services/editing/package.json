@@ -7,7 +7,7 @@
     "start": "node src/main.ts",
     "build": "tsc",
     "test": "node --test \"src/**/*.test.ts\"",
-    "generate": "node gen-events.mjs"
+    "generate": "node generate.mjs"
   },
   "dependencies": {
     "@confluentinc/kafka-javascript": "1.11.0",
@@ -15,12 +15,15 @@
     "fastify": "5.12.8",
     "fastify-metrics": "15.0.1",
     "node-pg-migrate": "9.0.0",
+    "opossum": "10.0.0",
     "pg": "8.23.1"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
+    "@types/opossum": "8.1.9",
     "@types/pg": "8.23.1",
     "json-schema-to-typescript": "16.0.0",
+    "openapi-typescript": "7.13.0",
     "typescript": "7.0.2"
   }
 }

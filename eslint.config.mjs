@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint'
 
 export default defineConfig(
   // The output of Vite, and the types generated from api/, never edited by hand
-  globalIgnores(['**/dist/', 'client/web/src/api/generated/', 'services/editing/src/adapters/events/']),
+  globalIgnores(['**/dist/', 'client/web/src/api/generated/', 'services/editing/src/adapters/events/', 'services/editing/src/adapters/*-events/*.v*.ts', 'services/editing/src/adapters/membership-api.ts']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, tseslint.configs.recommended],
