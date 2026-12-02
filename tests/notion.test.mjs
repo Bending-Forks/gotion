@@ -61,7 +61,7 @@ test('builds the properties of the page, with no merge date until the merge', ()
   assert.deepEqual(p.Tasks.relation, [{ id }]);
   assert.deepEqual(p.Labels.multi_select, [{ name: 'editing' }, { name: 'crdt' }]);
   assert.deepEqual(properties({ ...pr, labels: [] }, []).Labels.multi_select, []);
-  assert.deepEqual([p.Additions.number, p.Deletions.number, p.Files.number], [120, 4, 3]);
+  assert.deepEqual([p.Adds.number, p.Dels.number, p.Files.number], [120, 4, 3]);
   assert.equal(p.CI.select.name, 'Passed');
   assert.equal(p.Review.select.name, 'Approved');
   assert.equal(properties({ ...pr, decision: null }, []).Review.select, null);
