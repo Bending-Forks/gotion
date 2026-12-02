@@ -46,24 +46,36 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 		{s.Editing, []string{"/v1/pages/"}},
 		{s.Discussion, []string{"/v1/pages/{pageId}/threads", "/v1/pages/{pageId}/threads/", "/v1/threads/"}},
 	} {
-		forward := forwarder(func(*http.Request) *url.URL { return route.target }, transport, logger)
-		// A deadline on the whole exchange, so a service that stops reading the body is cut off too.
-		bounded := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), timeout)
-			defer cancel()
-			forward.ServeHTTP(w, r.WithContext(ctx))
-		})
+		forward := bounded(forwarder(func(*http.Request) *url.URL { return route.target }, transport, logger), timeout)
 		for _, pattern := range route.patterns {
-			mux.Handle(pattern, bounded)
+			mux.Handle(pattern, forward)
 		}
 	}
-	// The session of page P goes to the instance hash(P) mod N, the one relay of P. No deadline: the WebSocket lasts as long as the page stays open.
-	mux.Handle("/v1/pages/{pageId}/session", forwarder(func(r *http.Request) *url.URL {
+	// The session of page P goes to the instance hash(P) mod N, the one relay of P.
+	session := forwarder(func(r *http.Request) *url.URL {
 		h := fnv.New32a()
 		h.Write([]byte(r.PathValue("pageId")))
 		return s.EditingInstances[h.Sum32()%uint32(len(s.EditingInstances))]
-	}, transport, logger))
+	}, transport, logger)
+	plain := bounded(session, timeout)
+	mux.Handle("/v1/pages/{pageId}/session", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// No deadline on a WebSocket, which lasts as long as its page stays open; the transport still bounds its handshake.
+		if r.Header.Get("Upgrade") != "" {
+			session.ServeHTTP(w, r)
+			return
+		}
+		plain.ServeHTTP(w, r)
+	}))
 	return mux
+}
+
+// bounded puts a deadline of timeout on the whole exchange, so a service that stops reading the body is cut off too.
+func bounded(forward http.Handler, timeout time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
+		forward.ServeHTTP(w, r.WithContext(ctx))
+	})
 }
 
 // forwarder forwards each request to the base URL that target picks for it.

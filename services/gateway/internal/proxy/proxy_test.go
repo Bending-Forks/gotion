@@ -158,11 +158,12 @@ func TestServiceThatDoesNotAnswerGetsABadGateway(t *testing.T) {
 	silent := fakeService(t, "membership", got, func(http.ResponseWriter, *http.Request) { <-answered })
 	// Registered after the server, so it runs before the server closes and waits for this handler.
 	t.Cleanup(func() { close(answered) })
-	handler := proxy.New(proxy.Services{Account: refused, Membership: silent, Editing: refused, Discussion: refused, EditingInstances: []*url.URL{refused}}, 100*time.Millisecond, slog.New(slog.DiscardHandler))
+	handler := proxy.New(proxy.Services{Account: refused, Membership: silent, Editing: refused, Discussion: refused, EditingInstances: []*url.URL{silent}}, 100*time.Millisecond, slog.New(slog.DiscardHandler))
 
 	for name, uri := range map[string]string{
 		"refuses the connection": "/v1/sessions",
 		"never answers":          "/v1/workspaces/0b4f3c1e-0000-4000-8000-000000000001/members",
+		"never answers a session request that is no upgrade": "/v1/pages/7a9e0000-0000-4000-8000-000000000001/session",
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
