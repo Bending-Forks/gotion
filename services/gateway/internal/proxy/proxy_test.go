@@ -127,6 +127,7 @@ func TestPathsOfNoClientAPIAreNotForwarded(t *testing.T) {
 		"/internal/v1/users?email=alice@example.com",
 		"/internal/v1/users/" + alice + "/workspaces",
 		"/v1/notifications",
+		"/v1/",
 		"/v1",
 		"/v1/pages",
 		"/v1/threads",
@@ -138,8 +139,8 @@ func TestPathsOfNoClientAPIAreNotForwarded(t *testing.T) {
 
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, uri, nil))
 
-			if all := got.all(); rec.Code != http.StatusNotFound || len(all) != 0 {
-				t.Fatalf("status %d, arrivals %+v", rec.Code, all)
+			if all := got.all(); rec.Code != http.StatusNotFound || rec.Header().Get("Content-Type") != "application/problem+json" || len(all) != 0 {
+				t.Fatalf("status %d, %s, arrivals %+v", rec.Code, rec.Header().Get("Content-Type"), all)
 			}
 		})
 	}
@@ -166,8 +167,8 @@ func TestServiceThatDoesNotAnswerGetsABadGateway(t *testing.T) {
 
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, uri, nil))
 
-			if rec.Code != http.StatusBadGateway {
-				t.Fatalf("status %d", rec.Code)
+			if rec.Code != http.StatusBadGateway || rec.Header().Get("Content-Type") != "application/problem+json" {
+				t.Fatalf("status %d, %s", rec.Code, rec.Header().Get("Content-Type"))
 			}
 		})
 	}

@@ -69,10 +69,7 @@ func run(logger *slog.Logger) error {
 	defer stop()
 
 	m := metrics.New()
-	mux := http.NewServeMux()
-	health.Register(mux)
-	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/v1/", m.Instrument("client", auth.Require(verifier, origin, proxy.New(services, forwardTimeout, logger))))
+	mux := routes(verifier, origin, proxy.New(services, forwardTimeout, logger), m)
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -85,4 +82,16 @@ func run(logger *slog.Logger) error {
 	}
 	logger.Info("HTTP server listening", "addr", listener.Addr().String())
 	return server.Serve(ctx, srv, listener)
+}
+
+// routes serves the probes and the metrics, and the client API behind the check of the sign-in token.
+func routes(verifier *token.Verifier, origin string, api http.Handler, m *metrics.Metrics) *http.ServeMux {
+	mux := http.NewServeMux()
+	health.Register(mux)
+	mux.Handle("GET /metrics", m.Handler())
+	client := m.Instrument("client", auth.Require(verifier, origin, api))
+	mux.Handle("/v1/", client)
+	// Or the subtree above would redirect it
+	mux.Handle("/v1", client)
+	return mux
 }
