@@ -31,22 +31,9 @@ INSERT INTO comments (comment_id, thread_id, position, author_id, text, mentions
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (comment_id) DO NOTHING;
 
--- The locks of the threads before deleting them, in the order of their identities, so a comment that read one of them before saves it before it goes.
+-- name: ListThreadIDsOfBlock :many
+SELECT thread_id FROM comment_threads
+WHERE page_id = $1 AND block_replica = $2 AND block_counter = $3;
 
--- name: LockThreadsOfPage :exec
-SELECT pg_advisory_xact_lock(hashtextextended(thread_id::text, 0))
-FROM comment_threads
-WHERE page_id = $1
-ORDER BY thread_id;
-
--- name: DeleteThreadsOfPage :exec
-DELETE FROM comment_threads WHERE page_id = $1;
-
--- name: LockThreadsOfBlock :exec
-SELECT pg_advisory_xact_lock(hashtextextended(thread_id::text, 0))
-FROM comment_threads
-WHERE page_id = $1 AND block_replica = $2 AND block_counter = $3
-ORDER BY thread_id;
-
--- name: DeleteThreadsOfBlock :exec
-DELETE FROM comment_threads WHERE page_id = $1 AND block_replica = $2 AND block_counter = $3;
+-- name: DeleteThreads :exec
+DELETE FROM comment_threads WHERE thread_id = ANY(sqlc.arg(thread_ids)::uuid[]);

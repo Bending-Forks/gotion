@@ -49,27 +49,12 @@ func (q *Queries) CountComments(ctx context.Context, threadID string) (int64, er
 	return count, err
 }
 
-const deleteThreadsOfBlock = `-- name: DeleteThreadsOfBlock :exec
-DELETE FROM comment_threads WHERE page_id = $1 AND block_replica = $2 AND block_counter = $3
+const deleteThreads = `-- name: DeleteThreads :exec
+DELETE FROM comment_threads WHERE thread_id = ANY($1::uuid[])
 `
 
-type DeleteThreadsOfBlockParams struct {
-	PageID       string
-	BlockReplica pgtype.Int8
-	BlockCounter pgtype.Int8
-}
-
-func (q *Queries) DeleteThreadsOfBlock(ctx context.Context, arg DeleteThreadsOfBlockParams) error {
-	_, err := q.db.Exec(ctx, deleteThreadsOfBlock, arg.PageID, arg.BlockReplica, arg.BlockCounter)
-	return err
-}
-
-const deleteThreadsOfPage = `-- name: DeleteThreadsOfPage :exec
-DELETE FROM comment_threads WHERE page_id = $1
-`
-
-func (q *Queries) DeleteThreadsOfPage(ctx context.Context, pageID string) error {
-	_, err := q.db.Exec(ctx, deleteThreadsOfPage, pageID)
+func (q *Queries) DeleteThreads(ctx context.Context, threadIds []string) error {
+	_, err := q.db.Exec(ctx, deleteThreads, threadIds)
 	return err
 }
 
@@ -143,6 +128,37 @@ func (q *Queries) ListComments(ctx context.Context, threadIds []string) ([]ListC
 	return items, nil
 }
 
+const listThreadIDsOfBlock = `-- name: ListThreadIDsOfBlock :many
+SELECT thread_id FROM comment_threads
+WHERE page_id = $1 AND block_replica = $2 AND block_counter = $3
+`
+
+type ListThreadIDsOfBlockParams struct {
+	PageID       string
+	BlockReplica pgtype.Int8
+	BlockCounter pgtype.Int8
+}
+
+func (q *Queries) ListThreadIDsOfBlock(ctx context.Context, arg ListThreadIDsOfBlockParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listThreadIDsOfBlock, arg.PageID, arg.BlockReplica, arg.BlockCounter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listThreadsOfPage = `-- name: ListThreadsOfPage :many
 SELECT thread_id, workspace_id, page_id, block_replica, block_counter, resolved
 FROM comment_threads
@@ -192,38 +208,6 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 
 func (q *Queries) LockThread(ctx context.Context, threadID string) error {
 	_, err := q.db.Exec(ctx, lockThread, threadID)
-	return err
-}
-
-const lockThreadsOfBlock = `-- name: LockThreadsOfBlock :exec
-SELECT pg_advisory_xact_lock(hashtextextended(thread_id::text, 0))
-FROM comment_threads
-WHERE page_id = $1 AND block_replica = $2 AND block_counter = $3
-ORDER BY thread_id
-`
-
-type LockThreadsOfBlockParams struct {
-	PageID       string
-	BlockReplica pgtype.Int8
-	BlockCounter pgtype.Int8
-}
-
-func (q *Queries) LockThreadsOfBlock(ctx context.Context, arg LockThreadsOfBlockParams) error {
-	_, err := q.db.Exec(ctx, lockThreadsOfBlock, arg.PageID, arg.BlockReplica, arg.BlockCounter)
-	return err
-}
-
-const lockThreadsOfPage = `-- name: LockThreadsOfPage :exec
-
-SELECT pg_advisory_xact_lock(hashtextextended(thread_id::text, 0))
-FROM comment_threads
-WHERE page_id = $1
-ORDER BY thread_id
-`
-
-// The locks of the threads before deleting them, in the order of their identities, so a comment that read one of them before saves it before it goes.
-func (q *Queries) LockThreadsOfPage(ctx context.Context, pageID string) error {
-	_, err := q.db.Exec(ctx, lockThreadsOfPage, pageID)
 	return err
 }
 

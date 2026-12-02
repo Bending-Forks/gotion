@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -191,7 +192,7 @@ func (s *Store) Save(ctx context.Context, thread *domain.CommentThread) error {
 	return nil
 }
 
-// DeleteByAnchor runs in the transaction of the context, or in one of its own. It takes the lock of each thread first, as InTransaction does, so a comment that has read a thread saves it before the thread goes, and none brings back a thread deleted meanwhile.
+// DeleteByAnchor runs in the transaction of the context, or in one of its own. It takes the lock of each thread before deleting it, as InTransaction does, so a comment that has read a thread is saved before the thread goes, and none brings back a deleted thread. It deletes only the threads it locked: one opened meanwhile stays.
 func (s *Store) DeleteByAnchor(ctx context.Context, anchor domain.Anchor) error {
 	var db interface {
 		Begin(ctx context.Context) (pgx.Tx, error)
@@ -202,19 +203,34 @@ func (s *Store) DeleteByAnchor(ctx context.Context, anchor domain.Anchor) error 
 	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		q := New(tx)
 		page := string(anchor.Page())
-		block, onBlock := anchor.Block()
-		if !onBlock {
-			if err := q.LockThreadsOfPage(ctx, page); err != nil {
-				return fmt.Errorf("lock the threads of page %s: %w", page, err)
+		var ids []string
+		if block, ok := anchor.Block(); ok {
+			var err error
+			ids, err = q.ListThreadIDsOfBlock(ctx, ListThreadIDsOfBlockParams{
+				PageID:       page,
+				BlockReplica: pgtype.Int8{Int64: int64(block.Replica()), Valid: true},
+				BlockCounter: pgtype.Int8{Int64: int64(block.Counter()), Valid: true},
+			})
+			if err != nil {
+				return fmt.Errorf("find the threads of a block of page %s: %w", page, err)
 			}
-			return q.DeleteThreadsOfPage(ctx, page)
+		} else {
+			rows, err := q.ListThreadsOfPage(ctx, page)
+			if err != nil {
+				return fmt.Errorf("find the threads of page %s: %w", page, err)
+			}
+			for _, row := range rows {
+				ids = append(ids, row.ThreadID)
+			}
 		}
-		replica := pgtype.Int8{Int64: int64(block.Replica()), Valid: true}
-		counter := pgtype.Int8{Int64: int64(block.Counter()), Valid: true}
-		if err := q.LockThreadsOfBlock(ctx, LockThreadsOfBlockParams{PageID: page, BlockReplica: replica, BlockCounter: counter}); err != nil {
-			return fmt.Errorf("lock the threads of a block of page %s: %w", page, err)
+		// In the order of their identities, as two deletions may lock the same threads.
+		slices.Sort(ids)
+		for _, id := range ids {
+			if err := q.LockThread(ctx, id); err != nil {
+				return fmt.Errorf("lock thread %s: %w", id, err)
+			}
 		}
-		return q.DeleteThreadsOfBlock(ctx, DeleteThreadsOfBlockParams{PageID: page, BlockReplica: replica, BlockCounter: counter})
+		return q.DeleteThreads(ctx, ids)
 	})
 }
 
