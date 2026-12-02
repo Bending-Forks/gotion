@@ -115,7 +115,7 @@ func run(logger *slog.Logger) error {
 
 // shortcut: fixed values, until the services are measured on the reference deployment.
 const (
-	// firstWorkspaceTimeout bounds each transaction of a first workspace: the one after Register outlives a client that goes away but must end before the server stops, and one stuck in the retry must not hold up the next users.
+	// firstWorkspaceTimeout bounds each transaction of a first workspace, and the query of the retry: the one after Register outlives a client that goes away but must end before the server stops, and one stuck in the retry must not hold up the next users.
 	firstWorkspaceTimeout = 5 * time.Second
 	// retryFirstWorkspaces is how often a user whose first workspace failed gets it again.
 	retryFirstWorkspaces = time.Minute
@@ -134,7 +134,9 @@ func newFirstWorkspace(pool *pgxpool.Pool) func(ctx context.Context, e domain.Us
 
 // applyUnapplied creates the first workspace of every user who still lacks it, as after a failure right after the registration or a crash.
 func applyUnapplied(ctx context.Context, users *pg.Users, firstWorkspace func(context.Context, domain.UserRegistered) error) error {
-	pending, err := users.Unapplied(ctx)
+	listCtx, cancel := context.WithTimeout(ctx, firstWorkspaceTimeout)
+	pending, err := users.Unapplied(listCtx)
+	cancel()
 	if err != nil {
 		return err
 	}

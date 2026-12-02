@@ -176,6 +176,43 @@ func TestAFirstWorkspaceThatFailedIsCreatedLater(t *testing.T) {
 	}
 }
 
+func TestAStuckFirstWorkspaceDoesNotHoldUpTheNextOne(t *testing.T) {
+	t.Parallel()
+	pool := testdb.Open(t)
+	down := func(context.Context, domain.UserRegistered) error { return errors.New("the database went away") }
+	s := newServiceOn(t, pool, password.Argon2id{}, down)
+	_, alice := s.register(aliceCredentials)
+	if code, _ := s.register(`{"email":"bob@example.com","password":"Bob's password"}`); code != http.StatusCreated {
+		t.Fatalf("Bob's registration: status %d", code)
+	}
+
+	// Another transaction holds the record of Alice's event, so her attempt waits until its timeout.
+	blocker, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = blocker.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := blocker.Exec(t.Context(), "INSERT INTO user_registered_applied (user_id) VALUES ($1)", alice); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyUnapplied(t.Context(), pg.NewUsers(pool), newFirstWorkspace(pool)); err == nil {
+		t.Error("Alice's stuck attempt returned no error")
+	}
+	if _, workspaces, _ := s.rows(); workspaces != 1 {
+		t.Errorf("%d workspaces, want Bob's", workspaces)
+	}
+
+	if err := blocker.Rollback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyUnapplied(t.Context(), pg.NewUsers(pool), newFirstWorkspace(pool)); err != nil {
+		t.Fatal(err)
+	}
+	if _, workspaces, events := s.rows(); workspaces != 2 || events != 2 {
+		t.Errorf("%d workspaces, %d events, want Alice's and Bob's", workspaces, events)
+	}
+}
+
 // barrierHasher lets no hash through until waiting calls have arrived, so that every registration has passed the check of the address.
 type barrierHasher struct {
 	mu      sync.Mutex
