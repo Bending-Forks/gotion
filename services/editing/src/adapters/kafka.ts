@@ -77,14 +77,21 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
   // A new consumer group starts from the oldest event, so Editing also reads the events published before its first start.
   const consumer = client(brokers, log).consumer({ kafkaJS: { groupId, fromBeginning: true } });
   const handlers = new Map<string, Map<string, Handler>>();
+  let closing = false;
   return {
     // Has handler apply the events of type and version that arrive on topic; the consumer skips the other events. Call it before run.
     handle(topic: string, type: string, version: number, handler: Handler): void {
       handlers.set(topic, (handlers.get(topic) ?? new Map<string, Handler>()).set(`${type} ${version}`, handler));
     },
     // Reads the topics of the handlers. The client stores the offset of an event, and later commits it, only once eachMessage resolves, so after the transaction; when eachMessage rejects, it delivers the event again.
+    // The client retries until a broker answers; a stop in the meantime aborts the connection, which is then no error.
     async run(): Promise<void> {
-      await consumer.connect();
+      try {
+        await consumer.connect();
+      } catch (err) {
+        if (closing) return;
+        throw err;
+      }
       await consumer.subscribe({ topics: [...handlers.keys()] });
       await consumer.run({
         eachMessage: async ({ topic, partition, message }) => {
@@ -106,7 +113,10 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
         },
       });
     },
-    disconnect: () => consumer.disconnect(),
+    async disconnect(): Promise<void> {
+      closing = true;
+      await consumer.disconnect();
+    },
   };
 }
 
