@@ -121,5 +121,7 @@ func routes(verifier *token.Verifier, origin string, api http.Handler, m *metric
 	mux.Handle("/v1/", client)
 	// Or the subtree above would redirect it
 	mux.Handle("/v1", client)
+	// Apart from the requests: a session lasts as long as its page stays open, and the proxy answers its upgrade on the connection itself.
+	mux.Handle("/v1/pages/{pageId}/session", m.Instrument("session", auth.Require(verifier, origin, api)))
 	return mux
 }

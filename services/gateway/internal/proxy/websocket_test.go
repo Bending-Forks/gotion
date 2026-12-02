@@ -2,6 +2,8 @@ package proxy_test
 
 import (
 	"bufio"
+	"crypto/sha1"
+	"encoding/base64"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -16,6 +18,14 @@ import (
 	"github.com/Bending-Forks/gotion/services/gateway/internal/proxy"
 )
 
+// key is the Sec-WebSocket-Key of the handshake, and accept the Sec-WebSocket-Accept that answers it (RFC 6455).
+const key = "dGhlIHNhbXBsZSBub25jZQ=="
+
+func accept(key string) string {
+	sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	return base64.StdEncoding.EncodeToString(sum[:])
+}
+
 // fakeInstance starts an instance of Editing that accepts the upgrade of a WebSocket, then writes its name and the X-User-Id it got, and closes.
 func fakeInstance(t *testing.T, name string) *url.URL {
 	t.Helper()
@@ -26,7 +36,8 @@ func fakeInstance(t *testing.T, name string) *url.URL {
 			return
 		}
 		defer conn.Close()
-		fmt.Fprintf(buf, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n%s %s %s", name, r.URL.Path, r.Header.Get("X-User-Id"))
+		fmt.Fprintf(buf, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: %s\r\n\r\n%s %s %s",
+			accept(r.Header.Get("Sec-WebSocket-Key")), name, r.URL.Path, r.Header.Get("X-User-Id"))
 		buf.Flush()
 	}))
 	t.Cleanup(srv.Close)
@@ -45,14 +56,14 @@ func openSession(t *testing.T, addr, page string) string {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	fmt.Fprintf(conn, "GET /v1/pages/%s/session HTTP/1.1\r\nHost: gotion.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nX-User-Id: %s\r\n\r\n", page, alice)
+	fmt.Fprintf(conn, "GET /v1/pages/%s/session HTTP/1.1\r\nHost: gotion.example\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: %s\r\nX-User-Id: %s\r\n\r\n", page, key, alice)
 	reader := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(reader, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		t.Fatalf("page %s: status %d", page, resp.StatusCode)
+	if resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Sec-WebSocket-Accept") != accept(key) {
+		t.Fatalf("page %s: status %d, Sec-WebSocket-Accept %q", page, resp.StatusCode, resp.Header.Get("Sec-WebSocket-Accept"))
 	}
 	got, err := io.ReadAll(reader)
 	if err != nil {
