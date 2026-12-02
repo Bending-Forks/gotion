@@ -24,9 +24,9 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
   // The last event of each page not yet acknowledged.
   const queues = new Map<string, Promise<void>>();
   let closing = false;
-  // Rejects when the producer stops, so that a send still waiting for Kafka gives up: the client would keep it pending, with no message timeout.
-  const { promise: stopped, reject: stop } = Promise.withResolvers<never>();
-  stopped.catch(() => {});
+  let connecting: Promise<unknown> | undefined;
+  // The sends still waiting for Kafka, which give up when the producer stops: the client would keep them pending, with no message timeout.
+  const waiting = new Set<(err: Error) => void>();
   const disconnect = async () => {
     await admin.disconnect();
     await producer.disconnect();
@@ -35,19 +35,24 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
     // The client retries until a broker answers. A stop before connect, or while it connects, is no error: connect then returns, and leaves the producer disconnected.
     async connect(): Promise<void> {
       if (closing) return;
-      try {
+      const connected = (async () => {
         await producer.connect();
         await admin.connect();
+      })();
+      connecting = settled(connected);
+      try {
+        await connected;
       } catch (err) {
         if (!closing) throw err;
+      } finally {
+        connecting = undefined;
       }
-      // The client ignores a stop while it still prepares the connection, and then connects.
       if (closing) await disconnect();
     },
     async disconnect(): Promise<void> {
       closing = true;
-      stop(new Error('the producer stopped'));
-      await disconnect();
+      for (const giveUp of waiting) giveUp(new Error('the producer stopped'));
+      await stopWhile(() => connecting, disconnect);
     },
     // Readiness requires Kafka, because an event Editing cannot publish is lost (Observability). Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
     reachable: () => admin.listTopics({ timeout: 2000 }),
@@ -62,12 +67,16 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
       const sent = (queues.get(page) ?? Promise.resolve()).then(async () => {
         // A send can fail before Kafka takes the event, on a full queue of the client or a topic missing for a while: it is tried again, from memory, until Kafka acknowledges it or Editing stops.
         for (;;) {
+          const { promise: stopped, reject: giveUp } = Promise.withResolvers<never>();
+          waiting.add(giveUp);
           try {
             return void (await Promise.race([producer.send({ topic, messages: [message] }), stopped]));
           } catch (err) {
             if (closing) throw err;
             log.warn({ err, page, type }, 'an event was not published, trying again');
             await sleep(1000);
+          } finally {
+            waiting.delete(giveUp);
           }
         }
       });
@@ -103,6 +112,7 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
   const consumer = client(brokers, log).consumer({ kafkaJS: { groupId, fromBeginning: true } });
   const handlers = new Map<string, Map<string, Handler>>();
   let closing = false;
+  let connecting: Promise<unknown> | undefined;
   return {
     // Has handler apply the events of type and version that arrive on topic; the consumer skips the other events. Call it before run.
     handle(topic: string, type: string, version: number, handler: Handler): void {
@@ -113,8 +123,13 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
     async run(): Promise<void> {
       if (closing) return;
       try {
-        await consumer.connect();
-        // The client ignores a stop while it still prepares the connection, and then connects.
+        const connected = consumer.connect();
+        connecting = settled(connected);
+        try {
+          await connected;
+        } finally {
+          connecting = undefined;
+        }
         if (closing) return await consumer.disconnect();
         await consumer.subscribe({ topics: [...handlers.keys()] });
         await consumer.run({
@@ -147,9 +162,20 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
     },
     async disconnect(): Promise<void> {
       closing = true;
-      await consumer.disconnect();
+      await stopWhile(() => connecting, () => consumer.disconnect());
     },
   };
+}
+
+const settled = (p: Promise<unknown>) => p.then(() => {}, () => {});
+
+// Disconnects a client, after its connection, if one is under way, has settled. The client ignores a disconnect while it still prepares the connection and then connects all the same, so the disconnect is asked again until the connection has settled, aborted or made.
+async function stopWhile(connecting: () => Promise<unknown> | undefined, disconnect: () => Promise<void>): Promise<void> {
+  for (let c = connecting(); c; c = connecting()) {
+    await disconnect();
+    await Promise.race([c, sleep(100)]);
+  }
+  await disconnect();
 }
 
 async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promise<void> {

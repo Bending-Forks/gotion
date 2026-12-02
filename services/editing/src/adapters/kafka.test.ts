@@ -180,7 +180,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
   });
 });
 
-test('a producer or a consumer stopped before it starts does not connect', async () => {
+test('a producer or a consumer stopped before it starts, or as it starts while no broker answers, does not connect', async () => {
   // No broker listens there, so connecting would go on until the test times out; the pool is never used.
   const pool = new Pool();
   const consumer = createConsumer(['127.0.0.1:1'], 'editing-test', pool, log);
@@ -188,5 +188,12 @@ test('a producer or a consumer stopped before it starts does not connect', async
   await Promise.all([consumer.disconnect(), producer.disconnect()]);
   await producer.connect();
   await consumer.run();
+
+  // The client is still preparing the connection when the stop comes.
+  const starting = createConsumer(['127.0.0.1:1'], 'editing-test', pool, log);
+  const startingProducer = createProducer(['127.0.0.1:1'], 'editing', log);
+  const started = Promise.all([starting.run(), startingProducer.connect()]);
+  await Promise.all([starting.disconnect(), startingProducer.disconnect()]);
+  await started;
   await pool.end();
 });
