@@ -45,6 +45,8 @@ script, a manual push, or the squash of a Renovate pull request.
 
 A pull request is merged with `scripts/ff-merge.sh`. It rebases the branch on `main`; if that moves the branch, it force-pushes it and stops, since the push dismisses the approval and starts the CI again, and we run the script again once both are back. Otherwise it checks that the CI passed and the PR is approved, so it stops before the server would refuse, then pushes the head of the branch straight onto `main`. The server accepts only a fast-forward, so the commits keep their signatures and the history stays linear. Then it moves onto `main` the open pull requests that had the merged branch as their base, because GitHub closes a pull request whose base branch is deleted. For the same reason the `pre-push` hook refuses to delete a remote branch that an open pull request comes from or goes into. Renovate pull requests are squashed instead, by Renovate itself (see [CI/CD](#cicd)). Locally, each of us pulls with `pull.rebase = true`.
 
+![The life of a pull request from its branch to main]({{ '/assets/devops/pull-request.svg' | relative_url }})
+
 Until [#15](https://github.com/Bending-Forks/gotion/pull/15) the report lived on a separate
 `gh-pages` branch, published by the legacy Pages build, while the repository tooling lived on
 `main`. The two branches had diverged right after the initial commit. To join them we moved
@@ -57,6 +59,8 @@ in the same pull request. `gh-pages` is kept as the tag `archive/gh-pages`.
 ## Quality Assurance
 
 ## CI/CD
+
+![The jobs of the CI and CD, on a pull request and on a push to main]({{ '/assets/devops/ci-cd.svg' | relative_url }})
 
 The CI runs on every push to `main`, and on a pull request when it is opened, reopened or pushed to, and when a draft is marked ready for review, which adds a second release of each runtime to the tests below. Adding the `full-matrix` label starts no run: it takes effect at the next push. The jobs:
 

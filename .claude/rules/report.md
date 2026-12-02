@@ -24,4 +24,4 @@ Requirements live only in `docs/_includes/functional-requirements.md` and `docs/
 
 - The context map is generated from `docs/assets/context-map/gotion.cml` by `docs/assets/context-map/render.sh`, which needs the Context Mapper CLI `cm` and Graphviz `dot`.
 - The C&C pictures, an overview `gotion` plus one per style (`event-based`, `data-flow`, `repository`), and the `hexagonal` picture are exported from the `.drawio` files in `docs/assets/components-and-connectors/` by `render.sh` next to them, which needs the draw.io CLI (`drawio`, or the command in `$DRAWIO`). Keep `html=0` and no `whiteSpace=wrap` in their styles, or the SVGs embed a PNG per label.
-- The pictures `monorepo` and `deployment` are exported from the `.drawio` files in `docs/assets/devops/` by `render.sh` next to them.
+- The pictures `monorepo`, `deployment`, `ci-cd` and `pull-request` are exported from the `.drawio` files in `docs/assets/devops/` by `render.sh` next to them.
