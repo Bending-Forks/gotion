@@ -529,8 +529,18 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+      # bash for pipefail, so a failure of the script fails the step though tee succeeds
       - id: next
+        shell: bash
         run: node .github/scripts/release.mjs ${{ matrix.dir }} notes.md | tee -a "$GITHUB_OUTPUT"
+      # The tag first: once it exists, no later push can work out the same version for another commit, and a rerun of the job finishes this release
+      - if: steps.next.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.next.outputs.name }}
+          VERSION: ${{ steps.next.outputs.version }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes-file notes.md
       - if: steps.next.outputs.version
         uses: docker/login-action@v4
         with:
@@ -542,10 +552,3 @@ jobs:
           NAME: ${{ steps.next.outputs.name }}
           VERSION: ${{ steps.next.outputs.version }}
         run: docker buildx imagetools create --tag "ghcr.io/${GITHUB_REPOSITORY,,}/$NAME:$VERSION" "ghcr.io/${GITHUB_REPOSITORY,,}/$NAME:$GITHUB_SHA"
-      - if: steps.next.outputs.version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NAME: ${{ steps.next.outputs.name }}
-          VERSION: ${{ steps.next.outputs.version }}
-          TAG: ${{ steps.next.outputs.tag }}
-        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes-file notes.md

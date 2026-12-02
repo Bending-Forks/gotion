@@ -29,6 +29,7 @@ test('a breaking change makes a major release, or a minor one while the major is
   assert.equal(bump('1.4.2', [commit('refactor!: move the topic')]), '2.0.0');
   assert.equal(bump('0.3.1', [commit('feat!: drop version 1 of the query')]), '0.4.0');
   assert.equal(bump('1.4.2', [commit('fix: mention a BREAKING CHANGE: in passing')]), '1.4.3');
+  assert.equal(bump('1.4.2', [commit('fix: explain the footer', 'An example:\n\nBREAKING CHANGE: the field is now name\n\nRefs: #12')]), '1.4.3');
 });
 
 test('the last release is the highest version among the tags of the service', () => {
@@ -60,11 +61,16 @@ test('the changelog lists the breaking changes, the features and the fixes, with
 `);
 });
 
-test('an image is built from its folder, the packages of its language and the Dockerfile it shares', () => {
+test('an image is built from its folder, the packages of its language and the files that language shares', () => {
   const root = fileURLToPath(new URL('..', import.meta.url));
-  assert.deepEqual(paths('services/account', root), ['services/account/', 'packages/chassis/', 'services/go.Dockerfile']);
-  assert.deepEqual(paths('services/editing', root), ['services/editing/', 'packages/crdt/']);
-  assert.deepEqual(paths('client/web', root), ['client/web/', 'packages/crdt/']);
+  const account = paths('services/account', root);
+  assert.deepEqual(account.slice(0, 2), ['services/account/', 'packages/chassis/']);
+  assert.ok(['go.work.sum', ':(glob)services/*/go.*', 'services/go.Dockerfile'].every((path) => account.includes(path)));
+  assert.ok(!account.includes('package-lock.json'));
+  const web = paths('client/web', root);
+  assert.deepEqual(web.slice(0, 2), ['client/web/', 'packages/crdt/']);
+  assert.ok(['package-lock.json', ':(glob)*/*/package.json'].every((path) => web.includes(path)));
+  assert.ok(!web.includes('go.work.sum'));
 });
 
 test('release.mjs releases the commits since the last tag that touch the image, and nothing without one', () => {
@@ -89,8 +95,14 @@ test('release.mjs releases the commits since the last tag that touch the image, 
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stdout, 'name=account\nversion=0.1.1\ntag=account/v0.1.1\n');
   assert.equal(readFileSync(join(dir, 'notes.md'), 'utf8'), `## Fixes\n\n- chassis: stop on SIGTERM (${git('rev-parse', '--short=7', 'HEAD~2').stdout.trim()})\n`);
+  // A rerun after the job created the tag works out the same release, to finish it
   git('tag', 'account/v0.1.1');
+  assert.equal(release().stdout, 'name=account\nversion=0.1.1\ntag=account/v0.1.1\n');
+  change('services/account/main_test.go', 'test(account): cover the errors', 'more');
   const none = release();
   assert.equal(none.status, 0, none.stderr);
   assert.equal(none.stdout, '');
+  // A fix to a dependency that touches only the checksums of the workspace changes the image too
+  change('go.work.sum', 'fix(deps): update x/net');
+  assert.equal(release().stdout, 'name=account\nversion=0.1.2\ntag=account/v0.1.2\n');
 });

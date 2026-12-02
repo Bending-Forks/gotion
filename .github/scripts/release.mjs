@@ -1,7 +1,7 @@
-// Works out the next release of a service or of the client from its Conventional Commits, for the release job of ci.yml. Each one is versioned on its own: its releases are the tags <name>/v<version>, and the commits that count are those since the last one that touch what its image is built from. A feature makes a minor release, a fix or a performance improvement a patch, a breaking change (a ! after the type, or a BREAKING CHANGE: footer) a major one, or a minor one while the major is 0; the other types make none. The first release is 0.1.0.
+// Works out the next release of a service or of the client from its Conventional Commits, for the release job of ci.yml. Each one is versioned on its own: its releases are the tags <name>/v<version>, and the commits that count are those since the last one that touch what its image is built from. A tag already on the commit is a release the job made before it failed, so a rerun works out the same release again and finishes it. A feature makes a minor release, a fix or a performance improvement a patch, a breaking change (a ! after the type, or a BREAKING CHANGE: footer, in the last paragraph of the body) a major one, or a minor one while the major is 0; the other types make none. The first release is 0.1.0.
 // node release.mjs DIR NOTES writes the changelog of the release into NOTES and prints name=, version= and tag= for $GITHUB_OUTPUT; with nothing to release it prints nothing.
 import { execFileSync } from 'node:child_process';
-import { existsSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { modules } from './changes.mjs';
@@ -11,16 +11,23 @@ const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 function parse({ sha, title, body }) {
   const [, type, scope, bang, description] = title.match(TITLE) ?? [];
-  const breaking = Boolean(bang) || /^BREAKING[ -]CHANGE: /m.test(body);
+  const footers = body.trim().split(/\n\s*\n/).pop();
+  const breaking = Boolean(bang) || /^BREAKING[ -]CHANGE: /m.test(footers);
   return { sha, type, scope, description, breaking };
 }
 
-// What the image of DIR is built from: its folder, the packages of its language, and services/go.Dockerfile for a Go service, which has no Dockerfile of its own
+// The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, and the Dockerfile the Go services share with its .dockerignore, or the one at the root that the Node.js images read
+const SHARED = {
+  go: ['go.work', 'go.work.sum', ':(glob)packages/*/go.*', ':(glob)services/*/go.*', 'services/go.Dockerfile', 'services/go.Dockerfile.dockerignore'],
+  node: ['package.json', 'package-lock.json', ':(glob)*/*/package.json', 'tsconfig.base.json', '.dockerignore'],
+};
+
+// What the image of DIR is built from: its folder, the packages of its language and the files its language shares
 export function paths(dir, root = '.') {
   const all = modules(root);
   const lang = all.find((m) => m.dir === dir).lang;
   const packages = all.filter((m) => m.lang === lang && m.dir.startsWith('packages/')).map((m) => `${m.dir}/`);
-  return [`${dir}/`, ...packages, ...(existsSync(`${root}/${dir}/Dockerfile`) ? [] : ['services/go.Dockerfile'])];
+  return [`${dir}/`, ...packages, ...SHARED[lang]];
 }
 
 // The highest version among the tags <name>/v<version>
@@ -59,7 +66,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [dir, notes] = process.argv.slice(2);
   const name = basename(dir);
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
-  const previous = latest(git('tag', '--list', `${name}/v*`).split('\n').filter(Boolean));
+  const list = (...args) => git('tag', '--list', `${name}/v*`, ...args).split('\n').filter(Boolean);
+  const done = list('--points-at', 'HEAD');
+  const previous = latest(list().filter((tag) => !done.includes(tag)));
   const since = previous ? [`${name}/v${previous}..HEAD`] : ['HEAD'];
   // Fields split by the unit separator, commits by the record separator, which no title or body holds
   const commits = git('log', '--format=%H%x1f%s%x1f%b%x1e', ...since, '--', ...paths(dir))
