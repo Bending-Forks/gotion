@@ -75,6 +75,17 @@ describe('the consumer of the events of Account', { skip: (!brokers || !server) 
     assert.equal((await rootPages(workspace)).length, 1);
   });
 
+  test('a Workspace Created whose workspace is not a UUID is skipped, and the events after it are applied', async () => {
+    const workspace = crypto.randomUUID();
+    const broken = { ...event('WorkspaceCreated', workspace), data: { workspaceId: 'not-a-uuid', creatorId: crypto.randomUUID() } };
+    const created = event('WorkspaceCreated', workspace);
+    await send(broken, created);
+    await eventually('the next event is applied', async () => applied(created));
+
+    assert.equal(await applied(broken), false);
+    assert.equal((await rootPages(workspace)).length, 1);
+  });
+
   test('Workspace Deleted removes the root page and publishes Page Deleted for it', async () => {
     const workspace = crypto.randomUUID();
     const created = event('WorkspaceCreated', workspace);

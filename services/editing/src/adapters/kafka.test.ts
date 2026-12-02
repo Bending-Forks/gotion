@@ -152,3 +152,14 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     for (const { event } of received) assert.ok(!Number.isNaN(Date.parse(event.occurredAt)) && /^[0-9a-f-]{36}$/.test(event.eventId));
   });
 });
+
+test('a producer or a consumer stopped before it starts does not connect', async () => {
+  // No broker listens there, so connecting would go on until the test times out; the pool is never used.
+  const pool = new Pool();
+  const consumer = createConsumer(['127.0.0.1:1'], 'editing-test', pool, log);
+  const producer = createProducer(['127.0.0.1:1'], 'editing', log);
+  await Promise.all([consumer.disconnect(), producer.disconnect()]);
+  await producer.connect();
+  await consumer.run();
+  await pool.end();
+});

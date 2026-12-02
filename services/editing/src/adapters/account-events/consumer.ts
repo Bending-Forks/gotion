@@ -1,5 +1,5 @@
 import { createRootPage, deleteRootPage, type PagePublisher } from '../../app/root-page.ts';
-import type { createConsumer, EditingEvent } from '../kafka.ts';
+import { idsOf, type createConsumer, type EditingEvent } from '../kafka.ts';
 import { createPageRepository } from '../page-store.ts';
 import type { WorkspaceCreatedV1 } from './workspace-created.v1.ts';
 import type { WorkspaceDeletedV1 } from './workspace-deleted.v1.ts';
@@ -17,6 +17,6 @@ import type { WorkspaceDeletedV1 } from './workspace-deleted.v1.ts';
  */
 export function handleAccountEvents(consumer: Pick<ReturnType<typeof createConsumer>, 'handle'>, topic: string, publish: (event: EditingEvent) => Promise<void>): void {
   const publisher: PagePublisher = { pageDeleted: (data) => publish({ type: 'PageDeleted', data }) };
-  consumer.handle(topic, 'WorkspaceCreated', 1, (tx, event) => createRootPage(createPageRepository(tx), (event.data as WorkspaceCreatedV1).workspaceId));
-  consumer.handle(topic, 'WorkspaceDeleted', 1, (tx, event) => deleteRootPage(createPageRepository(tx), publisher, (event.data as WorkspaceDeletedV1).workspaceId));
+  consumer.handle(topic, 'WorkspaceCreated', 1, (tx, event) => createRootPage(createPageRepository(tx), idsOf<keyof WorkspaceCreatedV1>(event, 'workspaceId').workspaceId));
+  consumer.handle(topic, 'WorkspaceDeleted', 1, (tx, event) => deleteRootPage(createPageRepository(tx), publisher, idsOf<keyof WorkspaceDeletedV1>(event, 'workspaceId').workspaceId));
 }

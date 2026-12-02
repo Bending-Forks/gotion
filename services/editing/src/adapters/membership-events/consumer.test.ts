@@ -92,6 +92,14 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     assert.equal(await access(user, workspace), 'read');
   });
 
+  test('skips a Member Removed without its user, and applies the events after it', async () => {
+    const [workspace, user] = [crypto.randomUUID(), crypto.randomUUID()];
+    const broken = event('MemberRemoved', { workspaceId: workspace });
+    await publish(event('MemberJoined', { workspaceId: workspace, userId: user, role: 'Editor' }), broken, event('MemberRoleChanged', { workspaceId: workspace, userId: user, role: 'Viewer' }));
+    assert.equal(await applied(broken), false);
+    assert.equal(await access(user, workspace), 'read');
+  });
+
   test('gives no access for a role Editing does not know', async () => {
     const [workspace, user] = [crypto.randomUUID(), crypto.randomUUID()];
     await publish(event('MemberJoined', { workspaceId: workspace, userId: user, role: 'Editor' }), event('MemberRoleChanged', { workspaceId: workspace, userId: user, role: 'Owner' }));

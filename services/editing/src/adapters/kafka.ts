@@ -25,8 +25,9 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
   const queues = new Map<string, Promise<void>>();
   let closing = false;
   return {
-    // The client retries until a broker answers; a stop in the meantime aborts the connection, which is then no error.
+    // The client retries until a broker answers. A stop before connect, or while it connects, is no error: connect then returns without connecting.
     async connect(): Promise<void> {
+      if (closing) return;
       try {
         await producer.connect();
         await admin.connect();
@@ -69,8 +70,23 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
   };
 }
 
-// Applies one event in tx, the transaction in which the consumer records the event as applied. An error rolls the transaction back, and the event is delivered again.
+// Applies one event in tx, the transaction in which the consumer records the event as applied. An error rolls the transaction back, and the event is delivered again, unless it is a MalformedEventError.
 export type Handler = (tx: PoolClient, event: EventEnvelope) => Promise<void>;
+
+// The body of an event breaks the contract of its producer: the consumer logs the event and skips it.
+export class MalformedEventError extends Error {
+  override name = 'MalformedEventError';
+}
+
+// The identifiers `fields` of the body of `event`, which its contract requires to be UUIDs; throws MalformedEventError otherwise.
+export function idsOf<F extends string>(event: EventEnvelope, ...fields: F[]): Record<F, string> {
+  const data = event.data as Record<string, unknown>;
+  for (const field of fields) {
+    const id = data[field];
+    if (typeof id !== 'string' || !UUID.test(id)) throw new MalformedEventError(`${event.type} ${event.eventId} has no UUID in ${field}`);
+  }
+  return data as Record<F, string>;
+}
 
 // The consumers of Editing, in its consumer group: each event is applied once, its identifier recorded in the transaction of its change (Contracts).
 export function createConsumer(brokers: string[], groupId: string, pool: Pool, log: FastifyBaseLogger) {
@@ -84,34 +100,39 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
       handlers.set(topic, (handlers.get(topic) ?? new Map<string, Handler>()).set(`${type} ${version}`, handler));
     },
     // Reads the topics of the handlers. The client stores the offset of an event, and later commits it, only once eachMessage resolves, so after the transaction; when eachMessage rejects, it delivers the event again.
-    // The client retries until a broker answers; a stop in the meantime aborts the connection, which is then no error.
+    // The client retries until a broker answers. A stop before run, or while it connects, is no error: run then returns without reading.
     async run(): Promise<void> {
+      if (closing) return;
       try {
         await consumer.connect();
+        await consumer.subscribe({ topics: [...handlers.keys()] });
+        await consumer.run({
+          eachMessage: async ({ topic, partition, message }) => {
+            const event = decode(message.value);
+            if (!event) {
+              // Delivered again, it would fail the same way and hold up every event after it in its partition.
+              log.error({ topic, partition, offset: message.offset }, 'skip a record that is not an event envelope');
+              return;
+            }
+            const handler = handlers.get(topic)?.get(`${event.type} ${event.version}`);
+            if (!handler) return;
+            try {
+              await apply(pool, event, handler);
+            } catch (err) {
+              // The same: its transaction has rolled back, so the event changed nothing.
+              if (err instanceof MalformedEventError) {
+                log.error({ err, topic, partition, offset: message.offset, eventId: event.eventId }, 'skip an event whose body breaks the contract of its producer');
+                return;
+              }
+              // Tried again once a second, for instance while the database is down. The client delivers the event again only when it can read the stack of the rejection, so it gets an Error.
+              await sleep(1000);
+              throw err instanceof Error ? err : new Error('the handler of an event failed', { cause: err });
+            }
+          },
+        });
       } catch (err) {
-        if (closing) return;
-        throw err;
+        if (!closing) throw err;
       }
-      await consumer.subscribe({ topics: [...handlers.keys()] });
-      await consumer.run({
-        eachMessage: async ({ topic, partition, message }) => {
-          const event = decode(message.value);
-          if (!event) {
-            // Delivered again, it would fail the same way and hold up every event after it in its partition.
-            log.error({ topic, partition, offset: message.offset }, 'skip a record that is not an event envelope');
-            return;
-          }
-          const handler = handlers.get(topic)?.get(`${event.type} ${event.version}`);
-          if (!handler) return;
-          try {
-            await apply(pool, event, handler);
-          } catch (err) {
-            // Tried again once a second, for instance while the database is down. The client delivers the event again only when it can read the stack of the rejection, so it gets an Error.
-            await sleep(1000);
-            throw err instanceof Error ? err : new Error('the handler of an event failed', { cause: err });
-          }
-        },
-      });
     },
     async disconnect(): Promise<void> {
       closing = true;
