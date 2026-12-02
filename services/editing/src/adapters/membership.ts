@@ -15,8 +15,8 @@ const defaults = { timeout: 2000, negativeTtl: 5000, negativeMax: 10_000 };
  * adapter makes only when the copy of the roles has no row. `access` resolves with the access the
  * role gives, or undefined, which denies the check, when the user is no member or Membership did
  * not answer: the call failed, took longer than `timeout` with its one retry, got a 5xx twice,
- * answered outside its contract or found the circuit open. The checks of a pair of user and
- * workspace made while a call for it is under way share that call.
+ * answered outside its contract or found the circuit open. Each check makes its own call, so a
+ * check that starts after a revocation never takes an answer read before it.
  *
  * The circuit opens when at least 6 calls in 10 s all failed, an answer outside the contract
  * counting as a failure, as the breaker of the Go services does after 6 failures in a row, and
@@ -29,47 +29,36 @@ export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, 
   const breaker = new CircuitBreaker((url: URL) => ask(url, timeout), { name: 'membership', timeout: false, volumeThreshold: 6, errorThresholdPercentage: 99, resetTimeout: 60_000 });
   // The time until which each pair of workspace and user is no member, in the order they were refused.
   const negatives = new Map<string, number>();
-  // The call under way for each pair, which the checks of that pair made meanwhile share.
-  const calls = new Map<string, Promise<Access | undefined>>();
   return {
     async access(user: UserId, workspace: WorkspaceId): Promise<Access | undefined> {
       const key = `${workspace} ${user}`;
       if ((negatives.get(key) ?? 0) > Date.now()) return undefined;
       negatives.delete(key);
-      let call = calls.get(key);
-      if (!call) {
-        call = breaker
-          .fire(new URL(`/internal/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(user)}/role`, baseUrl))
-          .then(
-            (access) => {
-              if (access) return access;
-              if (negatives.size >= negativeMax) negatives.delete(negatives.keys().next().value!);
-              negatives.set(key, Date.now() + negativeTtl);
-              return undefined;
-            },
-            (err: unknown) => {
-              log.warn({ err, user, workspace }, 'Membership did not tell the role of a user, so the check is denied');
-              return undefined;
-            },
-          )
-          .finally(() => calls.delete(key));
-        calls.set(key, call);
+      try {
+        const access = await breaker.fire(new URL(`/internal/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(user)}/role`, baseUrl));
+        if (access) return access;
+        if (negatives.size >= negativeMax) negatives.delete(negatives.keys().next().value!);
+        negatives.set(key, Date.now() + negativeTtl);
+        return undefined;
+      } catch (err) {
+        log.warn({ err, user, workspace }, 'Membership did not tell the role of a user, so the check is denied');
+        return undefined;
       }
-      return call;
     },
   };
 }
 
-// The access the role of the answer gives, or undefined for a 404, the answer for a user who is no member; any other answer is outside the contract and throws, so the circuit counts it as a failure.
+// The access the role of the answer gives, or undefined for a 404 with a problem, the answer for a user who is no member; any other answer, such as the 404 of a proxy, is outside the contract and throws, so the circuit counts it as a failure.
 async function ask(url: URL, timeout: number): Promise<Access | undefined> {
   const { status, type, body } = await send(url, timeout);
-  if (status === 404) return undefined;
+  if (status === 404 && PROBLEM_TYPE.test(type)) return undefined;
   const access = status === 200 && JSON_TYPE.test(type) ? accessOf((JSON.parse(body) as Partial<components['schemas']['RoleBody']> | null)?.role) : undefined;
   if (!access) throw new Error(`Membership answered the role with ${status} ${body.slice(0, 200)}`);
   return access;
 }
 
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
+const PROBLEM_TYPE = /^application\/problem\+json\s*(;|$)/i;
 
 // One call, with one retry on a failure or a 5xx, both within `timeout`; the queries only read, so a retry is safe. The body is read within the timeout too.
 async function send(url: URL, timeout: number): Promise<Answer> {

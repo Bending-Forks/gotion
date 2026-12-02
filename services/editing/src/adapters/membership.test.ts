@@ -58,10 +58,6 @@ describe('the query to Membership', () => {
     // Another user of the workspace is a question of its own.
     assert.equal(await lookup(client).canRead(crypto.randomUUID(), workspace), false);
     assert.equal(asked.length, 2);
-    // Checks of the same pair at once share one call.
-    const other = crypto.randomUUID();
-    assert.deepEqual(await Promise.all(Array.from({ length: 10 }, () => lookup(client).canRead(other, workspace))), Array(10).fill(false));
-    assert.equal(asked.length, 3);
 
     await sleep(150);
     answers = [role('Editor')];
@@ -106,7 +102,9 @@ describe('the query to Membership', () => {
     const plain = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(200, { 'content-type': 'text/plain' }).end(JSON.stringify({ role: 'Editor' }));
     // A redirect to where an Editor is found.
     const moved = (req: IncomingMessage, res: ServerResponse) => (req.url === '/elsewhere' ? role('Editor')(req, res) : void res.writeHead(302, { location: '/elsewhere' }).end());
-    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain, moved]) {
+    // The 404 of a proxy, not of Membership.
+    const html = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>Not Found</h1>');
+    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain, moved, html]) {
       answers = [answer];
       const client = createMembershipClient(url, log, { timeout: 200 });
       assert.equal(await lookup(client).canRead(user, workspace), false);
