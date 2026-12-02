@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -308,6 +309,10 @@ func TestDeleteByAnchorWaitsForACommentPostedMeanwhile(t *testing.T) {
 
 	reply := comment(t, replyID, alice)
 	read, release := make(chan struct{}), make(chan struct{})
+	// Whatever way the test ends, the comment goes on, gives its connection back and lets the pool close.
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
 	posted := make(chan error, 1)
 	go func() {
 		posted <- store.InTransaction(ctx, threadID, func(ctx context.Context) error {
@@ -352,7 +357,7 @@ func TestDeleteByAnchorWaitsForACommentPostedMeanwhile(t *testing.T) {
 		}
 		break
 	}
-	close(release)
+	unblock()
 	if err := <-posted; err != nil {
 		t.Fatal(err)
 	}
