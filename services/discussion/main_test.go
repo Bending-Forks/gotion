@@ -329,27 +329,37 @@ func TestRemoveDiscussionsWhenTheirAnchorIsDeleted(t *testing.T) {
 		})
 	}
 
-	t.Run("an event outside the schema of Editing is skipped", func(t *testing.T) {
-		t.Parallel()
-		s := newService(t)
-		s.open(alice)
-		s.deliver("PageDeleted", `{"pageId":"page"}`, 1)
-		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":0,"counter":12},"pageBlocks":[]}`, page), 1)
-		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":3.5,"counter":12},"pageBlocks":[]}`, page), 1)
-		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q}`, page), 1)
-		if threads := s.threads(alice); len(threads) != 1 {
-			t.Errorf("threads = %+v, want the open one", threads)
-		}
-	})
-
-	t.Run("a field named in another case does not stand in for one of Editing", func(t *testing.T) {
-		t.Parallel()
-		s := newService(t)
-		s.open(alice)
-		s.deliver("PageDeleted", fmt.Sprintf(`{"pageId":%q,"pageid":%q}`, carol, page), 1)
-		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"PageId":%q,"blockId":{"replica":3,"counter":12},"pageBlocks":[]}`, carol, page), 1)
-		if threads := s.threads(alice); len(threads) != 1 {
-			t.Errorf("threads = %+v, want the open one, on another page than the deleted one", threads)
-		}
-	})
+	// Each case below opens a thread on the page and one on the block 3/12, and none of its events may delete either.
+	for _, tc := range []struct {
+		name   string
+		events [][2]string
+	}{
+		{"an event outside the schema of Editing is skipped", [][2]string{
+			{"PageDeleted", `{"pageId":"page"}`},
+			{"BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":0,"counter":12},"pageBlocks":[]}`, page)},
+			{"BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":3.5,"counter":12},"pageBlocks":[]}`, page)},
+			{"BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":3,"counter":12}}`, page)},
+			{"BlockDeleted", fmt.Sprintf(`{"pageId":%q}`, page)},
+		}},
+		{"a field named in another case does not stand in for one of Editing", [][2]string{
+			{"PageDeleted", fmt.Sprintf(`{"pageId":%q,"pageid":%q}`, carol, page)},
+			{"BlockDeleted", fmt.Sprintf(`{"pageId":%q,"pageid":%q,"blockId":{"replica":3,"counter":12},"pageBlocks":[]}`, carol, page)},
+			{"BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":3,"counter":13},"blockid":{"replica":3,"counter":12},"pageBlocks":[]}`, page)},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := newService(t)
+			s.open(alice)
+			if code := s.do(http.MethodPost, "/v1/pages/"+page+"/threads", bob, `{"text":"And this?","blockId":{"replica":3,"counter":12}}`, nil); code != http.StatusCreated {
+				t.Fatalf("open a thread on the block: status %d", code)
+			}
+			for _, e := range tc.events {
+				s.deliver(e[0], e[1], 1)
+			}
+			if threads := s.threads(alice); len(threads) != 2 {
+				t.Errorf("threads = %+v, want both open ones", threads)
+			}
+		})
+	}
 }
