@@ -14,7 +14,7 @@ func TestServiceURL(t *testing.T) {
 			t.Fatalf("ServiceURL = %q, %v", url, err)
 		}
 	})
-	for _, value := range []string{"", "membership:8080", "/internal", "ftp://membership"} {
+	for _, value := range []string{"", "membership:8080", "/internal", "ftp://membership", "http://:8080"} {
 		t.Run("refuses "+value, func(t *testing.T) {
 			t.Setenv("MEMBERSHIP_URL", value)
 			if url, err := config.ServiceURL("membership"); err == nil {
