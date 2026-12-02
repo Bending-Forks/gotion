@@ -200,6 +200,8 @@ func TestDirectoryFailsWhenAServiceDoesNotAnswer(t *testing.T) {
 		"Membership, with no list":        func(f *fakes) { f.answers = "no list from Membership" },
 		"Account, with no list":           func(f *fakes) { f.answers = "no list from Account" },
 		"Account, with a 404 of no route": func(f *fakes) { f.answers = "plain 404" },
+		"Membership, with no role":        func(f *fakes) { f.memberships[0].Role = "" },
+		"Account, with no name":           func(f *fakes) { f.names[workspaceID(1)] = "" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakes{

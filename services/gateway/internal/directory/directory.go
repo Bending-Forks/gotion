@@ -12,6 +12,7 @@ import (
 
 	"github.com/Bending-Forks/gotion/services/gateway/internal/directory/account"
 	"github.com/Bending-Forks/gotion/services/gateway/internal/directory/membership"
+	"github.com/Bending-Forks/gotion/services/gateway/internal/problem"
 )
 
 // batch is the most workspaces whose names Account gives in one query.
@@ -45,14 +46,14 @@ func New(membershipURL string, toMembership Doer, accountURL string, toAccount D
 func (d *Composer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	user, err := uuid.Parse(r.Header.Get("X-User-Id"))
 	if err != nil {
-		problem(w, http.StatusUnauthorized, "Sign in again")
+		problem.Write(w, http.StatusUnauthorized, "Sign in again")
 		return
 	}
 	entries, err := d.compose(r.Context(), user)
 	if err != nil {
 		// Either service failing fails the directory, rather than give an incomplete one.
 		d.logger.Error("compose the Workspace directory", "error", err)
-		problem(w, http.StatusServiceUnavailable, "The directory is not available now")
+		problem.Write(w, http.StatusServiceUnavailable, "The directory is not available now")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -76,6 +77,9 @@ func (d *Composer) compose(ctx context.Context, user uuid.UUID) ([]DirectoryEntr
 
 	ids := make([]uuid.UUID, len(memberships.JSON200.Workspaces))
 	for i, m := range memberships.JSON200.Workspaces {
+		if !DirectoryEntryRole(m.Role).Valid() {
+			return nil, fmt.Errorf("ask Membership the workspaces of %s: role %q in %s", user, m.Role, m.WorkspaceId)
+		}
 		ids[i] = m.WorkspaceId
 	}
 	names := map[uuid.UUID]string{}
@@ -88,6 +92,9 @@ func (d *Composer) compose(ctx context.Context, user uuid.UUID) ([]DirectoryEntr
 			return nil, fmt.Errorf("ask Account the names of workspaces: answered %s %q", resp.Status(), resp.Body)
 		}
 		for _, w := range resp.JSON200.Workspaces {
+			if w.Name == "" {
+				return nil, fmt.Errorf("ask Account the names of workspaces: no name for %s", w.WorkspaceId)
+			}
 			names[w.WorkspaceId] = w.Name
 		}
 	}
@@ -107,11 +114,4 @@ func (d *Composer) compose(ctx context.Context, user uuid.UUID) ([]DirectoryEntr
 		}
 	}
 	return entries, nil
-}
-
-// problem answers with the error body of every service, as in RFC 9457.
-func problem(w http.ResponseWriter, status int, title string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	fmt.Fprintf(w, `{"title":%q,"status":%d}`, title, status)
 }
