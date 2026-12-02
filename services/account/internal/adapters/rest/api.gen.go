@@ -22,7 +22,7 @@ type Credentials struct {
 }
 
 // Email defines model for Email.
-type Email = openapi_types.Email
+type Email = string
 
 // Id defines model for Id.
 type Id = openapi_types.UUID

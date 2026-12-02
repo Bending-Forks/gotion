@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/password"
+	pg "github.com/Bending-Forks/gotion/services/account/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/rest"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
@@ -34,8 +35,13 @@ type service struct {
 func newService(t *testing.T, hasher app.PasswordHasher) *service {
 	t.Helper()
 	pool := testdb.Open(t)
+	return newServiceOn(t, pool, hasher, newFirstWorkspace(pool))
+}
+
+func newServiceOn(t *testing.T, pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error) *service {
+	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	return &service{t: t, pool: pool, api: rest.NewHandler(newAPI(pool, hasher, logger), http.NewServeMux(), logger)}
+	return &service{t: t, pool: pool, api: rest.NewHandler(newAPI(pool, hasher, firstWorkspace, logger), http.NewServeMux(), logger)}
 }
 
 // register sends a registration and returns the status and the UserId of the answer, if any.
@@ -130,9 +136,11 @@ func TestRegistration(t *testing.T) {
 		s := newService(t, password.Argon2id{})
 		for _, body := range []string{
 			`{"email":"not an address","password":"a valid password"}`,
+			`{"email":"Alice <alice@example.com>","password":"a valid password"}`,
 			`{"email":"alice@example.com","password":"short"}`,
 			`{"email":"alice@example.com","password":"` + strings.Repeat("x", 129) + `"}`,
 			`{"email":"alice@example.com"}`,
+			`{"email":"alice@example.com","password":"a valid password","padding":"` + strings.Repeat("x", 8<<10) + `"}`,
 		} {
 			if code, _ := s.register(body); code != http.StatusBadRequest {
 				t.Errorf("%s: status %d, want 400", body, code)
@@ -142,6 +150,28 @@ func TestRegistration(t *testing.T) {
 			t.Errorf("%d users, %d workspaces, %d events, want none", users, workspaces, events)
 		}
 	})
+}
+
+func TestAFirstWorkspaceThatFailedIsCreatedLater(t *testing.T) {
+	t.Parallel()
+	pool := testdb.Open(t)
+	down := func(context.Context, domain.UserRegistered) error { return errors.New("the database went away") }
+	s := newServiceOn(t, pool, password.Argon2id{}, down)
+	if code, _ := s.register(aliceCredentials); code != http.StatusCreated {
+		t.Fatalf("status %d, want 201: Alice is registered even without her first workspace", code)
+	}
+	if users, workspaces, events := s.rows(); users != 1 || workspaces != 0 || events != 0 {
+		t.Fatalf("%d users, %d workspaces, %d events, want Alice alone", users, workspaces, events)
+	}
+
+	for range 2 {
+		if err := applyUnapplied(t.Context(), pg.NewUsers(pool), newFirstWorkspace(pool)); err != nil {
+			t.Fatal(err)
+		}
+		if users, workspaces, events := s.rows(); users != 1 || workspaces != 1 || events != 1 {
+			t.Errorf("%d users, %d workspaces, %d events, want Alice, her first workspace and its Workspace Created", users, workspaces, events)
+		}
+	}
 }
 
 // barrierHasher lets no hash through until waiting calls have arrived, so that every registration has passed the check of the address.

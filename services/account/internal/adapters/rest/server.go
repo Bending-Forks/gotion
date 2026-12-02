@@ -26,7 +26,10 @@ func NewServer(register *app.Register, registered func(ctx context.Context, e do
 	return &Server{register: register, registered: registered}
 }
 
-// NewHandler routes the client API to s. A request that does not match the specification gets 400, and an unexpected failure 500, logged with logger.
+// maxBody is far above the largest valid credentials, so a client cannot make Register read an endless body.
+const maxBody = 4 << 10
+
+// NewHandler routes the client API to s. A request that does not match the specification, or whose body passes maxBody, gets 400, and an unexpected failure 500, logged with logger.
 func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler {
 	badRequest := func(w http.ResponseWriter, _ *http.Request, err error) {
 		writeProblem(w, problem(http.StatusBadRequest, err.Error()))
@@ -38,11 +41,11 @@ func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler
 			writeProblem(w, problem(http.StatusInternalServerError, "the request failed"))
 		},
 	})
-	return HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest})
+	return http.MaxBytesHandler(HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest}), maxBody)
 }
 
 func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (RegisterResponseObject, error) {
-	registered, err := s.register.Handle(ctx, string(req.Body.Email), req.Body.Password)
+	registered, err := s.register.Handle(ctx, req.Body.Email, req.Body.Password)
 	switch {
 	case errors.Is(err, domain.ErrInvalidEmail), errors.Is(err, domain.ErrInvalidPassword):
 		return Register400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil

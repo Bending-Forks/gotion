@@ -61,6 +61,7 @@ func TestFirstWorkspace(t *testing.T) {
 		}
 		var envelope struct {
 			Type        string
+			Version     int
 			AggregateID string `json:"aggregateId"`
 			Data        postgres.WorkspaceCreatedV1
 		}
@@ -74,7 +75,7 @@ func TestFirstWorkspace(t *testing.T) {
 		if err := pool.QueryRow(t.Context(), "SELECT workspace_id FROM workspaces").Scan(&workspace); err != nil {
 			t.Fatal(err)
 		}
-		if envelope.Type != "WorkspaceCreated" || envelope.AggregateID != workspace ||
+		if envelope.Type != "WorkspaceCreated" || envelope.Version != 1 || envelope.AggregateID != workspace ||
 			envelope.Data.WorkspaceId != workspace || envelope.Data.CreatorId != alice {
 			t.Errorf("event %+v, want Workspace Created of %s by Alice", envelope, workspace)
 		}

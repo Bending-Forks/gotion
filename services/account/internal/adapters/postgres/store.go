@@ -75,6 +75,19 @@ func (u *Users) Save(ctx context.Context, user *domain.User) error {
 	return err
 }
 
+// Unapplied returns User Registered of every user whose first workspace no transaction has created yet.
+func (u *Users) Unapplied(ctx context.Context) ([]domain.UserRegistered, error) {
+	ids, err := queries(ctx, u.pool).ListUnappliedRegistrations(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list the users without their first workspace: %w", err)
+	}
+	events := make([]domain.UserRegistered, len(ids))
+	for i, id := range ids {
+		events[i] = domain.UserRegistered{UserID: domain.UserID(id)}
+	}
+	return events, nil
+}
+
 // Workspaces keeps the workspaces and writes Workspace Created into the outbox, in the transaction of ApplyOnce.
 type Workspaces struct {
 	pool *pgxpool.Pool
@@ -104,7 +117,7 @@ func (w *Workspaces) ApplyOnce(ctx context.Context, registered domain.UserRegist
 }
 
 func (w *Workspaces) Save(ctx context.Context, workspace *domain.Workspace) error {
-	return queries(ctx, w.pool).SaveWorkspace(ctx, SaveWorkspaceParams{
+	return queries(ctx, w.pool).InsertWorkspace(ctx, InsertWorkspaceParams{
 		WorkspaceID: string(workspace.ID()),
 		Name:        workspace.Name().String(),
 	})

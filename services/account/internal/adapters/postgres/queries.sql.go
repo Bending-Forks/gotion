@@ -38,6 +38,21 @@ func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) error {
 	return err
 }
 
+const insertWorkspace = `-- name: InsertWorkspace :exec
+INSERT INTO workspaces (workspace_id, name)
+VALUES ($1, $2)
+`
+
+type InsertWorkspaceParams struct {
+	WorkspaceID string
+	Name        string
+}
+
+func (q *Queries) InsertWorkspace(ctx context.Context, arg InsertWorkspaceParams) error {
+	_, err := q.db.Exec(ctx, insertWorkspace, arg.WorkspaceID, arg.Name)
+	return err
+}
+
 const isEmailAvailable = `-- name: IsEmailAvailable :one
 SELECT NOT EXISTS (SELECT 1 FROM users WHERE email = $1)
 `
@@ -47,6 +62,33 @@ func (q *Queries) IsEmailAvailable(ctx context.Context, email string) (bool, err
 	var not_exists bool
 	err := row.Scan(&not_exists)
 	return not_exists, err
+}
+
+const listUnappliedRegistrations = `-- name: ListUnappliedRegistrations :many
+SELECT user_id
+FROM users
+WHERE NOT EXISTS (SELECT 1 FROM user_registered_applied a WHERE a.user_id = users.user_id)
+ORDER BY user_id
+`
+
+func (q *Queries) ListUnappliedRegistrations(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUnappliedRegistrations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var user_id string
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markUserRegisteredApplied = `-- name: MarkUserRegisteredApplied :execrows
@@ -61,20 +103,4 @@ func (q *Queries) MarkUserRegisteredApplied(ctx context.Context, userID string) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const saveWorkspace = `-- name: SaveWorkspace :exec
-INSERT INTO workspaces (workspace_id, name)
-VALUES ($1, $2)
-ON CONFLICT (workspace_id) DO UPDATE SET name = EXCLUDED.name
-`
-
-type SaveWorkspaceParams struct {
-	WorkspaceID string
-	Name        string
-}
-
-func (q *Queries) SaveWorkspace(ctx context.Context, arg SaveWorkspaceParams) error {
-	_, err := q.db.Exec(ctx, saveWorkspace, arg.WorkspaceID, arg.Name)
-	return err
 }

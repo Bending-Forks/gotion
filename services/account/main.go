@@ -66,10 +66,12 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("start the outbox: %w", err)
 	}
+	users := pg.NewUsers(pool)
+	firstWorkspace := newFirstWorkspace(pool)
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(newAPI(pool, password.Argon2id{}, logger), http.NewServeMux(), logger)))
+	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(newAPI(pool, password.Argon2id{}, firstWorkspace, logger), http.NewServeMux(), logger)))
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -81,12 +83,24 @@ func run(logger *slog.Logger) error {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
-	// The Forwarder runs beside the server; the failure of either stops both.
+	// The Forwarder and the retry of the first workspaces run beside the server; the failure of the Forwarder or of the server stops all of them.
 	ctx, cancel := context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		if err := forwarder.Run(ctx); err != nil && ctx.Err() == nil {
 			cancel(fmt.Errorf("outbox forwarder: %w", err))
+		}
+	})
+	wg.Go(func() {
+		for {
+			if err := applyUnapplied(ctx, users, firstWorkspace); err != nil && ctx.Err() == nil {
+				logger.ErrorContext(ctx, "first workspaces not created", "error", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(retryFirstWorkspaces):
+			}
 		}
 	})
 	logger.Info("HTTP server listening", "addr", listener.Addr().String())
@@ -99,17 +113,45 @@ func run(logger *slog.Logger) error {
 	return nil
 }
 
-// newAPI builds the client API on the database of pool, hashing the passwords with hasher.
-// Once a user is committed, the first workspace is created in a transaction of its own; a failure there is logged with logger and leaves the user with no workspace, a state a user can always be in.
-func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, logger *slog.Logger) *rest.Server {
-	users := pg.NewUsers(pool)
+// shortcut: fixed values, until the services are measured on the reference deployment.
+const (
+	// firstWorkspaceTimeout bounds the transaction of the first workspace, which outlives a client that goes away but must end before the server stops.
+	firstWorkspaceTimeout = 5 * time.Second
+	// retryFirstWorkspaces is how often a user whose first workspace failed gets it again.
+	retryFirstWorkspaces = time.Minute
+)
+
+// newFirstWorkspace applies User Registered to the database of pool: it creates the first workspace of the user, unless an earlier transaction already did.
+func newFirstWorkspace(pool *pgxpool.Pool) func(ctx context.Context, e domain.UserRegistered) error {
 	workspaces := pg.NewWorkspaces(pool)
-	firstWorkspace := app.NewCreateFirstWorkspace(users, workspaces, workspaces)
+	policy := app.NewCreateFirstWorkspace(pg.NewUsers(pool), workspaces, workspaces)
+	return func(ctx context.Context, e domain.UserRegistered) error {
+		return workspaces.ApplyOnce(ctx, e, func(ctx context.Context) error { return policy.Handle(ctx, e) })
+	}
+}
+
+// applyUnapplied creates the first workspace of every user who still lacks it, as after a failure right after the registration or a crash.
+func applyUnapplied(ctx context.Context, users *pg.Users, firstWorkspace func(context.Context, domain.UserRegistered) error) error {
+	pending, err := users.Unapplied(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range pending {
+		errs = append(errs, firstWorkspace(ctx, e))
+	}
+	return errors.Join(errs...)
+}
+
+// newAPI builds the client API on the database of pool, hashing the passwords with hasher.
+// Once a user is committed, firstWorkspace runs in a transaction of its own; a failure there is logged with logger, and applyUnapplied tries again later.
+func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error, logger *slog.Logger) *rest.Server {
+	users := pg.NewUsers(pool)
 	return rest.NewServer(app.NewRegister(users, users, hasher), func(ctx context.Context, e domain.UserRegistered) {
 		// The user is already committed, so a client that goes away does not stop its first workspace.
-		ctx = context.WithoutCancel(ctx)
-		err := workspaces.ApplyOnce(ctx, e, func(ctx context.Context) error { return firstWorkspace.Handle(ctx, e) })
-		if err != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firstWorkspaceTimeout)
+		defer cancel()
+		if err := firstWorkspace(ctx, e); err != nil {
 			logger.ErrorContext(ctx, "first workspace not created", "user", e.UserID, "error", err)
 		}
 	})

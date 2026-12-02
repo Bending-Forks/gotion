@@ -10,12 +10,17 @@ WHERE user_id = $1;
 INSERT INTO users (user_id, email, password_hash)
 VALUES ($1, $2, $3);
 
--- name: SaveWorkspace :exec
+-- name: InsertWorkspace :exec
 INSERT INTO workspaces (workspace_id, name)
-VALUES ($1, $2)
-ON CONFLICT (workspace_id) DO UPDATE SET name = EXCLUDED.name;
+VALUES ($1, $2);
 
 -- name: MarkUserRegisteredApplied :execrows
 INSERT INTO user_registered_applied (user_id)
 VALUES ($1)
 ON CONFLICT (user_id) DO NOTHING;
+
+-- name: ListUnappliedRegistrations :many
+SELECT user_id
+FROM users
+WHERE NOT EXISTS (SELECT 1 FROM user_registered_applied a WHERE a.user_id = users.user_id)
+ORDER BY user_id;
