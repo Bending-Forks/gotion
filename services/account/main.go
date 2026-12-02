@@ -115,7 +115,7 @@ func run(logger *slog.Logger) error {
 
 // shortcut: fixed values, until the services are measured on the reference deployment.
 const (
-	// firstWorkspaceTimeout bounds the transaction of the first workspace, which outlives a client that goes away but must end before the server stops.
+	// firstWorkspaceTimeout bounds each transaction of a first workspace: the one after Register outlives a client that goes away but must end before the server stops, and one stuck in the retry must not hold up the next users.
 	firstWorkspaceTimeout = 5 * time.Second
 	// retryFirstWorkspaces is how often a user whose first workspace failed gets it again.
 	retryFirstWorkspaces = time.Minute
@@ -126,6 +126,8 @@ func newFirstWorkspace(pool *pgxpool.Pool) func(ctx context.Context, e domain.Us
 	workspaces := pg.NewWorkspaces(pool)
 	policy := app.NewCreateFirstWorkspace(pg.NewUsers(pool), workspaces, workspaces)
 	return func(ctx context.Context, e domain.UserRegistered) error {
+		ctx, cancel := context.WithTimeout(ctx, firstWorkspaceTimeout)
+		defer cancel()
 		return workspaces.ApplyOnce(ctx, e, func(ctx context.Context) error { return policy.Handle(ctx, e) })
 	}
 }
@@ -149,8 +151,7 @@ func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(c
 	users := pg.NewUsers(pool)
 	return rest.NewServer(app.NewRegister(users, users, hasher), func(ctx context.Context, e domain.UserRegistered) {
 		// The user is already committed, so a client that goes away does not stop its first workspace.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), firstWorkspaceTimeout)
-		defer cancel()
+		ctx = context.WithoutCancel(ctx)
 		if err := firstWorkspace(ctx, e); err != nil {
 			logger.ErrorContext(ctx, "first workspace not created", "user", e.UserID, "error", err)
 		}

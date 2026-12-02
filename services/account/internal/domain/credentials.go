@@ -25,7 +25,9 @@ func NewEmail(address string) (Email, error) {
 	if err != nil || parsed.Name != "" || parsed.Address != address {
 		return Email{}, ErrInvalidEmail
 	}
-	return Email{address: address}, nil
+	// The domain of an address is case-insensitive, its local part is not (RFC 5321), so one mailbox has one Email.
+	at := strings.LastIndex(address, "@")
+	return Email{address: address[:at] + strings.ToLower(address[at:])}, nil
 }
 
 func (e Email) String() string { return e.address }

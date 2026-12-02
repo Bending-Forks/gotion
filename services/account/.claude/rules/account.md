@@ -3,9 +3,10 @@
 - Check and test from the root of the repository: `go vet ./services/account/... && go test ./services/account/...`; the integration tests need `TEST_DATABASE_URL` (README) and are skipped without it.
 - Users and workspaces (US-01, US-02). Sign in signs the JWT with Ed25519 through the `token/` package of the chassis and sets it in the `HttpOnly` cookie; the token carries only the identity of the user (ADR-09). Only Account and the gateway import `token/`.
 - Events go through the transactional outbox of the chassis, in the transaction of the command, never straight to Kafka (ADR-05).
+- `Email` lowercases the domain of an address and keeps its local part as written (RFC 5321), so one mailbox registers once.
 - Passwords are hashed with Argon2id (`adapters/password`), with the minimum parameters of the OWASP Password Storage Cheat Sheet, and kept as a PHC string, so Sign in can verify against the parameters stored in each hash and changing them needs no migration.
 - User Registered is a local event: `main.go` hands it to the first-workspace policy once the user is committed, in a transaction of its own that records the event in `user_registered_applied`, so a repeated one is skipped. A failure there is logged, and every minute `main.go` applies again the events of the users missing from that table, as after a crash.
-- `rest/oapi-codegen.yaml` generates only the operations listed in `include-operation-ids`, so a new handler adds its operation there, and maps `format: email` to a plain string, so the domain checks the address as the client wrote it. The client API refuses a body over 4 KiB.
+- `rest/oapi-codegen.yaml` generates only the operations listed in `include-operation-ids`, so a new handler adds its operation there, and maps `format: email` to a plain string, so the domain checks the address as the client wrote it. The client API reads at most 4 KiB of a body.
 - Rename, Delete and Open workspace first ask Membership for the role of the user; a query that fails refuses the command.
 
 ## State

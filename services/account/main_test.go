@@ -104,8 +104,10 @@ func TestRegistration(t *testing.T) {
 			t.Fatalf("Alice's registration: status %d", code)
 		}
 		hash := s.passwordHash("alice@example.com")
-		if code, _ := s.register(`{"email":"alice@example.com","password":"another password"}`); code != http.StatusConflict {
-			t.Errorf("status %d, want 409", code)
+		for _, address := range []string{"alice@example.com", "alice@EXAMPLE.com"} {
+			if code, _ := s.register(`{"email":"` + address + `","password":"another password"}`); code != http.StatusConflict {
+				t.Errorf("%s: status %d, want 409", address, code)
+			}
 		}
 		if users, workspaces, events := s.rows(); users != 1 || workspaces != 1 || events != 1 || s.passwordHash("alice@example.com") != hash {
 			t.Errorf("%d users, %d workspaces, %d events: the refused registration changed Alice's account", users, workspaces, events)
