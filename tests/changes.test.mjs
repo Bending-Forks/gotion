@@ -31,7 +31,7 @@ test('a change in a file that the images share builds them and starts the system
   assert.deepEqual(jobs(['services/go.Dockerfile'], repo), { ...started, images: ['services/account', 'services/discussion'] });
   assert.deepEqual(jobs(['services/go.Dockerfile.dockerignore'], repo), { ...started, images: ['services/account', 'services/discussion'] });
   assert.deepEqual(jobs(['.dockerignore'], repo), { ...started, images });
-  assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...started, images });
+  assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...started, images, kubernetes: true });
 });
 
 test('a change in the manifests of one module builds every image of its language, which copies them all', () => {

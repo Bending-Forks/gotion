@@ -5,7 +5,7 @@
 // - the images to build, those of the services and clients among those modules, and every image of a language when a file
 //   its images share changed;
 // - site for docs/, compose for compose.yaml, system for deploy/compose/, the compose.yaml whose servers it extends and any image to build,
-//   kubernetes for deploy/kubernetes/.
+//   kubernetes for deploy/kubernetes/ and the action that builds the images it loads.
 // A change in the CI itself runs everything. It prints one output per line, as $GITHUB_OUTPUT takes them.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -55,7 +55,8 @@ export function jobs(files, modules) {
     compose: all || changed('compose.yaml'),
     // An image that builds may still fail to start
     system: all || built.length > 0 || changed('compose.yaml', 'deploy/compose/'),
-    kubernetes: all || changed('deploy/kubernetes/'),
+    // The only job that builds the images with load
+    kubernetes: all || changed('deploy/kubernetes/', '.github/actions/image/'),
   };
 }
 

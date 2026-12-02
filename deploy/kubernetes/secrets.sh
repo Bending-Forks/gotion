@@ -21,10 +21,12 @@ for service in account membership editing discussion notification; do
 done
 
 if ! kept token; then
+  # Both keys before the Secret: set -e stops at a failure here, not inside a command substitution in an argument of kubectl
   key=$(openssl genpkey -algorithm ed25519)
+  public=$(printf '%s\n' "$key" | openssl pkey -pubout)
   kubectl create secret generic token --namespace gotion \
     --from-literal=TOKEN_PRIVATE_KEY="$key" \
-    --from-literal=TOKEN_PUBLIC_KEY="$(printf '%s\n' "$key" | openssl pkey -pubout)"
+    --from-literal=TOKEN_PUBLIC_KEY="$public"
 fi
 
 if ! kept tls; then

@@ -2,7 +2,7 @@
 
 - Built with Kustomize, all in the namespace `gotion`; the commands that install and update them are in the README, the conventions of the manifests in the `deployment` skill.
 - `kafka.yaml` has Kafka and the Job `kafka-topics` that creates its topics. Each PostgreSQL server is a `<service>-db/` instance of `postgres/`, a StatefulSet with its own volume.
-- `<name>.yaml` has the Deployment and the Service of each stateless service, of the gateway and of the client; `ingress.yaml` the Ingress. Their ConfigMaps come from the `configMapGenerator` of `kustomization.yaml`, with the same variables as `deploy/compose/compose.yaml`: a variable added to a service goes into both.
+- `<name>.yaml` has the Deployment and the Service of each stateless service, of the gateway and of the client; `ingress.yaml` the Ingress, for the host `localhost`, the same as in `PUBLIC_ORIGIN` and in the certificate of `secrets.sh`: a new host changes all three. Their ConfigMaps come from the `configMapGenerator` of `kustomization.yaml`, with the same variables as `deploy/compose/compose.yaml`: a variable added to a service goes into both.
 - The images are the ones `publish` pushes to GHCR; `images` in `kustomization.yaml` gives all of them the same tag, a commit of `main`.
 - No credential is in the repository: `secrets.sh` creates the Secret `<service>-db` of each database with a random password, `token` with the key pair of the sign-in token and `tls` with the certificate of the Ingress, and keeps one that exists.
 
