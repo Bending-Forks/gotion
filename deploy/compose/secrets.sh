@@ -22,7 +22,15 @@ else
     # Compose reads a value in double quotes over several lines, as PEM needs
     printf 'TOKEN_PRIVATE_KEY="%s"\nTOKEN_PUBLIC_KEY="%s"\n' "$key" "$public"
   } > "$new"
-  ln "$new" "$env" 2> /dev/null && echo "$env written" || echo "$env kept"
+  if ln "$new" "$env" 2> /dev/null; then
+    echo "$env written"
+  elif [ -e "$env" ]; then
+    echo "$env kept"
+  else
+    rm "$new"
+    echo "cannot write $env" >&2
+    exit 1
+  fi
   rm "$new"
 fi
 if [ ! -e "$here/.env" ]; then
