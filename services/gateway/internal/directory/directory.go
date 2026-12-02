@@ -77,7 +77,7 @@ func (d *Composer) compose(ctx context.Context, user uuid.UUID) ([]DirectoryEntr
 
 	ids := make([]uuid.UUID, len(memberships.JSON200.Workspaces))
 	for i, m := range memberships.JSON200.Workspaces {
-		if !DirectoryEntryRole(m.Role).Valid() {
+		if m.WorkspaceId == uuid.Nil || !DirectoryEntryRole(m.Role).Valid() {
 			return nil, fmt.Errorf("ask Membership the workspaces of %s: role %q in %s", user, m.Role, m.WorkspaceId)
 		}
 		ids[i] = m.WorkspaceId
@@ -92,7 +92,7 @@ func (d *Composer) compose(ctx context.Context, user uuid.UUID) ([]DirectoryEntr
 			return nil, fmt.Errorf("ask Account the names of workspaces: answered %s %q", resp.Status(), resp.Body)
 		}
 		for _, w := range resp.JSON200.Workspaces {
-			if w.Name == "" {
+			if w.WorkspaceId == uuid.Nil || w.Name == "" {
 				return nil, fmt.Errorf("ask Account the names of workspaces: no name for %s", w.WorkspaceId)
 			}
 			names[w.WorkspaceId] = w.Name

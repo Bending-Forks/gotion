@@ -41,6 +41,10 @@ func (f *fakes) membership(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte("{}"))
 			return
 		}
+		if f.answers == "no workspaceId from Membership" {
+			_, _ = w.Write([]byte(`{"workspaces":[{"role":"Admin"}]}`))
+			return
+		}
 		workspaces := []map[string]string{}
 		for _, m := range f.memberships {
 			workspaces = append(workspaces, map[string]string{"workspaceId": m.WorkspaceID, "role": m.Role})
@@ -55,6 +59,8 @@ func (f *fakes) account(t *testing.T) *httptest.Server {
 		switch {
 		case r.URL.Path == "/internal/v1/workspaces" && f.answers == "no list from Account":
 			_, _ = w.Write([]byte("{}"))
+		case r.URL.Path == "/internal/v1/workspaces" && f.answers == "no workspaceId from Account":
+			_, _ = w.Write([]byte(`{"workspaces":[{"name":"Alice"}]}`))
 		case r.URL.Path == "/internal/v1/users/"+alice+"/main-workspace" && f.answers == "unknown user":
 			w.Header().Set("Content-Type", "application/problem+json")
 			w.WriteHeader(http.StatusNotFound)
@@ -202,6 +208,8 @@ func TestDirectoryFailsWhenAServiceDoesNotAnswer(t *testing.T) {
 		"Account, with a 404 of no route": func(f *fakes) { f.answers = "plain 404" },
 		"Membership, with no role":        func(f *fakes) { f.memberships[0].Role = "" },
 		"Account, with no name":           func(f *fakes) { f.names[workspaceID(1)] = "" },
+		"Membership, with no workspace":   func(f *fakes) { f.answers = "no workspaceId from Membership" },
+		"Account, with no workspace":      func(f *fakes) { f.answers = "no workspaceId from Account" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakes{
