@@ -1,4 +1,4 @@
-# The manifests of Gotion on a single-node cluster (kind or Minikube), all in the namespace gotion. The credentials of the databases are not here: secrets.sh creates them in the cluster. The commands that apply them are in the README.
+# The manifests of Gotion on a single-node cluster (kind or Minikube), all in the namespace gotion. The credentials are not here: secrets.sh creates them in the cluster. The commands that apply them are in the README.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: gotion
@@ -11,3 +11,52 @@ resources:
   - editing-db
   - discussion-db
   - notification-db
+  - account.yaml
+  - membership.yaml
+  - discussion.yaml
+  - notification.yaml
+  - gateway.yaml
+  - web.yaml
+  - ingress.yaml
+
+# The configuration of each Deployment as environment variables, the same as in deploy/compose/compose.yaml; the credentials and keys come from the Secrets of secrets.sh. A change gives the ConfigMap a new name, so the Deployment rolls out with it.
+configMapGenerator:
+  - name: account
+    literals:
+      - KAFKA_BROKERS=kafka:9092
+      - MEMBERSHIP_URL=http://membership:8080
+  - name: membership
+    literals:
+      - KAFKA_BROKERS=kafka:9092
+      - ACCOUNT_URL=http://account:8080
+  - name: discussion
+    literals:
+      - KAFKA_BROKERS=kafka:9092
+      - MEMBERSHIP_URL=http://membership:8080
+      - EDITING_URL=http://editing:8080
+  - name: notification
+    literals:
+      - KAFKA_BROKERS=kafka:9092
+  - name: gateway
+    literals:
+      # The origin of the Ingress, as a browser writes it: change it with the host the instance is served at
+      - PUBLIC_ORIGIN=https://localhost
+      - ACCOUNT_URL=http://account:8080
+      - MEMBERSHIP_URL=http://membership:8080
+      - EDITING_URL=http://editing:8080
+      - DISCUSSION_URL=http://discussion:8080
+
+# The images that the job publish of the CI pushes to GHCR for a commit of main, all with the same tag, so that one commit names the whole system; an update changes every tag together
+images:
+  - name: ghcr.io/bending-forks/gotion/account
+    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+  - name: ghcr.io/bending-forks/gotion/membership
+    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+  - name: ghcr.io/bending-forks/gotion/discussion
+    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+  - name: ghcr.io/bending-forks/gotion/notification
+    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+  - name: ghcr.io/bending-forks/gotion/gateway
+    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+  - name: ghcr.io/bending-forks/gotion/web
+    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044

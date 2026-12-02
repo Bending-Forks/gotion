@@ -1,16 +1,37 @@
 #!/bin/sh
-# Creates in the cluster the Secret of each PostgreSQL server, <service>-db, with the user and database named after the service and a random password, so no credential is ever in the repository. A Secret that already exists is kept: PostgreSQL takes the password only when it creates its data directory, so a new one would lock the services out of their data.
+# Creates in the cluster the Secrets of Gotion, so no credential is ever in the repository: <service>-db for each PostgreSQL server, with the user and database named after the service and a random password; token, the Ed25519 key pair of the sign-in token; tls, the certificate of the Ingress, self-signed for localhost. A Secret that already exists is kept: PostgreSQL takes the password only when it creates its data directory, so a new one would lock the services out of their data, and a new key would sign every user out.
 set -eu
+
+kept() {
+  if kubectl get secret "$1" --namespace gotion > /dev/null 2>&1; then
+    echo "secret/$1 kept"
+  else
+    return 1
+  fi
+}
 
 kubectl apply -f "$(dirname "$0")/namespace.yaml"
 for service in account membership editing discussion notification; do
-  if kubectl get secret "$service-db" --namespace gotion > /dev/null 2>&1; then
-    echo "secret/$service-db kept"
-    continue
-  fi
+  kept "$service-db" && continue
   # Hexadecimal, so the password goes into a connection URL as it is
   kubectl create secret generic "$service-db" --namespace gotion \
     --from-literal=POSTGRES_USER="$service" \
     --from-literal=POSTGRES_DB="$service" \
     --from-literal=POSTGRES_PASSWORD="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
 done
+
+if ! kept token; then
+  key=$(openssl genpkey -algorithm ed25519)
+  kubectl create secret generic token --namespace gotion \
+    --from-literal=TOKEN_PRIVATE_KEY="$key" \
+    --from-literal=TOKEN_PUBLIC_KEY="$(printf '%s\n' "$key" | openssl pkey -pubout)"
+fi
+
+if ! kept tls; then
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  # P-256, which every browser takes, unlike an Ed25519 certificate
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
+    -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$dir/key" -out "$dir/crt"
+  kubectl create secret tls tls --namespace gotion --cert "$dir/crt" --key "$dir/key"
+fi

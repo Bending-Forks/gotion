@@ -1,0 +1,23 @@
+# The one way in from outside the cluster, over HTTPS, since the sign-in cookie is Secure: /v1 to the gateway, every other path to the client. The services trust X-User-Id, which only the gateway sets, so none of them is behind it. The Ingress controller is the default class of the cluster; the certificate is the Secret tls, which secrets.sh creates self-signed for localhost.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gotion
+spec:
+  tls:
+    - secretName: tls
+  rules:
+    - http:
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: gateway
+                port: { name: http }
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port: { name: http }

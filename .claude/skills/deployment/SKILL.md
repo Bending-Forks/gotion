@@ -15,7 +15,7 @@ The target is in *Deployment* (`docs/devops.md`, with its picture) and in *State
 - Ship only what runs: the Go binary built in one stage and copied into a minimal runtime image; Editing on the official Node.js image, for the native binding of Kafka (ADR-07); the client as static files.
 - Run as a user other than root.
 - Nothing that depends on the environment goes inside: configuration and secrets arrive as environment variables at run time.
-- Tag with something immutable, the commit or the release version; `latest` alone doesn't say what is running.
+- Tag with something immutable, the commit or the release version; `latest` alone doesn't say what is running. The manifests take every image of the system with one tag, from `images` in `kustomization.yaml`.
 
 ## Docker Compose
 
@@ -39,7 +39,8 @@ The project of `compose.yaml` is named `gotion`, so every checkout and worktree 
 - Each stateless service is a Deployment behind a ClusterIP Service, and a caller uses the DNS name of the Service.
 - Editing is a StatefulSet behind a headless Service, so that the gateway reaches each instance by its stable name; don't change its number of replicas outside the procedure in *State and scaling*. Kafka and each PostgreSQL are StatefulSets with a volume claim.
 - Liveness probe on `/health/live`, readiness probe on `/health/ready`, with a startup allowance for the replay of Editing (`observability` skill). The client is nginx with static files and has neither: nginx would answer those paths with `index.html` like any other that is no file, so its probes go to `/`, which checks that nginx serves the client.
-- Configuration from a ConfigMap, credentials and keys from a Secret, both as environment variables.
+- Configuration from a ConfigMap, credentials and keys from a Secret, both as environment variables. The ConfigMaps come from the `configMapGenerator` of `kustomization.yaml`, whose hashed names roll a Deployment out when its configuration changes.
+- Every container runs as a user other than root, with `runAsNonRoot`. The distroless image names its user `nonroot`, which the kubelet cannot check, so a Go service also sets `runAsUser` and `runAsGroup` to 65532.
 - Requests and limits of CPU and memory on every container, so the scheduler can place each pod and none starves the node.
 - The Ingress leads only to the client and the gateway: the services trust `X-User-Id`, which only the gateway sets (ADR-09). It serves HTTPS, since the cookie of ADR-09 is `Secure`.
 

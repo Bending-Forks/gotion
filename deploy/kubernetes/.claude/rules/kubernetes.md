@@ -2,8 +2,10 @@
 
 - Built with Kustomize, all in the namespace `gotion`; the commands that install and update them are in the README, the conventions of the manifests in the `deployment` skill.
 - `kafka.yaml` has Kafka and the Job `kafka-topics` that creates its topics. Each PostgreSQL server is a `<service>-db/` instance of `postgres/`, a StatefulSet with its own volume.
-- No credential is in the repository: `secrets.sh` creates the Secret `<service>-db` of each database with a random password and keeps one that exists.
+- `<name>.yaml` has the Deployment and the Service of each stateless service, of the gateway and of the client; `ingress.yaml` the Ingress. Their ConfigMaps come from the `configMapGenerator` of `kustomization.yaml`, with the same variables as `deploy/compose/compose.yaml`: a variable added to a service goes into both.
+- The images are the ones `publish` pushes to GHCR; `images` in `kustomization.yaml` gives all of them the same tag, a commit of `main`.
+- No credential is in the repository: `secrets.sh` creates the Secret `<service>-db` of each database with a random password, `token` with the key pair of the sign-in token and `tls` with the certificate of the Ingress, and keeps one that exists.
 
 ## State
 
-Kafka with its topics and the five PostgreSQL servers are implemented. The services, the gateway and the client are not in the manifests yet.
+Kafka with its topics, the five PostgreSQL servers, Account, Membership, Discussion, Notification, the gateway, the client and the Ingress are implemented, and the `kubernetes` job of the CI starts them on kind with the images of the pull request. Account, Membership and Notification exit at once until their `main` is written, so their pods keep restarting. Missing: Editing as a StatefulSet, an Ingress controller, which the installation of QA-08 brings, and public packages on GHCR, without which a cluster cannot pull the images.

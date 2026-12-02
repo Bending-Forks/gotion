@@ -1,0 +1,64 @@
+# Account, stateless like every service but Editing: a Deployment of interchangeable replicas behind a Service, which the gateway and the other services call at account:8080
+apiVersion: v1
+kind: Service
+metadata:
+  name: account
+spec:
+  selector:
+    app.kubernetes.io/name: account
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: account
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: account
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: account
+    spec:
+      securityContext:
+        # The nonroot user of the distroless image, by its number, since the kubelet cannot check that a user given by name is not root
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: account
+          image: ghcr.io/bending-forks/gotion/account
+          # The rest of the configuration, from the ConfigMap that kustomization.yaml generates
+          envFrom:
+            - configMapRef:
+                name: account
+          env:
+            # The password of the server, from the Secret that secrets.sh creates, into the URL the chassis reads
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: account-db, key: POSTGRES_PASSWORD }
+            - name: DATABASE_URL
+              value: postgres://account:$(DATABASE_PASSWORD)@account-db:5432/account
+            # Only Account signs the sign-in token
+            - name: TOKEN_PRIVATE_KEY
+              valueFrom:
+                secretKeyRef: { name: token, key: TOKEN_PRIVATE_KEY }
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

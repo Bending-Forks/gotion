@@ -1,11 +1,14 @@
 name: Image
-description: Builds the image of a service or of the client from the root of the repository, and pushes it to GHCR tagged with the commit when asked
+description: Builds the image of a service or of the client from the root of the repository, tagged with the commit, and pushes it to GHCR or loads it into Docker when asked
 inputs:
   dir:
     description: The folder of the service or of the client, such as services/account
     required: true
   push:
     description: Whether to push the image; the job logs in to GHCR first
+    default: "false"
+  load:
+    description: Whether to load the image into the Docker of the runner, for a job that runs it
     default: "false"
 runs:
   using: composite
@@ -45,6 +48,7 @@ runs:
         file: ${{ steps.image.outputs.file }}
         build-args: ${{ steps.image.outputs.args }}
         push: ${{ inputs.push }}
+        load: ${{ inputs.load }}
         tags: ${{ steps.image.outputs.tag }}
         labels: |
           org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}

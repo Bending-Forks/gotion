@@ -1,0 +1,58 @@
+# The API gateway, a Deployment behind a Service like the services: the Ingress forwards /v1 to it, and it forwards each request to its service
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+spec:
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gateway
+    spec:
+      securityContext:
+        # The nonroot user of the distroless image, by its number, since the kubelet cannot check that a user given by name is not root
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: gateway
+          image: ghcr.io/bending-forks/gotion/gateway
+          # The rest of the configuration, from the ConfigMap that kustomization.yaml generates
+          envFrom:
+            - configMapRef:
+                name: gateway
+          env:
+            # The public key alone, which checks the sign-in token
+            - name: TOKEN_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef: { name: token, key: TOKEN_PUBLIC_KEY }
+          ports:
+            - name: http
+              containerPort: 8080
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

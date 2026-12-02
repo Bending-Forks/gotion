@@ -24,6 +24,11 @@
     },
     { "matchUpdateTypes": ["major"], "dependencyDashboardApproval": true },
     {
+      "description": "Our own images: their tag in deploy/kubernetes/ names a commit of main, which we move ourselves",
+      "matchPackageNames": ["ghcr.io/bending-forks/gotion/**"],
+      "enabled": false
+    },
+    {
       "description": "Node.js 24: the Kafka client of Editing has prebuilt binaries only up to it",
       "matchPackageNames": ["node", "@types/node"],
       "allowedVersions": "24.x"
