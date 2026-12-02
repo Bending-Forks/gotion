@@ -30,6 +30,8 @@ test('a breaking change makes a major release, or a minor one while the major is
   assert.equal(bump('0.3.1', [commit('feat!: drop version 1 of the query')]), '0.4.0');
   assert.equal(bump('1.4.2', [commit('fix: mention a BREAKING CHANGE: in passing')]), '1.4.3');
   assert.equal(bump('1.4.2', [commit('fix: explain the footer', 'An example:\n\nBREAKING CHANGE: the field is now name\n\nRefs: #12')]), '1.4.3');
+  assert.equal(bump('1.4.2', [commit('docs: show the footer', 'For example:\n\n```\nBREAKING CHANGE: the field is now name\n```')]), null);
+  assert.equal(bump('1.4.2', [commit('fix: rename the field', 'Why.\n\nRefs: #12\nBREAKING CHANGE: the field is now name')]), '2.0.0');
 });
 
 test('the last release is the highest version among the tags of the service', () => {
@@ -75,6 +77,8 @@ test('an image is built from its folder, the packages of its language and the fi
 
 test('release.mjs releases the commits since the last tag that touch the image, and nothing without one', () => {
   const dir = mkdtempSync(join(tmpdir(), 'release-'));
+  // Outside the repository, so no commit takes it along
+  const notes = join(mkdtempSync(join(tmpdir(), 'notes-')), 'notes.md');
   const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
   const change = (file, title, content = title) => {
     mkdirSync(join(dir, file, '..'), { recursive: true });
@@ -82,7 +86,7 @@ test('release.mjs releases the commits since the last tag that touch the image, 
     git('add', '.');
     git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', title);
   };
-  const release = () => spawnSync('node', [fileURLToPath(new URL('../.github/scripts/release.mjs', import.meta.url)), 'services/account', join(dir, 'notes.md')], { cwd: dir, encoding: 'utf8' });
+  const release = () => spawnSync('node', [fileURLToPath(new URL('../.github/scripts/release.mjs', import.meta.url)), 'services/account', notes], { cwd: dir, encoding: 'utf8' });
   git('init', '-q');
   writeFileSync(join(dir, 'package.json'), '{"workspaces": []}');
   change('go.work', 'build: join the modules', 'use (\n\t./packages/chassis\n\t./services/account\n)\n');
@@ -94,7 +98,7 @@ test('release.mjs releases the commits since the last tag that touch the image, 
   const out = release();
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stdout, 'name=account\nversion=0.1.1\ntag=account/v0.1.1\n');
-  assert.equal(readFileSync(join(dir, 'notes.md'), 'utf8'), `## Fixes\n\n- chassis: stop on SIGTERM (${git('rev-parse', '--short=7', 'HEAD~2').stdout.trim()})\n`);
+  assert.equal(readFileSync(notes, 'utf8'), `## Fixes\n\n- chassis: stop on SIGTERM (${git('rev-parse', '--short=7', 'HEAD~2').stdout.trim()})\n`);
   // A rerun after the job created the tag works out the same release, to finish it
   git('tag', 'account/v0.1.1');
   assert.equal(release().stdout, 'name=account\nversion=0.1.1\ntag=account/v0.1.1\n');
@@ -105,4 +109,9 @@ test('release.mjs releases the commits since the last tag that touch the image, 
   // A fix to a dependency that touches only the checksums of the workspace changes the image too
   change('go.work.sum', 'fix(deps): update x/net');
   assert.equal(release().stdout, 'name=account\nversion=0.1.2\ntag=account/v0.1.2\n');
+  // A rerun of the job of 0.1.1 once 0.1.2 is out still finishes 0.1.1
+  git('tag', 'account/v0.1.2');
+  git('checkout', '-q', 'account/v0.1.1');
+  assert.equal(release().stdout, 'name=account\nversion=0.1.1\ntag=account/v0.1.1\n');
+  assert.match(readFileSync(notes, 'utf8'), /chassis: stop on SIGTERM/);
 });

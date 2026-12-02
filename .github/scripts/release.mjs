@@ -1,4 +1,4 @@
-// Works out the next release of a service or of the client from its Conventional Commits, for the release job of ci.yml. Each one is versioned on its own: its releases are the tags <name>/v<version>, and the commits that count are those since the last one that touch what its image is built from. A tag already on the commit is a release the job made before it failed, so a rerun works out the same release again and finishes it. A feature makes a minor release, a fix or a performance improvement a patch, a breaking change (a ! after the type, or a BREAKING CHANGE: footer, in the last paragraph of the body) a major one, or a minor one while the major is 0; the other types make none. The first release is 0.1.0.
+// Works out the next release of a service or of the client from its Conventional Commits, for the release job of ci.yml. Each one is versioned on its own: its releases are the tags <name>/v<version>, and the commits that count are those since the last one that touch what its image is built from. A tag already on the commit is a release the job made before it failed, so a rerun finishes that release, even once later ones exist. A feature makes a minor release, a fix or a performance improvement a patch, a breaking change (a ! after the type, or a BREAKING CHANGE: footer, in the last paragraph of the body) a major one, or a minor one while the major is 0; the other types make none. The first release is 0.1.0.
 // node release.mjs DIR NOTES writes the changelog of the release into NOTES and prints name=, version= and tag= for $GITHUB_OUTPUT; with nothing to release it prints nothing.
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -11,14 +11,15 @@ const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
 function parse({ sha, title, body }) {
   const [, type, scope, bang, description] = title.match(TITLE) ?? [];
+  // The footers are the last paragraph, when it starts with one, such as Refs: #12, and not with the end of an example
   const footers = body.trim().split(/\n\s*\n/).pop();
-  const breaking = Boolean(bang) || /^BREAKING[ -]CHANGE: /m.test(footers);
+  const breaking = Boolean(bang) || (/^(BREAKING CHANGE|[\w-]+)(: | #)/.test(footers) && /^BREAKING[ -]CHANGE: /m.test(footers));
   return { sha, type, scope, description, breaking };
 }
 
-// The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, and the Dockerfile the Go services share with its .dockerignore, or the one at the root that the Node.js images read
+// The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, the Dockerfile the Go services share, and the .dockerignore Docker reads, the one next to that Dockerfile if there is one, otherwise the one at the root
 const SHARED = {
-  go: ['go.work', 'go.work.sum', ':(glob)packages/*/go.*', ':(glob)services/*/go.*', 'services/go.Dockerfile', 'services/go.Dockerfile.dockerignore'],
+  go: ['go.work', 'go.work.sum', ':(glob)packages/*/go.*', ':(glob)services/*/go.*', 'services/go.Dockerfile', 'services/go.Dockerfile.dockerignore', '.dockerignore'],
   node: ['package.json', 'package-lock.json', ':(glob)*/*/package.json', 'tsconfig.base.json', '.dockerignore'],
 };
 
@@ -67,8 +68,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const name = basename(dir);
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
   const list = (...args) => git('tag', '--list', `${name}/v*`, ...args).split('\n').filter(Boolean);
+  // A tag already on HEAD is a release that a run of this job made before it failed: a rerun finishes that one, even once later releases exist
   const done = list('--points-at', 'HEAD');
-  const previous = latest(list().filter((tag) => !done.includes(tag)));
+  const previous = latest(list(...(done.length ? ['--merged', 'HEAD'] : [])).filter((tag) => !done.includes(tag)));
   const since = previous ? [`${name}/v${previous}..HEAD`] : ['HEAD'];
   // Fields split by the unit separator, commits by the record separator, which no title or body holds
   const commits = git('log', '--format=%H%x1f%s%x1f%b%x1e', ...since, '--', ...paths(dir))
@@ -80,7 +82,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       return { sha, title, body };
     })
     .reverse();
-  const version = bump(previous, commits);
+  const version = done.length ? latest(done) : bump(previous, commits);
   if (version) {
     writeFileSync(notes, changelog(commits));
     console.log(`name=${name}\nversion=${version}\ntag=${name}/v${version}`);
