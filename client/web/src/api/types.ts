@@ -1,5 +1,6 @@
 // The types of src/api/generated/ come from the OpenAPI specifications of the services through `npm run generate`, and are never edited by hand
 import type { components as account } from './generated/account'
+import type { components as gateway } from './generated/gateway'
 import type { components as membership } from './generated/membership'
 
 export type Credentials = account['schemas']['Credentials']
@@ -12,9 +13,9 @@ export type Member = membership['schemas']['Member']
 
 export type Invitation = membership['schemas']['Invitation']
 
-// shortcut: the gateway has no specification yet, so the Workspace directory it composes from Membership and Account (API Composition) is written here; generate it once the gateway has its openapi.yaml.
-export type DirectoryEntry = Workspace & { role: Role; main: boolean }
-export type Directory = { workspaces: DirectoryEntry[] }
+export type DirectoryEntry = gateway['schemas']['DirectoryEntry']
+
+export type Directory = gateway['schemas']['Directory']
 
 // RFC 9457, the error body of every service
 export type Problem = account['schemas']['Problem']

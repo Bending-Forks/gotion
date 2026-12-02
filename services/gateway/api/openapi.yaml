@@ -1,0 +1,78 @@
+openapi: 3.1.0
+info:
+  title: API gateway
+  version: 1.0.0
+  description: >-
+    The part of the client API that the API gateway answers itself, the Workspace directory (US-02),
+    composed from the queries to Membership and Account (API Composition). The gateway forwards the
+    rest of the client API to the service that owns it. Every request but Register and Sign in needs
+    the sign-in token in its cookie (ADR-09).
+tags:
+  - name: client
+    description: The client API, answered by the gateway
+paths:
+  /v1/directory:
+    get:
+      tags: [client]
+      operationId: getDirectory
+      summary: The Workspace directory of the signed-in user
+      description: >-
+        Every workspace the user is a member of, with its name and the role of the user, the main
+        workspace marked. A workspace deleted in Account is left out.
+      responses:
+        '200':
+          description: The directory, empty if the user belongs to no workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Directory'
+        '401':
+          description: The sign-in token is missing, invalid or expired
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Membership or Account did not answer, so the directory is not given incomplete
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  schemas:
+    Directory:
+      type: object
+      required: [workspaces]
+      properties:
+        workspaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/DirectoryEntry'
+    DirectoryEntry:
+      type: object
+      required: [workspaceId, name, role, main]
+      properties:
+        workspaceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          type: string
+          enum: [Admin, Editor, Viewer]
+        main:
+          type: boolean
+    Problem:
+      description: An error, as in RFC 9457
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

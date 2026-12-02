@@ -26,6 +26,7 @@ type fakes struct {
 	membershipFails   bool
 	namesFail         bool
 	mainFails         bool
+	answers           string // "no list" answers 200 with no list, "unknown user" and "plain 404" a 404 for the main workspace
 	batches           [][]string
 	accountWasReached bool
 }
@@ -34,6 +35,10 @@ func (f *fakes) membership(t *testing.T) *httptest.Server {
 	return f.serve(t, func(w http.ResponseWriter, r *http.Request) {
 		if f.membershipFails || r.URL.Path != "/internal/v1/users/"+alice+"/workspaces" {
 			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if f.answers == "no list from Membership" {
+			_, _ = w.Write([]byte("{}"))
 			return
 		}
 		workspaces := []map[string]string{}
@@ -48,6 +53,14 @@ func (f *fakes) account(t *testing.T) *httptest.Server {
 	return f.serve(t, func(w http.ResponseWriter, r *http.Request) {
 		f.accountWasReached = true
 		switch {
+		case r.URL.Path == "/internal/v1/workspaces" && f.answers == "no list from Account":
+			_, _ = w.Write([]byte("{}"))
+		case r.URL.Path == "/internal/v1/users/"+alice+"/main-workspace" && f.answers == "unknown user":
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"title":"No such user","status":404}`))
+		case r.URL.Path == "/internal/v1/users/"+alice+"/main-workspace" && f.answers == "plain 404":
+			http.NotFound(w, r)
 		case r.URL.Path == "/internal/v1/workspaces" && !f.namesFail:
 			ids := r.URL.Query()["id"]
 			f.batches = append(f.batches, ids)
@@ -184,6 +197,9 @@ func TestDirectoryFailsWhenAServiceDoesNotAnswer(t *testing.T) {
 		"Membership":                      func(f *fakes) { f.membershipFails = true },
 		"Account, for the names":          func(f *fakes) { f.namesFail = true },
 		"Account, for the main workspace": func(f *fakes) { f.mainFails = true },
+		"Membership, with no list":        func(f *fakes) { f.answers = "no list from Membership" },
+		"Account, with no list":           func(f *fakes) { f.answers = "no list from Account" },
+		"Account, with a 404 of no route": func(f *fakes) { f.answers = "plain 404" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakes{
@@ -196,5 +212,19 @@ func TestDirectoryFailsWhenAServiceDoesNotAnswer(t *testing.T) {
 				t.Fatalf("status %d, directory %+v", code, workspaces)
 			}
 		})
+	}
+}
+
+func TestUserAccountDoesNotKnowHasNoMainWorkspace(t *testing.T) {
+	f := &fakes{
+		memberships: []membership{{workspaceID(1), "Admin"}},
+		names:       map[string]string{workspaceID(1): "Alice"},
+		answers:     "unknown user",
+	}
+
+	code, workspaces := get(t, f)
+
+	if want := []entry{{workspaceID(1), "Alice", "Admin", false}}; code != http.StatusOK || !slices.Equal(workspaces, want) {
+		t.Fatalf("status %d, directory %+v, want %+v", code, workspaces, want)
 	}
 }

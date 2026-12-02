@@ -1,0 +1,4 @@
+package: directory
+output: api.gen.go
+generate:
+  models: true

@@ -3,7 +3,7 @@
 - From the root of the repository: `npm run build -w client/web` checks the types and builds with Vite, `npm test -w client/web` runs the tests on Vitest, `npm run dev -w client/web` starts it. Until the real gateway exists, `npm run fake-gateway -w client/web` serves a fake one for development and the tests; `npm run check:bundle -w client/web` fails if the build would load anything from another domain (BR-01). `docker build -f client/web/Dockerfile .` builds the image: the output of Vite served by nginx, which answers every path that is no file with `index.html` (`nginx.conf`).
 - React with Vite, laid out like Notion but only for the user stories.
 - The BlockNote editor with the schema of US-07 is in `src/editor/`, the only folder that imports BlockNote.
-- The calls to the gateway are typed from the OpenAPI specifications of the services by `npm run generate -w client/web`.
+- The calls to the gateway are typed from the OpenAPI specifications of the services, and of the gateway for the Workspace directory, by `npm run generate -w client/web`.
 
 ## State
 
