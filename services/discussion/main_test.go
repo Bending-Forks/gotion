@@ -285,15 +285,17 @@ func TestMembershipThatDoesNotAnswerRefusesTheCommand(t *testing.T) {
 	}
 }
 
-// deliver hands an event of Editing with data to its handler.
-func (s *service) deliver(eventType, data string) {
+// deliver hands an event of Editing with data to its handler, times times, as Kafka may deliver it more than once.
+func (s *service) deliver(eventType, data string, times int) {
 	s.t.Helper()
 	e := event.EventEnvelope{EventId: uuid.NewString(), Type: eventType, Version: 1, AggregateId: page, OccurredAt: time.Now().UTC()}
 	if err := json.Unmarshal([]byte(data), &e.Data); err != nil {
 		s.t.Fatal(err)
 	}
-	if err := s.consume(s.handlers[eventType], e); err != nil {
-		s.t.Fatalf("%s: %v", eventType, err)
+	for range times {
+		if err := s.consume(s.handlers[eventType], e); err != nil {
+			s.t.Fatalf("%s: %v", eventType, err)
+		}
 	}
 }
 
@@ -315,9 +317,7 @@ func TestRemoveDiscussionsWhenTheirAnchorIsDeleted(t *testing.T) {
 				t.Fatalf("open a thread on the block: status %d", code)
 			}
 			// Kafka delivers at least once: the same deletion twice removes the threads once.
-			for range 2 {
-				s.deliver(anchor.eventType, anchor.data)
-			}
+			s.deliver(anchor.eventType, anchor.data, 2)
 			threads := s.threads(alice)
 			if anchor.keepsPageThread {
 				if len(threads) != 1 || threads[0].ThreadID != onPage {
@@ -333,11 +333,23 @@ func TestRemoveDiscussionsWhenTheirAnchorIsDeleted(t *testing.T) {
 		t.Parallel()
 		s := newService(t)
 		s.open(alice)
-		s.deliver("PageDeleted", `{"pageId":"page"}`)
-		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":0,"counter":12},"pageBlocks":[]}`, page))
-		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q}`, page))
+		s.deliver("PageDeleted", `{"pageId":"page"}`, 1)
+		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":0,"counter":12},"pageBlocks":[]}`, page), 1)
+		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"blockId":{"replica":3.5,"counter":12},"pageBlocks":[]}`, page), 1)
+		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q}`, page), 1)
 		if threads := s.threads(alice); len(threads) != 1 {
 			t.Errorf("threads = %+v, want the open one", threads)
+		}
+	})
+
+	t.Run("a field named in another case does not stand in for one of Editing", func(t *testing.T) {
+		t.Parallel()
+		s := newService(t)
+		s.open(alice)
+		s.deliver("PageDeleted", fmt.Sprintf(`{"pageId":%q,"pageid":%q}`, carol, page), 1)
+		s.deliver("BlockDeleted", fmt.Sprintf(`{"pageId":%q,"PageId":%q,"blockId":{"replica":3,"counter":12},"pageBlocks":[]}`, carol, page), 1)
+		if threads := s.threads(alice); len(threads) != 1 {
+			t.Errorf("threads = %+v, want the open one, on another page than the deleted one", threads)
 		}
 	})
 }
