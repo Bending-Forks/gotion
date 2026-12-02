@@ -90,10 +90,17 @@ describe('the query to Membership', () => {
     answers = [status(500)];
     assert.equal(await lookup().canRead(user, workspace), false);
     assert.equal(asked.length, 2);
+
+    // A 5xx whose body does not come: the retry does not wait for it.
+    asked = [];
+    answers = [(_req, res) => void res.writeHead(503, { 'content-type': 'application/problem+json' }).write('{'), role('Editor')];
+    assert.equal(await lookup().canChange(user, workspace), true);
+    assert.equal(asked.length, 2);
   });
 
   test('denies an answer outside the contract, and does not keep it', async () => {
-    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json')]) {
+    const plain = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(200, { 'content-type': 'text/plain' }).end(JSON.stringify({ role: 'Editor' }));
+    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain]) {
       answers = [answer];
       const client = createMembershipClient(url, log, { timeout: 200 });
       assert.equal(await lookup(client).canRead(user, workspace), false);

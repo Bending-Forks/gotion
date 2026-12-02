@@ -5,7 +5,7 @@ import type { WorkspaceId } from '../domain/page.ts';
 import type { components } from './membership-api.ts';
 import { accessOf } from './roles.ts';
 
-type Answer = { status: number; body: string };
+type Answer = { status: number; type: string; body: string };
 
 // ponytail: the timeout, the circuit and the cache of the negative answers take the values of the Go services until the services are measured on the reference deployment.
 const defaults = { timeout: 2000, negativeTtl: 5000, negativeMax: 10_000 };
@@ -33,13 +33,13 @@ export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, 
       if ((negatives.get(key) ?? 0) > Date.now()) return undefined;
       negatives.delete(key);
       try {
-        const { status, body } = await breaker.fire(new URL(`/internal/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(user)}/role`, baseUrl));
+        const { status, type, body } = await breaker.fire(new URL(`/internal/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(user)}/role`, baseUrl));
         if (status === 404) {
           if (negatives.size >= negativeMax) negatives.delete(negatives.keys().next().value!);
           negatives.set(key, Date.now() + negativeTtl);
           return undefined;
         }
-        const access = status === 200 ? accessOf((JSON.parse(body) as Partial<components['schemas']['RoleBody']> | null)?.role) : undefined;
+        const access = status === 200 && JSON_TYPE.test(type) ? accessOf((JSON.parse(body) as Partial<components['schemas']['RoleBody']> | null)?.role) : undefined;
         if (!access) throw new Error(`Membership answered the role with ${status} ${body.slice(0, 200)}`);
         return access;
       } catch (err) {
@@ -50,14 +50,19 @@ export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, 
   };
 }
 
+const JSON_TYPE = /^application\/json\s*(;|$)/i;
+
 // One call, with one retry on a failure or a 5xx, both within `timeout`; the queries only read, so a retry is safe. The body is read within the timeout too.
 async function send(url: URL, timeout: number): Promise<Answer> {
   const signal = AbortSignal.timeout(timeout);
   const attempt = async (): Promise<Answer> => {
     const response = await fetch(url, { signal, headers: { accept: 'application/json' } });
-    const body = await response.text();
-    if (response.status >= 500) throw new Error(`Membership answered ${response.status}`);
-    return { status: response.status, body };
+    if (response.status >= 500) {
+      // The retry goes at once, without waiting for a body that is not needed and may be slow.
+      await response.body?.cancel();
+      throw new Error(`Membership answered ${response.status}`);
+    }
+    return { status: response.status, type: response.headers.get('content-type') ?? '', body: await response.text() };
   };
   try {
     return await attempt();
