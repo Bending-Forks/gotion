@@ -44,7 +44,7 @@ Each image runs as a user other than root. Editing and the Go services listen on
 
 ## Development environment
 
-`compose.yaml` starts what the services run against during development and in the integration tests: Kafka in KRaft mode, with a topic for each upstream context (`account`, `membership`, `editing`, `discussion`), and one PostgreSQL server per service. The services themselves are not in it yet. From the root of the repository, with Docker Compose:
+`compose.yaml` starts what the services run against during development and in the integration tests: Kafka in KRaft mode, with a topic for each upstream context (`account`, `membership`, `editing`, `discussion`), and one PostgreSQL server per service. The services themselves are not in it: `deploy/compose/` runs the whole system (below). From the root of the repository, with Docker Compose:
 
 ```sh
 docker compose up -d
@@ -63,6 +63,17 @@ docker compose wait kafka-topics  # returns once the topics exist
 Each user owns its server, so an integration test can create and drop its own databases there: the ones of Editing take their server from `TEST_DATABASE_URL`, and those of its Kafka adapters also create and delete their own topics on the brokers of `TEST_KAFKA_BROKERS`, as in `TEST_DATABASE_URL=postgres://editing:editing@localhost:5435/editing TEST_KAFKA_BROKERS=localhost:9094 npm test -w services/editing`; each one is skipped without what it needs. The ones of the Go chassis do the same on the server of Account, and create and delete their own topics on Kafka: `TEST_DATABASE_URL=postgres://account:account@localhost:5433/account TEST_KAFKA_BROKERS=localhost:9094 go test ./packages/chassis/...`; each one is skipped without the server it needs. Those of Discussion take theirs from `TEST_DATABASE_URL` too: `TEST_DATABASE_URL=postgres://discussion:discussion@localhost:5436/discussion go test ./services/discussion/...`. The ports listen only on 127.0.0.1 and each password equals the user name, so use this setup only on a development machine. `docker compose down` stops the containers and keeps the data in named volumes; `docker compose down -v` deletes the data too. The project is named `gotion`, so every checkout and worktree shares one instance: start it from any of them, and keep in mind that `down -v` empties it for all. To run a second instance beside it, give that one a name and a port prefix of its own: `COMPOSE_PROJECT_NAME=gotion-<task> GOTION_PORT_PREFIX=1 docker compose up -d` puts a 1 in front of every port on the host (15433, 19094), and the same variables stop it.
 
 On rootless Podman, a Compose that goes through the Podman socket does not work yet: its containers inherit `oom_score_adj` 200 from `podman.service`, every `exec` into them fails, healthchecks included, and Kafka never becomes healthy.
+
+## The whole system with Docker Compose
+
+`deploy/compose/compose.yaml` runs all of Gotion on one host: every service, the gateway and the client, built from their Dockerfiles, on the Kafka and PostgreSQL servers of `compose.yaml`, in an instance of their own, `gotion-system`, next to the development one. From the root of the repository:
+
+```sh
+deploy/compose/secrets.sh
+docker compose -f deploy/compose/compose.yaml up -d --build
+```
+
+Then open <http://localhost:8080>, as `localhost`: the gateway refuses a WebSocket from any other origin than its `PUBLIC_ORIGIN`. `secrets.sh` writes `deploy/compose/.env`, which git ignores and Compose reads: a random password for each database, and the Ed25519 key pair of the sign-in token, the private key for Account and the public one for the gateway. It keeps a file that already exists, since a server takes its password only on its first start and a new key would sign every user out. Only the client is published, on 127.0.0.1: its nginx serves the static files and forwards `/v1` to the gateway, as the Ingress does on Kubernetes, so the client and the API share one origin and the services are reachable only through the gateway. Each service runs its migrations when it starts and restarts if it fails; Account, Membership and Notification exit at once until their `main` is written, so registering does not work yet. `docker compose -f deploy/compose/compose.yaml down` stops the system and keeps the data, `down -v` deletes the data too: delete `.env` only together with the data, or the servers keep passwords the services no longer have. `COMPOSE_PROJECT_NAME` and `GOTION_PORT_PREFIX` run a second instance, as with `compose.yaml`.
 
 ## Kubernetes
 

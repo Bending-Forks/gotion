@@ -40,6 +40,7 @@ jobs:
       images: ${{ steps.changes.outputs.images }}
       site: ${{ steps.changes.outputs.site }}
       compose: ${{ steps.changes.outputs.compose }}
+      system: ${{ steps.changes.outputs.system }}
       kubernetes: ${{ steps.changes.outputs.kubernetes }}
       # go and node run on Linux, and on macOS and Windows too when the pull request has the full-matrix label
       os: ${{ contains(github.event.pull_request.labels.*.name, 'full-matrix') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]' }}
@@ -295,6 +296,34 @@ jobs:
       - if: failure()
         run: docker compose logs
 
+  # The whole system of deploy/compose, built from the Dockerfiles and started with the commands of the README, from its folder
+  system:
+    needs: changes
+    if: needs.changes.outputs.system == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: deploy/compose
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          ./secrets.sh
+          docker compose up -d --build --quiet-pull
+      # From the host, the client serves its files, and its nginx forwards /v1 to the gateway, which refuses a request with no sign-in token
+      - run: |
+          timeout 120 sh -c 'until curl -fsS http://localhost:8080/ | grep -q "<div id=\"root\">"; do sleep 2; done'
+          timeout 120 sh -c 'until [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/v1/directory)" = 401 ]; do sleep 2; done'
+      # Every service with a main becomes ready: a new one joins the list with its main. Only the client is published, so the probes go from its container
+      - run: |
+          for service in editing discussion gateway; do
+            timeout 300 sh -c "until docker compose exec -T web wget -qO /dev/null http://$service:8080/health/ready; do sleep 5; done"
+          done
+      - if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs
+
   kubernetes:
     needs: changes
     if: needs.changes.outputs.kubernetes == 'true'
@@ -363,7 +392,7 @@ jobs:
           done
 
   success:
-    needs: [changes, test, go, go-lint, node, lint, generated, licenses, images, compose, kubernetes, site, commits]
+    needs: [changes, test, go, go-lint, node, lint, generated, licenses, images, compose, system, kubernetes, site, commits]
     if: always()
     runs-on: ubuntu-latest
     steps:

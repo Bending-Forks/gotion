@@ -12,7 +12,7 @@ const repo = [
   { dir: 'services/editing', lang: 'node', consumers: ['discussion'] },
   { dir: 'client/web', lang: 'node', consumers: [] },
 ];
-const none = { go: [], node: [], images: [], site: false, compose: false, kubernetes: false };
+const none = { go: [], node: [], images: [], site: false, compose: false, system: false, kubernetes: false };
 const images = ['services/account', 'services/discussion', 'services/editing', 'client/web'];
 
 test('a change inside one module runs the tests of that module only, and builds its image', () => {
@@ -58,13 +58,14 @@ test('a change in a file that every module of a language builds with runs all of
   assert.deepEqual(jobs(['services/account/api/openapi.yaml'], repo).go, ['services/account']);
 });
 
-test('a change in the servers of compose.yaml runs the compose job and every module, whose integration tests use them', () => {
+test('a change in the servers of compose.yaml runs the compose job, the system that extends them and every module, whose integration tests use them', () => {
   assert.deepEqual(jobs(['compose.yaml'], repo), {
     ...none,
     go: ['packages/chassis', 'services/account', 'services/discussion'],
     node: ['packages/crdt', 'services/editing', 'client/web'],
     images,
     compose: true,
+    system: true,
   });
 });
 
@@ -83,10 +84,11 @@ test('a change in the contract of a consumer runs its tests even once the folder
 test('the report and the manifests run only their own job', () => {
   assert.deepEqual(jobs(['docs/devops.md'], repo), { ...none, site: true });
   assert.deepEqual(jobs(['deploy/kubernetes/kafka.yaml'], repo), { ...none, kubernetes: true });
+  assert.deepEqual(jobs(['deploy/compose/nginx.conf'], repo), { ...none, system: true });
 });
 
 test('a change in the CI runs everything', () => {
-  const all = { go: ['packages/chassis', 'services/account', 'services/discussion'], node: ['packages/crdt', 'services/editing', 'client/web'], images, site: true, compose: true, kubernetes: true };
+  const all = { go: ['packages/chassis', 'services/account', 'services/discussion'], node: ['packages/crdt', 'services/editing', 'client/web'], images, site: true, compose: true, system: true, kubernetes: true };
   assert.deepEqual(jobs(['.github/workflows/ci.yml'], repo), all);
   assert.deepEqual(jobs(['.github/scripts/changes.mjs'], repo), all);
 });
