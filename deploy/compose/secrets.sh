@@ -26,6 +26,7 @@ else
   rm "$new"
 fi
 if [ ! -e "$here/.env" ]; then
-  ln -s "$env" "$here/.env"
+  # Another run may have made the same link in the meantime
+  ln -s "$env" "$here/.env" 2> /dev/null || [ "$(readlink "$here/.env")" = "$env" ]
   echo "$here/.env linked to it"
 fi
