@@ -58,33 +58,51 @@ func (s *Store) queries(ctx context.Context) *Queries {
 	return New(s.pool)
 }
 
+// read runs fn in the transaction of the context, or else in a read-only one whose single snapshot sees each thread with its comments, even while a deletion commits between the two queries.
+func (s *Store) read(ctx context.Context, fn func(q *Queries) error) error {
+	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		return fn(New(tx))
+	}
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return fn(New(tx))
+	})
+}
+
 func (s *Store) Find(ctx context.Context, id domain.ThreadID) (*domain.CommentThread, error) {
-	q := s.queries(ctx)
-	row, err := q.GetThread(ctx, string(id))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrThreadNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("load thread %s: %w", id, err)
-	}
-	threads, err := s.withComments(ctx, q, []GetThreadRow{row})
-	if err != nil {
-		return nil, err
-	}
-	return threads[0], nil
+	var found *domain.CommentThread
+	err := s.read(ctx, func(q *Queries) error {
+		row, err := q.GetThread(ctx, string(id))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrThreadNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("load thread %s: %w", id, err)
+		}
+		threads, err := s.withComments(ctx, q, []GetThreadRow{row})
+		if err != nil {
+			return err
+		}
+		found = threads[0]
+		return nil
+	})
+	return found, err
 }
 
 func (s *Store) FindByPage(ctx context.Context, page domain.PageID) ([]*domain.CommentThread, error) {
-	q := s.queries(ctx)
-	rows, err := q.ListThreadsOfPage(ctx, string(page))
-	if err != nil {
-		return nil, fmt.Errorf("load the threads of page %s: %w", page, err)
-	}
-	threads := make([]GetThreadRow, len(rows))
-	for i, row := range rows {
-		threads[i] = GetThreadRow(row)
-	}
-	return s.withComments(ctx, q, threads)
+	var found []*domain.CommentThread
+	err := s.read(ctx, func(q *Queries) error {
+		rows, err := q.ListThreadsOfPage(ctx, string(page))
+		if err != nil {
+			return fmt.Errorf("load the threads of page %s: %w", page, err)
+		}
+		threads := make([]GetThreadRow, len(rows))
+		for i, row := range rows {
+			threads[i] = GetThreadRow(row)
+		}
+		found, err = s.withComments(ctx, q, threads)
+		return err
+	})
+	return found, err
 }
 
 func (s *Store) withComments(ctx context.Context, q *Queries, rows []GetThreadRow) ([]*domain.CommentThread, error) {
