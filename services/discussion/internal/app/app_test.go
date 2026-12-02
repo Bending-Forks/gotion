@@ -55,6 +55,16 @@ func (r *threads) Save(_ context.Context, thread *domain.CommentThread) error {
 	return nil
 }
 
+func (r *threads) DeleteByAnchor(_ context.Context, anchor domain.Anchor) error {
+	_, onBlock := anchor.Block()
+	for id, thread := range r.store() {
+		if thread.Anchor() == anchor || !onBlock && thread.Anchor().Page() == anchor.Page() {
+			delete(r.store(), id)
+		}
+	}
+	return nil
+}
+
 func copyThread(t *domain.CommentThread) *domain.CommentThread {
 	return domain.RestoreThread(t.ID(), t.Anchor(), t.Workspace(), t.Comments(), t.Resolved())
 }
@@ -430,4 +440,62 @@ func TestThreadsOfPage(t *testing.T) {
 			t.Errorf("error = %v, want ErrUnavailable", err)
 		}
 	})
+}
+
+func TestDeleteThreads(t *testing.T) {
+	t.Parallel()
+	const elsewhere domain.PageID = "elsewhere"
+	block, err := domain.NewBlockID(3, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := domain.NewBlockID(3, 13)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchors := map[string]domain.Anchor{
+		"the page":          domain.PageAnchor(page),
+		"the block":         domain.BlockAnchor(page, block),
+		"another block":     domain.BlockAnchor(page, other),
+		"another page":      domain.PageAnchor(elsewhere),
+		"a block elsewhere": domain.BlockAnchor(elsewhere, block),
+	}
+
+	for _, tc := range []struct {
+		name    string
+		deleted domain.Anchor
+		kept    []string
+	}{
+		{"a deleted page takes the threads on it and on its blocks", domain.PageAnchor(page), []string{"a block elsewhere", "another page"}},
+		{"a deleted block takes only the threads on it", domain.BlockAnchor(page, block), []string{"a block elsewhere", "another block", "another page", "the page"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture()
+			f.pages.workspaces[elsewhere] = research
+			names := map[domain.ThreadID]string{}
+			for name, anchor := range anchors {
+				thread, err := f.open.Handle(t.Context(), anchor, alice, "Is this right?", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				names[thread.ID()] = name
+			}
+			deletions := app.NewDeleteThreads(f.threads)
+			// An event delivered twice changes the threads once.
+			for range 2 {
+				if err := deletions.Handle(t.Context(), tc.deleted); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var kept []string
+			for id := range f.threads.saved {
+				kept = append(kept, names[id])
+			}
+			slices.Sort(kept)
+			if !slices.Equal(kept, tc.kept) {
+				t.Errorf("kept the threads on %v, want %v", kept, tc.kept)
+			}
+		})
+	}
 }

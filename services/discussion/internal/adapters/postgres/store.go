@@ -168,6 +168,33 @@ func (s *Store) Save(ctx context.Context, thread *domain.CommentThread) error {
 	return nil
 }
 
+// DeleteByAnchor runs in the transaction of the context, or in one of its own. It takes the lock of each thread first, as InTransaction does, so a comment that has read a thread saves it before the thread goes, and none brings back a thread deleted meanwhile.
+func (s *Store) DeleteByAnchor(ctx context.Context, anchor domain.Anchor) error {
+	var db interface {
+		Begin(ctx context.Context) (pgx.Tx, error)
+	} = s.pool
+	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		db = tx
+	}
+	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+		q := New(tx)
+		page := string(anchor.Page())
+		block, onBlock := anchor.Block()
+		if !onBlock {
+			if err := q.LockThreadsOfPage(ctx, page); err != nil {
+				return fmt.Errorf("lock the threads of page %s: %w", page, err)
+			}
+			return q.DeleteThreadsOfPage(ctx, page)
+		}
+		replica := pgtype.Int8{Int64: int64(block.Replica()), Valid: true}
+		counter := pgtype.Int8{Int64: int64(block.Counter()), Valid: true}
+		if err := q.LockThreadsOfBlock(ctx, LockThreadsOfBlockParams{PageID: page, BlockReplica: replica, BlockCounter: counter}); err != nil {
+			return fmt.Errorf("lock the threads of a block of page %s: %w", page, err)
+		}
+		return q.DeleteThreadsOfBlock(ctx, DeleteThreadsOfBlockParams{PageID: page, BlockReplica: replica, BlockCounter: counter})
+	})
+}
+
 // PublishCommentPosted writes the event into the outbox; it must run inside InTransaction.
 func (s *Store) PublishCommentPosted(ctx context.Context, e domain.CommentPosted) error {
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)

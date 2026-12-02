@@ -153,6 +153,23 @@ func (s *ThreadsOfPage) Handle(ctx context.Context, page domain.PageID, user dom
 	return threads, nil
 }
 
+// DeleteThreads is Delete thread, issued by the policies whenever a page is deleted, delete its comment threads, and whenever a block is deleted, delete its comment threads.
+type DeleteThreads struct {
+	threads CommentThreadRepository
+}
+
+func NewDeleteThreads(threads CommentThreadRepository) *DeleteThreads {
+	return &DeleteThreads{threads: threads}
+}
+
+// Handle deletes the threads of a deleted page or block; a deleted page takes the threads on its blocks with it.
+func (s *DeleteThreads) Handle(ctx context.Context, deleted domain.Anchor) error {
+	if err := s.threads.DeleteByAnchor(ctx, deleted); err != nil {
+		return fmt.Errorf("delete the threads of page %s: %w", deleted.Page(), err)
+	}
+	return nil
+}
+
 func newComment(author domain.UserID, text string, mentions []domain.UserID) (domain.Comment, error) {
 	body, err := domain.NewCommentText(text)
 	if err != nil {

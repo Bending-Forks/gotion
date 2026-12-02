@@ -6,7 +6,9 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
@@ -220,5 +222,128 @@ func TestPublishOutsideATransactionIsRefused(t *testing.T) {
 	_, posted := domain.OpenThread(threadID, domain.PageAnchor(page), research, comment(t, firstID, bob))
 	if err := store.PublishCommentPosted(t.Context(), posted); err == nil {
 		t.Error("published outside a transaction")
+	}
+}
+
+func TestDeleteByAnchor(t *testing.T) {
+	t.Parallel()
+	block, err := domain.NewBlockID(3, 12)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := domain.NewBlockID(3, 13)
+	if err != nil {
+		t.Fatal(err)
+	}
+	anchors := map[string]domain.Anchor{
+		"the page":          domain.PageAnchor(page),
+		"the block":         domain.BlockAnchor(page, block),
+		"another block":     domain.BlockAnchor(page, other),
+		"another page":      domain.PageAnchor(otherPage),
+		"a block elsewhere": domain.BlockAnchor(otherPage, block),
+	}
+
+	for _, tc := range []struct {
+		name    string
+		deleted domain.Anchor
+		kept    []string
+	}{
+		{"a deleted page takes the threads on it and on its blocks", domain.PageAnchor(page), []string{"a block elsewhere", "another page"}},
+		{"a deleted block takes only the threads on it", domain.BlockAnchor(page, block), []string{"a block elsewhere", "another block", "another page", "the page"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pool := testdb.Open(t)
+			store := postgres.NewStore(pool)
+			ctx := t.Context()
+			names := map[string]string{}
+			for name, anchor := range anchors {
+				id := domain.ThreadID(uuid.NewString())
+				thread, _ := domain.OpenThread(id, anchor, research, comment(t, domain.CommentID(uuid.NewString()), bob))
+				if err := store.InTransaction(ctx, id, func(ctx context.Context) error { return store.Save(ctx, thread) }); err != nil {
+					t.Fatal(err)
+				}
+				names[string(id)] = name
+			}
+			// Deleting threads that are gone changes nothing.
+			for range 2 {
+				if err := store.DeleteByAnchor(ctx, tc.deleted); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows, err := pool.Query(ctx, "SELECT thread_id::text FROM comment_threads")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept []string
+			for _, id := range ids {
+				kept = append(kept, names[id])
+			}
+			slices.Sort(kept)
+			if !slices.Equal(kept, tc.kept) {
+				t.Errorf("kept the threads on %v, want %v", kept, tc.kept)
+			}
+			var comments int
+			if err := pool.QueryRow(ctx, "SELECT count(*) FROM comments").Scan(&comments); err != nil || comments != len(tc.kept) {
+				t.Errorf("%d comments (%v), want only those of the threads kept", comments, err)
+			}
+		})
+	}
+}
+
+// Post comment reads the thread and saves it in one transaction: deleting the thread in between must not let the save bring it back.
+func TestDeleteByAnchorWaitsForACommentPostedMeanwhile(t *testing.T) {
+	t.Parallel()
+	store := postgres.NewStore(testdb.Open(t))
+	ctx := t.Context()
+	thread, _ := domain.OpenThread(threadID, domain.PageAnchor(page), research, comment(t, firstID, bob))
+	if err := store.InTransaction(ctx, threadID, func(ctx context.Context) error { return store.Save(ctx, thread) }); err != nil {
+		t.Fatal(err)
+	}
+
+	reply := comment(t, replyID, alice)
+	read, release := make(chan struct{}), make(chan struct{})
+	posted := make(chan error, 1)
+	go func() {
+		posted <- store.InTransaction(ctx, threadID, func(ctx context.Context) error {
+			found, err := store.Find(ctx, threadID)
+			if err != nil {
+				return err
+			}
+			close(read)
+			<-release
+			if _, err := found.Post(reply); err != nil {
+				return err
+			}
+			return store.Save(ctx, found)
+		})
+	}()
+	select {
+	case <-read:
+	case err := <-posted:
+		t.Fatalf("the comment failed before reading the thread: %v", err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- store.DeleteByAnchor(ctx, domain.PageAnchor(page)) }()
+	// Long enough for a deletion that does not wait to finish first.
+	select {
+	case err := <-deleted:
+		t.Errorf("the threads were deleted while a comment was being posted (%v)", err)
+		deleted <- err
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	if err := <-posted; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if found, err := store.FindByPage(ctx, page); err != nil || len(found) != 0 {
+		t.Errorf("threads = %v, %v; want none", found, err)
 	}
 }
