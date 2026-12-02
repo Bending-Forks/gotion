@@ -529,3 +529,45 @@ On the bad side:
 - A test of the gateway checks that an `X-User-Id` sent by the client never reaches a service.
 - A test checks the attributes of the cookie in the response of Sign in.
 - A test checks that the gateway refuses the upgrade of a WebSocket from a foreign `Origin`.
+
+### ADR-10: A hash of the page picks its instance of Editing
+
+**Status:** Proposed.
+
+**Context.** Every operation of a page goes through one instance of Editing, which relays it to the collaborators (ADR-01), and an instance that crashes must give its pages back within QA-04. ADR-01 left open how the session of a page reaches its instance when Editing runs more than one. The gateway has to pick that instance when the WebSocket of the page opens, and Editing has to know which pages are its own. The alternatives were:
+
+- a single instance of Editing, for good;
+- a table of assignments in a store, written when a page opens and read by the gateway;
+- a hash of the page computed by the Ingress controller, which routes the WebSocket itself;
+- a fixed rule over the instances of a StatefulSet: `hash(P) mod N`, or consistent hashing on a ring.
+
+A single instance never scales out, and while it restarts every page is read-only. A table needs a store, a lookup on every session, a cleanup after a crash and a way to keep two instances from claiming the same page at once. The Ingress exists only in Kubernetes, not with Compose, and Editing could not compute the rule of the controller to know its own pages. With a fixed rule, whoever knows `P` and `N` finds the instance. When `N` changes, consistent hashing moves about `1/N` of the pages where `mod N` moves most of them, but it needs a ring with virtual nodes, written in Go and in TypeScript.
+
+**Decision.** We will route each page with a fixed rule:
+
+- The instances of Editing are a StatefulSet of `N`, each reached by its stable name, from `editing-0.editing` to `editing-(N-1).editing`.
+- Page `P` belongs to instance `k = FNV-1a(P) mod N`, the 32-bit FNV-1a hash of the page id as the path writes it, a lower-case UUID.
+- The client opens the session of a page on `/v1/pages/{pageId}/session`. The gateway reads `P` from the path and forwards the WebSocket to instance `k`.
+- Editing computes the same function to know which pages are its own.
+- An instance that crashes comes back under the same name and keeps its pages, so nothing is rebalanced.
+- `N` changes only while Editing is stopped. The prototype runs `N = 1`.
+
+**Consequences.** On the good side:
+
+- The gateway picks the instance from the path alone, with no store, no lookup and no service discovery.
+- Editing scales out by raising `N`. Page ids are random UUIDs, so the hash spreads them evenly and each instance relays about `1/N` of the pages.
+- With more than one instance, a crash leaves only the pages of that instance read-only, for up to the 60 s of QA-04.
+- FNV-1a is a few lines in Go and in TypeScript, with no library on either side.
+
+On the bad side:
+
+- Changing `N` moves most pages to another instance, so scaling is planned, with Editing stopped, and never automatic.
+- A page never spreads over several instances: all its collaborators load one instance. QA-02 asks for five.
+- The pages are shared out by number, whatever their activity, so a few busy pages can load one instance more than the others.
+- The gateway and Editing must agree on `N` and on the function. If they disagree, a session reaches an instance that does not own its page.
+- The REST commands on a page, such as Set title, still reach Editing through its Service. Whether they need the same rule with more than one instance is still open.
+
+**Compliance.**
+
+- A test of the gateway opens the sessions of several pages with one and with three instances, and checks that each reaches the instance `FNV-1a(P) mod N`.
+- The gateway and Editing test their hash on the same page ids with the same expected instances, so the two sides cannot drift apart.
