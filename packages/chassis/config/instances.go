@@ -21,7 +21,7 @@ func InstanceURLs(service string) ([]string, error) {
 	urls := strings.Split(value, ",")
 	for _, raw := range urls {
 		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 			return nil, fmt.Errorf("%s must list http or https URLs separated by commas, such as http://%s-0.%s:8080,http://%s-1.%s:8080", name, service, service, service, service)
 		}
 	}

@@ -24,7 +24,7 @@ func TestInstanceURLs(t *testing.T) {
 			t.Fatalf("InstanceURLs = %q, %v", urls, err)
 		}
 	})
-	for _, value := range []string{",", "http://editing-0.editing:8080,", "editing-0:8080", "http://editing-0.editing:8080, http://editing-1.editing:8080"} {
+	for _, value := range []string{",", "http://editing-0.editing:8080,", "editing-0:8080", "http://:8080", "http://editing-0.editing:8080, http://editing-1.editing:8080"} {
 		t.Run("refuses "+value, func(t *testing.T) {
 			t.Setenv("EDITING_URL", "http://editing:8080")
 			t.Setenv("EDITING_INSTANCES", value)
