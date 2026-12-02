@@ -4,7 +4,7 @@
 //   whose api/ changed, those with a folder in its api/contracts/;
 // - the images to build, those of the services and clients among those modules, and every image of a language when a file
 //   its images share changed;
-// - site for docs/, compose for compose.yaml, system for deploy/compose/ and the compose.yaml whose servers it extends,
+// - site for docs/, compose for compose.yaml, system for deploy/compose/, the compose.yaml whose servers it extends and any image to build,
 //   kubernetes for deploy/kubernetes/.
 // A change in the CI itself runs everything. It prints one output per line, as $GITHUB_OUTPUT takes them.
 import { execFileSync } from 'node:child_process';
@@ -46,13 +46,15 @@ export function jobs(files, modules) {
     const built = new Set(every ? ours.map((m) => m.dir) : tested(lang));
     return deployables(ours).filter((dir) => built.has(dir));
   };
+  const built = [...images('go'), ...images('node')];
   return {
     go: tested('go'),
     node: tested('node'),
-    images: [...images('go'), ...images('node')],
+    images: built,
     site: all || changed('docs/'),
     compose: all || changed('compose.yaml'),
-    system: all || changed('compose.yaml', 'deploy/compose/'),
+    // An image that builds may still fail to start
+    system: all || built.length > 0 || changed('compose.yaml', 'deploy/compose/'),
     kubernetes: all || changed('deploy/kubernetes/'),
   };
 }

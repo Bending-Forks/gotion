@@ -19,9 +19,9 @@ The target is in *Deployment* (`docs/devops.md`, with its picture) and in *State
 
 ## Docker Compose
 
-- Two files. `compose.yaml` holds the servers of development and of the integration tests, with fixed credentials. `deploy/compose/compose.yaml` is the whole system: it extends those servers without their host ports, takes its credentials from the `.env` that `deploy/compose/secrets.sh` writes, sets on each service the same variables as the Kubernetes manifests, and publishes only the client, whose nginx forwards `/v1` to the gateway.
+- Two files. `compose.yaml` holds the servers of development and of the integration tests, with fixed credentials. `deploy/compose/compose.yaml` is the whole system: it extends those servers without their host ports, takes its credentials from the `.env` that `deploy/compose/secrets.sh` writes in the main checkout and links from every worktree, sets on each service the same variables as the Kubernetes manifests, and publishes only the client, whose nginx forwards `/v1` to the gateway.
 - A container reaches another by its service name.
-- Every stateful container has a healthcheck that is cheap and changes nothing (`pg_isready`, a metadata request to Kafka), and a service waits for its dependencies with `depends_on` and `condition: service_healthy`. The Go images are distroless, with no shell to run a healthcheck in, so the CI checks their `/health/ready` from the container of the client.
+- Every stateful container has a healthcheck that is cheap and changes nothing (`pg_isready`, a metadata request to Kafka), and a service waits for its dependencies with `depends_on` and `condition: service_healthy`. Editing checks its `/health/ready` with the Node.js of its image. The Go images are distroless, with no shell to run a healthcheck in, so the CI checks their `/health/ready` from the container of the client.
 - Data lives in named volumes: `docker compose down` keeps them, `down -v` deletes them.
 - Each service runs its migrations at start (ADR-06), so no manual database step is ever needed (QA-08).
 

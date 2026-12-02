@@ -78,6 +78,10 @@ services:
       DATABASE_URL: postgres://editing:${EDITING_DB_PASSWORD}@editing-db:5432/editing
       KAFKA_BROKERS: kafka:9092
       MEMBERSHIP_URL: http://membership:8080
+    # Its readiness probe, through the Node.js of the image; the distroless Go services have nothing to run a healthcheck with
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health/ready').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
     depends_on:
       editing-db: { condition: service_healthy }
       kafka-topics: { condition: service_completed_successfully }
