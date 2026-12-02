@@ -8,4 +8,4 @@
 
 ## State
 
-Only the skeleton and `api/`, with the OpenAPI and AsyncAPI specifications. `main.go` is empty. The image builds from `services/go.Dockerfile`; while `main.go` is empty, the container exits as soon as it starts.
+`api/` has the OpenAPI and AsyncAPI specifications. The domain has the `WorkspaceMembership` aggregate with its roles and members: `CreateWorkspaceMembership`, the factory, makes the creator the only member, an Admin (Member Joined), and `Delete` raises Workspace Membership Deleted; invitations, role changes, removal and leaving are not there yet. `internal/app` has the two policies, `CreateWorkspaceMembership` on Workspace Created and `DeleteWorkspaceMembership` on Workspace Deleted, which leaves alone a workspace with no membership; both run in the transaction of their caller, which deduplicates a redelivered event. Their repository and event publisher are ports, with in-memory fakes in the sociable tests of `internal/app`; no adapter implements them yet, so there is no consumer, database or outbox. `main.go` is empty. The image builds from `services/go.Dockerfile`; while `main.go` is empty, the container exits as soon as it starts.
