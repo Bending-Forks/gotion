@@ -74,3 +74,23 @@ func TestMembershipThatDoesNotAnswerIsUnavailable(t *testing.T) {
 		})
 	}
 }
+
+func TestMembershipAnswerOutsideItsSpecificationIsUnavailable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, body string }{
+		{"no list of members", `{}`},
+		{"a member without a user", `{"members":[{"role":"Viewer"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprint(w, tc.body)
+			}))
+			t.Cleanup(server.Close)
+			if got, err := members(t, server.URL); !errors.Is(err, app.ErrUnavailable) {
+				t.Errorf("Members = %v, %v; want ErrUnavailable", got, err)
+			}
+		})
+	}
+}

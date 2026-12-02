@@ -20,6 +20,7 @@ func TestWorkspaceOfAPageEditingDoesNotKnow(t *testing.T) {
 	}{
 		{"a 404 with a problem is a page Editing does not know", "application/problem+json", `{"title":"Not Found","status":404}`, domain.ErrPageNotFound},
 		{"a 404 without a problem, such as that of a route Editing does not serve, is no answer", "application/json; charset=utf-8", `{"message":"Route GET:/internal/v1/pages/x/workspace not found","error":"Not Found","statusCode":404}`, app.ErrUnavailable},
+		{"a 404 whose problem lacks its status is no answer", "application/problem+json", `{}`, app.ErrUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -37,5 +38,21 @@ func TestWorkspaceOfAPageEditingDoesNotKnow(t *testing.T) {
 				t.Errorf("WorkspaceOf: error = %v, want %v", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestWorkspaceOfAPageWithoutAWorkspaceIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(server.Close)
+	lookup, err := editing.NewLookup(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := lookup.WorkspaceOf(t.Context(), "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"); !errors.Is(err, app.ErrUnavailable) {
+		t.Errorf("WorkspaceOf = %q, %v; want ErrUnavailable", got, err)
 	}
 }

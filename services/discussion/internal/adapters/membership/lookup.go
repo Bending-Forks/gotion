@@ -45,11 +45,15 @@ func (l *Lookup) Members(ctx context.Context, workspace domain.WorkspaceID, user
 	if err != nil {
 		return nil, fmt.Errorf("%w: find members of %s: %w", app.ErrUnavailable, workspace, err)
 	}
-	if resp.StatusCode() != http.StatusOK || resp.JSON200 == nil {
-		return nil, fmt.Errorf("%w: find members of %s: Membership answered %s", app.ErrUnavailable, workspace, resp.Status())
+	// An answer outside the specification, such as a 200 without its list, is no answer either.
+	if resp.StatusCode() != http.StatusOK || resp.JSON200 == nil || resp.JSON200.Members == nil {
+		return nil, fmt.Errorf("%w: find members of %s: Membership answered %s %q", app.ErrUnavailable, workspace, resp.Status(), resp.Body)
 	}
 	members := make([]domain.UserID, len(resp.JSON200.Members))
 	for i, m := range resp.JSON200.Members {
+		if m.UserId == uuid.Nil {
+			return nil, fmt.Errorf("%w: find members of %s: Membership answered a member without a user", app.ErrUnavailable, workspace)
+		}
 		members[i] = domain.UserID(m.UserId.String())
 	}
 	return members, nil
