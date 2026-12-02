@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
-import confluent from '@confluentinc/kafka-javascript';
 import Fastify from 'fastify';
 import { Pool } from 'pg';
 import type { EventEnvelope } from './events/envelope.ts';
 import { createConsumer, createProducer } from './kafka.ts';
+import { createTestKafka, eventually } from './kafka-fixture.ts';
 import { migrate } from './postgres.ts';
 import { createTestDatabase } from './database-fixture.ts';
 
@@ -14,7 +14,7 @@ import { createTestDatabase } from './database-fixture.ts';
 const brokers = process.env.TEST_KAFKA_BROKERS?.split(',');
 const server = process.env.TEST_DATABASE_URL;
 const log = Fastify().log;
-const kafka = new confluent.KafkaJS.Kafka({ kafkaJS: { brokers: brokers ?? [], logLevel: confluent.KafkaJS.logLevel.NOTHING } });
+const { kafka, admin, createTopic, send, ...testKafka } = createTestKafka(brokers ?? []);
 
 const envelope = (aggregateId: string): EventEnvelope => ({
   eventId: crypto.randomUUID(),
@@ -25,39 +25,12 @@ const envelope = (aggregateId: string): EventEnvelope => ({
   data: { thingId: aggregateId },
 });
 
-// Writes raw records to topic, as another service would; the producer is closed even when the send fails, or it would keep the process alive.
-async function send(topic: string, key: string, values: string[]): Promise<void> {
-  const producer = kafka.producer();
-  await producer.connect();
-  try {
-    await producer.send({ topic, messages: values.map((value) => ({ key, value })) });
-  } finally {
-    await producer.disconnect();
-  }
-}
-
-async function eventually(what: string, check: () => Promise<boolean>): Promise<void> {
-  for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(100)) if (await check()) return;
-  assert.fail(`timed out waiting until ${what}`);
-}
-
 describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROKERS or TEST_DATABASE_URL is not set' }, () => {
-  const admin = kafka.admin();
-  const topics: string[] = [];
   let pool: Pool | undefined;
   let drop: (() => Promise<void>) | undefined;
 
-  // A topic of its own for each test, with three partitions as compose.yaml creates them.
-  async function createTopic(): Promise<string> {
-    const topic = `editing-test-${crypto.randomUUID()}`;
-    // A broker in a container on a busy machine may take longer than the 5 s the client waits by default.
-    await admin.createTopics({ topics: [{ topic, numPartitions: 3 }], timeout: 30_000 });
-    topics.push(topic);
-    return topic;
-  }
-
   before(async () => {
-    await admin.connect();
+    await testKafka.connect();
     let url: string;
     ({ url, drop } = await createTestDatabase(server!));
     await migrate(url, fileURLToPath(new URL('../../migrations', import.meta.url)), { debug() {}, info() {}, warn() {}, error() {} });
@@ -68,8 +41,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
   after(async () => {
     try {
       await pool?.end();
-      if (topics.length) await admin.deleteTopics({ topics });
-      await admin.disconnect();
+      await testKafka.close();
     } finally {
       await drop?.();
     }
