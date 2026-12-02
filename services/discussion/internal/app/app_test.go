@@ -55,14 +55,16 @@ func (r *threads) Save(_ context.Context, thread *domain.CommentThread) error {
 	return nil
 }
 
-func (r *threads) DeleteByAnchor(_ context.Context, anchor domain.Anchor) error {
+func (r *threads) DeleteByAnchor(_ context.Context, anchor domain.Anchor) ([]domain.ThreadID, error) {
 	_, onBlock := anchor.Block()
+	var deleted []domain.ThreadID
 	for id, thread := range r.store() {
 		if thread.Anchor() == anchor || !onBlock && thread.Anchor().Page() == anchor.Page() {
 			delete(r.store(), id)
+			deleted = append(deleted, id)
 		}
 	}
-	return nil
+	return deleted, nil
 }
 
 func copyThread(t *domain.CommentThread) *domain.CommentThread {
@@ -482,19 +484,27 @@ func TestDeleteThreads(t *testing.T) {
 				names[thread.ID()] = name
 			}
 			deletions := app.NewDeleteThreads(f.threads)
-			// An event delivered twice changes the threads once.
-			for range 2 {
-				if err := deletions.Handle(t.Context(), tc.deleted); err != nil {
-					t.Fatal(err)
-				}
+			events, err := deletions.Handle(t.Context(), tc.deleted)
+			if err != nil {
+				t.Fatal(err)
 			}
-			var kept []string
+			var kept, deleted []string
 			for id := range f.threads.saved {
 				kept = append(kept, names[id])
+			}
+			for _, e := range events {
+				deleted = append(deleted, names[e.Thread])
 			}
 			slices.Sort(kept)
 			if !slices.Equal(kept, tc.kept) {
 				t.Errorf("kept the threads on %v, want %v", kept, tc.kept)
+			}
+			if len(deleted)+len(kept) != len(anchors) || slices.ContainsFunc(deleted, func(name string) bool { return slices.Contains(kept, name) }) {
+				t.Errorf("Thread Deleted for the threads on %v, want one for each thread not kept", deleted)
+			}
+			// An event delivered twice changes the threads once.
+			if events, err := deletions.Handle(t.Context(), tc.deleted); err != nil || len(events) != 0 {
+				t.Errorf("deleted again: %v, %v; want no Thread Deleted", events, err)
 			}
 		})
 	}

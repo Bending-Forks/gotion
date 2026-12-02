@@ -162,12 +162,17 @@ func NewDeleteThreads(threads CommentThreadRepository) *DeleteThreads {
 	return &DeleteThreads{threads: threads}
 }
 
-// Handle deletes the threads of a deleted page or block; a deleted page takes the threads on its blocks with it.
-func (s *DeleteThreads) Handle(ctx context.Context, deleted domain.Anchor) error {
-	if err := s.threads.DeleteByAnchor(ctx, deleted); err != nil {
-		return fmt.Errorf("delete the threads of page %s: %w", deleted.Page(), err)
+// Handle deletes the threads of a deleted page or block, and returns a Thread Deleted for each; a deleted page takes the threads on its blocks with it.
+func (s *DeleteThreads) Handle(ctx context.Context, deleted domain.Anchor) ([]domain.ThreadDeleted, error) {
+	ids, err := s.threads.DeleteByAnchor(ctx, deleted)
+	if err != nil {
+		return nil, fmt.Errorf("delete the threads of page %s: %w", deleted.Page(), err)
 	}
-	return nil
+	events := make([]domain.ThreadDeleted, len(ids))
+	for i, id := range ids {
+		events[i] = domain.ThreadDeleted{Thread: id}
+	}
+	return events, nil
 }
 
 func newComment(author domain.UserID, text string, mentions []domain.UserID) (domain.Comment, error) {

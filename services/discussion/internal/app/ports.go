@@ -18,8 +18,8 @@ type CommentThreadRepository interface {
 	Find(ctx context.Context, id domain.ThreadID) (*domain.CommentThread, error)
 	FindByPage(ctx context.Context, page domain.PageID) ([]*domain.CommentThread, error)
 	Save(ctx context.Context, thread *domain.CommentThread) error
-	// DeleteByAnchor deletes the threads on the anchor, with their comments; a page anchor also takes the threads on the blocks of the page. Deleting threads that are gone changes nothing.
-	DeleteByAnchor(ctx context.Context, anchor domain.Anchor) error
+	// DeleteByAnchor deletes the threads on the anchor, with their comments, and returns the identities of those it deleted; a page anchor also takes the threads on the blocks of the page. Deleting threads that are gone changes nothing.
+	DeleteByAnchor(ctx context.Context, anchor domain.Anchor) ([]domain.ThreadID, error)
 }
 
 type EventPublisher interface {

@@ -120,6 +120,11 @@ type CommentPosted struct {
 	Mentions  []UserID
 }
 
+// ThreadDeleted is raised by Delete thread for each thread a deleted page or block takes with it. No other context reacts to it, so Discussion does not publish it.
+type ThreadDeleted struct {
+	Thread ThreadID
+}
+
 // CommentThread is a conversation attached to a page or to one of its blocks. Its anchor and workspace never change, and it is never empty.
 type CommentThread struct {
 	id        ThreadID

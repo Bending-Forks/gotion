@@ -35,5 +35,6 @@ ON CONFLICT (comment_id) DO NOTHING;
 SELECT thread_id FROM comment_threads
 WHERE page_id = $1 AND block_replica = $2 AND block_counter = $3;
 
--- name: DeleteThreads :exec
-DELETE FROM comment_threads WHERE thread_id = ANY(sqlc.arg(thread_ids)::uuid[]);
+-- name: DeleteThreads :many
+DELETE FROM comment_threads WHERE thread_id = ANY(sqlc.arg(thread_ids)::uuid[])
+RETURNING thread_id;

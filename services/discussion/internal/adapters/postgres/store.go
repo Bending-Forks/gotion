@@ -193,14 +193,15 @@ func (s *Store) Save(ctx context.Context, thread *domain.CommentThread) error {
 }
 
 // DeleteByAnchor runs in the transaction of the context, or in one of its own. It takes the lock of each thread before deleting it, as InTransaction does, so a comment that has read a thread is saved before the thread goes, and none brings back a deleted thread. It deletes only the threads it locked: one opened meanwhile stays.
-func (s *Store) DeleteByAnchor(ctx context.Context, anchor domain.Anchor) error {
+func (s *Store) DeleteByAnchor(ctx context.Context, anchor domain.Anchor) ([]domain.ThreadID, error) {
+	var deleted []domain.ThreadID
 	var db interface {
 		Begin(ctx context.Context) (pgx.Tx, error)
 	} = s.pool
 	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
 		db = tx
 	}
-	return pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
 		q := New(tx)
 		page := string(anchor.Page())
 		var ids []string
@@ -230,8 +231,16 @@ func (s *Store) DeleteByAnchor(ctx context.Context, anchor domain.Anchor) error 
 				return fmt.Errorf("lock thread %s: %w", id, err)
 			}
 		}
-		return q.DeleteThreads(ctx, ids)
+		gone, err := q.DeleteThreads(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("delete the threads of page %s: %w", page, err)
+		}
+		for _, id := range gone {
+			deleted = append(deleted, domain.ThreadID(id))
+		}
+		return nil
 	})
+	return deleted, err
 }
 
 // PublishCommentPosted writes the event into the outbox; it must run inside InTransaction.

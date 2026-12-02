@@ -70,7 +70,9 @@ func handler(deletions *app.DeleteThreads, logger *slog.Logger, deleted func(dat
 			logger.ErrorContext(ctx, "skip an event of Editing outside its schema", "type", e.Type, "eventId", e.EventId, "err", err)
 			return nil
 		}
-		return deletions.Handle(postgres.WithTransaction(ctx, tx), anchor)
+		// Thread Deleted is a fact of Discussion alone: nothing reacts to it, so the handler drops it.
+		_, err = deletions.Handle(postgres.WithTransaction(ctx, tx), anchor)
+		return err
 	}
 }
 

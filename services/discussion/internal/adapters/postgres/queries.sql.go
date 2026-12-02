@@ -49,13 +49,29 @@ func (q *Queries) CountComments(ctx context.Context, threadID string) (int64, er
 	return count, err
 }
 
-const deleteThreads = `-- name: DeleteThreads :exec
+const deleteThreads = `-- name: DeleteThreads :many
 DELETE FROM comment_threads WHERE thread_id = ANY($1::uuid[])
+RETURNING thread_id
 `
 
-func (q *Queries) DeleteThreads(ctx context.Context, threadIds []string) error {
-	_, err := q.db.Exec(ctx, deleteThreads, threadIds)
-	return err
+func (q *Queries) DeleteThreads(ctx context.Context, threadIds []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteThreads, threadIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var thread_id string
+		if err := rows.Scan(&thread_id); err != nil {
+			return nil, err
+		}
+		items = append(items, thread_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getThread = `-- name: GetThread :one

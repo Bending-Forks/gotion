@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"testing"
@@ -257,20 +258,30 @@ func TestDeleteByAnchor(t *testing.T) {
 			pool := testdb.Open(t)
 			store := postgres.NewStore(pool)
 			ctx := t.Context()
-			names := map[string]string{}
+			names := map[domain.ThreadID]string{}
 			for name, anchor := range anchors {
 				id := domain.ThreadID(uuid.NewString())
 				thread, _ := domain.OpenThread(id, anchor, research, comment(t, domain.CommentID(uuid.NewString()), bob))
 				if err := store.InTransaction(ctx, id, func(ctx context.Context) error { return store.Save(ctx, thread) }); err != nil {
 					t.Fatal(err)
 				}
-				names[string(id)] = name
+				names[id] = name
+			}
+			gone, err := store.DeleteByAnchor(ctx, tc.deleted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var deleted []string
+			for _, id := range gone {
+				deleted = append(deleted, names[id])
+			}
+			slices.Sort(deleted)
+			if want := slices.DeleteFunc(slices.Sorted(maps.Values(names)), func(name string) bool { return slices.Contains(tc.kept, name) }); !slices.Equal(deleted, want) {
+				t.Errorf("deleted the threads on %v, want %v", deleted, want)
 			}
 			// Deleting threads that are gone changes nothing.
-			for range 2 {
-				if err := store.DeleteByAnchor(ctx, tc.deleted); err != nil {
-					t.Fatal(err)
-				}
+			if gone, err := store.DeleteByAnchor(ctx, tc.deleted); err != nil || len(gone) != 0 {
+				t.Errorf("deleted again: %v, %v; want nothing", gone, err)
 			}
 			rows, err := pool.Query(ctx, "SELECT thread_id::text FROM comment_threads")
 			if err != nil {
@@ -282,7 +293,7 @@ func TestDeleteByAnchor(t *testing.T) {
 			}
 			var kept []string
 			for _, id := range ids {
-				kept = append(kept, names[id])
+				kept = append(kept, names[domain.ThreadID(id)])
 			}
 			slices.Sort(kept)
 			if !slices.Equal(kept, tc.kept) {
@@ -334,7 +345,10 @@ func TestDeleteByAnchorWaitsForACommentPostedMeanwhile(t *testing.T) {
 		t.Fatalf("the comment failed before reading the thread: %v", err)
 	}
 	deleted := make(chan error, 1)
-	go func() { deleted <- store.DeleteByAnchor(ctx, domain.PageAnchor(page)) }()
+	go func() {
+		_, err := store.DeleteByAnchor(ctx, domain.PageAnchor(page))
+		deleted <- err
+	}()
 	// The comment goes on only once the deletion waits for the lock of the thread in this database.
 	waits := func() bool {
 		var n int
