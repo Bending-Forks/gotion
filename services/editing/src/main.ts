@@ -1,5 +1,6 @@
 // Reads the configuration, builds the adapters and connects them to the ports.
 import { fileURLToPath } from 'node:url';
+import { handleAccountEvents } from './adapters/account-events/consumer.ts';
 import { readConfig } from './adapters/config.ts';
 import { buildServer } from './adapters/http.ts';
 import { createConsumer, createProducer } from './adapters/kafka.ts';
@@ -13,10 +14,11 @@ const app = await buildServer({ logLevel: config.logLevel, ready });
 const pool = createPool(config.databaseUrl, app.log);
 const kafka = createProducer(config.kafkaBrokers, 'editing', app.log);
 const consumer = createConsumer(config.kafkaBrokers, 'editing', pool, app.log);
+handleAccountEvents(consumer, 'account', kafka.publish);
 handleMembershipEvents(consumer, 'membership');
 app.addHook('onClose', async () => {
-  await consumer.disconnect();
-  await kafka.disconnect();
+  // Together, so that a handler waiting for the producer to publish gives up when it closes, and the consumer can stop.
+  await Promise.all([consumer.disconnect(), kafka.disconnect()]);
   await pool.end();
 });
 

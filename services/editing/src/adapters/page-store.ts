@@ -1,4 +1,4 @@
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import { PageExistsError, type PageRepository } from '../app/page-repository.ts';
 import { RootPage, SubPage, type Page } from '../domain/page.ts';
 
@@ -11,16 +11,16 @@ function toPage({ id, workspace_id, parent_id, title, icon, cover }: Row): Page 
   return parent_id === null ? new RootPage(id, workspace_id, metadata) : new SubPage(id, workspace_id, parent_id, metadata);
 }
 
-// The Page repository: the pages in the table `pages` of the database of Editing.
-export function createPageRepository(pool: Pool): PageRepository {
+// The Page repository: the pages in the table `pages` of the database of Editing. `db` is the pool, or the connection of the transaction of an event, so a policy changes the pages in the transaction that records the event as applied.
+export function createPageRepository(db: Pool | PoolClient): PageRepository {
   return {
     async get(id) {
-      const { rows } = await pool.query<Row>(`SELECT ${COLUMNS} FROM pages WHERE id = $1`, [id]);
+      const { rows } = await db.query<Row>(`SELECT ${COLUMNS} FROM pages WHERE id = $1`, [id]);
       return rows[0] && toPage(rows[0]);
     },
 
     async getRoot(workspace) {
-      const { rows } = await pool.query<Row>(`SELECT ${COLUMNS} FROM pages WHERE workspace_id = $1 AND parent_id IS NULL`, [workspace]);
+      const { rows } = await db.query<Row>(`SELECT ${COLUMNS} FROM pages WHERE workspace_id = $1 AND parent_id IS NULL`, [workspace]);
       return rows[0] && (toPage(rows[0]) as RootPage);
     },
 
@@ -29,7 +29,7 @@ export function createPageRepository(pool: Pool): PageRepository {
       const { title, icon, cover } = page.metadata;
       const parent = page instanceof SubPage ? page.parent : null;
       try {
-        await pool.query(`INSERT INTO pages (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`, [page.id, page.workspace, parent, title, icon ?? null, cover ?? null]);
+        await db.query(`INSERT INTO pages (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`, [page.id, page.workspace, parent, title, icon ?? null, cover ?? null]);
       } catch (err) {
         if ((err as { code?: unknown }).code === '23505') throw new PageExistsError(page);
         throw err;
@@ -38,11 +38,11 @@ export function createPageRepository(pool: Pool): PageRepository {
 
     async save(page) {
       const { title, icon, cover } = page.metadata;
-      await pool.query('UPDATE pages SET title = $2, icon = $3, cover = $4 WHERE id = $1', [page.id, title, icon ?? null, cover ?? null]);
+      await db.query('UPDATE pages SET title = $2, icon = $3, cover = $4 WHERE id = $1', [page.id, title, icon ?? null, cover ?? null]);
     },
 
     async remove(id) {
-      await pool.query('DELETE FROM pages WHERE id = $1', [id]);
+      await db.query('DELETE FROM pages WHERE id = $1', [id]);
     },
   };
 }
