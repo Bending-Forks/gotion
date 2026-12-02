@@ -24,8 +24,15 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
   // The last event of each page not yet acknowledged.
   const queues = new Map<string, Promise<void>>();
   let closing = false;
+  // Rejects when the producer stops, so that a send still waiting for Kafka gives up: the client would keep it pending, with no message timeout.
+  const { promise: stopped, reject: stop } = Promise.withResolvers<never>();
+  stopped.catch(() => {});
+  const disconnect = async () => {
+    await admin.disconnect();
+    await producer.disconnect();
+  };
   return {
-    // The client retries until a broker answers. A stop before connect, or while it connects, is no error: connect then returns without connecting.
+    // The client retries until a broker answers. A stop before connect, or while it connects, is no error: connect then returns, and leaves the producer disconnected.
     async connect(): Promise<void> {
       if (closing) return;
       try {
@@ -34,11 +41,13 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
       } catch (err) {
         if (!closing) throw err;
       }
+      // The client ignores a stop while it still prepares the connection, and then connects.
+      if (closing) await disconnect();
     },
     async disconnect(): Promise<void> {
       closing = true;
-      await admin.disconnect();
-      await producer.disconnect();
+      stop(new Error('the producer stopped'));
+      await disconnect();
     },
     // Readiness requires Kafka, because an event Editing cannot publish is lost (Observability). Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
     reachable: () => admin.listTopics({ timeout: 2000 }),
@@ -54,7 +63,7 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
         // A send can fail before Kafka takes the event, on a full queue of the client or a topic missing for a while: it is tried again, from memory, until Kafka acknowledges it or Editing stops.
         for (;;) {
           try {
-            return void (await producer.send({ topic, messages: [message] }));
+            return void (await Promise.race([producer.send({ topic, messages: [message] }), stopped]));
           } catch (err) {
             if (closing) throw err;
             log.warn({ err, page, type }, 'an event was not published, trying again');
@@ -105,6 +114,8 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
       if (closing) return;
       try {
         await consumer.connect();
+        // The client ignores a stop while it still prepares the connection, and then connects.
+        if (closing) return await consumer.disconnect();
         await consumer.subscribe({ topics: [...handlers.keys()] });
         await consumer.run({
           eachMessage: async ({ topic, partition, message }) => {

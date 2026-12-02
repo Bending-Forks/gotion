@@ -151,6 +151,33 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     ]);
     for (const { event } of received) assert.ok(!Number.isNaN(Date.parse(event.occurredAt)) && /^[0-9a-f-]{36}$/.test(event.eventId));
   });
+
+  test('a producer or a consumer stopped right after it starts ends disconnected', async () => {
+    const producer = createProducer(brokers!, 'editing', log);
+    const connecting = producer.connect();
+    await producer.disconnect();
+    await connecting;
+    await assert.rejects(producer.reachable());
+
+    const group = `editing-test-${crypto.randomUUID()}`;
+    const consumer = createConsumer(brokers!, group, pool!, log);
+    consumer.handle(await createTopic(), 'ThingHappened', 1, async () => {});
+    const running = consumer.run();
+    await consumer.disconnect();
+    await running;
+    const { groups } = await admin.describeGroups([group]);
+    assert.deepEqual(groups.flatMap((g) => g.members), []);
+  });
+
+  test('a send still waiting for Kafka fails when the producer stops', async () => {
+    // Kafka does not create the topic, so the send waits for it.
+    const producer = createProducer(brokers!, `editing-test-${crypto.randomUUID()}`, log);
+    await producer.connect();
+    const sent = producer.publish({ type: 'PageDeleted', data: { pageId: crypto.randomUUID() } });
+    await sleep(500);
+    await producer.disconnect();
+    await assert.rejects(sent);
+  });
 });
 
 test('a producer or a consumer stopped before it starts does not connect', async () => {
