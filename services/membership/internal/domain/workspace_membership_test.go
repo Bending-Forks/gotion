@@ -10,16 +10,45 @@ import (
 func TestCreateWorkspaceMembershipRejectsMissingIdentities(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
+		name      string
 		workspace domain.WorkspaceID
 		creator   domain.UserID
 		want      error
 	}{
-		{"", "alice", domain.ErrInvalidWorkspaceID},
-		{"research", "", domain.ErrInvalidUserID},
+		{"A membership belongs to a workspace", "", "alice", domain.ErrInvalidWorkspaceID},
+		{"A membership starts with its creator", "research", "", domain.ErrInvalidUserID},
 	} {
-		membership, joined, err := domain.CreateWorkspaceMembership(tc.workspace, tc.creator)
-		if !errors.Is(err, tc.want) || membership != nil || joined != (domain.MemberJoined{}) {
-			t.Fatalf("CreateWorkspaceMembership(%q, %q) returned (%v, %+v, %v), want %v", tc.workspace, tc.creator, membership, joined, err, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			membership, joined, err := domain.CreateWorkspaceMembership(tc.workspace, tc.creator)
+			if !errors.Is(err, tc.want) || membership != nil || joined != (domain.MemberJoined{}) {
+				t.Fatalf("CreateWorkspaceMembership(%q, %q) returned (%v, %+v, %v), want %v", tc.workspace, tc.creator, membership, joined, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewRole(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		value string
+		want  domain.Role
+		err   error
+	}{
+		{"Admin is a role", "Admin", domain.Admin, nil},
+		{"Editor is a role", "Editor", domain.Editor, nil},
+		{"Viewer is a role", "Viewer", domain.Viewer, nil},
+		{"Any other name is no role", "Owner", domain.Role{}, domain.ErrInvalidRole},
+		{"A role is named with its case", "admin", domain.Role{}, domain.ErrInvalidRole},
+		{"An empty name is no role", "", domain.Role{}, domain.ErrInvalidRole},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			role, err := domain.NewRole(tc.value)
+			if role != tc.want || !errors.Is(err, tc.err) {
+				t.Fatalf("NewRole(%q) returned (%v, %v), want (%v, %v)", tc.value, role, err, tc.want, tc.err)
+			}
+		})
 	}
 }

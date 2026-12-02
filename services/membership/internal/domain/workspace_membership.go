@@ -10,19 +10,33 @@ type (
 	UserID      string
 )
 
-type Role string
+type Role struct {
+	value string
+}
 
-const (
-	Admin  Role = "Admin"
-	Editor Role = "Editor"
-	Viewer Role = "Viewer"
+var (
+	Admin  = Role{value: "Admin"}
+	Editor = Role{value: "Editor"}
+	Viewer = Role{value: "Viewer"}
 )
 
 var (
 	ErrInvalidWorkspaceID = errors.New("workspace ID must not be empty")
 	ErrInvalidUserID      = errors.New("user ID must not be empty")
+	ErrInvalidRole        = errors.New("a role is Admin, Editor or Viewer")
 	ErrMembershipNotFound = errors.New("no membership for this workspace")
 )
+
+func NewRole(name string) (Role, error) {
+	for _, role := range []Role{Admin, Editor, Viewer} {
+		if role.value == name {
+			return role, nil
+		}
+	}
+	return Role{}, ErrInvalidRole
+}
+
+func (r Role) String() string { return r.value }
 
 type Member struct {
 	User UserID
