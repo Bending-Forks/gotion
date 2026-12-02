@@ -28,6 +28,11 @@ func RegisterUser(id UserID, email Email, hash PasswordHash) (*User, UserRegiste
 	return &User{id: id, email: email, passwordHash: hash}, UserRegistered{UserID: id}, nil
 }
 
+// RestoreUser rebuilds a user the repository has stored, raising no event.
+func RestoreUser(id UserID, email Email, hash PasswordHash) *User {
+	return &User{id: id, email: email, passwordHash: hash}
+}
+
 func (u *User) ID() UserID                 { return u.id }
 func (u *User) Email() Email               { return u.email }
 func (u *User) PasswordHash() PasswordHash { return u.passwordHash }

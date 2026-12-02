@@ -1,0 +1,10 @@
+package: rest
+output: api.gen.go
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+output-options:
+  # The operations Account answers so far; each one joins the list with its handler.
+  include-operation-ids:
+    - register
