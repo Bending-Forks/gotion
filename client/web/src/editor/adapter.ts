@@ -5,6 +5,7 @@ import {
   PROTOCOL_VERSION as version,
   type BlockContent,
   type BlockId,
+  type CodeContent,
   type HeadingLevel,
   type Id,
   type IdRange,
@@ -16,7 +17,7 @@ import {
   type TreeChild,
   type TreePlace,
 } from '@gotion/crdt'
-import type { schema } from './schema'
+import { languages, type schema } from './schema'
 
 type Schema = typeof schema
 export type Editor = BlockNoteEditor<Schema['blockSchema'], Schema['inlineContentSchema'], Schema['styleSchema']>
@@ -71,6 +72,10 @@ export class Adapter {
   edit(document: readonly EditorBlock[], cursor: Cursor | null, moved: ReadonlySet<string> = new Set()): Operation[] {
     this.#operations = []
     this.#view = null
+    // BlockNote shows an empty page as one empty paragraph, which the page gets once something is written in it
+    if (this.#shown().roots.length === 0 && document.length === 1 && blank(document[0] as EditorBlock)) {
+      return []
+    }
     const editorText = new Map(flatten(document).map((block) => [block.id, textOf(block)]))
     this.#join(document, editorText, cursor)
     this.#place(document, null, editorText, cursor, moved)
@@ -84,25 +89,51 @@ export class Adapter {
   }
 
   /**
-   * Backspace at the start of a block, or Delete at the end of the one before: the block after the one that holds the
-   * cursor is gone, and its text follows the text of that block, right where the cursor is. A page block is never
-   * joined: it is deleted.
+   * Joins to the block that holds the cursor the last of the blocks gone from the editor right after it, when what is
+   * left of the text of that block now follows the cursor: Backspace at the start of a block or Delete at the end of
+   * the one before, also over a selection that started in the block of the cursor and ended in the joined one. When
+   * Enter replaced such a selection, what is left is instead a new block that holds the cursor at its start, after the
+   * block where the selection started: that new block is the last block gone, which keeps its text. A page block is
+   * never joined: it is deleted.
    */
   #join(document: readonly EditorBlock[], editorText: ReadonlyMap<string, readonly string[]>, cursor: Cursor | null): void {
+    if (cursor === null) {
+      return
+    }
+    const blocks = flatten(document)
+    const index = blocks.findIndex((block) => block.id === cursor.block)
+    const split = this.#shownOf(blocks[index]) === undefined
+    const start = split ? blocks[index - 1] : blocks[index]
+    const host = this.#shownOf(start)
+    if (start === undefined || host === undefined || host.content.type === 'pageBlock' || (split && cursor.offset !== 0)) {
+      return
+    }
+    const edited = editorText.get(start.id) ?? []
+    const offset = split ? edited.length : cursor.offset
+    const tail = split ? (editorText.get(cursor.block) ?? []) : edited.slice(offset)
+    const had = characters(host.elements).map((character) => character.character)
+    if (offset > had.length || !equal(had.slice(0, offset), edited.slice(0, offset))) {
+      return
+    }
     const view = this.#shown()
-    const host = cursor === null ? undefined : this.#shownOf(flatten(document).find((block) => block.id === cursor.block))
-    if (cursor === null || host === undefined) {
+    const present = new Set(blocks.flatMap((block) => (this.#shownOf(block) === undefined ? [] : [this.#key(block)])))
+    const after = view.order.slice(view.order.indexOf(host) + 1)
+    const next = after.findIndex((block) => present.has(idKey(block.block)))
+    const gone = next === -1 ? after : after.slice(0, next)
+    const joined = gone.at(-1)
+    if (joined === undefined || joined.content.type === 'pageBlock') {
       return
     }
-    const joined = view.order[view.order.indexOf(host) + 1]
-    const present = new Set(flatten(document).flatMap((block) => (this.#shownOf(block) === undefined ? [] : [this.#key(block)])))
-    if (joined === undefined || joined.content.type === 'pageBlock' || present.has(idKey(joined.block))) {
-      return
-    }
-    const text = characters(host.elements)
-    const shown = [...text, ...characters(joined.elements)].map((character) => character.character)
-    if (cursor.offset === text.length && equal(editorText.get(cursor.block) ?? [], shown)) {
-      const at = this.#replica.positionAfter(text.at(-1)?.id ?? host.block)
+    const text = characters(joined.elements).map((character) => character.character)
+    const left = tail.length > 0 && tail.length <= text.length && equal(text.slice(text.length - tail.length), tail)
+    // An empty block joined by Backspace at its start, or by Delete at the end of the block before it
+    const empty = !split && gone.length === 1 && text.length === 0 && equal(edited, had) && offset === had.length
+    if (split) {
+      if (left) {
+        this.#made.set(cursor.block, idKey(joined.block))
+      }
+    } else if (empty || (left && !equal(edited, had))) {
+      const at = this.#replica.positionAfter(this.#end(host.elements, host.block))
       this.#make((id) => ({ type: 'joinBlock', version, id, block: joined.block, at }))
     }
   }
@@ -179,9 +210,10 @@ export class Adapter {
       inserted = this.#divide(divided, had.length - text.length, content)
     } else {
       const slot = this.#slot(parent, this.#shownOf(previous) ?? null, null)
-      const key = this.#keyAt(slot)
-      const before = this.#shownOf(previous === undefined ? undefined : last(previous)) ?? (parent === null ? null : this.#shown().byKey.get(idKey(parent))?.block)
-      const at = this.#replica.positionAfter(before === undefined || before === null ? null : this.#end(before.elements, before.block))
+      const before = this.#shownOf(previous === undefined ? undefined : last(previous)) ?? (parent === null ? undefined : this.#shown().byKey.get(idKey(parent))?.block)
+      const end = before === undefined ? null : this.#tail(before)
+      const key = this.#keyAt(slot, end)
+      const at = this.#replica.positionAfter(end)
       inserted = this.#make((id) => ({ type: 'insertBlock', version, id, at, place: { parent: slot.parent, key }, content })).id
     }
     this.#made.set(block.id, idKey(inserted))
@@ -230,7 +262,7 @@ export class Adapter {
       return
     }
     const content = contentOf(block)
-    if (content.type !== 'pageBlock' && JSON.stringify(content) !== JSON.stringify(shown.content)) {
+    if (content.type !== 'pageBlock' && !shows(shown.content, content)) {
       this.#make((id) => ({ type: 'updateBlock', version, id, block: shown.block, content }))
     }
     const before = characters(shown.elements)
@@ -239,16 +271,13 @@ export class Adapter {
       textOf(block),
       cursor?.block === block.id ? cursor.offset : null,
     )
-    if (change === null) {
-      return
-    }
-    if (change.deleted > 0) {
-      const ranges = rangesOf(before.slice(change.at, change.at + change.deleted).map((character) => character.id))
+    if (change.deleted.length > 0) {
+      const ranges = rangesOf(change.deleted.map((index) => (before[index] as Character).id))
       this.#make((id) => ({ type: 'deleteText', version, id, ranges }))
     }
-    if (change.inserted.length > 0) {
-      const at = this.#replica.positionAfter(change.at === 0 ? shown.block : (before[change.at - 1] as Character).id)
-      this.#make((id) => ({ type: 'insertText', version, id, at, text: change.inserted.join('') }))
+    for (const run of change.inserted) {
+      const at = this.#replica.positionAfter(run.after < 0 ? shown.block : (before[run.after] as Character).id)
+      this.#make((id) => ({ type: 'insertText', version, id, at, text: run.text.join('') }))
     }
   }
 
@@ -283,8 +312,23 @@ export class Adapter {
     return { parent: into, siblings, index }
   }
 
-  /** The key of a block that goes at the index of `slot`, after the moves that give its siblings keys of their own, if it goes between two with the same key. */
-  #keyAt(slot: Slot): string {
+  /**
+   * The key of a block that goes at the index of `slot`. Between two siblings with the same key it takes that key as
+   * well when its marker, right after `after`, comes between theirs; otherwise the siblings with that key on one side
+   * first move to keys of their own.
+   */
+  #keyAt(slot: Slot, after: Id | null = null): string {
+    const left = slot.siblings[slot.index - 1]
+    const right = slot.siblings[slot.index]
+    if (
+      after !== null &&
+      left !== undefined &&
+      right?.key === left.key &&
+      (idKey(after) === idKey(left.block) || this.#replica.precedes(left.block, after)) &&
+      this.#replica.precedes(after, right.block)
+    ) {
+      return left.key
+    }
     const { key, moves } = insertionKeys(slot.siblings.map((sibling) => sibling.key), slot.index)
     for (const move of moves) {
       const block = (slot.siblings[move.index] as TreeChild).block
@@ -293,9 +337,27 @@ export class Adapter {
     return key
   }
 
-  /** The element after which a character typed at the end of `elements` goes: their last character, or `start` when they show none. */
+  /**
+   * The element after which what goes at the end of `elements` goes: the last of them, a character or a join point,
+   * so that it comes after the text shown there as well, or `start` when there is none.
+   */
   #end(elements: readonly ShownElement[], start: Id): Id {
-    return characters(elements).at(-1)?.id ?? start
+    return elements.at(-1)?.id ?? start
+  }
+
+  /**
+   * The element after which the marker of a block goes to come after the text of `block`: the end of that text, or, for
+   * a page block, which has none, the end of the text of the block before it when that text goes on after the marker
+   * of the page block, as it does when a character was typed there at the same time as the page block was inserted.
+   */
+  #tail(block: ShownBlock): Id {
+    if (block.content.type !== 'pageBlock') {
+      return this.#end(block.elements, block.block)
+    }
+    const view = this.#shown()
+    const owner = view.order.slice(0, view.order.indexOf(block)).findLast((other) => other.content.type !== 'pageBlock')
+    const end = owner?.elements.at(-1)?.id
+    return end !== undefined && this.#replica.precedes(block.block, end) ? end : block.block
   }
 
   #make<T extends Operation>(build: (id: Id) => T): T {
@@ -367,10 +429,17 @@ export function cursorOf(editor: Editor): Cursor | null {
   return { block: String(container.attrs['id']), offset: [...$head.parent.textBetween(0, $head.parentOffset, undefined, '\n')].length }
 }
 
-/** The blocks of the editor for the blocks the replica shows, each with the key of its id as its id. */
+/**
+ * The blocks of the editor for the blocks the replica shows, each with the key of its id as its id; for an empty page,
+ * the one empty paragraph BlockNote needs.
+ */
 export function editorBlocks(blocks: readonly ShownBlock[]): EditorPartialBlock[] {
+  return blocks.length === 0 ? [{ type: 'paragraph' }] : partials(blocks)
+}
+
+function partials(blocks: readonly ShownBlock[]): EditorPartialBlock[] {
   return blocks.map((shown) => {
-    const children = editorBlocks(shown.children)
+    const children = partials(shown.children)
     const id = idKey(shown.block)
     const content = shown.text.map((span) => span.text).join('')
     // ponytail: the text only, without its styles, which the editor gets once the adapter carries them
@@ -386,7 +455,7 @@ export function editorBlocks(blocks: readonly ShownBlock[]): EditorPartialBlock[
       case 'toDo':
         return { id, type: 'checkListItem', props: { checked: shown.content.checked }, content, children }
       case 'code':
-        return { id, type: 'codeBlock', props: { language: shown.content.language ?? 'text' }, content, children }
+        return { id, type: 'codeBlock', props: { language: languageOf(shown.content) }, content, children }
       case 'pageBlock':
         return { id, type: 'pageBlock', props: { subPage: shown.content.subPage }, children }
     }
@@ -421,6 +490,24 @@ function textOf(block: EditorBlock): string[] {
     return []
   }
   return [...block.content.map((item) => (item.type === 'link' ? item.content.map((styled) => styled.text).join('') : item.text)).join('')]
+}
+
+/** Whether a block of the editor with `content`, made from a block with `shown`, still shows that block as it is. */
+function shows(shown: BlockContent, content: BlockContent): boolean {
+  if (shown.type === 'code' && content.type === 'code') {
+    return languageOf(shown) === (content.language ?? 'text')
+  }
+  return JSON.stringify(content) === JSON.stringify(shown)
+}
+
+/** The language the editor shows a code block in: plain text, when it does not offer the language of the block. */
+function languageOf(content: CodeContent): string {
+  return content.language !== undefined && languages.includes(content.language) ? content.language : 'text'
+}
+
+/** Whether `block` is an empty paragraph with no blocks under it. */
+function blank(block: EditorBlock): boolean {
+  return block.type === 'paragraph' && textOf(block).length === 0 && block.children.length === 0
 }
 
 /** The characters `elements` show, in their order, those of the texts shown at their join points included. */
@@ -502,15 +589,17 @@ function longestRun(entries: readonly { readonly id: string; readonly at: number
 }
 
 /**
- * The one run of characters that turns `before` into `after`: `deleted` characters from `at` replaced with `inserted`,
- * or `null` if they are the same. When the cursor is in the block, at `cursor`, the run ends there, so that a
- * character typed or deleted among the same ones is the one where the cursor is; otherwise it starts as late as it can.
+ * What turns `before` into `after`: the indexes of the characters of `before` deleted, and the runs of characters
+ * inserted, each right after the character of `before` at `after`, or at the start when that is -1. The change lies in
+ * one run of characters. When the cursor is in the block, at `cursor`, the run ends there, so that a character typed or
+ * deleted among the same ones is the one where the cursor is; otherwise it starts as late as it can. Inside the run it
+ * keeps as many characters as it can, as when a Markdown shortcut removes the marks around a word.
  */
 function diff(
   before: readonly string[],
   after: readonly string[],
   cursor: number | null,
-): { readonly at: number; readonly deleted: number; readonly inserted: readonly string[] } | null {
+): { readonly deleted: readonly number[]; readonly inserted: readonly { readonly after: number; readonly text: readonly string[] }[] } {
   const length = Math.min(before.length, after.length)
   const same = (index: number) => before[index] === after[index]
   let prefix = 0
@@ -525,9 +614,48 @@ function diff(
   while (prefix < length - suffix && same(prefix)) {
     prefix++
   }
-  const deleted = before.length - suffix - prefix
-  const inserted = after.slice(prefix, after.length - suffix)
-  return deleted === 0 && inserted.length === 0 ? null : { at: prefix, deleted, inserted }
+  const removed = before.slice(prefix, before.length - suffix)
+  const added = after.slice(prefix, after.length - suffix)
+  // ponytail: quadratic in the length of the run, so above a million pairs, as for a long paste over a long selection, it keeps nothing
+  const common = removed.length * added.length > 1_000_000 ? null : commonFrom(removed, added)
+  const at = (row: number, column: number) => common?.[row]?.[column] ?? 0
+  const deleted: number[] = []
+  const inserted: { after: number; text: string[] }[] = []
+  let kept = prefix - 1
+  let i = 0
+  let j = 0
+  while (i < removed.length || j < added.length) {
+    if (i < removed.length && j < added.length && removed[i] === added[j] && at(i, j) === at(i + 1, j + 1) + 1) {
+      kept = prefix + i
+      i++
+      j++
+    } else if (j < added.length && (i === removed.length || at(i, j + 1) >= at(i + 1, j))) {
+      const run = inserted.at(-1)
+      if (run?.after === kept) {
+        run.text.push(added[j] as string)
+      } else {
+        inserted.push({ after: kept, text: [added[j] as string] })
+      }
+      j++
+    } else {
+      deleted.push(prefix + i)
+      i++
+    }
+  }
+  return { deleted, inserted }
+}
+
+/** For each pair of places in `a` and `b`, the length of the longest common subsequence of what follows them. */
+function commonFrom(a: readonly string[], b: readonly string[]): number[][] {
+  const table = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) {
+    const row = table[i] as number[]
+    const next = table[i + 1] as number[]
+    for (let j = b.length - 1; j >= 0; j--) {
+      row[j] = a[i] === b[j] ? (next[j + 1] as number) + 1 : Math.max(next[j] as number, row[j + 1] as number)
+    }
+  }
+  return table
 }
 
 /** The ids as ranges of consecutive counters of one replica, in their order. */

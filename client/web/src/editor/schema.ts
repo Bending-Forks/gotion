@@ -23,7 +23,7 @@ function only<T extends string, P extends PropSchema, C extends 'inline' | 'none
 }
 
 // The language of a code block is the word after the opening fence in Markdown
-const languages = ['bash', 'css', 'go', 'html', 'java', 'javascript', 'json', 'markdown', 'python', 'sql', 'typescript', 'yaml']
+export const languages = ['bash', 'css', 'go', 'html', 'java', 'javascript', 'json', 'markdown', 'python', 'sql', 'typescript', 'yaml']
 
 export const schema = BlockNoteSchema.create({
   blockSpecs: {

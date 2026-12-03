@@ -6,6 +6,8 @@ import {
   PROTOCOL_VERSION as version,
   Replica,
   type Id,
+  type BlockContent,
+  type DeleteText,
   type InsertBlock,
   type InsertText,
   type JoinBlock,
@@ -28,10 +30,23 @@ class Writer {
     return operation
   }
 
+  /** A block with `content`, with its marker right after `after`, at `place`. */
+  insert(after: Id | null, place: TreePlace, content: BlockContent = { type: 'text' }): InsertBlock {
+    return this.#make((id) => ({ type: 'insertBlock', version, id, at: this.replica.positionAfter(after), place, content }))
+  }
+
   /** A block with `text`, with its marker right after `after`, at `place`. */
   block(after: Id | null, place: TreePlace, text: string): { block: InsertBlock; text: InsertText } {
-    const block = this.#make((id) => ({ type: 'insertBlock', version, id, at: this.replica.positionAfter(after), place, content: { type: 'text' } }))
+    const block = this.insert(after, place)
     return { block, text: this.#make((id) => ({ type: 'insertText', version, id, at: this.replica.positionAfter(block.id), text })) }
+  }
+
+  update(block: Id, content: BlockContent): void {
+    this.#make((id) => ({ type: 'updateBlock', version, id, block, content }))
+  }
+
+  delete(block: Id): void {
+    this.#make((id) => ({ type: 'deleteBlock', version, id, block }))
   }
 
   move(block: Id, place: TreePlace): MoveBlock {
@@ -87,9 +102,17 @@ function open(writer: Writer) {
   const made: Operation[] = []
   track(editor, adapter, (operations) => made.push(...operations))
   const tiptap = editor._tiptapEditor
+  /** The position `offset` characters into the text of the block with the key of `block`. */
+  const position = (block: Id, offset: number) => {
+    editor.setTextCursorPosition(idKey(block), 'start')
+    return editor.prosemirrorState.selection.from + offset
+  }
   return {
     editor,
     replica,
+    adapter,
+    /** The operations made since the last call. */
+    sent: (): Operation[] => made.splice(0),
     /** The operations made since the last call, after checking that the replica shows what the editor shows. */
     made: (): Operation[] => {
       expect(adapter.edit(editor.document, cursorOf(editor))).toEqual([])
@@ -98,12 +121,24 @@ function open(writer: Writer) {
     },
     /** Puts the cursor after `offset` characters of the block with the key of `block`, or selects up to `to` characters of it. */
     cursor: (block: Id, offset: number, to = offset) => {
-      editor.setTextCursorPosition(idKey(block), 'start')
-      const start = editor.prosemirrorState.selection.from
+      const start = position(block, 0)
       tiptap.commands.setTextSelection({ from: start + offset, to: start + to })
+    },
+    /** Selects from `offset` characters into the block with the key of `block` to `toOffset` characters into `to`. */
+    select: (block: Id, offset: number, to: Id, toOffset: number) => {
+      tiptap.commands.setTextSelection({ from: position(block, offset), to: position(to, toOffset) })
     },
     press: (key: string) => tiptap.commands.keyboardShortcut(key),
     type: (text: string) => tiptap.commands.insertContent(text),
+    /** Types `text` as a keyboard does, through the input rules of the editor, such as its Markdown shortcuts. */
+    input: (text: string) => {
+      const view = tiptap.view
+      const { from, to } = view.state.selection
+      const typed = () => view.state.tr.insertText(text, from, to)
+      if (view.someProp('handleTextInput', (handle) => handle(view, from, to, text, typed)) !== true) {
+        view.dispatch(typed())
+      }
+    },
   }
 }
 
@@ -310,4 +345,140 @@ test('a block divided in a text joined to it from earlier in the sequence takes 
 
   expect(divided.place.key > keyBetween(null, p.place('cd').key)).toBe(true)
   expect(texts(e.replica.blocks())).toEqual(['abc', 'd'])
+})
+
+test('Backspace over a selection across blocks joins the block where it ends, and deletes those between and what it covered', () => {
+  const p = page('abc', 'def', 'ghi')
+  const e = open(p.writer)
+  e.select(p.block('abc'), 1, p.block('ghi'), 1)
+  e.press('Backspace')
+
+  expect(e.made()).toMatchObject([
+    { type: 'joinBlock', block: p.block('ghi') },
+    { type: 'deleteText', ranges: [{ ...p.char('abc', 1), length: 2 }, { ...p.char('ghi', 0), length: 1 }] },
+    { type: 'deleteBlock', block: p.block('def') },
+  ])
+  expect(texts(e.replica.blocks())).toEqual(['ahi'])
+})
+
+test('Enter over a selection across two blocks deletes what it covered, and the second block keeps the rest of its text', () => {
+  const p = page('abc', 'def')
+  const e = open(p.writer)
+  e.select(p.block('abc'), 1, p.block('def'), 1)
+  e.press('Enter')
+
+  expect(e.made()).toMatchObject([
+    { type: 'deleteText', ranges: [{ ...p.char('abc', 1), length: 2 }] },
+    { type: 'deleteText', ranges: [{ ...p.char('def', 0), length: 1 }] },
+  ])
+  expect(texts(e.replica.blocks())).toEqual(['a', 'ef'])
+})
+
+test('a Markdown shortcut that removes the marks around a word deletes the marks and keeps the characters of the word', () => {
+  const p = page('x')
+  const e = open(p.writer)
+  e.cursor(p.block('x'), 1)
+  e.type(' **abc*')
+  const [typed] = e.made() as [InsertText]
+  e.input('*')
+  const [, marks] = e.made() as [InsertText, DeleteText]
+
+  // The four asterisks: two before "abc", the one typed with it after and the last one
+  expect(marks.ranges).toEqual([
+    { replica: 2, counter: typed.id.counter + 1, length: 2 },
+    { replica: 2, counter: typed.id.counter + 6, length: 2 },
+  ])
+  expect(texts(e.replica.blocks())).toEqual(['x abc'])
+})
+
+test('Enter before an empty joined text keeps what comes after its join point after the text it will show', () => {
+  const p = page('ab', 'cd', '')
+  const w = p.writer
+  w.join(p.block(''), p.char('cd', 1))
+  const outer = w.join(p.block('cd'), p.char('ab', 1))
+  w.type(outer.id, '!')
+  const e = open(w)
+  expect(texts(e.replica.blocks())).toEqual(['abcd!'])
+  e.cursor(p.block('ab'), 3)
+  e.press('Enter')
+  e.made()
+  // Typed in the empty block by replica 3, which had not seen the Enter
+  w.type(p.block(''), 'X')
+
+  expect(texts(e.replica.blocks())).toEqual(['abc', 'dX!'])
+})
+
+test('Enter before a join point followed by another one takes one more block for that other one', () => {
+  const p = page('ab', 'cd', 'ef')
+  const w = p.writer
+  // "cd" and "ef" joined at the end of "ab" at the same time, "ef" moved before "cd" first
+  const afterB = w.replica.positionAfter(p.char('ab', 1))
+  const first = w.join(p.block('cd'), p.char('ab', 1), afterB)
+  w.move(p.block('ef'), { parent: null, key: keyBetween(p.place('ab').key, p.place('cd').key) })
+  w.join(p.block('ef'), p.char('ab', 1), afterB)
+  const e = open(w)
+  expect(texts(e.replica.blocks())).toEqual(['abcdef'])
+  const afterFirst = e.replica.positionAfter(first.id)
+  const afterD = e.replica.positionAfter(p.char('cd', 1))
+  e.cursor(p.block('ab'), 3)
+  e.press('Enter')
+  const [, extra, joined] = e.made() as [InsertBlock, InsertBlock, JoinBlock]
+
+  expect(extra).toMatchObject({ type: 'insertBlock', at: afterFirst })
+  expect(joined).toMatchObject({ type: 'joinBlock', block: extra.id, at: afterD })
+  expect(texts(e.replica.blocks())).toEqual(['abc', 'def'])
+})
+
+test('a block inserted after a page block goes after the characters typed after the marker of the page block', () => {
+  const p = page('abc')
+  const w = p.writer
+  const subPage = w.insert(p.char('abc', 2), { parent: null, key: keyBetween(p.place('abc').key, null) }, { type: 'pageBlock', subPage: 'page-2' })
+  // Typed by replica 3 at the end of "abc", which had not seen the page block
+  const bang = w.type(subPage.id, '!')
+  const e = open(w)
+  expect(texts(e.replica.blocks())).toEqual(['abc!', ''])
+  const at = e.replica.positionAfter(bang.id)
+  e.editor.insertBlocks([{ type: 'paragraph', content: 'x' }], idKey(subPage.id), 'after')
+
+  expect(e.made()).toMatchObject([{ type: 'insertBlock', at }, { type: 'insertText', text: 'x' }])
+  expect(texts(e.replica.blocks())).toEqual(['abc!', '', 'x'])
+})
+
+test('a block inserted between two siblings with the same key takes that key too, when its marker comes between theirs', () => {
+  const p = page('Hello world')
+  const e = open(p.writer)
+  e.cursor(p.block('Hello world'), 6)
+  e.press('Enter')
+  e.made()
+  e.editor.insertBlocks([{ type: 'paragraph', content: 'big' }], idKey(p.block('Hello world')), 'after')
+  const made = e.made()
+
+  expect(made).toMatchObject([{ type: 'insertBlock', place: p.place('Hello world') }, { type: 'insertText', text: 'big' }])
+  expect(texts(e.replica.blocks())).toEqual(['Hello ', 'big', 'world'])
+})
+
+test('a code block in a language the editor does not offer shows as plain text, and keeps its language until it changes', () => {
+  const p = page('puts 1', 'echo 1')
+  p.writer.update(p.block('puts 1'), { type: 'code', language: 'ruby' })
+  p.writer.update(p.block('echo 1'), { type: 'code', language: 'text' })
+  const e = open(p.writer)
+  expect(e.made()).toEqual([])
+  e.editor.updateBlock(idKey(p.block('puts 1')), { props: { language: 'python' } })
+
+  expect(e.made()).toMatchObject([{ type: 'updateBlock', block: p.block('puts 1'), content: { type: 'code', language: 'python' } }])
+})
+
+test('the empty paragraph BlockNote shows on an empty page is not in the page until something is written in it', () => {
+  const w = new Writer()
+  const e = open(w)
+  expect(e.adapter.edit(e.editor.document, null)).toEqual([])
+  e.type('Hi')
+  expect(e.made().map((operation) => operation.type)).toEqual(['insertBlock', 'insertText'])
+  // The last block deleted by someone else, and then in the editor, which shows an empty paragraph again
+  const [block] = e.replica.blocks() as [ShownBlock]
+  w.delete(block.block)
+  e.editor.removeBlocks([e.editor.document[0]?.id as string])
+
+  expect(e.sent()).toEqual([])
+  expect(texts(e.editor.document)).toEqual([''])
 })
