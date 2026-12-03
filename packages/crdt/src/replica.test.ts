@@ -7,13 +7,17 @@ import {
   Replica,
   type BlockContent,
   type DeleteBlock,
+  type DeleteText,
   type Id,
   type InsertBlock,
   type InsertText,
   type JoinBlock,
+  type Mark,
   type MoveBlock,
   type Operation,
+  type SetMark,
   type ShownBlock,
+  type Span,
   type TreePlace,
   type UpdateBlock,
 } from './index.ts';
@@ -66,6 +70,17 @@ class Client {
 
   deleteBlock(block: Id): DeleteBlock {
     return this.#make((id) => ({ type: 'deleteBlock', version, id, block }));
+  }
+
+  erase(...ids: Id[]): DeleteText {
+    const ranges = ids.map((id) => ({ ...id, length: 1 }));
+    return this.#make((id) => ({ type: 'deleteText', version, id, ranges }));
+  }
+
+  /** Applies `mark` to the characters from `first` to `last`, or removes it; a link carries `url`. */
+  mark(mark: Mark, first: Id, last: Id, applied = true, url?: string): SetMark {
+    const { start, end } = this.replica.anchors(mark, first, last);
+    return this.#make((id) => ({ type: 'setMark', version, id, mark, applied, ...(url === undefined ? {} : { url }), start, end }));
   }
 
   /** Joins `block` to the block before, with its join point right after `after`, the end of that block. */
@@ -406,5 +421,137 @@ describe('Replica, the table of ADR-11', () => {
     const b = p.bob.deleteBlock(p.block('red'));
 
     assert.deepEqual(texts(merge(p.base, [a], [b])), ['pink']);
+  });
+});
+
+/** The text of each block shown, as runs with the same styles; the blocks nested in them are left out. */
+function styled(blocks: readonly ShownBlock[]): (readonly Span[])[] {
+  return blocks.map((block) => block.text);
+}
+
+describe('Replica, styles as marks over the characters', () => {
+  const plain = (text: string): Span => ({ text, styles: {} });
+  const bold = (text: string): Span => ({ text, styles: { bold: true } });
+  const URL = 'https://example.com';
+
+  test('a character typed right after a bold text at the same time is bold', () => {
+    const p = page('hello world');
+    const a = p.alice.mark('bold', p.char('hello world', 0), p.char('hello world', 4));
+    const b = p.bob.type(p.char('hello world', 4), '!');
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[bold('hello!'), plain(' world')]]);
+  });
+
+  test('a character typed right after a bold text at the end of the page is bold', () => {
+    const p = page('hello');
+    const a = p.alice.mark('bold', p.char('hello', 0), p.end('hello'));
+    assert.equal(a.end, null);
+    const b = p.bob.type(p.end('hello'), '!');
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[bold('hello!')]]);
+  });
+
+  test('a character typed right after a link at the same time stays out of it', () => {
+    const p = page('hello world');
+    const a = p.alice.mark('link', p.char('hello world', 0), p.char('hello world', 4), true, URL);
+    const b = p.bob.type(p.char('hello world', 4), '!');
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[{ text: 'hello', styles: { link: URL } }, plain('! world')]]);
+  });
+
+  test('a character typed right before a bold text at the same time is not bold', () => {
+    const p = page('hello world');
+    const a = p.alice.mark('bold', p.char('hello world', 0), p.char('hello world', 4));
+    const b = p.bob.type(p.block('hello world'), '¡');
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[plain('¡'), bold('hello'), plain(' world')]]);
+  });
+
+  test('a character typed in the middle of a bold text at the same time is bold', () => {
+    const p = page('hello world');
+    const a = p.alice.mark('bold', p.char('hello world', 0), p.char('hello world', 4));
+    const b = p.bob.type(p.char('hello world', 1), 'X');
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[bold('heXllo'), plain(' world')]]);
+  });
+
+  test('of a style applied and removed at once on the same characters, the one with the greater id wins', () => {
+    const removed = page('hello');
+    const a = removed.alice.mark('bold', removed.char('hello', 0), removed.end('hello'));
+    const b = removed.bob.mark('bold', removed.char('hello', 0), removed.end('hello'), false);
+    assert.ok(b.id.counter === a.id.counter && b.id.replica > a.id.replica);
+    assert.deepEqual(styled(merge(removed.base, [a], [b])), [[plain('hello')]]);
+
+    const applied = page('hello');
+    const c = applied.alice.mark('bold', applied.char('hello', 0), applied.end('hello'), false);
+    const d = applied.bob.mark('bold', applied.char('hello', 0), applied.end('hello'));
+    assert.deepEqual(styled(merge(applied.base, [c], [d])), [[bold('hello')]]);
+  });
+
+  test('of two links with different URLs at once on the same characters, the one with the greater id wins', () => {
+    const p = page('hello');
+    const a = p.alice.mark('link', p.char('hello', 0), p.end('hello'), true, 'https://alice.example');
+    const b = p.bob.mark('link', p.char('hello', 0), p.end('hello'), true, 'https://bob.example');
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[{ text: 'hello', styles: { link: 'https://bob.example' } }]]);
+  });
+
+  test('a link removed from part of a link leaves the rest with its URL', () => {
+    const p = page('hello');
+    const linked = p.alice.mark('link', p.char('hello', 0), p.end('hello'), true, URL);
+    p.bob.receive(linked);
+    const a = p.bob.mark('link', p.char('hello', 3), p.end('hello'), false);
+
+    assert.deepEqual(styled(merge([...p.base, linked], [a])), [[{ text: 'hel', styles: { link: URL } }, plain('lo')]]);
+  });
+
+  test('a style keeps its effect on the characters left after a concurrent deletion, its anchor included', () => {
+    const p = page('hello world');
+    const a = p.alice.mark('bold', p.char('hello world', 0), p.char('hello world', 4));
+    const b = p.bob.erase(p.char('hello world', 2), p.char('hello world', 5));
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[bold('helo'), plain('world')]]);
+  });
+
+  test('a style applied while its block is divided covers its characters in both parts', () => {
+    const p = page('hello world');
+    const a = p.alice.mark('italic', p.char('hello world', 3), p.char('hello world', 7));
+    const b = p.bob.insertBlock(p.char('hello world', 5), p.place('hello world'));
+
+    const italic = (text: string): Span => ({ text, styles: { italic: true } });
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [
+      [plain('hel'), italic('lo ')],
+      [italic('wo'), plain('rld')],
+    ]);
+  });
+
+  test('a style applied while its block is joined follows its characters', () => {
+    const p = page('Hello', 'world');
+    const a = p.alice.mark('strikethrough', p.char('world', 0), p.end('world'));
+    const b = p.bob.join(p.block('world'), p.end('Hello'));
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[plain('Hello'), { text: 'world', styles: { strikethrough: true } }]]);
+  });
+
+  test('a code block shows its text without the styles a concurrent mark left on it', () => {
+    const p = page('x = 1');
+    const a = p.alice.mark('bold', p.char('x = 1', 0), p.end('x = 1'));
+    const b = p.bob.update(p.block('x = 1'), { type: 'code' });
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [[plain('x = 1')]]);
+  });
+
+  test('a bold over part of an inline code, from two concurrent marks, keeps both styles', () => {
+    const p = page('hello');
+    const a = p.alice.mark('code', p.char('hello', 0), p.end('hello'));
+    const b = p.bob.mark('bold', p.char('hello', 1), p.char('hello', 2));
+
+    assert.deepEqual(styled(merge(p.base, [a], [b])), [
+      [
+        { text: 'h', styles: { code: true } },
+        { text: 'el', styles: { bold: true, code: true } },
+        { text: 'lo', styles: { code: true } },
+      ],
+    ]);
   });
 });

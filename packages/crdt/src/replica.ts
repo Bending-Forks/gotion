@@ -6,8 +6,8 @@
  */
 
 import { compareIds, idKey, type BlockId, type Id } from './ids.ts';
-import type { Operation, SequencePosition } from './protocol.ts';
-import type { BlockContent } from './schema.ts';
+import type { Anchor, Operation, SequencePosition } from './protocol.ts';
+import type { BlockContent, Mark } from './schema.ts';
 import { Sequence, type Span } from './sequence.ts';
 import { Tree, type TreeNode } from './tree.ts';
 
@@ -64,12 +64,20 @@ export class Replica {
       case 'deleteText':
         this.#sequence.deleteText(operation.ranges);
         break;
+      case 'setMark':
+        this.#sequence.setMark(operation);
+        break;
     }
   }
 
   /** Where an element goes to come right after `after`, or at the start of the page when `after` is `null`. */
   positionAfter(after: Id | null): SequencePosition {
     return this.#sequence.positionAfter(after);
+  }
+
+  /** The anchors of a mark of the style `mark` over the characters from `first` to `last` (see `SetMark`). */
+  anchors(mark: Mark, first: Id, last: Id): { readonly start: Anchor; readonly end: Anchor | null } {
+    return this.#sequence.anchors(mark, first, last);
   }
 
   /**
@@ -85,7 +93,14 @@ export class Replica {
       if (content === undefined) {
         throw new Error(`${idKey(node.block)} has no content`);
       }
-      return { block: node.block, content: content.content, text: byBlock.get(idKey(node.block))?.text ?? [], children: node.children.map(show) };
+      const text = byBlock.get(idKey(node.block))?.text ?? [];
+      return {
+        block: node.block,
+        content: content.content,
+        // A code block shows its text plain, whatever styles concurrent marks left on it.
+        text: content.content.type === 'code' && text.length > 0 ? [{ text: text.map((span) => span.text).join(''), styles: {} }] : text,
+        children: node.children.map(show),
+      };
     };
     const markers = texts.map((text) => text.block);
     const joined = texts.filter((text) => text.joined).map((text) => text.block);

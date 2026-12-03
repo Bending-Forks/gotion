@@ -28,7 +28,8 @@
  */
 
 import { compareIds, idKey, type BlockId, type Id, type IdRange } from './ids.ts';
-import type { SequencePosition, Side } from './protocol.ts';
+import type { Anchor, SequencePosition, SetMark, Side } from './protocol.ts';
+import { MARKS, type Mark } from './schema.ts';
 
 type Element = {
   readonly id: Id;
@@ -74,6 +75,8 @@ export class Sequence {
   /** The root of the tree, which has only right children. */
   readonly #root: Element = { id: { replica: 0, counter: 0 }, character: null, holdsText: false, joins: null, left: [], right: [], deleted: false };
   readonly #elements = new Map<string, Element>();
+  /** The marks of the styles, by their key. They stay, like the deleted characters they may cover. */
+  readonly #marks = new Map<string, SetMark>();
 
   /**
    * Inserts the characters of `text` at `at`: the first one has the id `id`, and each next one is
@@ -174,15 +177,54 @@ export class Sequence {
     return { parent: next.id, side: 'left' };
   }
 
+  /**
+   * Applies or removes a style with the mark `mark`, which every character between its anchors
+   * takes, those inserted there later included.
+   *
+   * @throws {Error} if an anchor is on an element that is not in the sequence.
+   */
+  setMark(mark: SetMark): void {
+    if (this.#marks.has(idKey(mark.id))) {
+      return;
+    }
+    this.#get(mark.start.element);
+    if (mark.end !== null) {
+      this.#get(mark.end.element);
+    }
+    this.#marks.set(idKey(mark.id), mark);
+  }
+
+  /**
+   * The anchors of a mark of the style `mark` over the characters from `first` to `last`: before the
+   * first one, and for the styles that grow at their end before the element that follows the last
+   * one, or at the end of the sequence (`null`) when none follows it, for the others after the last
+   * one.
+   *
+   * @throws {Error} if `first` or `last` is not in the sequence.
+   */
+  anchors(mark: Mark, first: Id, last: Id): { readonly start: Anchor; readonly end: Anchor | null } {
+    this.#get(first);
+    const start: Anchor = { element: first, side: 'before' };
+    if (!GROWING.includes(mark)) {
+      this.#get(last);
+      return { start, end: { element: last, side: 'after' } };
+    }
+    const next = this.#after(this.#get(last));
+    return { start, end: next === undefined ? null : { element: next.id, side: 'before' } };
+  }
+
   /** The blocks that are not deleted, in the order of their markers, each with the text it shows. */
   blocks(): BlockText[] {
     const markers: Owned[] = [];
     const joinPoints: Element[] = [];
     /** The marker that each join point belongs to. */
     const owners = new Map<Element, Owned>();
+    /** The place of each element in the walk. */
+    const places = new Map<Element, number>();
     let owner: Owned | undefined;
     // ponytail: walks the whole tree on every read, an index over the sequence replaces it for long pages
     for (const element of this.#walk()) {
+      places.set(element, places.size);
       if (isMarker(element)) {
         const marker = { marker: element, elements: [] };
         markers.push(marker);
@@ -221,12 +263,62 @@ export class Sequence {
       }
       return shown;
     };
+    const styles = this.#styles(places);
     return markers
       .filter((marker) => !marker.marker.deleted)
       .map((marker) => {
         const joined = shownAt.has(idKey(marker.marker.id));
-        return { block: marker.marker.id, joined, text: joined ? [] : spans(characters(marker)) };
+        return { block: marker.marker.id, joined, text: joined ? [] : spans(characters(marker), styles) };
       });
+  }
+
+  /**
+   * The styles of a character, from its place in the walk: each element at place `i` is at `4i + 2`,
+   * the points before and after it at `4i + 1` and `4i + 3`, and a mark covers what is strictly
+   * between its anchors. Of the marks of a style that cover a character, the one with the greatest
+   * id says whether the character has that style.
+   */
+  #styles(places: ReadonlyMap<Element, number>): (character: Element) => Styles {
+    // Every element is in the walk, so it has a place.
+    const point = (anchor: Anchor | null): number =>
+      anchor === null ? Number.POSITIVE_INFINITY : 4 * (places.get(this.#get(anchor.element)) as number) + (anchor.side === 'before' ? 1 : 3);
+    const marks = [...this.#marks.values()].map((mark) => ({ mark, from: point(mark.start), to: point(mark.end) }));
+    return (character) => {
+      const at = 4 * (places.get(character) as number) + 2;
+      const winners = new Map<Mark, SetMark>();
+      // ponytail: checks every mark for every character, a sweep over the anchors in their order replaces it for pages with many styles
+      for (const { mark, from, to } of marks) {
+        const winner = winners.get(mark.mark);
+        if (from < at && at < to && (winner === undefined || compareIds(mark.id, winner.id) > 0)) {
+          winners.set(mark.mark, mark);
+        }
+      }
+      const styles: { -readonly [K in keyof Styles]: Styles[K] } = {};
+      for (const name of MARKS) {
+        const winner = winners.get(name);
+        if (winner?.applied !== true) {
+          continue;
+        }
+        if (name !== 'link') {
+          styles[name] = true;
+        } else if (winner.url !== undefined) {
+          styles.link = winner.url;
+        }
+      }
+      return styles;
+    };
+  }
+
+  /** The element that follows `element` in the sequence, if any. */
+  #after(element: Element): Element | undefined {
+    let found = false;
+    for (const next of this.#walk()) {
+      if (found) {
+        return next;
+      }
+      found = next === element;
+    }
+    return undefined;
   }
 
   /** The elements in the order of the sequence, without recursion, since a run of text is a chain as deep as it is long. */
@@ -266,6 +358,9 @@ export class Sequence {
   }
 }
 
+/** The styles that grow at their end, so that a character typed right after them takes them. */
+const GROWING: readonly Mark[] = ['bold', 'italic', 'strikethrough'];
+
 function isMarker(element: Element): boolean {
   return element.character === null && element.joins === null;
 }
@@ -296,6 +391,18 @@ function takeJoinPoints(joinPoints: readonly Element[], owners: ReadonlyMap<Elem
 }
 
 /** The characters as runs with the same styles. */
-function spans(characters: readonly Element[]): Span[] {
-  return characters.length === 0 ? [] : [{ text: characters.map((element) => element.character).join(''), styles: {} }];
+function spans(characters: readonly Element[], styleOf: (character: Element) => Styles): Span[] {
+  const runs: { text: string; readonly styles: Styles; readonly key: string }[] = [];
+  for (const character of characters) {
+    const styles = styleOf(character);
+    // The styles are written in the order of MARKS, so equal styles give the same key.
+    const key = JSON.stringify(styles);
+    const last = runs.at(-1);
+    if (last?.key === key) {
+      last.text += character.character;
+    } else {
+      runs.push({ text: character.character ?? '', styles, key });
+    }
+  }
+  return runs.map(({ text, styles }) => ({ text, styles }));
 }
