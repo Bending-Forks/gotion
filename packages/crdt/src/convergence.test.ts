@@ -26,8 +26,18 @@ import {
 } from './index.ts';
 
 /** The number of runs, each with a seed of its own counted from the first seed: set both to run a failing seed alone. */
-const RUNS = Number(process.env['CONVERGENCE_RUNS'] ?? 1000);
-const SEED = Number(process.env['CONVERGENCE_SEED'] ?? 1);
+const RUNS = 'CONVERGENCE_RUNS';
+const SEED = 'CONVERGENCE_SEED';
+
+/** The integer in the environment variable `name`, or `fallback` when it is not set. */
+function setting(name: string, fallback: number): number {
+  const value = process.env[name];
+  if (value === undefined) {
+    return fallback;
+  }
+  assert.match(value, /^\d+$/, `${name} is not an integer: ${JSON.stringify(value)}`);
+  return Number(value);
+}
 
 const version = PROTOCOL_VERSION;
 const TEXT: BlockContent = { type: 'text' };
@@ -65,6 +75,11 @@ class Random {
   }
 }
 
+/** Whether two parents in the tree, a block or the page (`null`), are the same. */
+function same(a: Id | null, b: Id | null): boolean {
+  return a === null || b === null ? a === b : compareIds(a, b) === 0;
+}
+
 /** The greatest counter an operation takes: an insertion of text takes one per character. */
 function lastCounter(operation: Operation): number {
   return operation.type === 'insertText' ? operation.id.counter + [...operation.text].length - 1 : operation.id.counter;
@@ -89,6 +104,9 @@ class Client {
   /** The blocks received, by the keys of their ids. */
   readonly #blocks = new Map<string, Id>();
   readonly #joinPoints = new Set<string>();
+  /** The blocks that a join or a deletion names, by the keys of their ids. */
+  readonly #joined = new Set<string>();
+  readonly #deleted = new Set<string>();
   /** The operations applied, by the keys of their ids. */
   readonly #received = new Map<string, Operation>();
 
@@ -125,6 +143,10 @@ class Client {
         break;
       case 'joinBlock':
         this.#joinPoints.add(idKey(operation.id));
+        this.#joined.add(idKey(operation.block));
+        break;
+      case 'deleteBlock':
+        this.#deleted.add(idKey(operation.block));
         break;
     }
   }
@@ -163,7 +185,6 @@ class Client {
 
   /** A key under `parent` among the children it has besides `block`: at an end, or between two with different keys. */
   keyAmong(parent: Id | null, block: Id, random: Random): string {
-    const same = (a: Id | null, b: Id | null): boolean => (a === null || b === null ? a === b : compareIds(a, b) === 0);
     const keys = [
       ...new Set(
         [...this.#blocks.values()]
@@ -185,6 +206,42 @@ class Client {
   follows(end: Id, block: Id, shown: ReadonlySet<string>): boolean {
     const next = this.#nextShown(end, shown);
     return next !== null && compareIds(next, block) === 0;
+  }
+
+  /**
+   * Whether the markers between that of `before` and that of `block` in the sequence, if any, are
+   * only of blocks joined, not shown and not deleted: then the two blocks are neighbours there.
+   */
+  neighbours(before: Id, block: Id, shownBlocks: ReadonlySet<string>): boolean {
+    for (let next = nextElement(this.replica, before); next !== null; next = nextElement(this.replica, next)) {
+      const key = idKey(next);
+      if (compareIds(next, block) === 0) {
+        return true;
+      }
+      if (this.#blocks.has(key) && (shownBlocks.has(key) || !this.#joined.has(key) || this.#deleted.has(key))) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether a block divided from `block` right after `after`, with the key of `block`, comes right
+   * after it among their siblings: no sibling with that key has its marker between the two.
+   */
+  dividesInPlace(block: Id, after: Id): boolean {
+    const place = this.place(block);
+    const order = new Map(sequence(this.replica).map((id, index) => [idKey(id), index]));
+    const from = order.get(idKey(block)) as number;
+    const to = order.get(idKey(after)) as number;
+    return (
+      from < to &&
+      [...this.#blocks.values()].every((other) => {
+        const at = order.get(idKey(other)) as number;
+        const sibling = this.place(other);
+        return at <= from || at > to || sibling.key !== place.key || !same(sibling.parent, place.parent);
+      })
+    );
   }
 
   /**
@@ -347,15 +404,22 @@ function simulate(seed: number, reached: Reached): void {
     }
     if (roll < 0.47) {
       // Enter where the rest of the text shown is one run of the sequence, which the new marker takes whole.
-      const at = line.characters.findIndex((_, index) => index >= from && client.runEnd(line.characters, index, visible) === line.characters.length - 1);
+      // and with the key of the divided block the new one comes right after it.
+      const at = line.characters.findIndex(
+        (character, index) =>
+          index >= from && client.runEnd(line.characters, index, visible) === line.characters.length - 1 && client.dividesInPlace(line.block, character),
+      );
       const after = line.characters[at];
       return after === undefined ? undefined : client.insertBlock(after, client.place(line.block), random.pick(contents) ?? TEXT);
     }
     if (roll < 0.6) {
+      const shownBlocks = new Set(shown.map((other) => idKey(other.block)));
       const joinable = shown.flatMap((other, index) => {
         const before = shown[index - 1];
         const end = before === undefined ? undefined : (before.characters.at(-1) ?? before.block);
-        return end !== undefined && client.follows(end, other.block, visible) ? [{ block: other.block, end }] : [];
+        return end !== undefined && before !== undefined && client.neighbours(before.block, other.block, shownBlocks) && client.follows(end, other.block, visible)
+          ? [{ block: other.block, end }]
+          : [];
       });
       const chosen = random.pick(joinable);
       return chosen === undefined ? undefined : client.join(chosen.block, chosen.end);
@@ -544,18 +608,20 @@ function checkCharacters(history: readonly Operation[], replica: Replica, charac
 }
 
 test('random concurrent edits converge on every replica and keep every character not deleted once', () => {
-  assert.ok(Number.isSafeInteger(RUNS) && RUNS > 0, `CONVERGENCE_RUNS is not a positive integer: ${process.env['CONVERGENCE_RUNS']}`);
-  assert.ok(Number.isSafeInteger(SEED) && SEED >= 0 && SEED < 2 ** 32, `CONVERGENCE_SEED is not an integer from 0 to 2^32 - 1: ${process.env['CONVERGENCE_SEED']}`);
+  const runs = setting(RUNS, 1000);
+  const first = setting(SEED, 1);
+  assert.ok(Number.isSafeInteger(runs) && runs > 0, `${RUNS} is not a positive integer: ${runs}`);
+  assert.ok(first < 2 ** 32, `${SEED} is not below 2^32: ${first}`);
   const reached: Reached = { cycles: 0, hiddenByShowingBlock: 0, keptAfterOldParentDeleted: 0 };
-  for (let run = 0; run < RUNS; run++) {
-    const seed = (SEED + run) >>> 0;
+  for (let run = 0; run < runs; run++) {
+    const seed = (first + run) >>> 0;
     try {
       simulate(seed, reached);
     } catch (error) {
-      throw new Error(`seed ${seed} fails: run it alone with CONVERGENCE_SEED=${seed} CONVERGENCE_RUNS=1 npm test -w packages/crdt`, { cause: error });
+      throw new Error(`seed ${seed} fails: run it alone with ${SEED}=${seed} ${RUNS}=1 npm test -w packages/crdt`, { cause: error });
     }
   }
-  if (RUNS >= 1000) {
+  if (runs >= 1000) {
     // The runs must reach the cases that random edits reach seldom.
     assert.ok(reached.cycles > 0, 'no move closed a cycle');
     assert.ok(reached.hiddenByShowingBlock > 0, 'no character was hidden by a deleted block showing it');
