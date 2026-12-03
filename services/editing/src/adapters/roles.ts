@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { Access, AccessCopy, AccessLookupService, UserId } from '../app/access.ts';
 import type { WorkspaceId } from '../domain/page.ts';
 
-/** Reads the access of a user to a workspace: undefined when there is none, or none is known. */
+/** Reads the access of a user to a workspace: undefined when there is none; it rejects when it cannot tell. */
 type AccessSource = { access(user: UserId, workspace: WorkspaceId): Promise<Access | undefined> };
 
 /**
@@ -42,7 +42,8 @@ export function createAccessCopy(db: Pool | PoolClient): AccessCopy & { get(user
 /**
  * `AccessLookupService` on the copy of the roles: when the copy has no row for the user and the
  * workspace, it asks Membership once for that check, and keeps the answer nowhere, so an answer
- * that arrives after a later Member Removed cannot bring the access back.
+ * that arrives after a later Member Removed cannot bring the access back. When Membership does not
+ * tell the role, the check rejects as the query does.
  */
 export function createAccessLookup(copy: Pick<ReturnType<typeof createAccessCopy>, 'get'>, membership: AccessSource): AccessLookupService {
   const access = async (user: UserId, workspace: WorkspaceId) => (await copy.get(user, workspace)) ?? (await membership.access(user, workspace));

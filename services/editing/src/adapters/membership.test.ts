@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import Fastify from 'fastify';
+import { RolesUnavailableError } from '../app/access.ts';
 import { createMembershipClient } from './membership.ts';
 import { createAccessLookup } from './roles.ts';
 
@@ -66,29 +67,29 @@ describe('the query to Membership', () => {
     assert.equal(asked.length, 1);
   });
 
-  test('denies a Membership that is unreachable', async () => {
+  test('refuses the check, as unavailable, when Membership is unreachable', async () => {
     const closed = createServer();
     await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
     const port = (closed.address() as AddressInfo).port;
     await new Promise((resolve) => closed.close(resolve));
-    assert.equal(await lookup(createMembershipClient(`http://127.0.0.1:${port}`, log)).canRead(user, workspace), false);
+    await assert.rejects(lookup(createMembershipClient(`http://127.0.0.1:${port}`, log)).canRead(user, workspace), RolesUnavailableError);
   });
 
-  test('denies a Membership slower than the timeout, without waiting for its answer', async () => {
+  test('refuses the check, as unavailable, when Membership is slower than the timeout, without waiting for its answer', async () => {
     answers = [(req, res) => void setTimeout(() => role('Admin')(req, res), 1000)];
     const started = Date.now();
-    assert.equal(await lookup().canRead(user, workspace), false);
+    await assert.rejects(lookup().canRead(user, workspace), RolesUnavailableError);
     assert.ok(Date.now() - started < 900, `the check took ${Date.now() - started} ms`);
   });
 
-  test('tries once more after a 5xx, and denies after two', async () => {
+  test('tries once more after a 5xx, and refuses the check after two', async () => {
     answers = [status(503), role('Editor')];
     assert.equal(await lookup().canChange(user, workspace), true);
     assert.equal(asked.length, 2);
 
     asked = [];
     answers = [status(500)];
-    assert.equal(await lookup().canRead(user, workspace), false);
+    await assert.rejects(lookup().canRead(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 2);
 
     // A 5xx whose body does not come: the retry does not wait for it.
@@ -98,7 +99,7 @@ describe('the query to Membership', () => {
     assert.equal(asked.length, 2);
   });
 
-  test('denies an answer outside the contract, and does not keep it', async () => {
+  test('refuses the check, as unavailable, on an answer outside the contract, and does not keep it', async () => {
     const plain = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(200, { 'content-type': 'text/plain' }).end(JSON.stringify({ role: 'Editor' }));
     // A redirect to where an Editor is found.
     const moved = (req: IncomingMessage, res: ServerResponse) => (req.url === '/elsewhere' ? role('Editor')(req, res) : void res.writeHead(302, { location: '/elsewhere' }).end());
@@ -109,26 +110,26 @@ describe('the query to Membership', () => {
     for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain, moved, html, bare]) {
       answers = [answer];
       const client = createMembershipClient(url, log, { timeout: 200 });
-      assert.equal(await lookup(client).canRead(user, workspace), false);
+      await assert.rejects(lookup(client).canRead(user, workspace), RolesUnavailableError);
       answers = [role('Viewer')];
       assert.equal(await lookup(client).canRead(user, workspace), true);
     }
   });
 
-  test('stops asking after 6 failed calls, and denies at once', async () => {
+  test('stops asking after 6 failed calls, and refuses the check at once', async () => {
     answers = [status(500)];
     const client = createMembershipClient(url, log, { timeout: 200 });
-    for (let i = 0; i < 6; i++) assert.equal(await lookup(client).canRead(user, workspace), false);
+    for (let i = 0; i < 6; i++) await assert.rejects(lookup(client).canRead(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 12);
     answers = [role('Editor')];
-    assert.equal(await lookup(client).canRead(user, workspace), false);
+    await assert.rejects(lookup(client).canRead(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 12);
 
     // Answers outside the contract are failures too.
     asked = [];
     answers = [status(400)];
     const another = createMembershipClient(url, log, { timeout: 200 });
-    for (let i = 0; i < 7; i++) assert.equal(await lookup(another).canRead(user, workspace), false);
+    for (let i = 0; i < 7; i++) await assert.rejects(lookup(another).canRead(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 6);
   });
 });

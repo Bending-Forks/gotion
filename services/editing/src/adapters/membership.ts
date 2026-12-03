@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify';
 import CircuitBreaker from 'opossum';
-import type { Access, UserId } from '../app/access.ts';
+import { RolesUnavailableError, type Access, type UserId } from '../app/access.ts';
 import type { WorkspaceId } from '../domain/page.ts';
 import type { components } from './membership-api.ts';
 import { accessOf } from './roles.ts';
@@ -13,10 +13,11 @@ const defaults = { timeout: 2000, negativeTtl: 5000, negativeMax: 10_000 };
 /**
  * The query to Membership for the role of a user in a workspace, at `baseUrl`, which the roles
  * adapter makes only when the copy of the roles has no row. `access` resolves with the access the
- * role gives, or undefined, which denies the check, when the user is no member or Membership did
- * not answer: the call failed, took longer than `timeout` with its one retry, got a 5xx twice,
- * answered outside its contract or found the circuit open. Each check makes its own call, so a
- * check that starts after a revocation never takes an answer read before it.
+ * role gives, or undefined, which denies the check, when the user is no member. It rejects with
+ * `RolesUnavailableError` when Membership did not answer: the call failed, took longer than
+ * `timeout` with its one retry, got a 5xx twice, answered outside its contract or found the
+ * circuit open. Each check makes its own call, so a check that starts after a revocation never
+ * takes an answer read before it.
  *
  * The circuit opens when at least 6 calls were made in 10 s and 99% of them failed, which below
  * 100 calls means all of them, an answer outside the contract counting as a failure; the breaker
@@ -42,8 +43,8 @@ export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, 
         negatives.set(key, Date.now() + negativeTtl);
         return undefined;
       } catch (err) {
-        log.warn({ err, user, workspace }, 'Membership did not tell the role of a user, so the check is denied');
-        return undefined;
+        log.warn({ err, user, workspace }, 'Membership did not tell the role of a user, so the command is refused');
+        throw new RolesUnavailableError(user, workspace, { cause: err });
       }
     },
   };
