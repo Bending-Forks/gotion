@@ -92,6 +92,25 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     assert.deepEqual((await effects()).filter((id) => id === event.eventId), [event.eventId]);
   });
 
+  test('an event waiting in its handler does not hold up a consumer of another group', async () => {
+    const [stuck, free] = [await createTopic(), await createTopic()];
+    const waiting = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool!, log);
+    const reading = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool!, log);
+    const { promise: released, resolve: release } = Promise.withResolvers<void>();
+    waiting.handle(stuck, 'ThingHappened', 1, () => released);
+    reading.handle(free, 'ThingHappened', 1, async (tx, event) => void (await tx.query('INSERT INTO effects (event_id) VALUES ($1)', [event.eventId])));
+    await Promise.all([waiting.run(), reading.run()]);
+    // The handler lets go first, or its consumer would wait for it to stop.
+    after(() => release());
+    after(() => Promise.all([waiting.disconnect(), reading.disconnect()]));
+
+    const [held, passing] = [envelope(crypto.randomUUID()), envelope(crypto.randomUUID())];
+    await send(stuck, held.aggregateId, [JSON.stringify(held)]);
+    await send(free, passing.aggregateId, [JSON.stringify(passing)]);
+    await eventually('the event of the other topic is applied', () => applied(passing));
+    assert.equal(await applied(held), false);
+  });
+
   test('the offset of an event is committed only after its transaction', async () => {
     const topic = await createTopic();
     const groupId = `editing-test-${crypto.randomUUID()}`;

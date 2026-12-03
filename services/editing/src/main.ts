@@ -13,12 +13,14 @@ const ready = { database: () => pool.query('SELECT 1'), kafka: () => kafka.reach
 const app = await buildServer({ logLevel: config.logLevel, ready });
 const pool = createPool(config.databaseUrl, app.log);
 const kafka = createProducer(config.kafkaBrokers, 'editing', app.log);
-const consumer = createConsumer(config.kafkaBrokers, 'editing', pool, app.log);
-handleAccountEvents(consumer, 'account', kafka.publish);
-handleMembershipEvents(consumer, 'membership');
+// One consumer per topic, each in a group of its own, so that a handler of Account that waits to publish Page Deleted holds up neither the revocations of Membership nor a rebalance of their group.
+const accountEvents = createConsumer(config.kafkaBrokers, 'editing-account', pool, app.log);
+const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log);
+handleAccountEvents(accountEvents, 'account', kafka.publish);
+handleMembershipEvents(membershipEvents, 'membership');
 app.addHook('onClose', async () => {
-  // Together, so that a handler waiting for the producer to publish gives up when it closes, and the consumer can stop.
-  await Promise.all([consumer.disconnect(), kafka.disconnect()]);
+  // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
+  await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect()]);
   await pool.end();
 });
 
@@ -29,4 +31,4 @@ await migrate(config.databaseUrl, fileURLToPath(new URL('../migrations', import.
 // Listening before Kafka is connected keeps liveness free of Kafka; readiness answers that Kafka is down until it is.
 await app.listen({ host: '0.0.0.0', port: config.port });
 await kafka.connect();
-await consumer.run();
+await Promise.all([accountEvents.run(), membershipEvents.run()]);
