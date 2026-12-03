@@ -114,7 +114,7 @@ func TestEventsOutsideTheirSchemaAreRefused(t *testing.T) {
 func TestAHandlerSkipsAnEventOutsideItsSchema(t *testing.T) {
 	t.Parallel()
 	e := event.EventEnvelope{Type: "MemberInvited", Version: 1, Data: with(invited(), "inviteeId", nil)}
-	if err := MemberInvited(slog.New(slog.DiscardHandler))(t.Context(), nil, e); err != nil {
+	if err := handler(slog.New(slog.DiscardHandler), invitation)(t.Context(), nil, e); err != nil {
 		t.Fatal(err)
 	}
 }

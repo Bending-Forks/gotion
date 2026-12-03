@@ -24,17 +24,11 @@ const (
 	DiscussionTopic = "discussion"
 )
 
-// Register has router apply Member Invited and Comment Posted.
-func Register(router *consumer.Router, logger *slog.Logger) {
-	router.Handle(MembershipTopic, "MemberInvited", 1, MemberInvited(logger))
-	router.Handle(DiscussionTopic, "CommentPosted", 1, CommentPosted(logger))
+// Register has router apply Member Invited from the topic membership, which tells the invitee of the invitation, and Comment Posted from the topic discussion, which tells every user the comment mentions but its author.
+func Register(router *consumer.Router, membership, discussion string, logger *slog.Logger) {
+	router.Handle(membership, "MemberInvited", 1, handler(logger, invitation))
+	router.Handle(discussion, "CommentPosted", 1, handler(logger, mention))
 }
-
-// MemberInvited tells the invitee of the invitation.
-func MemberInvited(logger *slog.Logger) consumer.Handler { return handler(logger, invitation) }
-
-// CommentPosted tells every user the comment mentions of the mention, but its author.
-func CommentPosted(logger *slog.Logger) consumer.Handler { return handler(logger, mention) }
 
 type translation func(data event.EventEnvelopeData) ([]domain.UserID, domain.Subject, error)
 

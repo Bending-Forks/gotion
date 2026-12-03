@@ -56,7 +56,7 @@ func run(logger *slog.Logger) error {
 	defer pool.Close()
 
 	consumers := consumer.NewRouter(brokers, "notification", pool, logger)
-	kafka.Register(consumers, logger)
+	kafka.Register(consumers, kafka.MembershipTopic, kafka.DiscussionTopic, logger)
 	m := metrics.New()
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)

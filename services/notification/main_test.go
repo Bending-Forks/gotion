@@ -34,10 +34,9 @@ func TestNotificationsOfInvitationsAndMentions(t *testing.T) {
 	s := system{t: t, brokers: strings.Split(brokers, ","), pool: pool}
 	membership, discussion := s.topic(), s.topic()
 	logger := slog.New(slog.DiscardHandler)
-	// The topics of the test in place of those of Register, which every service shares on a Kafka.
+	// Topics of the test in place of those every service shares on a Kafka.
 	router := consumer.NewRouter(s.brokers, membership+"-notification", pool, logger)
-	router.Handle(membership, "MemberInvited", 1, kafka.MemberInvited(logger))
-	router.Handle(discussion, "CommentPosted", 1, kafka.CommentPosted(logger))
+	kafka.Register(router, membership, discussion, logger)
 	s.run(router)
 
 	alice, bob, carol := uuid.NewString(), uuid.NewString(), uuid.NewString()
