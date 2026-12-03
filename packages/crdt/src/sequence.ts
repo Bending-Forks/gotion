@@ -15,7 +15,7 @@
  * character like any other.
  *
  * Joining a block inserts a join point, an element placed like a character, where the text of the
- * joined block shows from then on (ADR-11): its characters stay after its marker, so an edit or a
+ * joined block shows from then on: its characters stay after its marker, so an edit or a
  * division of them shows at the join point. Of two join points of the same block only the one with
  * the smaller id shows it, and a join point that would show the text of a block inside itself,
  * directly or through other join points, shows nothing: the join points are taken in the order of
@@ -200,16 +200,35 @@ export class Sequence {
    * one, or at the end of the sequence (`null`) when none follows it, for the others after the last
    * one.
    *
-   * @throws {Error} if `first` or `last` is not in the sequence.
+   * A mark covers a range of the sequence, so `first` and `last` must start and end a run of text
+   * that no join point breaks: across a join point the text shown is not in the order of the
+   * sequence, and a selection there takes one mark for each run.
+   *
+   * @throws {Error} if `first` or `last` is not in the sequence, or `last` comes before `first`.
    */
   anchors(mark: Mark, first: Id, last: Id): { readonly start: Anchor; readonly end: Anchor | null } {
-    this.#get(first);
+    const from = this.#get(first);
+    const to = this.#get(last);
+    let started = false;
+    let ended = false;
+    let next: Element | undefined;
+    for (const element of this.#walk()) {
+      if (ended) {
+        next = element;
+        break;
+      }
+      started ||= element === from;
+      if (element === to) {
+        if (!started) {
+          throw new Error(`${idKey(last)} comes before ${idKey(first)} in the sequence`);
+        }
+        ended = true;
+      }
+    }
     const start: Anchor = { element: first, side: 'before' };
     if (!GROWING.includes(mark)) {
-      this.#get(last);
       return { start, end: { element: last, side: 'after' } };
     }
-    const next = this.#after(this.#get(last));
     return { start, end: next === undefined ? null : { element: next.id, side: 'before' } };
   }
 
@@ -307,18 +326,6 @@ export class Sequence {
       }
       return styles;
     };
-  }
-
-  /** The element that follows `element` in the sequence, if any. */
-  #after(element: Element): Element | undefined {
-    let found = false;
-    for (const next of this.#walk()) {
-      if (found) {
-        return next;
-      }
-      found = next === element;
-    }
-    return undefined;
   }
 
   /** The elements in the order of the sequence, without recursion, since a run of text is a chain as deep as it is long. */

@@ -194,7 +194,7 @@ function page(...names: string[]) {
   };
 }
 
-describe('Replica, dividing and joining blocks (the table of ADR-01)', () => {
+describe('Replica, dividing and joining neighbouring blocks', () => {
   test('a character typed right where a block is divided ends up in one of the two blocks', () => {
     const p = page('Hello world');
     const a = p.alice.insertBlock(p.char('Hello world', 5), p.place('Hello world'));
@@ -254,9 +254,25 @@ describe('Replica, dividing and joining blocks (the table of ADR-01)', () => {
 
     assert.deepEqual(texts(merge(p.base, [a], [b])), ['Hello']);
   });
+
+  test('characters deleted across the place where a block is divided at the same time are deleted from both parts', () => {
+    const p = page('Hello world');
+    const a = p.alice.insertBlock(p.char('Hello world', 4), p.place('Hello world'));
+    const b = p.bob.erase(...[3, 4, 5, 6].map((index) => p.char('Hello world', index)));
+
+    assert.deepEqual(texts(merge(p.base, [a], [b])), ['Hel', 'orld']);
+  });
+
+  test('characters deleted from a block joined at the same time are not shown at its join point', () => {
+    const p = page('red', 'green');
+    const a = p.alice.join(p.block('green'), p.end('red'));
+    const b = p.bob.erase(p.char('green', 2), p.char('green', 3));
+
+    assert.deepEqual(texts(merge(p.base, [a], [b])), ['redgrn']);
+  });
 });
 
-describe('Replica, the examples of US-08', () => {
+describe('Replica, typing where blocks are divided and joined', () => {
   test('a character typed at the end of a block divided at the same time goes to its second part', () => {
     const p = page('Hello world');
     const a = p.alice.insertBlock(p.char('Hello world', 5), p.place('Hello world'));
@@ -285,6 +301,48 @@ describe('Replica, the examples of US-08', () => {
 });
 
 describe('Replica, the other cases', () => {
+  test('an operation that refers to what the page does not hold is refused and leaves the page as it was', () => {
+    const p = page('red');
+    const replica = p.alice.replica;
+    const shown = replica.blocks();
+    const missing: Id = { replica: 9, counter: 1 };
+    const insertion = (id: Id, at: InsertBlock['at'], place: TreePlace): InsertBlock => ({ type: 'insertBlock', version, id, at, place, content: TEXT });
+    const block: Id = { replica: 1, counter: 50 };
+
+    assert.throws(() => replica.apply(insertion(block, { parent: missing, side: 'right' }, { parent: null, key: 'a5' })));
+    assert.throws(() => replica.apply(insertion(block, replica.positionAfter(p.end('red')), { parent: missing, key: 'a5' })));
+    assert.throws(() => replica.apply({ type: 'updateBlock', version, id: { replica: 1, counter: 51 }, block: missing, content: { type: 'heading', level: 1 } }));
+    assert.deepEqual(replica.blocks(), shown);
+
+    replica.apply(insertion(block, replica.positionAfter(p.end('red')), { parent: null, key: 'a5' }));
+    replica.apply(insertion(missing, replica.positionAfter(block), { parent: null, key: 'a6' }));
+    assert.deepEqual(
+      replica.blocks().map((shown) => shown.content),
+      [TEXT, TEXT, TEXT],
+    );
+  });
+
+  test('a block divided in the text joined to it keeps in its first part what was typed after the join point at the same time as the join', () => {
+    const p = page('ab', 'cd');
+    const a = p.alice.join(p.block('cd'), p.end('ab'));
+    const b = p.bob.type(p.end('ab'), '!');
+    assert.deepEqual(texts(merge(p.base, [a], [b])), ['abcd!']);
+
+    p.carol.receive(a, b);
+    p.carol.insertBlock(p.char('cd', 0), p.place('ab'));
+    assert.deepEqual(texts(p.carol.replica.blocks()), ['abc!', 'd']);
+  });
+
+  test('the anchors of a mark are refused when its last character comes before its first one in the sequence', () => {
+    const p = page('red', 'green', 'blue');
+    p.alice.move(p.block('blue'), { parent: null, key: keyBetween(p.place('red').key, p.place('green').key) });
+    p.alice.join(p.block('green'), p.end('blue'));
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['red', 'bluegreen']);
+
+    assert.throws(() => p.alice.replica.anchors('bold', p.char('blue', 0), p.end('green')));
+    assert.throws(() => p.alice.replica.anchors('code', p.char('blue', 0), p.end('green')));
+  });
+
   test('a block divided, then its second part divided, while another replica divides it further, keeps the order of its text', () => {
     const p = page('one two three four');
     const two = p.alice.insertBlock(p.char('one two three four', 3), p.place('one two three four'));
@@ -345,9 +403,9 @@ describe('Replica, the other cases', () => {
   });
 });
 
-// The outcomes of ADR-11: the blocks were typed one after the other before the moves, nestings,
-// joins and deletions listed after them, which every client received before acting.
-describe('Replica, the table of ADR-11', () => {
+// The blocks were typed one after the other before the moves, nestings, joins and deletions listed
+// after them, which every client received before acting.
+describe('Replica, joining blocks that are not neighbours', () => {
   /** `page`, then the operations `prepare` makes on Alice, which Bob receives. */
   function prepared(names: readonly string[], prepare: (p: ReturnType<typeof page>) => Operation[]) {
     const p = page(...names);

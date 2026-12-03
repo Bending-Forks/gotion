@@ -130,7 +130,7 @@ export class Tree {
   /**
    * The blocks that are not deleted, from the top of the page down, each with the blocks under it,
    * ordered by key and, between equal keys, by the order of their markers. A joined block is not
-   * shown: the blocks under it take its place, in their order (ADR-11).
+   * shown: the blocks under it take its place, in their order.
    *
    * @param markers the blocks that are not deleted, in the order of their markers in the sequence.
    * @param joined the blocks joined to another.

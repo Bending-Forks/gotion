@@ -36,16 +36,21 @@ export class Replica {
   /**
    * Applies `operation` to the page.
    *
-   * @throws {Error} if it refers to an element or a block that the page does not hold.
+   * @throws {Error} if it refers to an element or a block that the page does not hold; the page is
+   *   then left as it was.
    */
   apply(operation: Operation): void {
     switch (operation.type) {
       case 'insertBlock':
-        this.#tree.insert(operation.id, operation.place);
+        // The parent in the tree first: the sequence checks the position before it changes, the tree
+        // would be left with the block.
+        this.#require(operation.place.parent);
         this.#sequence.insertMarker(operation.id, operation.at, operation.content.type !== 'pageBlock');
+        this.#tree.insert(operation.id, operation.place);
         this.#set(operation.id, operation.id, operation.content);
         break;
       case 'updateBlock':
+        this.#require(operation.block);
         this.#set(operation.block, operation.id, operation.content);
         break;
       case 'moveBlock':
@@ -75,7 +80,10 @@ export class Replica {
     return this.#sequence.positionAfter(after);
   }
 
-  /** The anchors of a mark of the style `mark` over the characters from `first` to `last` (see `SetMark`). */
+  /**
+   * The anchors of a mark of the style `mark` over the characters from `first` to `last` (see
+   * `SetMark`), the start and the end of a run of text that no join point breaks.
+   */
   anchors(mark: Mark, first: Id, last: Id): { readonly start: Anchor; readonly end: Anchor | null } {
     return this.#sequence.anchors(mark, first, last);
   }
@@ -105,6 +113,12 @@ export class Replica {
     const markers = texts.map((text) => text.block);
     const joined = texts.filter((text) => text.joined).map((text) => text.block);
     return this.#tree.blocks(markers, joined).map(show);
+  }
+
+  #require(block: BlockId | null): void {
+    if (block !== null && !this.#contents.has(idKey(block))) {
+      throw new Error(`${idKey(block)} is not a block of the page`);
+    }
   }
 
   #set(block: BlockId, id: Id, content: BlockContent): void {

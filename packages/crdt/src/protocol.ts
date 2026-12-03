@@ -111,7 +111,7 @@ export type DeleteBlock = {
 };
 
 /**
- * Joins a block to the one before it (Backspace at its start), with no copy (ADR-11): inserts at
+ * Joins a block to the one before it (Backspace at its start), with no copy: inserts at
  * `at` a join point, an element of the sequence placed like a character, where the text of the
  * block shows from then on, and takes the block out of the tree, while the blocks nested in it take
  * its place. The block keeps its marker and its characters, so an edit made meanwhile on them shows
@@ -173,7 +173,7 @@ export type Anchor = { readonly element: Id; readonly side: AnchorSide };
 
 /**
  * Applies a style to the text between `start` and `end`, or removes it: a mark over the characters
- * of the sequence, as in Peritext (Litt et al.), with no style kept on each character (ADR-01). The
+ * of the sequence, as in Peritext (Litt et al.), with no style kept on each character. The
  * style of a character comes from the marks of that style that cover it, those that reach it after
  * it was typed included, so a character typed in the middle of a mark at the same time takes its
  * style on every replica. Of those marks, the one with the greatest id wins, applying or removing
