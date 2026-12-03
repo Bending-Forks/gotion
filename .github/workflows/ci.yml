@@ -75,7 +75,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      # The integration tests of the chassis, Account and Discussion create and drop their own databases on account-db; those of the chassis also their own topics on the Kafka of compose.yaml.
+      # The integration tests of the chassis, Account, Discussion and Notification create and drop their own databases on account-db; those of the chassis and of Notification also their own topics on the Kafka of compose.yaml.
       # The runners of macOS and Windows have no Linux containers: there the tests skip them
       - if: runner.os == 'Linux'
         run: docker compose up -d --wait --quiet-pull account-db kafka
@@ -316,7 +316,7 @@ jobs:
           timeout 120 sh -c 'until [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/v1/directory)" = 401 ]; do sleep 2; done'
       # Every service with a main becomes ready: a new one joins the list with its main. Only the client is published, so the probes go from its container
       - run: |
-          for service in editing discussion gateway; do
+          for service in editing discussion notification gateway; do
             timeout 300 sh -c "until docker compose exec -T web wget -qO /dev/null http://$service:8080/health/ready; do sleep 5; done"
           done
       - if: failure()
@@ -374,8 +374,8 @@ jobs:
           kubectl delete job kafka-topics --namespace gotion --ignore-not-found
           kubectl apply -k deploy/kubernetes
       - run: kubectl wait --namespace gotion --for=condition=Complete job/kafka-topics --timeout=300s
-      # Account, Membership and Notification exit at once until their main is written, and join the wait with it
-      - run: kubectl wait --namespace gotion --for=condition=Ready pods --selector='app.kubernetes.io/name,app.kubernetes.io/name notin (account,membership,notification)' --timeout=300s
+      # Account and Membership exit at once until their main is written, and join the wait with it
+      - run: kubectl wait --namespace gotion --for=condition=Ready pods --selector='app.kubernetes.io/name,app.kubernetes.io/name notin (account,membership)' --timeout=300s
       # Nothing is reachable from outside but through the Ingress, which leads only to the client and the gateway; both Services reach their pods, and the gateway refuses a request with no sign-in token
       - run: |
           [ "$(kubectl get services --namespace gotion -o jsonpath='{.items[*].spec.type}' | tr ' ' '\n' | sort -u)" = ClusterIP ]

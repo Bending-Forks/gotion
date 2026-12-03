@@ -7,4 +7,4 @@
 
 ## State
 
-Every service, the gateway and the client are in it, and the `system` job of the CI starts them and checks the client, the gateway and the probes of Editing and Discussion. Account, Membership and Notification exit at once until their `main` is written, so registering, creating a workspace and opening a page do not work yet; their variables follow the connectors of the report, not code that reads them yet.
+Every service, the gateway and the client are in it, and the `system` job of the CI starts them and checks the client, the gateway and the probes of Editing, Discussion and Notification. Account and Membership exit at once until their `main` is written, so registering, creating a workspace and opening a page do not work yet; their variables follow the connectors of the report, not code that reads them yet.
