@@ -11,7 +11,7 @@ const log = Fastify({ logger: false }).log;
 const workspace = crypto.randomUUID();
 const user = crypto.randomUUID();
 const role = (r: string) => (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ role: r }));
-const status = (s: number) => (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(s, { 'content-type': 'application/problem+json' }).end('{}');
+const status = (s: number) => (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(s, { 'content-type': 'application/problem+json' }).end(JSON.stringify({ title: 'Problem', status: s }));
 
 // A stub of Membership: it answers each request with the next of `answers`, the last one repeating, and keeps the paths it was asked.
 describe('the query to Membership', () => {
@@ -104,7 +104,9 @@ describe('the query to Membership', () => {
     const moved = (req: IncomingMessage, res: ServerResponse) => (req.url === '/elsewhere' ? role('Editor')(req, res) : void res.writeHead(302, { location: '/elsewhere' }).end());
     // The 404 of a proxy, not of Membership.
     const html = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(404, { 'content-type': 'text/html' }).end('<h1>Not Found</h1>');
-    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain, moved, html]) {
+    // A problem without the title and status its schema requires.
+    const bare = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(404, { 'content-type': 'application/problem+json' }).end('{}');
+    for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain, moved, html, bare]) {
       answers = [answer];
       const client = createMembershipClient(url, log, { timeout: 200 });
       assert.equal(await lookup(client).canRead(user, workspace), false);

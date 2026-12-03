@@ -18,11 +18,12 @@ const defaults = { timeout: 2000, negativeTtl: 5000, negativeMax: 10_000 };
  * answered outside its contract or found the circuit open. Each check makes its own call, so a
  * check that starts after a revocation never takes an answer read before it.
  *
- * The circuit opens when at least 6 calls in 10 s all failed, an answer outside the contract
- * counting as a failure, as the breaker of the Go services does after 6 failures in a row, and
- * lets one call through after 60 s. The negative answers are
- * kept for `negativeTtl`, so a non-member who probes the pages of a workspace costs Membership one
- * call per `negativeTtl`, for at most `negativeMax` pairs of user and workspace.
+ * The circuit opens when at least 6 calls were made in 10 s and 99% of them failed, which below
+ * 100 calls means all of them, an answer outside the contract counting as a failure; the breaker
+ * of the Go services opens after 6 failures in a row. It lets one call through after 60 s. The
+ * negative answers are kept for `negativeTtl`, so a non-member who probes the pages of a workspace
+ * costs Membership one call per `negativeTtl`, for at most `negativeMax` pairs of user and
+ * workspace.
  */
 export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, options: Partial<typeof defaults> = {}) {
   const { timeout, negativeTtl, negativeMax } = { ...defaults, ...options };
@@ -51,7 +52,10 @@ export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, 
 // The access the role of the answer gives, or undefined for a 404 with a problem, the answer for a user who is no member; any other answer, such as the 404 of a proxy, is outside the contract and throws, so the circuit counts it as a failure.
 async function ask(url: URL, timeout: number): Promise<Access | undefined> {
   const { status, type, body } = await send(url, timeout);
-  if (status === 404 && PROBLEM_TYPE.test(type)) return undefined;
+  if (status === 404 && PROBLEM_TYPE.test(type)) {
+    const problem = JSON.parse(body) as Partial<components['schemas']['Problem']> | null;
+    if (typeof problem?.title === 'string' && problem.status === 404) return undefined;
+  }
   const access = status === 200 && JSON_TYPE.test(type) ? accessOf((JSON.parse(body) as Partial<components['schemas']['RoleBody']> | null)?.role) : undefined;
   if (!access) throw new Error(`Membership answered the role with ${status} ${body.slice(0, 200)}`);
   return access;
