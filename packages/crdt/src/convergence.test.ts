@@ -203,41 +203,39 @@ class Client {
    * not shown: then the two blocks are neighbours there, and a join point at `end` takes the place
    * of that marker.
    */
-  follows(end: Id, block: Id, shown: ReadonlySet<string>): boolean {
-    const next = this.#nextShown(end, shown);
-    return next !== null && compareIds(next, block) === 0;
+  follows(end: Id, block: Id, shown: ReadonlySet<string>, order: Order): boolean {
+    const next = this.#nextShown(end, shown, order);
+    return next !== undefined && compareIds(next, block) === 0;
   }
 
   /**
    * Whether the markers between that of `before` and that of `block` in the sequence, if any, are
    * only of blocks joined, not shown and not deleted: then the two blocks are neighbours there.
    */
-  neighbours(before: Id, block: Id, shownBlocks: ReadonlySet<string>): boolean {
-    for (let next = nextElement(this.replica, before); next !== null; next = nextElement(this.replica, next)) {
-      const key = idKey(next);
-      if (compareIds(next, block) === 0) {
-        return true;
-      }
-      if (this.#blocks.has(key) && (shownBlocks.has(key) || !this.#joined.has(key) || this.#deleted.has(key))) {
-        return false;
-      }
-    }
-    return false;
+  neighbours(before: Id, block: Id, shownBlocks: ReadonlySet<string>, order: Order): boolean {
+    const from = order.places.get(idKey(before)) as number;
+    const to = order.places.get(idKey(block)) as number;
+    return (
+      from < to &&
+      order.elements.slice(from + 1, to).every((element) => {
+        const key = idKey(element);
+        return !this.#blocks.has(key) || (!shownBlocks.has(key) && this.#joined.has(key) && !this.#deleted.has(key));
+      })
+    );
   }
 
   /**
    * Whether a block divided from `block` right after `after`, with the key of `block`, comes right
    * after it among their siblings: no sibling with that key has its marker between the two.
    */
-  dividesInPlace(block: Id, after: Id): boolean {
+  dividesInPlace(block: Id, after: Id, order: Order): boolean {
     const place = this.place(block);
-    const order = new Map(sequence(this.replica).map((id, index) => [idKey(id), index]));
-    const from = order.get(idKey(block)) as number;
-    const to = order.get(idKey(after)) as number;
+    const from = order.places.get(idKey(block)) as number;
+    const to = order.places.get(idKey(after)) as number;
     return (
       from < to &&
       [...this.#blocks.values()].every((other) => {
-        const at = order.get(idKey(other)) as number;
+        const at = order.places.get(idKey(other)) as number;
         const sibling = this.place(other);
         return at <= from || at > to || sibling.key !== place.key || !same(sibling.parent, place.parent);
       })
@@ -248,11 +246,11 @@ class Client {
    * The index of the last of `characters`, shown one after the other, that follows the one at `from`
    * in a run of the sequence that no marker or join point breaks, past characters that are not shown.
    */
-  runEnd(characters: readonly Id[], from: number, shown: ReadonlySet<string>): number {
+  runEnd(characters: readonly Id[], from: number, shown: ReadonlySet<string>, order: Order): number {
     let to = from;
     for (let next = characters[to + 1]; next !== undefined; next = characters[to + 1]) {
-      const following = this.#nextShown(characters[to] as Id, shown);
-      if (following === null || compareIds(following, next) !== 0) {
+      const following = this.#nextShown(characters[to] as Id, shown, order);
+      if (following === undefined || compareIds(following, next) !== 0) {
         break;
       }
       to++;
@@ -260,13 +258,10 @@ class Client {
     return to;
   }
 
-  /** The element after `element` in the sequence, past the characters that are not shown, or `null` at its end. */
-  #nextShown(element: Id, shown: ReadonlySet<string>): Id | null {
-    for (let next = nextElement(this.replica, element); ; next = nextElement(this.replica, next)) {
-      if (next === null || this.#blocks.has(idKey(next)) || this.#joinPoints.has(idKey(next)) || shown.has(idKey(next))) {
-        return next;
-      }
-    }
+  /** The element after `element` in the sequence, past the characters that are not shown, if any. */
+  #nextShown(element: Id, shown: ReadonlySet<string>, order: Order): Id | undefined {
+    const at = order.places.get(idKey(element)) as number;
+    return order.elements.slice(at + 1).find((next) => this.#blocks.has(idKey(next)) || this.#joinPoints.has(idKey(next)) || shown.has(idKey(next)));
   }
 
   insertBlock(after: Id | null, place: TreePlace, content: BlockContent): InsertBlock {
@@ -313,19 +308,26 @@ class Client {
   }
 }
 
-/** The element after `element` in the sequence, or `null` at its end: the end of a mark of bold over that element is anchored before it. */
-function nextElement(replica: Replica, element: Id): Id | null {
-  return replica.anchors('bold', element, element).end?.element ?? null;
-}
+/** The elements of the sequence in their order, deleted or not, and the place of each one by the key of its id. */
+type Order = { readonly elements: readonly Id[]; readonly places: ReadonlyMap<string, number> };
 
-/** Every element of the sequence, in its order, deleted or not, as the replica gives them one after the other. */
-function sequence(replica: Replica): Id[] {
+/**
+ * The elements of the sequence of `replica`, as it gives them one after the other: the first is the
+ * one an element inserted at the start of the page goes left of, and the end of a mark of bold over
+ * an element is anchored before the next one.
+ */
+function sequence(replica: Replica): Order {
   const elements: Id[] = [];
-  // The first element is the one an element inserted at the start of the page goes left of.
-  for (let element = replica.positionAfter(null).parent; element !== null; element = nextElement(replica, element)) {
+  const places = new Map<string, number>();
+  for (let element = replica.positionAfter(null).parent; element !== null; ) {
+    assert.ok(!places.has(idKey(element)), `${idKey(element)} comes twice in the sequence`);
+    places.set(idKey(element), elements.length);
     elements.push(element);
+    const end = replica.anchors('bold', element, element).end;
+    assert.ok(end === null || end.side === 'before', `the end of a mark of bold over ${idKey(element)} is not before an element`);
+    element = end?.element ?? null;
   }
-  return elements;
+  return { elements, places };
 }
 
 /** A block shown, with the ids of the characters it shows. */
@@ -393,6 +395,8 @@ function simulate(seed: number, reached: Reached): void {
       return undefined;
     }
     const visible = new Set(shown.flatMap((other) => other.characters.map(idKey)));
+    let computed: Order | undefined;
+    const order = (): Order => (computed ??= sequence(client.replica));
     const roll = random.next();
     if (roll < 0.25) {
       return typed(client.type(random.pick([line.block, ...line.characters]) ?? line.block, text(random.between(1, 3))));
@@ -407,7 +411,7 @@ function simulate(seed: number, reached: Reached): void {
       // and with the key of the divided block the new one comes right after it.
       const at = line.characters.findIndex(
         (character, index) =>
-          index >= from && client.runEnd(line.characters, index, visible) === line.characters.length - 1 && client.dividesInPlace(line.block, character),
+          index >= from && client.runEnd(line.characters, index, visible, order()) === line.characters.length - 1 && client.dividesInPlace(line.block, character, order()),
       );
       const after = line.characters[at];
       return after === undefined ? undefined : client.insertBlock(after, client.place(line.block), random.pick(contents) ?? TEXT);
@@ -417,7 +421,7 @@ function simulate(seed: number, reached: Reached): void {
       const joinable = shown.flatMap((other, index) => {
         const before = shown[index - 1];
         const end = before === undefined ? undefined : (before.characters.at(-1) ?? before.block);
-        return end !== undefined && before !== undefined && client.neighbours(before.block, other.block, shownBlocks) && client.follows(end, other.block, visible)
+        return end !== undefined && before !== undefined && client.neighbours(before.block, other.block, shownBlocks, order()) && client.follows(end, other.block, visible, order())
           ? [{ block: other.block, end }]
           : [];
       });
@@ -439,7 +443,7 @@ function simulate(seed: number, reached: Reached): void {
       return undefined;
     }
     // A selection takes one mark for each run of the sequence: this one stays in the run of its first character.
-    const last = line.characters[Math.min(client.runEnd(line.characters, from, visible), from + random.between(0, 3))] ?? first;
+    const last = line.characters[Math.min(client.runEnd(line.characters, from, visible, order()), from + random.between(0, 3))] ?? first;
     const mark = random.pick(MARKS) ?? 'bold';
     const applied = random.chance(0.75);
     return client.mark(mark, first, last, applied, mark === 'link' && applied ? `https://example.com/${random.between(1, 3)}` : undefined);
@@ -515,7 +519,7 @@ function checkCharacters(history: readonly Operation[], replica: Replica, charac
   const joins = history.filter((operation): operation is JoinBlock => operation.type === 'joinBlock').toSorted((a, b) => compareIds(a.id, b.id));
   /** The block of each character and join point, by the keys of their ids. */
   const owners = new Map<string, string>();
-  const elements = sequence(replica);
+  const { elements } = sequence(replica);
   let owner: string | undefined;
   for (const element of elements) {
     if (markers.has(idKey(element))) {
@@ -525,7 +529,6 @@ function checkCharacters(history: readonly Operation[], replica: Replica, charac
       owners.set(idKey(element), owner);
     }
   }
-  assert.equal(new Set(elements.map(idKey)).size, elements.length, 'an element is twice in the sequence');
   assert.equal(elements.length, markers.size + characters.size + joins.length, 'the sequence lost an element');
 
   /** The parent of each block, by the keys of their ids. */
