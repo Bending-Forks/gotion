@@ -1,7 +1,6 @@
 package domain_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/Bending-Forks/gotion/services/notification/internal/domain"
@@ -58,49 +57,5 @@ func TestSubject(t *testing.T) {
 	}
 	if page, thread, comment, ok := mentionByAlice.Comment(); !ok || page != "page" || thread != "thread" || comment != "comment" {
 		t.Errorf("mention in %s, %s, %s, %v", page, thread, comment, ok)
-	}
-}
-
-func TestStatusOnlyMovesForward(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name  string
-		steps func(n *domain.Notification) error
-		want  domain.Status
-	}{
-		{"delivering a raised notification delivers it", func(n *domain.Notification) error { n.Deliver(); return nil }, domain.Delivered},
-		{"delivering it again changes nothing", func(n *domain.Notification) error { n.Deliver(); n.Deliver(); return nil }, domain.Delivered},
-		{"the recipient marks it as read", func(n *domain.Notification) error { n.Deliver(); return n.MarkAsRead(bob) }, domain.Read},
-		{"a raised notification can be read before it is delivered", func(n *domain.Notification) error { return n.MarkAsRead(bob) }, domain.Read},
-		{"delivering a read notification leaves it read", func(n *domain.Notification) error {
-			if err := n.MarkAsRead(bob); err != nil {
-				return err
-			}
-			n.Deliver()
-			return nil
-		}, domain.Read},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			n, _ := domain.Raise("n1", bob, domain.NewInvitation(research, alice))
-			if err := c.steps(n); err != nil {
-				t.Fatal(err)
-			}
-			if n.Status() != c.want {
-				t.Fatalf("status %v, want %v", n.Status(), c.want)
-			}
-		})
-	}
-}
-
-func TestOnlyTheRecipientMarksAsRead(t *testing.T) {
-	t.Parallel()
-	n, _ := domain.Raise("n1", bob, domain.NewInvitation(research, alice))
-	if err := n.MarkAsRead(alice); !errors.Is(err, domain.ErrNotRecipient) {
-		t.Fatalf("got %v, want %v", err, domain.ErrNotRecipient)
-	}
-	if n.Status() != domain.Raised {
-		t.Fatalf("status %v after a refused Mark as read, want Raised", n.Status())
 	}
 }

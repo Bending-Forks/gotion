@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -69,14 +70,20 @@ func mention(data event.EventEnvelopeData) ([]domain.UserID, domain.Subject, err
 	if err != nil {
 		return nil, domain.Subject{}, err
 	}
-	mentions, _ := data["mentions"].([]any)
-	recipients := make([]domain.UserID, len(mentions))
-	for i, m := range mentions {
+	mentions, ok := data["mentions"].([]any)
+	if !ok {
+		return nil, domain.Subject{}, errors.New("mentions: not a list")
+	}
+	var recipients []domain.UserID
+	for _, m := range mentions {
 		id, err := parse(m)
 		if err != nil {
 			return nil, domain.Subject{}, fmt.Errorf("mentions: %w", err)
 		}
-		recipients[i] = domain.UserID(id)
+		// The same user, written in two cases, is told once.
+		if !slices.Contains(recipients, domain.UserID(id)) {
+			recipients = append(recipients, domain.UserID(id))
+		}
 	}
 	subject := domain.NewMention(domain.WorkspaceID(ids[0]), domain.PageID(ids[1]), domain.ThreadID(ids[2]), domain.CommentID(ids[3]), domain.UserID(ids[4]))
 	return recipients, subject, nil
@@ -106,9 +113,10 @@ func uuids(data event.EventEnvelopeData, keys ...string) ([]string, error) {
 
 var errNotUUID = errors.New("not a UUID")
 
+// parse takes only the form of a UUID the schemas mean, with its hyphens, which uuid.Parse does not require.
 func parse(value any) (string, error) {
 	s, ok := value.(string)
-	if !ok {
+	if !ok || len(s) != 36 {
 		return "", errNotUUID
 	}
 	u, err := uuid.Parse(s)

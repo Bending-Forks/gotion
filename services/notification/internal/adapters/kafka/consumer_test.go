@@ -69,6 +69,17 @@ func TestIdentifiersAreReadInLowerCase(t *testing.T) {
 	}
 }
 
+func TestAUserMentionedTwiceIsToldOnce(t *testing.T) {
+	t.Parallel()
+	recipients, _, err := mention(with(posted(), "mentions", []any{bob, "5D2F8E4A-1C3B-4E6F-8A9D-7B0C2E4F6A81"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(recipients, []domain.UserID{bob}) {
+		t.Fatalf("got %v, want Bob once", recipients)
+	}
+}
+
 func TestEventsOutsideTheirSchemaAreRefused(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -85,6 +96,9 @@ func TestEventsOutsideTheirSchemaAreRefused(t *testing.T) {
 		{"a comment whose mentions are not a list", mention, with(posted(), "mentions", bob)},
 		{"a comment that mentions something other than a UUID", mention, with(posted(), "mentions", []any{bob, "carol"})},
 		{"a comment whose author is not a UUID", mention, with(posted(), "authorId", "alice")},
+		{"a comment whose mentions are null", mention, func() event.EventEnvelopeData { d := posted(); d["mentions"] = nil; return d }()},
+		{"an invitation whose invitee is a UUID without its hyphens", invitation, with(invited(), "inviteeId", "5d2f8e4a1c3b4e6f8a9d7b0c2e4f6a81")},
+		{"an invitation whose invitee is a UUID in braces", invitation, with(invited(), "inviteeId", "{5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81}")},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

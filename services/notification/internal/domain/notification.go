@@ -1,7 +1,5 @@
 package domain
 
-import "errors"
-
 type (
 	NotificationID string
 	UserID         string
@@ -10,8 +8,6 @@ type (
 	ThreadID       string
 	CommentID      string
 )
-
-var ErrNotRecipient = errors.New("only the recipient marks a notification as read")
 
 // Kind tells what a notification is about.
 type Kind int
@@ -81,16 +77,3 @@ func (n *Notification) ID() NotificationID { return n.id }
 func (n *Notification) Recipient() UserID  { return n.recipient }
 func (n *Notification) Subject() Subject   { return n.subject }
 func (n *Notification) Status() Status     { return n.status }
-
-// Deliver is best effort and may be repeated: it changes only a raised notification.
-func (n *Notification) Deliver() {
-	n.status = max(n.status, Delivered)
-}
-
-func (n *Notification) MarkAsRead(user UserID) error {
-	if user != n.recipient {
-		return ErrNotRecipient
-	}
-	n.status = Read
-	return nil
-}
