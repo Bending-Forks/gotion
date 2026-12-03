@@ -11,7 +11,7 @@ import { createTestDatabase } from './database-fixture.ts';
 // Integration test against a real PostgreSQL, with the migrations of Editing: TEST_DATABASE_URL names a server where the test may create and drop a database.
 const server = process.env.TEST_DATABASE_URL;
 
-const edit = (counter: number): Operation => ({ type: 'insertText', version: 1, id: { replica: 3, counter }, at: { parent: null, side: 'right' }, text: 'ciao' });
+const edit = (counter: number): Operation => ({ type: 'insertText', version: 2, id: { replica: 3, counter }, at: { parent: null, side: 'right' }, text: 'ciao' });
 
 describe('the session log on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not set' }, () => {
   let url: string;

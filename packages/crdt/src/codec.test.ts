@@ -38,7 +38,7 @@ const contents: { readonly [T in BlockType]: Extract<BlockContent, { type: T }> 
 const operations: { readonly [T in Operation['type']]: Extract<Operation, { type: T }> } = {
   insertBlock: {
     type: 'insertBlock',
-    version: 1,
+    version: 2,
     id: { replica: 2, counter: 7 },
     at: { parent: { replica: 1, counter: 5 }, side: 'right' },
     place: { parent: null, key: 'a0V' },
@@ -46,30 +46,36 @@ const operations: { readonly [T in Operation['type']]: Extract<Operation, { type
   },
   updateBlock: {
     type: 'updateBlock',
-    version: 1,
+    version: 2,
     id: { replica: 2, counter: 8 },
     block: { replica: 2, counter: 7 },
     content: { type: 'toDo', checked: true },
   },
   moveBlock: {
     type: 'moveBlock',
-    version: 1,
+    version: 2,
     id: { replica: 3, counter: 9 },
     block: { replica: 2, counter: 7 },
     place: { parent: { replica: 1, counter: 1 }, key: 'Zz' },
   },
-  deleteBlock: { type: 'deleteBlock', version: 1, id: { replica: 3, counter: 10 }, block: { replica: 2, counter: 7 } },
-  joinBlock: { type: 'joinBlock', version: 1, id: { replica: 3, counter: 11 }, block: { replica: 2, counter: 7 } },
+  deleteBlock: { type: 'deleteBlock', version: 2, id: { replica: 3, counter: 10 }, block: { replica: 2, counter: 7 } },
+  joinBlock: {
+    type: 'joinBlock',
+    version: 2,
+    id: { replica: 3, counter: 11 },
+    block: { replica: 2, counter: 7 },
+    at: { parent: { replica: 1, counter: 6 }, side: 'right' },
+  },
   insertText: {
     type: 'insertText',
-    version: 1,
+    version: 2,
     id: { replica: 1, counter: 12 },
     at: { parent: { replica: 2, counter: 7 }, side: 'right' },
     text: 'Ciao 👋\nmondo\t!',
   },
   deleteText: {
     type: 'deleteText',
-    version: 1,
+    version: 2,
     id: { replica: 1, counter: 30 },
     ranges: [
       { replica: 1, counter: 12, length: 4 },
@@ -79,7 +85,7 @@ const operations: { readonly [T in Operation['type']]: Extract<Operation, { type
 };
 
 const clientMessages: { readonly [T in ClientMessage['type']]: Extract<ClientMessage, { type: T }> } = {
-  joinSession: { type: 'joinSession', version: 1 },
+  joinSession: { type: 'joinSession', version: 2 },
   leaveSession: { type: 'leaveSession' },
   submitEdit: { type: 'submitEdit', operation: operations.insertText },
 };
@@ -101,8 +107,8 @@ const serverMessages: { readonly [T in ServerMessage['type']]: Extract<ServerMes
 // Variants that the samples above do not cover: optional fields left out or set, the other values
 // of an enumeration, every operation and every content inside a message.
 const otherClientMessages: readonly ClientMessage[] = [
-  { type: 'joinSession', version: 1, rejoin: { replica: 4, seq: 0 } },
-  { type: 'joinSession', version: 1, rejoin: { replica: 4, seq: 413 } },
+  { type: 'joinSession', version: 2, rejoin: { replica: 4, seq: 0 } },
+  { type: 'joinSession', version: 2, rejoin: { replica: 4, seq: 413 } },
   ...Object.values(operations).map((operation): ClientMessage => ({ type: 'submitEdit', operation })),
   ...[...Object.values(contents), { type: 'code' } as const].map(
     (content): ClientMessage => ({ type: 'submitEdit', operation: { ...operations.updateBlock, content } }),
@@ -238,17 +244,18 @@ describe('every operation', () => {
   // that wrote it (ADR-02), so a change here is a change of the protocol and needs a new version.
   const stored: { readonly [T in Operation['type']]: string } = {
     insertBlock:
-      '{"type":"insertBlock","version":1,"id":{"replica":2,"counter":7},"at":{"parent":{"replica":1,"counter":5},"side":"right"},"place":{"parent":null,"key":"a0V"},"content":{"type":"heading","level":2}}',
+      '{"type":"insertBlock","version":2,"id":{"replica":2,"counter":7},"at":{"parent":{"replica":1,"counter":5},"side":"right"},"place":{"parent":null,"key":"a0V"},"content":{"type":"heading","level":2}}',
     updateBlock:
-      '{"type":"updateBlock","version":1,"id":{"replica":2,"counter":8},"block":{"replica":2,"counter":7},"content":{"type":"toDo","checked":true}}',
+      '{"type":"updateBlock","version":2,"id":{"replica":2,"counter":8},"block":{"replica":2,"counter":7},"content":{"type":"toDo","checked":true}}',
     moveBlock:
-      '{"type":"moveBlock","version":1,"id":{"replica":3,"counter":9},"block":{"replica":2,"counter":7},"place":{"parent":{"replica":1,"counter":1},"key":"Zz"}}',
-    deleteBlock: '{"type":"deleteBlock","version":1,"id":{"replica":3,"counter":10},"block":{"replica":2,"counter":7}}',
-    joinBlock: '{"type":"joinBlock","version":1,"id":{"replica":3,"counter":11},"block":{"replica":2,"counter":7}}',
+      '{"type":"moveBlock","version":2,"id":{"replica":3,"counter":9},"block":{"replica":2,"counter":7},"place":{"parent":{"replica":1,"counter":1},"key":"Zz"}}',
+    deleteBlock: '{"type":"deleteBlock","version":2,"id":{"replica":3,"counter":10},"block":{"replica":2,"counter":7}}',
+    joinBlock:
+      '{"type":"joinBlock","version":2,"id":{"replica":3,"counter":11},"block":{"replica":2,"counter":7},"at":{"parent":{"replica":1,"counter":6},"side":"right"}}',
     insertText:
-      '{"type":"insertText","version":1,"id":{"replica":1,"counter":12},"at":{"parent":{"replica":2,"counter":7},"side":"right"},"text":"Ciao 👋\\nmondo\\t!"}',
+      '{"type":"insertText","version":2,"id":{"replica":1,"counter":12},"at":{"parent":{"replica":2,"counter":7},"side":"right"},"text":"Ciao 👋\\nmondo\\t!"}',
     deleteText:
-      '{"type":"deleteText","version":1,"id":{"replica":1,"counter":30},"ranges":[{"replica":1,"counter":12,"length":4},{"replica":2,"counter":20,"length":1}]}',
+      '{"type":"deleteText","version":2,"id":{"replica":1,"counter":30},"ranges":[{"replica":1,"counter":12,"length":4},{"replica":2,"counter":20,"length":1}]}',
   };
 
   for (const [type, json] of Object.entries(stored) as [Operation['type'], string][]) {
@@ -257,6 +264,31 @@ describe('every operation', () => {
       assert.deepEqual(decodeOperation(JSON.parse(json)), operations[type]);
     });
   }
+
+  // The JSON of version 1, which a session log may still hold: it is read as the same operation in
+  // the current version. A join of version 1 had no join point and joined only neighbours, so it
+  // reads as a join point right before the marker of the joined block.
+  const version1: readonly [string, Operation][] = [
+    [stored.insertBlock.replace('"version":2', '"version":1'), operations.insertBlock],
+    [stored.deleteText.replace('"version":2', '"version":1'), operations.deleteText],
+    [
+      '{"type":"joinBlock","version":1,"id":{"replica":3,"counter":11},"block":{"replica":2,"counter":7}}',
+      { ...operations.joinBlock, at: { parent: { replica: 2, counter: 7 }, side: 'left' } },
+    ],
+  ];
+
+  for (const [json, operation] of version1) {
+    test(`of version 1 is read in the current version: ${json}`, () => {
+      assert.deepEqual(decodeOperation(JSON.parse(json)), operation);
+    });
+  }
+
+  test('of version 1 is refused with the fields of version 2', () => {
+    assert.throws(
+      () => decodeOperation(JSON.parse(stored.joinBlock.replace('"version":2', '"version":1'))),
+      (error: unknown) => error instanceof ProtocolError && error.path === 'operation',
+    );
+  });
 
   test('is written with its fields in the same order, however it was built', () => {
     const shuffled = Object.fromEntries(Object.entries(operations.insertBlock).reverse()) as Operation;
@@ -277,25 +309,32 @@ describe('every operation', () => {
 
 describe('the version of the protocol', () => {
   const unsupported = (path: string) => (error: unknown) =>
-    error instanceof UnsupportedVersionError && error.path === path && error.version === 2;
+    error instanceof UnsupportedVersionError && error.path === path && error.version === 3;
 
   test('of a newer client is told apart from a malformed message, whatever else it holds', () => {
     assert.throws(
-      () => decodeClientMessage(JSON.stringify({ type: 'joinSession', version: 2, capabilities: ['marks'] })),
+      () => decodeClientMessage(JSON.stringify({ type: 'joinSession', version: 3, capabilities: ['marks'] })),
       unsupported('message.version'),
+    );
+  });
+
+  test('of an older client is told apart from a malformed message', () => {
+    assert.throws(
+      () => decodeClientMessage(JSON.stringify({ type: 'joinSession', version: 1 })),
+      (error: unknown) => error instanceof UnsupportedVersionError && error.path === 'message.version' && error.version === 1,
     );
   });
 
   test('of a newer operation is told apart, whatever its type', () => {
     assert.throws(
-      () => decodeClientMessage(JSON.stringify({ type: 'submitEdit', operation: { type: 'setMark', version: 2 } })),
+      () => decodeClientMessage(JSON.stringify({ type: 'submitEdit', operation: { type: 'moveText', version: 3 } })),
       unsupported('message.operation.version'),
     );
-    assert.throws(() => decodeOperation({ ...operations.joinBlock, version: 2 }), unsupported('operation.version'));
+    assert.throws(() => decodeOperation({ ...operations.joinBlock, version: 3 }), unsupported('operation.version'));
   });
 
   test('of a newer operation relayed or in a snapshot is told apart', () => {
-    const newer = { type: 'setMark', version: 2 };
+    const newer = { type: 'moveText', version: 3 };
     assert.throws(
       () => decodeServerMessage(JSON.stringify({ type: 'relayed', seq: 1, operation: newer })),
       unsupported('message.operation.version'),
@@ -382,9 +421,9 @@ describe('a message from the client is refused when', () => {
     ['it has a field its type does not have', { type: 'leaveSession', seq: 1 }, 'message'],
     ['it has a __proto__ field', '{"type":"leaveSession","__proto__":{}}', 'message'],
     ['a join lacks the version', { type: 'joinSession' }, 'message.version'],
-    ['a rejoin is null', { type: 'joinSession', version: 1, rejoin: null }, 'message.rejoin'],
-    ['a rejoin has replica 0', { type: 'joinSession', version: 1, rejoin: { replica: 0, seq: 0 } }, 'message.rejoin.replica'],
-    ['a rejoin has a negative seq', { type: 'joinSession', version: 1, rejoin: { replica: 1, seq: -1 } }, 'message.rejoin.seq'],
+    ['a rejoin is null', { type: 'joinSession', version: 2, rejoin: null }, 'message.rejoin'],
+    ['a rejoin has replica 0', { type: 'joinSession', version: 2, rejoin: { replica: 0, seq: 0 } }, 'message.rejoin.replica'],
+    ['a rejoin has a negative seq', { type: 'joinSession', version: 2, rejoin: { replica: 1, seq: -1 } }, 'message.rejoin.seq'],
     ['a submission has no operation', { type: 'submitEdit' }, 'message'],
     ['an operation has no version', submit({ ...operations.deleteBlock, version: undefined }), 'message.operation.version'],
     ['an operation type is unknown', submit({ ...operations.deleteBlock, type: 'splitBlock' }), 'message.operation.type'],
@@ -443,7 +482,7 @@ describe('a message from the client is refused when', () => {
 
 describe('a message from Editing is refused when', () => {
   const cases: readonly [string, unknown, string][] = [
-    ['its type is one of the client', { type: 'joinSession', version: 1 }, 'message.type'],
+    ['its type is one of the client', { type: 'joinSession', version: 2 }, 'message.type'],
     ['an ack has seq 0', { type: 'ack', id: { replica: 1, counter: 1 }, seq: 0 }, 'message.seq'],
     ['an ack lacks the id', { type: 'ack', seq: 1 }, 'message'],
     ['a relayed operation has seq 0', { type: 'relayed', seq: 0, operation: operations.deleteBlock }, 'message.seq'],
@@ -452,7 +491,7 @@ describe('a message from Editing is refused when', () => {
     ['a snapshot is null', { type: 'sessionJoined', replica: 1, seq: 0, snapshot: null }, 'message.snapshot'],
     [
       'a snapshot holds a bad operation',
-      { type: 'sessionJoined', replica: 1, seq: 1, snapshot: { operations: [{ type: 'leaveSession', version: 1 }] } },
+      { type: 'sessionJoined', replica: 1, seq: 1, snapshot: { operations: [{ type: 'leaveSession', version: 2 }] } },
       'message.snapshot.operations[0].type',
     ],
     ['a refusal lists no operation', { type: 'refused', ids: [], reason: 'invalid' }, 'message.ids'],

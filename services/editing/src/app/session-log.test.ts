@@ -5,7 +5,7 @@ import type { Id, Operation, PageId, Seq } from '../domain/document.ts';
 import { LogExtendedError, PageLog, type Collaborators, type SessionLog } from './session-log.ts';
 
 const page = 'a3bb189e-8bf9-3888-9912-ace4e6543002';
-const edit = (counter: number): Operation => ({ type: 'insertText', version: 1, id: { replica: 2, counter }, at: { parent: null, side: 'right' }, text: 'a' });
+const edit = (counter: number): Operation => ({ type: 'insertText', version: 2, id: { replica: 2, counter }, at: { parent: null, side: 'right' }, text: 'a' });
 
 // A session log whose appends commit only when the test says so, and collaborators that record the acks.
 function fakes(lastSeq: Seq) {

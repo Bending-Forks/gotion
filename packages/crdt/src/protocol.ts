@@ -13,10 +13,14 @@
 import type { BlockId, Id, IdRange, PositionKey, ReplicaId, Seq, UserId } from './ids.ts';
 import type { BlockContent } from './schema.ts';
 
-/** The version of the protocol that this package writes and reads. */
-export const PROTOCOL_VERSION = 1;
+/**
+ * The version of the protocol that this package writes. It reads the operations of older versions
+ * too, as the session log may hold them, and gives them back in this version; a client must speak
+ * this one. Version 2 added the join point of {@link JoinBlock}.
+ */
+export const PROTOCOL_VERSION = 2;
 
-/** A version of the protocol that this package reads. */
+/** The version of the protocol of an operation. */
 export type ProtocolVersion = typeof PROTOCOL_VERSION;
 
 /** The sides of its parent that an element of the sequence can go to, as in Fugue. */
@@ -107,19 +111,24 @@ export type DeleteBlock = {
 };
 
 /**
- * Joins a block to the one before it (Backspace at its start): removes its marker and takes it out
- * of the tree, so that its characters belong to the block of the previous marker, with no copy. A
- * concurrent update or move of the joined block has no effect; a concurrent deletion wins, and
- * deletes its characters. For now it joins only blocks that are neighbours in the sequence too, and
- * never a page block or a block to a page block: Editing refuses the others (ADR-01). After the
- * block between two others is deleted its marker stays between them, so joining the next one to
- * the block before waits for the join of blocks that are not neighbours.
+ * Joins a block to the one before it (Backspace at its start), with no copy (ADR-11): inserts at
+ * `at` a join point, an element of the sequence placed like a character, where the text of the
+ * block shows from then on, and takes the block out of the tree, while the blocks nested in it take
+ * its place. The block keeps its marker and its characters, so an edit made meanwhile on them shows
+ * at the join point. Backspace puts the join point where a character typed at the end of the block
+ * before would go. A concurrent update of the joined block has no effect; a concurrent deletion
+ * wins, and deletes its characters.
+ *
+ * Of two joins of the same block, and of joins that would show the text of a block inside itself,
+ * every replica keeps the ones with the smaller ids: the others have no effect. Editing refuses
+ * joining a page block, and those joins.
  */
 export type JoinBlock = {
   readonly type: 'joinBlock';
   readonly version: ProtocolVersion;
   readonly id: Id;
   readonly block: BlockId;
+  readonly at: SequencePosition;
 };
 
 /**

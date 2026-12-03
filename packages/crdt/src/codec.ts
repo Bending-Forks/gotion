@@ -189,9 +189,17 @@ function serverMessage(value: unknown, path: string): ServerMessage {
   }
 }
 
+/**
+ * Reads an operation of the current version, or of an older one that a session log may still hold,
+ * and returns it in the current version.
+ */
 function operation(value: unknown, path: string): Operation {
   // The version first: an operation of another version may have a type or fields this one lacks.
-  const version = protocolVersion(record(value, path)['version'], `${path}.version`);
+  const read = integer(record(value, path)['version'], `${path}.version`, 1);
+  if (read > PROTOCOL_VERSION) {
+    throw new UnsupportedVersionError(`${path}.version`, read, PROTOCOL_VERSION);
+  }
+  const version = PROTOCOL_VERSION;
   const type = tag(value, path);
   switch (type) {
     case 'insertBlock': {
@@ -228,11 +236,29 @@ function operation(value: unknown, path: string): Operation {
         place: treePlace(fields['place'], `${path}.place`, self),
       };
     }
-    case 'deleteBlock':
-    case 'joinBlock': {
+    case 'deleteBlock': {
       const fields = object(value, path, ['type', 'version', 'id', 'block']);
       const self = id(fields['id'], `${path}.id`);
       return { type, version, id: self, block: reference(fields['block'], `${path}.block`, self) };
+    }
+    case 'joinBlock': {
+      if (read === 1) {
+        // Version 1 joined only neighbours, by removing the marker: the same text shows with the
+        // join point right before that marker.
+        const fields = object(value, path, ['type', 'version', 'id', 'block']);
+        const self = id(fields['id'], `${path}.id`);
+        const block = reference(fields['block'], `${path}.block`, self);
+        return { type, version, id: self, block, at: { parent: block, side: 'left' } };
+      }
+      const fields = object(value, path, ['type', 'version', 'id', 'block', 'at']);
+      const self = id(fields['id'], `${path}.id`);
+      return {
+        type,
+        version,
+        id: self,
+        block: reference(fields['block'], `${path}.block`, self),
+        at: sequencePosition(fields['at'], `${path}.at`, self),
+      };
     }
     case 'insertText': {
       const fields = object(value, path, ['type', 'version', 'id', 'at', 'text']);
@@ -258,6 +284,7 @@ function operation(value: unknown, path: string): Operation {
   }
 }
 
+// The version of a client, which must be the current one.
 function protocolVersion(value: unknown, path: string): typeof PROTOCOL_VERSION {
   const version = integer(value, path, 1);
   if (version !== PROTOCOL_VERSION) {
