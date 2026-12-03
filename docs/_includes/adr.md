@@ -562,7 +562,7 @@ On the bad side:
 - A page never spreads over several instances: all its collaborators load one instance. QA-02 asks for five.
 - The pages are shared out by number, whatever their activity, so a few busy pages can load one instance more than the others.
 - The gateway and Editing must agree on `N` and on the function. If they disagree, a session reaches an instance that does not own its page.
-- The REST requests on a page, such as Set title, reach Editing through its Service, so any instance may get them. That holds as long as they only read and write the store that the instances share, as Set title and the page tree do ([Editing](#editing-1)); a REST request that needs the state of a session would have to be routed like the WebSocket.
+- The REST requests of Editing, such as Set title and the page tree, reach Editing through its Service, so any instance may get them. That holds as long as they only read and write the store that the instances share, as these two do ([Editing](#editing-1)); a REST request that needs the state of a session would have to be routed like the WebSocket.
 
 **Compliance.**
 
