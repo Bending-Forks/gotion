@@ -568,3 +568,55 @@ test('a line separator typed in the editor goes into the page as a line feed, wh
   expect(() => encodeOperation(typed)).not.toThrow()
   expect(e.adapter.edit(e.editor.document, cursorOf(e.editor))).toEqual([])
 })
+
+test('a block inserted after a page block takes none of the characters of the deleted block they belong to', () => {
+  const p = page('red')
+  const w = p.writer
+  const subPage = w.insert(p.char('red', 2), { parent: null, key: keyBetween(p.place('red').key, null) }, { type: 'pageBlock', subPage: 'page-2' })
+  const bang = w.type(subPage.id, '!')
+  w.delete(p.block('red'))
+  const e = open(w)
+  const at = e.replica.positionAfter(bang.id)
+  e.editor.insertBlocks([{ type: 'paragraph', content: 'x' }], idKey(subPage.id), 'after')
+
+  expect(e.made()).toMatchObject([{ type: 'insertBlock', at }, { type: 'insertText', text: 'x' }])
+  expect(texts(e.replica.blocks())).toEqual(['', 'x'])
+})
+
+test('blocks selected and moved down together are the ones moved, rather than the block they went past', () => {
+  const p = page('A', 'B', 'C', 'D')
+  const e = open(p.writer)
+  e.select(p.block('A'), 0, p.block('B'), 1)
+  e.editor.moveBlocksDown()
+
+  expect(e.made()).toMatchObject([
+    { type: 'moveBlock', block: p.block('A') },
+    { type: 'moveBlock', block: p.block('B') },
+  ])
+  expect(texts(e.replica.blocks())).toEqual(['C', 'A', 'B', 'D'])
+})
+
+test('Backspace at the start of a block after an empty one joins it to that empty block, which BlockNote removed', () => {
+  const p = page('', 'def')
+  const w = p.writer
+  const e = open(w)
+  const at = e.replica.positionAfter(p.block(''))
+  e.cursor(p.block('def'), 0)
+  e.press('Backspace')
+
+  expect(e.made()).toMatchObject([{ type: 'joinBlock', block: p.block('def'), at }])
+  expect(e.replica.blocks().map((block) => block.block)).toEqual([p.block('')])
+  // Typed in the empty block by replica 3, which had not seen the join
+  w.type(p.block(''), 'X')
+  expect(e.replica.blocks()[0]?.text.map((span) => span.text).join('')).toHaveLength(4)
+})
+
+test('removing the last block deletes it, and the empty paragraph BlockNote puts in its place is not in the page', () => {
+  const p = page('abc')
+  const e = open(p.writer)
+  e.editor.removeBlocks([idKey(p.block('abc'))])
+
+  expect(e.sent()).toMatchObject([{ type: 'deleteBlock', block: p.block('abc') }])
+  expect(e.replica.blocks()).toEqual([])
+  expect(e.adapter.edit(e.editor.document, cursorOf(e.editor))).toEqual([])
+})

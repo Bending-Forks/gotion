@@ -71,16 +71,19 @@ export class Adapter {
    *
    * @param cursor where the cursor is after the change, which tells apart a run of repeated characters and a division
    *   at the start of a block from the other changes that leave the same text.
-   * @param before what was selected before the change, which tells a join from a deletion, and the blocks moved: when
-   *   moving a block or its siblings would give the same order, the blocks selected are the ones moved.
-   * @param moved the ids of the blocks the editor reports as moved, the ones moved next.
+   * @param before what was selected before the change, which tells a join from a deletion, and the blocks moved: the
+   *   blocks selected move rather than the others, as `moveBlocksUp` and `moveBlocksDown` move them.
+   * @param moved the ids of the blocks the editor reports as moved: when moving them or others would keep as many
+   *   blocks in place, those are the ones moved.
    */
   edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null = null, moved: ReadonlySet<string> = new Set()): Operation[] {
     this.#operations = []
     this.#view = null
-    // BlockNote shows an empty page as one empty paragraph, which the page gets once something is written in it
-    if (this.#shown().roots.length === 0 && document.length === 1 && blank(document[0] as EditorBlock)) {
-      return []
+    // BlockNote shows an empty page as one empty paragraph of its own, also when the last block was just removed: the
+    // page gets that paragraph only once something is written in it
+    if (document.length === 1 && blank(document[0] as EditorBlock) && this.#shownOf(document[0]) === undefined) {
+      this.#delete(new Set())
+      return this.#operations.splice(0)
     }
     const editorText = new Map(flatten(document).map((block) => [block.id, textOf(block)]))
     this.#join(document, editorText, cursor, before)
@@ -129,6 +132,15 @@ export class Adapter {
       host = view.order[view.order.indexOf(from) - 1]
       joined = from
       rest = textOfShown(from)
+    } else if (collapsed && before.from.offset === 0) {
+      // BlockNote removes an empty block before the one where Backspace is pressed at the start, and keeps that one,
+      // which then stands for the empty block, the one that took its text
+      const previous = view.order[view.order.indexOf(from) - 1]
+      if (previous !== undefined && !present.has(idKey(previous.block)) && previous.content.type !== 'pageBlock' && from.content.type !== 'pageBlock' && previous.elements.length === 0) {
+        this.#made.set(before.from.block, idKey(previous.block))
+        this.#make((id) => ({ type: 'joinBlock', version, id, block: from.block, at: this.#replica.positionAfter(previous.block) }))
+      }
+      return
     } else if (collapsed && before.from.offset === textOfShown(from).length) {
       host = from
       joined = view.order[view.order.indexOf(from) + 1]
@@ -153,8 +165,8 @@ export class Adapter {
   /**
    * Inserts the blocks of `list` that the replica does not show and moves those it shows elsewhere, so that the
    * replica shows them in their order under `parent`, then does the same under each of them. Of the blocks that are
-   * already under `parent`, the most it can keep in their order stay where they are; of as many, those `rank` puts
-   * lowest move.
+   * already under `parent`, the most it can keep in their order stay where they are, except that it moves those `rank`
+   * puts lowest, the blocks selected, rather than any other.
    */
   #place(
     list: readonly EditorBlock[],
@@ -167,8 +179,11 @@ export class Adapter {
     const current = (parent === null ? view.roots : (view.byKey.get(idKey(parent))?.block.children ?? [])).map((shown) => idKey(shown.block))
     const entries = list.flatMap((block) => {
       const at = current.indexOf(this.#key(block))
-      // Keeping one more block in place outweighs which blocks move, the ones of the lowest rank first
-      return at === -1 || this.#shownOf(block) === undefined ? [] : [{ id: block.id, at, weight: 3 * list.length + rank(block.id) }]
+      // Keeping one more block in place that was not selected outweighs keeping any of those that were, and keeping one
+      // more that the editor does not report as moved outweighs keeping any of those it does
+      const unit = list.length + 1
+      const weight = [1, unit * unit, unit * unit + unit][rank(block.id)] as number
+      return at === -1 || this.#shownOf(block) === undefined ? [] : [{ id: block.id, at, weight }]
     })
     const stable = longestRun(entries)
     for (const [index, block] of list.entries()) {
@@ -252,10 +267,10 @@ export class Adapter {
       (offset === 0 || this.#replica.precedes(divided.block, after)) &&
       (next === undefined || next.key !== divided.place.key || this.#replica.precedes(after, next.block))
     const place: TreePlace = ordered ? divided.place : { parent: divided.place.parent, key: this.#keyAt({ parent: divided.place.parent, siblings, index }) }
+    // The join points around the place of the division, outermost first, each with what follows it where it is
+    const path = offset === 0 ? [] : pathTo(divided.elements, after)
     const at = this.#replica.positionAfter(after)
     const block = this.#make((id) => ({ type: 'insertBlock', version, id, at, place, content })).id
-    // The join points around the place of the division, innermost first, each with what follows it where it is.
-    const path = offset === 0 ? [] : pathTo(divided.elements, after)
     let end = this.#end(path.at(-1)?.after ?? [], block)
     for (const { joinPoint, around } of path.slice(0, -1).reverse()) {
       if (around.length === 0) {
@@ -363,28 +378,11 @@ export class Adapter {
 
   /**
    * The element after which the marker of a block goes to come after the text of `block`: the end of that text, or, for
-   * a page block, which has none, the end of the text that shows the characters after the marker of the page block,
-   * if there are any, as when one was typed there at the same time as the page block was inserted. That text is the one
-   * of the nearest block before that marker in the sequence that holds text, wherever it shows.
+   * a page block, which has none, the end of the text its marker is in, so that the new marker takes none of the
+   * characters there, as one typed after the marker of the page block at the same time as it was inserted.
    */
   #tail(block: ShownBlock): Id {
-    if (block.content.type !== 'pageBlock') {
-      return this.#end(block.elements, block.block)
-    }
-    // The texts shown, each with the marker of its block, those shown at join points included
-    const texts = this.#shown().order.flatMap((shown) => (shown.content.type === 'pageBlock' ? [] : [{ owner: shown.block, elements: shown.elements }]))
-    for (let text = texts.pop(); text !== undefined; text = texts.pop()) {
-      const end = text.elements.at(-1)?.id
-      if (end !== undefined && this.#replica.precedes(text.owner, block.block) && this.#replica.precedes(block.block, end)) {
-        return end
-      }
-      for (const element of text.elements) {
-        if (!('character' in element)) {
-          texts.push({ owner: element.joins, elements: element.elements })
-        }
-      }
-    }
-    return block.block
+    return block.content.type === 'pageBlock' ? this.#replica.textEnd(block.block) : this.#end(block.elements, block.block)
   }
 
   #make<T extends Operation>(build: (id: Id) => T): T {
@@ -584,22 +582,20 @@ function characters(elements: readonly ShownElement[]): Character[] {
  */
 function pathTo(elements: readonly ShownElement[], id: Id): { readonly joinPoint: Id; readonly around: readonly ShownElement[]; readonly after: readonly ShownElement[] }[] {
   type Step = { readonly joinPoint: Id; readonly around: readonly ShownElement[]; readonly after: readonly ShownElement[] }
-  const search = (list: readonly ShownElement[], path: Step[]): Step[] | null => {
-    for (const [index, element] of list.entries()) {
+  // Without recursion, since a chain of joins is as deep as it is long: each list to look in, with the path to it
+  const stack: { readonly list: readonly ShownElement[]; readonly path: readonly Step[] }[] = [{ list: elements, path: [] }]
+  for (let entry = stack.pop(); entry !== undefined; entry = stack.pop()) {
+    for (const [index, element] of entry.list.entries()) {
       if ('character' in element) {
         if (idKey(element.id) === idKey(id)) {
-          return [...path, { joinPoint: id, around: [], after: list.slice(index + 1) }]
+          return [...entry.path, { joinPoint: id, around: [], after: entry.list.slice(index + 1) }]
         }
-        continue
-      }
-      const found = search(element.elements, [...path, { joinPoint: element.id, around: list.slice(index + 1), after: [] }])
-      if (found !== null) {
-        return found
+      } else {
+        stack.push({ list: element.elements, path: [...entry.path, { joinPoint: element.id, around: entry.list.slice(index + 1), after: [] }] })
       }
     }
-    return null
   }
-  return search(elements, []) ?? []
+  return []
 }
 
 /** The blocks of the editor from the top down. */

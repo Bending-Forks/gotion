@@ -111,6 +111,15 @@ export class Replica {
     return this.#sequence.positionBefore(before);
   }
 
+  /**
+   * The last element of the text that `after` is in: the last one before the next marker of a block
+   * that holds text, those that do not show included. A marker placed right after it takes none of
+   * them, as the marker of a block inserted after a page block must not.
+   */
+  textEnd(after: Id): Id {
+    return this.#sequence.textEnd(after);
+  }
+
   /** Whether the element `a` comes before the element `b` in the sequence, as the markers of two siblings with the same key are ordered. */
   precedes(a: Id, b: Id): boolean {
     return this.#sequence.precedes(a, b);

@@ -226,6 +226,32 @@ export class Sequence {
   }
 
   /**
+   * The last element that belongs to the same text as `after`: the last one before the next marker
+   * of a block that holds text, deleted elements and those of a page block included, or `after`
+   * itself. An element placed right after it takes none of the elements of that text, those that
+   * do not show included, as the characters after the marker of a page block that belong to a
+   * deleted block.
+   *
+   * @throws {Error} if `after` is not in the sequence.
+   */
+  textEnd(after: Id): Id {
+    const start = this.#get(after);
+    let end = start;
+    let seen = false;
+    // ponytail: walks the sequence up to the end of that text, the index over the sequence replaces it for long pages
+    for (const element of this.#walk()) {
+      if (seen && isMarker(element) && element.holdsText) {
+        break;
+      }
+      if (seen) {
+        end = element;
+      }
+      seen ||= element === start;
+    }
+    return end.id;
+  }
+
+  /**
    * Applies or removes a style with the mark `mark`, which every character between its anchors
    * takes, those inserted there later included.
    *

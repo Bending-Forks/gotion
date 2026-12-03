@@ -302,6 +302,19 @@ describe('Replica, typing where blocks are divided and joined', () => {
 });
 
 describe('Replica, the other cases', () => {
+  test('a block placed at the end of the text a page block is in takes none of the characters of a deleted block there', () => {
+    const alice = new Client(1);
+    const red = alice.insertBlock(null, { parent: null, key: 'a0' });
+    alice.type(red.id, 'red');
+    const subPage = alice.insertBlock({ replica: 1, counter: red.id.counter + 3 }, { parent: null, key: 'a1' }, { type: 'pageBlock', subPage: 'workspace-1/page-2' });
+    const bang = alice.type(subPage.id, '!');
+    alice.deleteBlock(red.id);
+    assert.deepEqual(alice.replica.textEnd(subPage.id), bang.id);
+    alice.insertBlock(alice.replica.textEnd(subPage.id), { parent: null, key: 'a2' });
+
+    assert.deepEqual(texts(alice.replica.blocks()), ['', '']);
+  });
+
   test('an operation that refers to what the page does not hold is refused and leaves the page as it was', () => {
     const p = page('red');
     const replica = p.alice.replica;
