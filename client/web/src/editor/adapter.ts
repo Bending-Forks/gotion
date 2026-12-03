@@ -27,6 +27,11 @@ type EditorPartialBlock = PartialBlock<Schema['blockSchema'], Schema['inlineCont
 /** Where the cursor is: in the text of a block of the editor, after `offset` characters of it, each a Unicode code point. */
 export type Cursor = { readonly block: string; readonly offset: number }
 
+/** What is selected in the editor: the text from `from` to `to`, the same place when nothing is. */
+export type Selection = { readonly from: Cursor; readonly to: Cursor }
+
+type ResolvedPos = Editor['prosemirrorState']['selection']['$head']
+
 type Character = { readonly id: Id; readonly character: string }
 
 /** The shown blocks of the replica, from the top down, and each one by the key of its id with its parent. */
@@ -64,12 +69,13 @@ export class Adapter {
    * The operations that bring the replica to show `document`, the blocks of the editor right after a change of the
    * user, already applied to the replica, in the order they were made.
    *
-   * @param cursor where the cursor is after the change, which tells apart a run of repeated characters, a division at
-   *   the start of a block and a join from the other changes that leave the same text.
-   * @param moved the ids of the blocks the editor reports as moved: when moving a block or its siblings would give
-   *   the same order, those are the ones moved.
+   * @param cursor where the cursor is after the change, which tells apart a run of repeated characters and a division
+   *   at the start of a block from the other changes that leave the same text.
+   * @param before what was selected before the change, which tells a join from a deletion, and the blocks moved: when
+   *   moving a block or its siblings would give the same order, the blocks selected are the ones moved.
+   * @param moved the ids of the blocks the editor reports as moved, the ones moved next.
    */
-  edit(document: readonly EditorBlock[], cursor: Cursor | null, moved: ReadonlySet<string> = new Set()): Operation[] {
+  edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null = null, moved: ReadonlySet<string> = new Set()): Operation[] {
     this.#operations = []
     this.#view = null
     // BlockNote shows an empty page as one empty paragraph, which the page gets once something is written in it
@@ -77,8 +83,10 @@ export class Adapter {
       return []
     }
     const editorText = new Map(flatten(document).map((block) => [block.id, textOf(block)]))
-    this.#join(document, editorText, cursor)
-    this.#place(document, null, editorText, cursor, moved)
+    this.#join(document, editorText, cursor, before)
+    const selected = new Set(before === null ? [] : [before.from.block, before.to.block])
+    const rank = (id: string) => (selected.has(id) ? 0 : moved.has(id) ? 1 : 2)
+    this.#place(document, null, editorText, cursor, rank)
     for (const block of flatten(document)) {
       this.#write(block, cursor)
     }
@@ -89,50 +97,54 @@ export class Adapter {
   }
 
   /**
-   * Joins to the block that holds the cursor the last of the blocks gone from the editor right after it, when what is
-   * left of the text of that block now follows the cursor: Backspace at the start of a block or Delete at the end of
-   * the one before, also over a selection that started in the block of the cursor and ended in the joined one. When
-   * Enter replaced such a selection, what is left is instead a new block that holds the cursor at its start, after the
-   * block where the selection started: that new block is the last block gone, which keeps its text. A page block is
-   * never joined: it is deleted.
+   * Joins a block gone from the editor to the block that took its text, as the selection before the change tells: a
+   * selection across blocks, deleted or replaced, joins the block it ended in to the one it started in; with nothing
+   * selected, Backspace at the start of a block joins it to the block before it in the page, and Delete at the end of
+   * a block joins the block after it. A block gone some other way was deleted, and so is a page block, which is never
+   * joined. When Enter replaced a selection across blocks, the rest of the block it ended in is a new block that holds
+   * the cursor at its start: that new block is the block it ended in, which keeps its text.
    */
-  #join(document: readonly EditorBlock[], editorText: ReadonlyMap<string, readonly string[]>, cursor: Cursor | null): void {
-    if (cursor === null) {
-      return
-    }
-    const blocks = flatten(document)
-    const index = blocks.findIndex((block) => block.id === cursor.block)
-    const split = this.#shownOf(blocks[index]) === undefined
-    const start = split ? blocks[index - 1] : blocks[index]
-    const host = this.#shownOf(start)
-    if (start === undefined || host === undefined || host.content.type === 'pageBlock' || (split && cursor.offset !== 0)) {
-      return
-    }
-    const edited = editorText.get(start.id) ?? []
-    const offset = split ? edited.length : cursor.offset
-    const tail = split ? (editorText.get(cursor.block) ?? []) : edited.slice(offset)
-    const had = characters(host.elements).map((character) => character.character)
-    if (offset > had.length || !equal(had.slice(0, offset), edited.slice(0, offset))) {
+  #join(document: readonly EditorBlock[], editorText: ReadonlyMap<string, readonly string[]>, cursor: Cursor | null, before: Selection | null): void {
+    if (before === null) {
       return
     }
     const view = this.#shown()
-    const present = new Set(blocks.flatMap((block) => (this.#shownOf(block) === undefined ? [] : [this.#key(block)])))
-    const after = view.order.slice(view.order.indexOf(host) + 1)
-    const next = after.findIndex((block) => present.has(idKey(block.block)))
-    const gone = next === -1 ? after : after.slice(0, next)
-    const joined = gone.at(-1)
-    if (joined === undefined || joined.content.type === 'pageBlock') {
+    const blocks = flatten(document)
+    const present = new Map(blocks.flatMap((block) => (this.#shownOf(block) === undefined ? [] : [[this.#key(block), block] as const])))
+    const textOfShown = (shown: ShownBlock) => characters(shown.elements).map((character) => character.character)
+    const byId = (id: string) => view.byKey.get(this.#made.get(id) ?? id)?.block
+    const from = byId(before.from.block)
+    const to = byId(before.to.block)
+    const collapsed = from === to && before.from.offset === before.to.offset
+    let host: ShownBlock | undefined
+    let joined: ShownBlock | undefined
+    let rest: readonly string[] = []
+    if (from === undefined || to === undefined) {
+      return
+    } else if (from !== to) {
+      host = from
+      joined = to
+      rest = textOfShown(to).slice(before.to.offset)
+    } else if (collapsed && before.from.offset === 0 && !present.has(idKey(from.block))) {
+      host = view.order[view.order.indexOf(from) - 1]
+      joined = from
+      rest = textOfShown(from)
+    } else if (collapsed && before.from.offset === textOfShown(from).length) {
+      host = from
+      joined = view.order[view.order.indexOf(from) + 1]
+      rest = joined === undefined ? [] : textOfShown(joined)
+    }
+    const kept = host === undefined ? undefined : present.get(idKey(host.block))
+    if (host === undefined || joined === undefined || kept === undefined || present.has(idKey(joined.block)) || host.content.type === 'pageBlock' || joined.content.type === 'pageBlock') {
       return
     }
-    const text = characters(joined.elements).map((character) => character.character)
-    const left = tail.length > 0 && tail.length <= text.length && equal(text.slice(text.length - tail.length), tail)
-    // An empty block joined by Backspace at its start, or by Delete at the end of the block before it
-    const empty = !split && gone.length === 1 && text.length === 0 && equal(edited, had) && offset === had.length
-    if (split) {
-      if (left) {
-        this.#made.set(cursor.block, idKey(joined.block))
-      }
-    } else if (empty || (left && !equal(edited, had))) {
+    const atCursor = blocks.find((block) => block.id === cursor?.block)
+    if (from !== to && atCursor !== undefined && cursor?.offset === 0 && this.#shownOf(atCursor) === undefined) {
+      this.#made.set(atCursor.id, idKey(joined.block))
+      return
+    }
+    const edited = editorText.get(kept.id) ?? []
+    if (rest.length <= edited.length && equal(edited.slice(edited.length - rest.length), rest)) {
       const at = this.#replica.positionAfter(this.#end(host.elements, host.block))
       this.#make((id) => ({ type: 'joinBlock', version, id, block: joined.block, at }))
     }
@@ -141,20 +153,22 @@ export class Adapter {
   /**
    * Inserts the blocks of `list` that the replica does not show and moves those it shows elsewhere, so that the
    * replica shows them in their order under `parent`, then does the same under each of them. Of the blocks that are
-   * already under `parent`, the most it can keep in their order stay where they are.
+   * already under `parent`, the most it can keep in their order stay where they are; of as many, those `rank` puts
+   * lowest move.
    */
   #place(
     list: readonly EditorBlock[],
     parent: BlockId | null,
     editorText: ReadonlyMap<string, readonly string[]>,
     cursor: Cursor | null,
-    moved: ReadonlySet<string>,
+    rank: (id: string) => number,
   ): void {
     const view = this.#shown()
     const current = (parent === null ? view.roots : (view.byKey.get(idKey(parent))?.block.children ?? [])).map((shown) => idKey(shown.block))
     const entries = list.flatMap((block) => {
       const at = current.indexOf(this.#key(block))
-      return at === -1 || this.#shownOf(block) === undefined ? [] : [{ id: block.id, at, weight: list.length + (moved.has(block.id) ? 0 : 1) }]
+      // Keeping one more block in place outweighs which blocks move, the ones of the lowest rank first
+      return at === -1 || this.#shownOf(block) === undefined ? [] : [{ id: block.id, at, weight: 3 * list.length + rank(block.id) }]
     })
     const stable = longestRun(entries)
     for (const [index, block] of list.entries()) {
@@ -169,7 +183,7 @@ export class Adapter {
       }
       const placed = this.#shownOf(block)
       if (placed !== undefined) {
-        this.#place(block.children, placed.block, editorText, cursor, moved)
+        this.#place(block.children, placed.block, editorText, cursor, rank)
       }
     }
   }
@@ -276,7 +290,9 @@ export class Adapter {
       this.#make((id) => ({ type: 'deleteText', version, id, ranges }))
     }
     for (const run of change.inserted) {
-      const at = this.#replica.positionAfter(run.after < 0 ? shown.block : (before[run.after] as Character).id)
+      // At the end of the text, after its last element, where a block joined to it goes too
+      const after = run.after === before.length - 1 ? this.#end(shown.elements, shown.block) : run.after < 0 ? shown.block : (before[run.after] as Character).id
+      const at = this.#replica.positionAfter(after)
       this.#make((id) => ({ type: 'insertText', version, id, at, text: run.text.join('') }))
     }
   }
@@ -347,17 +363,28 @@ export class Adapter {
 
   /**
    * The element after which the marker of a block goes to come after the text of `block`: the end of that text, or, for
-   * a page block, which has none, the end of the text of the block before it when that text goes on after the marker
-   * of the page block, as it does when a character was typed there at the same time as the page block was inserted.
+   * a page block, which has none, the end of the text that shows the characters after the marker of the page block,
+   * if there are any, as when one was typed there at the same time as the page block was inserted. That text is the one
+   * of the nearest block before that marker in the sequence that holds text, wherever it shows.
    */
   #tail(block: ShownBlock): Id {
     if (block.content.type !== 'pageBlock') {
       return this.#end(block.elements, block.block)
     }
-    const view = this.#shown()
-    const owner = view.order.slice(0, view.order.indexOf(block)).findLast((other) => other.content.type !== 'pageBlock')
-    const end = owner?.elements.at(-1)?.id
-    return end !== undefined && this.#replica.precedes(block.block, end) ? end : block.block
+    // The texts shown, each with the marker of its block, those shown at join points included
+    const texts = this.#shown().order.flatMap((shown) => (shown.content.type === 'pageBlock' ? [] : [{ owner: shown.block, elements: shown.elements }]))
+    for (let text = texts.pop(); text !== undefined; text = texts.pop()) {
+      const end = text.elements.at(-1)?.id
+      if (end !== undefined && this.#replica.precedes(text.owner, block.block) && this.#replica.precedes(block.block, end)) {
+        return end
+      }
+      for (const element of text.elements) {
+        if (!('character' in element)) {
+          texts.push({ owner: element.joins, elements: element.elements })
+        }
+      }
+    }
+    return block.block
   }
 
   #make<T extends Operation>(build: (id: Id) => T): T {
@@ -406,13 +433,22 @@ type Slot = { readonly parent: BlockId | null; readonly siblings: readonly TreeC
  * @returns the function that stops it.
  */
 export function track(editor: Editor, adapter: Adapter, submit: (operations: Operation[]) => void): () => void {
-  return editor.onChange((editor, { getChanges }) => {
+  let before: Selection | null = null
+  // Called while the editor still shows what it showed before the change
+  const remember = editor.onBeforeChange(() => {
+    before = selectionOf(editor)
+  })
+  const stop = editor.onChange((editor, { getChanges }) => {
     const moved = new Set(getChanges().flatMap((change) => (change.type === 'move' ? [change.block.id] : [])))
-    const operations = adapter.edit(editor.document, cursorOf(editor), moved)
+    const operations = adapter.edit(editor.document, cursorOf(editor), before, moved)
     if (operations.length > 0) {
       submit(operations)
     }
   })
+  return () => {
+    remember()
+    stop()
+  }
 }
 
 /**
@@ -421,12 +457,23 @@ export function track(editor: Editor, adapter: Adapter, submit: (operations: Ope
  * inside its `blockContainer`, which carries the id of the block, and a line break in it counts as one character.
  */
 export function cursorOf(editor: Editor): Cursor | null {
-  const { $head } = editor.prosemirrorState.selection
-  const container = $head.parent.inlineContent && $head.depth > 0 ? $head.node($head.depth - 1) : null
+  return cursorAt(editor.prosemirrorState.selection.$head)
+}
+
+/** What is selected in `editor`, or `null` when the selection does not start and end in a text. */
+export function selectionOf(editor: Editor): Selection | null {
+  const { $from, $to } = editor.prosemirrorState.selection
+  const from = cursorAt($from)
+  const to = cursorAt($to)
+  return from === null || to === null ? null : { from, to }
+}
+
+function cursorAt($position: ResolvedPos): Cursor | null {
+  const container = $position.parent.inlineContent && $position.depth > 0 ? $position.node($position.depth - 1) : null
   if (container?.type.name !== 'blockContainer') {
     return null
   }
-  return { block: String(container.attrs['id']), offset: [...$head.parent.textBetween(0, $head.parentOffset, undefined, '\n')].length }
+  return { block: String(container.attrs['id']), offset: [...$position.parent.textBetween(0, $position.parentOffset, undefined, '\n')].length }
 }
 
 /**
@@ -484,12 +531,17 @@ function contentOf(block: EditorBlock): BlockContent {
   }
 }
 
-/** The characters of the text of a block of the editor, each a Unicode code point. */
+/**
+ * The characters of the text of a block of the editor, each a Unicode code point. A line or paragraph separator counts
+ * as a line feed, and any other character a text of the CRDT cannot hold, a control character other than a tab or a
+ * line feed or half of a surrogate pair, as U+FFFD, so that the editor and the replica read the same text.
+ */
 function textOf(block: EditorBlock): string[] {
   if (!Array.isArray(block.content)) {
     return []
   }
-  return [...block.content.map((item) => (item.type === 'link' ? item.content.map((styled) => styled.text).join('') : item.text)).join('')]
+  const text = block.content.map((item) => (item.type === 'link' ? item.content.map((styled) => styled.text).join('') : item.text)).join('')
+  return [...text].map((character) => (/[\u2028\u2029]/u.test(character) ? '\n' : /^[\p{Cc}\p{Cs}]$/u.test(character) && !/[\t\n]/u.test(character) ? '\uFFFD' : character))
 }
 
 /** Whether a block of the editor with `content`, made from a block with `shown`, still shows that block as it is. */

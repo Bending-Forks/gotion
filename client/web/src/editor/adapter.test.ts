@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { BlockNoteEditor } from '@blocknote/core'
 import {
+  encodeOperation,
   idKey,
   keyBetween,
   PROTOCOL_VERSION as version,
@@ -481,4 +482,89 @@ test('the empty paragraph BlockNote shows on an empty page is not in the page un
 
   expect(e.sent()).toEqual([])
   expect(texts(e.editor.document)).toEqual([''])
+})
+
+test('Backspace at the start of a nested block joins it to the block before it, wherever the editor puts the cursor', () => {
+  const p = page('abc', 'def', 'ghi')
+  p.writer.move(p.block('def'), { parent: p.block('abc'), key: 'a0' })
+  const e = open(p.writer)
+  e.cursor(p.block('def'), 0)
+  e.press('Backspace')
+
+  expect(e.made()).toMatchObject([{ type: 'joinBlock', block: p.block('def') }])
+  expect(texts(e.replica.blocks())).toEqual(['abcdef', 'ghi'])
+})
+
+test('a selection across blocks deleted with Backspace joins the block it ends in also when the text looks the same', () => {
+  const p = page('aaaa', 'aa')
+  const e = open(p.writer)
+  e.select(p.block('aaaa'), 2, p.block('aa'), 0)
+  e.press('Backspace')
+
+  expect(e.made()).toMatchObject([
+    { type: 'joinBlock', block: p.block('aa') },
+    { type: 'deleteText', ranges: [{ ...p.char('aaaa', 2), length: 2 }] },
+  ])
+  expect(texts(e.replica.blocks())).toEqual(['aaaa'])
+})
+
+test('a block moved down between two siblings with the same key is the one moved, after one of them takes a key of its own', () => {
+  const p = page('p', 'Hello world')
+  const e = open(p.writer)
+  e.cursor(p.block('Hello world'), 6)
+  e.press('Enter')
+  const [divided] = e.made() as [InsertBlock]
+  e.cursor(p.block('p'), 0)
+  e.editor.moveBlocksDown()
+
+  expect(e.made()).toMatchObject([
+    { type: 'moveBlock', block: divided.id },
+    { type: 'moveBlock', block: p.block('p') },
+  ])
+  expect(texts(e.replica.blocks())).toEqual(['Hello ', 'p', 'world'])
+})
+
+test('a block inserted after a page block moved away from the text before its marker keeps the characters of that text', () => {
+  const p = page('other', 'abc')
+  const w = p.writer
+  const subPage = w.insert(p.char('abc', 2), { parent: null, key: keyBetween(p.place('abc').key, null) }, { type: 'pageBlock', subPage: 'page-2' })
+  const bang = w.type(subPage.id, '!')
+  w.move(subPage.id, { parent: null, key: keyBetween(p.place('other').key, p.place('abc').key) })
+  const e = open(w)
+  expect(texts(e.replica.blocks())).toEqual(['other', '', 'abc!'])
+  const at = e.replica.positionAfter(bang.id)
+  e.editor.insertBlocks([{ type: 'paragraph', content: 'x' }], idKey(subPage.id), 'after')
+
+  expect(e.made()).toMatchObject([{ type: 'insertBlock', at }, { type: 'insertText', text: 'x' }])
+  expect(texts(e.replica.blocks())).toEqual(['other', '', 'x', 'abc!'])
+})
+
+test('typing at the end of a text that ends with a joined text goes where a block joined to it goes, after the join point', () => {
+  const typed = page('ab', 'cd')
+  const typedJoin = typed.writer.join(typed.block('cd'), typed.char('ab', 1))
+  const e = open(typed.writer)
+  const end = e.replica.positionAfter(typedJoin.id)
+  e.cursor(typed.block('ab'), 4)
+  e.type('X')
+  expect(e.made()).toMatchObject([{ type: 'insertText', text: 'X', at: end }])
+
+  const joined = page('ab', 'cd', 'ef')
+  const join = joined.writer.join(joined.block('cd'), joined.char('ab', 1))
+  const f = open(joined.writer)
+  const at = f.replica.positionAfter(join.id)
+  f.cursor(joined.block('ef'), 0)
+  f.press('Backspace')
+  expect(f.made()).toMatchObject([{ type: 'joinBlock', block: joined.block('ef'), at }])
+})
+
+test('a line separator typed in the editor goes into the page as a line feed, which the protocol takes', () => {
+  const p = page('ab')
+  const e = open(p.writer)
+  e.cursor(p.block('ab'), 1)
+  e.type('\u2028')
+  const [typed] = e.sent() as [InsertText]
+
+  expect(typed.text).toBe('\n')
+  expect(() => encodeOperation(typed)).not.toThrow()
+  expect(e.adapter.edit(e.editor.document, cursorOf(e.editor))).toEqual([])
 })

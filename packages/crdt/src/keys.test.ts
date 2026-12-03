@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { insertionKeys, keyBetween } from './index.ts';
+import { encodeOperation, insertionKeys, keyBetween, PROTOCOL_VERSION as version } from './index.ts';
 
 describe('keyBetween', () => {
   test('makes the key between two keys, before the first one or after the last one', () => {
@@ -14,6 +14,7 @@ describe('keyBetween', () => {
       [null, 'b999', 'b99'],
       [null, 'b00', 'az'],
       [null, 'A000000000000000000000000001', 'A000000000000000000000000000V'],
+      [null, 'A00000000000000000000000001', 'A00000000000000000000000000V'],
       ['a0', null, 'a1'],
       ['bzz', null, 'c000'],
       ['Xzzz', null, 'Y00'],
@@ -77,6 +78,14 @@ describe('insertionKeys', () => {
         assert.notEqual(placed[index - 1], key);
         assert.notEqual(placed[index + 1], key);
       }
+    }
+  });
+
+  test('makes keys the protocol accepts next to the smallest one', () => {
+    const key = 'A00000000000000000000000001';
+    const made = insertionKeys([key, key, key], 1);
+    for (const place of [made.key, ...made.moves.map((move) => move.key)]) {
+      assert.doesNotThrow(() => encodeOperation({ type: 'moveBlock', version, id: { replica: 1, counter: 9 }, block: { replica: 1, counter: 1 }, place: { parent: null, key: place } }));
     }
   });
 

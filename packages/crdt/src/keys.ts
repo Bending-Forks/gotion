@@ -45,7 +45,12 @@ export function keyBetween(before: PositionKey | null, after: PositionKey | null
     if (integer === SMALLEST_KEY) {
       return integer + midpoint('', after.slice(integer.length));
     }
-    return integer < after ? integer : decrement(integer);
+    if (integer < after) {
+      return integer;
+    }
+    // No key goes before the smallest one, so a key right after it takes a fraction.
+    const below = decrement(integer);
+    return below === SMALLEST_KEY ? below + midpoint('', null) : below;
   }
   const integer = before.slice(0, integerLength(before));
   const fraction = before.slice(integer.length);
