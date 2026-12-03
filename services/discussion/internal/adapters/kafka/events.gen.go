@@ -5,9 +5,11 @@ package kafka
 import "encoding/json"
 import "fmt"
 
-// A block has been deleted from the tree of a page. Every deleted block gets a
-// Block Deleted of its own, the blocks nested in it included, so the threads
-// anchored to each of them can be deleted.
+// A block has been deleted from the tree of a page, or, for a block joined to
+// another, its text has been deleted with the block that shows it. Every deleted
+// block gets a Block Deleted of its own, the blocks nested in it and the blocks
+// whose text it shows included, so the threads anchored to each of them can be
+// deleted.
 type BlockDeletedV1 struct {
 	// The BlockId of the deleted block, unique in its page: the replica that inserted
 	// it and the Lamport counter of that insertion, as in the protocol of the CRDT
