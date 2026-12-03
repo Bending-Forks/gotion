@@ -1,0 +1,515 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { compareIds, idKey } from './ids.ts';
+import {
+  decodeOperation,
+  encodeOperation,
+  keyBetween,
+  MARKS,
+  PROTOCOL_VERSION,
+  Replica,
+  type BlockContent,
+  type DeleteBlock,
+  type DeleteText,
+  type Id,
+  type InsertBlock,
+  type InsertText,
+  type JoinBlock,
+  type Mark,
+  type MoveBlock,
+  type Operation,
+  type SetMark,
+  type ShownBlock,
+  type TreePlace,
+  type UpdateBlock,
+} from './index.ts';
+
+/** The number of runs, each with a seed of its own counted from the first seed: set both to run a failing seed alone. */
+const RUNS = Number(process.env['CONVERGENCE_RUNS'] ?? 1000);
+const SEED = Number(process.env['CONVERGENCE_SEED'] ?? 1);
+
+const version = PROTOCOL_VERSION;
+const TEXT: BlockContent = { type: 'text' };
+/** The first character typed in a run: each next one is the next code point, so the page shows which character it is. */
+const FIRST_CHARACTER = 0x4e00;
+/** The first of the characters that stand for the join points, past those a run types. */
+const FIRST_STAND_IN = 0xac00;
+
+/** Pseudorandom numbers from a seed (mulberry32): the same seed always gives the same run. */
+class Random {
+  #state: number;
+
+  constructor(seed: number) {
+    this.#state = seed >>> 0;
+  }
+
+  /** A number from 0, included, to 1, excluded. */
+  next(): number {
+    this.#state = (this.#state + 0x6d2b79f5) >>> 0;
+    let t = this.#state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+  }
+
+  /** An integer from `from` to `to`, both included. */
+  between(from: number, to: number): number {
+    return from + Math.floor(this.next() * (to - from + 1));
+  }
+
+  chance(probability: number): boolean {
+    return this.next() < probability;
+  }
+
+  pick<T>(items: readonly T[]): T | undefined {
+    return items[Math.floor(this.next() * items.length)];
+  }
+}
+
+/** The greatest counter an operation takes: an insertion of text takes one per character. */
+function lastCounter(operation: Operation): number {
+  return operation.type === 'insertText' ? operation.id.counter + [...operation.text].length - 1 : operation.id.counter;
+}
+
+/** How often the runs reached the cases they must reach. */
+type Reached = { cycles: number; hiddenByShowingBlock: number; keptAfterOldParentDeleted: number };
+
+// A client that makes operations on its own replica, with a Lamport clock, as in the tests of the
+// replica, and keeps what it needs to make them: where each block is in the tree, from the
+// insertions and moves it received, and which elements are markers and join points.
+class Client {
+  readonly replica = new Replica();
+  readonly number: number;
+  /** How many operations of each client the replica applied, past the page they all start from. */
+  readonly applied: number[];
+  readonly #reached: Reached;
+  #counter = 0;
+  readonly #moves: (InsertBlock | MoveBlock)[] = [];
+  /** The moves that have no effect because they would close a cycle. */
+  #skipped: Id[] = [];
+  /** The blocks received, by the keys of their ids. */
+  readonly #blocks = new Map<string, Id>();
+  readonly #joinPoints = new Set<string>();
+
+  constructor(number: number, clients: number, reached: Reached) {
+    this.number = number;
+    this.applied = new Array<number>(clients).fill(0);
+    this.#reached = reached;
+  }
+
+  /** Counts an operation of the client `from` as applied. */
+  count(from: number): void {
+    this.applied[from] = (this.applied[from] ?? 0) + 1;
+  }
+
+  receive(operation: Operation): void {
+    const skipped = this.replica.apply(operation);
+    this.#counter = Math.max(this.#counter, lastCounter(operation));
+    switch (operation.type) {
+      case 'insertBlock':
+        this.#blocks.set(idKey(operation.id), operation.id);
+        this.#moves.push(operation);
+        break;
+      case 'moveBlock':
+        // A move does the later ones again, and reports those of them that have no effect.
+        this.#moves.push(operation);
+        this.#skipped = [...this.#skipped.filter((id) => compareIds(id, operation.id) < 0), ...skipped];
+        this.#reached.cycles += skipped.length;
+        break;
+      case 'joinBlock':
+        this.#joinPoints.add(idKey(operation.id));
+        break;
+    }
+  }
+
+  /** Where `block` is in the tree: the place of its insertion or move with the greatest id that has an effect. */
+  place(block: Id): TreePlace {
+    let latest: InsertBlock | MoveBlock | undefined;
+    for (const move of this.#moves) {
+      const moved = move.type === 'insertBlock' ? move.id : move.block;
+      if (
+        compareIds(moved, block) === 0 &&
+        !this.#skipped.some((id) => compareIds(id, move.id) === 0) &&
+        (latest === undefined || compareIds(move.id, latest.id) > 0)
+      ) {
+        latest = move;
+      }
+    }
+    assert.ok(latest, `${idKey(block)} is not in the tree`);
+    return latest.place;
+  }
+
+  /** Whether `block` is `ancestor` or nested in it. */
+  isWithin(block: Id, ancestor: Id): boolean {
+    for (let at: Id | null = block; at !== null; at = this.place(at).parent) {
+      if (compareIds(at, ancestor) === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** A key under `parent` among the children it has besides `block`: at an end, or between two with different keys. */
+  keyAmong(parent: Id | null, block: Id, random: Random): string {
+    const same = (a: Id | null, b: Id | null): boolean => (a === null || b === null ? a === b : compareIds(a, b) === 0);
+    const keys = [
+      ...new Set(
+        [...this.#blocks.values()]
+          .filter((other) => compareIds(other, block) !== 0)
+          .map((other) => this.place(other))
+          .filter((place) => same(place.parent, parent))
+          .map((place) => place.key),
+      ),
+    ].sort();
+    const index = random.between(0, keys.length);
+    return keyBetween(keys[index - 1] ?? null, keys[index] ?? null);
+  }
+
+  /**
+   * Whether the marker of `block` comes right after `end` in the sequence, past characters that are
+   * not shown: then the two blocks are neighbours there, and a join point at `end` takes the place
+   * of that marker.
+   */
+  follows(end: Id, block: Id, shown: ReadonlySet<string>): boolean {
+    for (let element = end; ; ) {
+      // The end of a mark of bold over one element is anchored before the element that follows it.
+      const next = this.replica.anchors('bold', element, element).end?.element;
+      if (next === undefined || this.#joinPoints.has(idKey(next)) || shown.has(idKey(next))) {
+        return false;
+      }
+      if (this.#blocks.has(idKey(next))) {
+        return compareIds(next, block) === 0;
+      }
+      element = next;
+    }
+  }
+
+  insertBlock(after: Id | null, place: TreePlace, content: BlockContent): InsertBlock {
+    const at = this.replica.positionAfter(after);
+    return this.#make((id) => ({ type: 'insertBlock', version, id, at, place, content }));
+  }
+
+  type(after: Id, text: string): InsertText {
+    const at = this.replica.positionAfter(after);
+    return this.#make((id) => ({ type: 'insertText', version, id, at, text }));
+  }
+
+  update(block: Id, content: BlockContent): UpdateBlock {
+    return this.#make((id) => ({ type: 'updateBlock', version, id, block, content }));
+  }
+
+  move(block: Id, place: TreePlace): MoveBlock {
+    return this.#make((id) => ({ type: 'moveBlock', version, id, block, place }));
+  }
+
+  deleteBlock(block: Id): DeleteBlock {
+    return this.#make((id) => ({ type: 'deleteBlock', version, id, block }));
+  }
+
+  erase(characters: readonly Id[]): DeleteText {
+    const ranges = characters.map((character) => ({ ...character, length: 1 }));
+    return this.#make((id) => ({ type: 'deleteText', version, id, ranges }));
+  }
+
+  mark(mark: Mark, first: Id, last: Id, applied: boolean, url: string | undefined): SetMark {
+    const { start, end } = this.replica.anchors(mark, first, last);
+    return this.#make((id) => ({ type: 'setMark', version, id, mark, applied, ...(url === undefined ? {} : { url }), start, end }));
+  }
+
+  join(block: Id, after: Id): JoinBlock {
+    const at = this.replica.positionAfter(after);
+    return this.#make((id) => ({ type: 'joinBlock', version, id, block, at }));
+  }
+
+  #make<T extends Operation>(build: (id: Id) => T): T {
+    const operation = build({ replica: this.number, counter: this.#counter + 1 });
+    this.receive(operation);
+    return operation;
+  }
+}
+
+/** A block shown, with the ids of the characters it shows. */
+type Line = { readonly block: Id; readonly characters: readonly Id[] };
+
+/** The blocks shown, from the top of the page down, each followed by those nested in it. */
+function lines(blocks: readonly ShownBlock[], characters: ReadonlyMap<string, Id>): Line[] {
+  return blocks.flatMap((block) => [
+    {
+      block: block.block,
+      characters: [...block.text.map((span) => span.text).join('')].map((character) => {
+        const id = characters.get(character);
+        assert.ok(id, `${character} was never typed`);
+        return id;
+      }),
+    },
+    ...lines(block.children, characters),
+  ]);
+}
+
+/** An operation that a client made, with how many operations of each client it had applied then, its own included. */
+type Made = { readonly operation: Operation; readonly client: number; readonly seen: readonly number[] };
+
+/**
+ * One run: Alice types a few blocks, then two to four clients edit them at once, each receiving the
+ * operations of the others now and then, in an order that keeps what each one builds on. In the end
+ * every client receives the rest, and two more replicas receive every operation in orders of their
+ * own. Every replica must show the same page, which must show every character that was typed, never
+ * deleted and not in a deleted block once, and no other.
+ */
+function simulate(seed: number, reached: Reached): void {
+  const random = new Random(seed);
+  /** Every character typed, by its text. */
+  const characters = new Map<string, Id>();
+  let next = FIRST_CHARACTER;
+  const text = (length: number): string => Array.from({ length }, () => String.fromCodePoint(next++)).join('');
+  const typed = (typing: InsertText): InsertText => {
+    [...typing.text].forEach((character, index) => characters.set(character, { replica: typing.id.replica, counter: typing.id.counter + index }));
+    return typing;
+  };
+  const contents: readonly BlockContent[] = [TEXT, TEXT, { type: 'heading', level: 2 }, { type: 'bulletedList' }, { type: 'toDo', checked: true }, { type: 'code' }];
+
+  const count = random.between(2, 4);
+  const clients = Array.from({ length: count }, (_, index) => new Client(index + 1, count, reached));
+  const alice = clients[0] as Client;
+  const history: Operation[] = [];
+  let after: Id | null = null;
+  let key: string | null = null;
+  for (let left = random.between(2, 4); left > 0; left--) {
+    key = keyBetween(key, null);
+    const block = alice.insertBlock(after, { parent: null, key }, TEXT);
+    const typing = typed(alice.type(block.id, text(random.between(1, 4))));
+    history.push(block, typing);
+    after = { replica: typing.id.replica, counter: lastCounter(typing) };
+  }
+  const page = [...history];
+  for (const client of clients.slice(1)) {
+    page.forEach((operation) => client.receive(operation));
+  }
+
+  const act = (client: Client): Operation | undefined => {
+    const shown = lines(client.replica.blocks(), characters);
+    const line = random.pick(shown);
+    if (line === undefined) {
+      return undefined;
+    }
+    const roll = random.next();
+    if (roll < 0.25) {
+      return typed(client.type(random.pick([line.block, ...line.characters]) ?? line.block, text(random.between(1, 3))));
+    }
+    const from = random.between(0, line.characters.length - 1);
+    const last = Math.min(line.characters.length - 1, from + random.between(0, 3));
+    const first = line.characters[from];
+    if (roll < 0.35) {
+      return first === undefined ? undefined : client.erase(line.characters.slice(from, last + 1));
+    }
+    if (roll < 0.47) {
+      return first === undefined ? undefined : client.insertBlock(first, client.place(line.block), random.pick(contents) ?? TEXT);
+    }
+    if (roll < 0.6) {
+      const visible = new Set(shown.flatMap((other) => other.characters.map(idKey)));
+      const joinable = shown.flatMap((other, index) => {
+        const before = shown[index - 1];
+        const end = before === undefined ? undefined : (before.characters.at(-1) ?? before.block);
+        return end !== undefined && client.follows(end, other.block, visible) ? [{ block: other.block, end }] : [];
+      });
+      const chosen = random.pick(joinable);
+      return chosen === undefined ? undefined : client.join(chosen.block, chosen.end);
+    }
+    if (roll < 0.75) {
+      const targets = shown.filter((other) => !client.isWithin(other.block, line.block));
+      const parent = random.chance(0.3) ? null : (random.pick(targets)?.block ?? null);
+      return client.move(line.block, { parent, key: client.keyAmong(parent, line.block, random) });
+    }
+    if (roll < 0.8) {
+      return client.deleteBlock(line.block);
+    }
+    if (roll < 0.87) {
+      return client.update(line.block, random.pick(contents) ?? TEXT);
+    }
+    if (first === undefined) {
+      return undefined;
+    }
+    const mark = random.pick(MARKS) ?? 'bold';
+    const applied = random.chance(0.75);
+    try {
+      return client.mark(mark, first, line.characters[last] ?? first, applied, mark === 'link' && applied ? `https://example.com/${random.between(1, 3)}` : undefined);
+    } catch (error) {
+      // A run of the text shown that crosses a join point may end before it starts in the sequence.
+      if (error instanceof Error && error.message.includes('comes before')) {
+        return undefined;
+      }
+      throw error;
+    }
+  };
+
+  const made: Made[][] = clients.map(() => []);
+  const ready = (client: Client): Made[] =>
+    made.flatMap((list, index) => {
+      const next = list[client.applied[index] as number];
+      return next !== undefined && next.seen.every((seen, other) => (client.applied[other] as number) >= seen) ? [next] : [];
+    });
+  const deliver = (client: Client, operation: Made): void => {
+    client.receive(operation.operation);
+    client.count(operation.client);
+  };
+  for (let steps = random.between(30, 80); steps > 0; steps--) {
+    const index = random.between(0, count - 1);
+    const client = clients[index] as Client;
+    if (random.chance(0.5)) {
+      const operation = act(client);
+      if (operation !== undefined) {
+        // The others receive it as Editing relays it, through its JSON.
+        const relayed = decodeOperation(JSON.parse(encodeOperation(operation)));
+        made[index]?.push({ operation: relayed, client: index, seen: [...client.applied] });
+        client.count(index);
+        history.push(relayed);
+      }
+    } else {
+      const arrived = random.pick(ready(client));
+      if (arrived !== undefined) {
+        deliver(client, arrived);
+      }
+    }
+  }
+
+  const observers = [100, 101].map((number) => new Client(number, count, reached));
+  for (const observer of observers) {
+    page.forEach((operation) => observer.receive(operation));
+  }
+  const replicas = [...clients, ...observers];
+  for (const replica of replicas) {
+    for (let arrived = random.pick(ready(replica)); arrived !== undefined; arrived = random.pick(ready(replica))) {
+      deliver(replica, arrived);
+    }
+  }
+
+  const shown = alice.replica.blocks();
+  for (const replica of replicas.slice(1)) {
+    assert.deepEqual(replica.replica.blocks(), shown, `replica ${replica.number} shows another page than replica ${alice.number}`);
+  }
+  checkCharacters(history, shown, characters, reached);
+}
+
+/**
+ * Checks that `shown` shows once every character of `characters` that was never deleted and is not
+ * in a deleted block, and no other. A character is in a deleted block when its block is deleted, or
+ * nested in a deleted one, or joined and its text shown by such a block; a block joined to another
+ * shows its text there even when its old parent is deleted.
+ *
+ * The block of each character and of each join point, and the parent of each block, come from a
+ * replica of the insertions and moves alone, where each join point is a character of its own. The
+ * joins taken are those of the sequence: in the order of their ids, each unless its block is joined
+ * already or its join point would show the text of that block inside itself.
+ */
+function checkCharacters(history: readonly Operation[], shown: readonly ShownBlock[], characters: ReadonlyMap<string, Id>, reached: Reached): void {
+  const standIns = new Map<string, Id>();
+  const tree = new Replica();
+  for (const operation of history) {
+    if (operation.type === 'joinBlock') {
+      const character = String.fromCodePoint(FIRST_STAND_IN + standIns.size);
+      standIns.set(character, operation.id);
+      tree.apply({ type: 'insertText', version, id: operation.id, at: operation.at, text: character });
+    } else if (operation.type === 'insertBlock' || operation.type === 'insertText' || operation.type === 'moveBlock') {
+      tree.apply(operation);
+    }
+  }
+  /** The block of each character and join point, and the parent of each block, by the keys of their ids. */
+  const owners = new Map<string, string>();
+  const parents = new Map<string, string | null>();
+  const visit = (blocks: readonly ShownBlock[], parent: string | null): void => {
+    for (const block of blocks) {
+      parents.set(idKey(block.block), parent);
+      for (const character of block.text.map((span) => span.text).join('')) {
+        const id = characters.get(character) ?? standIns.get(character);
+        assert.ok(id !== undefined && !owners.has(idKey(id)), `${character} shows twice with no deletion and no join`);
+        owners.set(idKey(id), idKey(block.block));
+      }
+      visit(block.children, idKey(block.block));
+    }
+  };
+  visit(tree.blocks(), null);
+  assert.equal(owners.size, characters.size + standIns.size, 'a character is lost with no deletion and no join');
+
+  const deletedCharacters = new Set(
+    history.flatMap((operation) =>
+      operation.type === 'deleteText'
+        ? operation.ranges.flatMap(({ replica, counter, length }) => Array.from({ length }, (_, offset) => idKey({ replica, counter: counter + offset })))
+        : [],
+    ),
+  );
+  const deletedBlocks = new Set(history.flatMap((operation) => (operation.type === 'deleteBlock' ? [idKey(operation.block)] : [])));
+  const underDeleted = (block: string): boolean => {
+    for (let at: string | null | undefined = block; typeof at === 'string'; at = parents.get(at)) {
+      if (deletedBlocks.has(at)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  /** For each joined block, the block of the join point that shows its text. */
+  const joinedTo = new Map<string, string>();
+  const joins = history.filter((operation): operation is JoinBlock => operation.type === 'joinBlock').toSorted((a, b) => compareIds(a.id, b.id));
+  for (const join of joins) {
+    const block = idKey(join.block);
+    const at = owners.get(idKey(join.id)) as string;
+    let owner: string | undefined = at;
+    while (owner !== undefined && owner !== block) {
+      owner = joinedTo.get(owner);
+    }
+    if (!joinedTo.has(block) && owner === undefined) {
+      joinedTo.set(block, at);
+    }
+  }
+
+  const times = new Map<string, number>();
+  for (const line of lines(shown, characters)) {
+    for (const character of line.characters) {
+      times.set(idKey(character), (times.get(idKey(character)) ?? 0) + 1);
+    }
+  }
+  for (const [character, id] of characters) {
+    const key = idKey(id);
+    let block = owners.get(key) as string;
+    let visible = !deletedCharacters.has(key);
+    let joined = false;
+    let oldParentDeleted = false;
+    while (visible) {
+      const to = joinedTo.get(block);
+      if (deletedBlocks.has(block) || (to === undefined && underDeleted(block))) {
+        visible = false;
+      } else if (to === undefined) {
+        break;
+      } else {
+        oldParentDeleted ||= underDeleted(block);
+        joined = true;
+        block = to;
+      }
+    }
+    if (!visible && joined && !deletedCharacters.has(key)) {
+      reached.hiddenByShowingBlock++;
+    }
+    if (visible && oldParentDeleted) {
+      reached.keptAfterOldParentDeleted++;
+    }
+    assert.equal(times.get(key) ?? 0, visible ? 1 : 0, `${character} (${key}) shows ${times.get(key) ?? 0} times`);
+  }
+}
+
+test('random concurrent edits converge on every replica and keep every character not deleted once', () => {
+  const reached: Reached = { cycles: 0, hiddenByShowingBlock: 0, keptAfterOldParentDeleted: 0 };
+  for (let run = 0; run < RUNS; run++) {
+    const seed = (SEED + run) >>> 0;
+    try {
+      simulate(seed, reached);
+    } catch (error) {
+      throw new Error(`seed ${seed} fails: run it alone with CONVERGENCE_SEED=${seed} CONVERGENCE_RUNS=1 npm test -w packages/crdt`, { cause: error });
+    }
+  }
+  if (RUNS >= 1000) {
+    // The runs must reach the cases that random edits reach seldom.
+    assert.ok(reached.cycles > 0, 'no move closed a cycle');
+    assert.ok(reached.hiddenByShowingBlock > 0, 'no character was hidden by a deleted block showing it');
+    assert.ok(reached.keptAfterOldParentDeleted > 0, 'no joined text stayed after the old parent of its block was deleted');
+  }
+});
