@@ -49,8 +49,9 @@ export {
   type UpdateBlock,
 } from './protocol.ts';
 export { keyBetween } from './keys.ts';
-export { Sequence, type BlockText } from './sequence.ts';
+export { Sequence, type BlockText, type Span, type Styles } from './sequence.ts';
 export { Tree, type TreeNode } from './tree.ts';
+export { Replica, type ShownBlock } from './replica.ts';
 export {
   characterCount,
   decodeClientMessage,

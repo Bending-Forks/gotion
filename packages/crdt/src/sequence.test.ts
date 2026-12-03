@@ -110,7 +110,7 @@ function merge(base: readonly Op[], ...concurrent: (readonly Op[])[]): string[] 
     }
   }
   assert.ok(first);
-  return first.map((block) => block.text);
+  return first.map((block) => block.text.map((span) => span.text).join(''));
 }
 
 /** Alice with a page of one block per text, and Bob and Carol who received it. */
@@ -255,8 +255,8 @@ describe('Sequence', () => {
     const c = alice.type(pageBlock.id, 'c');
 
     assert.deepEqual(alice.sequence.blocks(), [
-      { block: first.id, text: 'abc' },
-      { block: pageBlock.id, text: '' },
+      { block: first.id, joined: false, text: [{ text: 'abc', styles: {} }] },
+      { block: pageBlock.id, joined: false, text: [] },
     ]);
     assert.deepEqual(merge(base, [pageBlock, c]), ['abc', '']);
   });
@@ -291,9 +291,10 @@ describe('Sequence', () => {
   });
 
   test('an operation that names an element the sequence does not hold throws', () => {
-    const { alice, blocks } = page('ab');
+    const { alice, blocks, typed } = page('ab');
     const [block] = blocks;
-    assert.ok(block);
+    const [ab] = typed;
+    assert.ok(block && ab);
     const sequence = alice.sequence;
     const unknown = { replica: 7, counter: 1 };
 
@@ -301,7 +302,9 @@ describe('Sequence', () => {
     assert.throws(() => sequence.deleteText([{ ...unknown, length: 1 }]));
     assert.throws(() => sequence.deleteText([{ ...block.id, length: 1 }]), 'a marker is not a character');
     assert.throws(() => sequence.deleteBlock(unknown));
-    assert.deepEqual(sequence.blocks(), [{ block: block.id, text: 'ab' }]);
+    assert.throws(() => sequence.insertJoinPoint({ replica: 1, counter: 50 }, { parent: null, side: 'right' }, unknown));
+    assert.throws(() => sequence.insertJoinPoint({ replica: 1, counter: 50 }, { parent: null, side: 'right' }, char(ab, 0)), 'a character is not a block');
+    assert.deepEqual(sequence.blocks(), [{ block: block.id, joined: false, text: [{ text: 'ab', styles: {} }] }]);
   });
 
   test('a deletion that names an element the sequence does not hold deletes nothing', () => {
@@ -311,7 +314,7 @@ describe('Sequence', () => {
 
     assert.throws(() => alice.sequence.deleteText([{ ...char(ab, 0), length: 1 }, { replica: 7, counter: 1, length: 1 }]));
     assert.deepEqual(
-      alice.sequence.blocks().map((block) => block.text),
+      alice.sequence.blocks().map((block) => block.text.map((span) => span.text).join('')),
       ['ab'],
     );
   });

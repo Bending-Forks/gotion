@@ -129,12 +129,15 @@ export class Tree {
 
   /**
    * The blocks that are not deleted, from the top of the page down, each with the blocks under it,
-   * ordered by key and, between equal keys, by the order of their markers.
+   * ordered by key and, between equal keys, by the order of their markers. A joined block is not
+   * shown: the blocks under it take its place, in their order (ADR-11).
    *
    * @param markers the blocks that are not deleted, in the order of their markers in the sequence.
+   * @param joined the blocks joined to another.
    * @throws {Error} if two siblings have the same key and one of them is not in `markers`.
    */
-  blocks(markers: readonly BlockId[]): TreeNode[] {
+  blocks(markers: readonly BlockId[], joined: readonly BlockId[] = []): TreeNode[] {
+    const lifted = new Set(joined.map(idKey));
     const order = new Map(markers.map((block, index) => [idKey(block), index]));
     const position = (block: BlockId): number => {
       const index = order.get(idKey(block));
@@ -160,7 +163,10 @@ export class Tree {
     const build = (parent: string): TreeNode[] =>
       (children.get(parent) ?? [])
         .sort((a, b) => (a.place.key < b.place.key ? -1 : a.place.key > b.place.key ? 1 : position(a.block) - position(b.block)))
-        .map((move) => ({ block: move.block, children: build(idKey(move.block)) }));
+        .flatMap((move) => {
+          const children = build(idKey(move.block));
+          return lifted.has(idKey(move.block)) ? children : [{ block: move.block, children }];
+        });
     return build(PAGE);
   }
 

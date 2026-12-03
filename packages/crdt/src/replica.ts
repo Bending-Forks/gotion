@@ -1,0 +1,101 @@
+/**
+ * The state of a page on one replica: the sequence of its characters, the tree of its blocks and
+ * the content of each block, to which it applies every operation of the page.
+ *
+ * @module
+ */
+
+import { compareIds, idKey, type BlockId, type Id } from './ids.ts';
+import type { Operation, SequencePosition } from './protocol.ts';
+import type { BlockContent } from './schema.ts';
+import { Sequence, type Span } from './sequence.ts';
+import { Tree, type TreeNode } from './tree.ts';
+
+/** A block shown in the page: its content, its text and the blocks shown under it, in their order. */
+export type ShownBlock = {
+  readonly block: BlockId;
+  readonly content: BlockContent;
+  readonly text: readonly Span[];
+  readonly children: readonly ShownBlock[];
+};
+
+/**
+ * A page on one replica. It applies each operation once and in an order that respects what the
+ * operation builds on, as the session of the page delivers them or as the replica makes them; an
+ * operation whose id it already holds has no effect.
+ *
+ * The content of a block is a last-writer-wins register: of the insertion and the updates of a
+ * block, the one with the greatest id sets it, whatever the order they arrive in.
+ */
+export class Replica {
+  readonly #sequence = new Sequence();
+  readonly #tree = new Tree();
+  /** The content of each block, by its key, with the id of the operation that set it. */
+  readonly #contents = new Map<string, { readonly id: Id; readonly content: BlockContent }>();
+
+  /**
+   * Applies `operation` to the page.
+   *
+   * @throws {Error} if it refers to an element or a block that the page does not hold.
+   */
+  apply(operation: Operation): void {
+    switch (operation.type) {
+      case 'insertBlock':
+        this.#tree.insert(operation.id, operation.place);
+        this.#sequence.insertMarker(operation.id, operation.at, operation.content.type !== 'pageBlock');
+        this.#set(operation.id, operation.id, operation.content);
+        break;
+      case 'updateBlock':
+        this.#set(operation.block, operation.id, operation.content);
+        break;
+      case 'moveBlock':
+        this.#tree.move(operation.id, operation.block, operation.place);
+        break;
+      case 'deleteBlock':
+        this.#tree.delete(operation.id, operation.block);
+        this.#sequence.deleteBlock(operation.block);
+        break;
+      case 'joinBlock':
+        this.#sequence.insertJoinPoint(operation.id, operation.at, operation.block);
+        break;
+      case 'insertText':
+        this.#sequence.insertText(operation.id, operation.at, operation.text);
+        break;
+      case 'deleteText':
+        this.#sequence.deleteText(operation.ranges);
+        break;
+    }
+  }
+
+  /** Where an element goes to come right after `after`, or at the start of the page when `after` is `null`. */
+  positionAfter(after: Id | null): SequencePosition {
+    return this.#sequence.positionAfter(after);
+  }
+
+  /**
+   * The blocks shown in the page, from the top down, each with the blocks under it: those that are
+   * not deleted, not nested in a deleted one and not joined to another, whose text shows in the
+   * block it is joined to.
+   */
+  blocks(): ShownBlock[] {
+    const texts = this.#sequence.blocks();
+    const byBlock = new Map(texts.map((text) => [idKey(text.block), text]));
+    const show = (node: TreeNode): ShownBlock => {
+      const content = this.#contents.get(idKey(node.block));
+      if (content === undefined) {
+        throw new Error(`${idKey(node.block)} has no content`);
+      }
+      return { block: node.block, content: content.content, text: byBlock.get(idKey(node.block))?.text ?? [], children: node.children.map(show) };
+    };
+    const markers = texts.map((text) => text.block);
+    const joined = texts.filter((text) => text.joined).map((text) => text.block);
+    return this.#tree.blocks(markers, joined).map(show);
+  }
+
+  #set(block: BlockId, id: Id, content: BlockContent): void {
+    const current = this.#contents.get(idKey(block));
+    if (current === undefined || compareIds(id, current.id) > 0) {
+      this.#contents.set(idKey(block), { id, content });
+    }
+  }
+}
