@@ -8,6 +8,7 @@ WORKDIR /app
 COPY --parents package.json package-lock.json client/*/package.json packages/*/package.json services/*/package.json ./
 RUN npm pkg delete scripts.prepare && npm ci --workspace client/web
 COPY tsconfig.base.json ./
+COPY packages/crdt/src packages/crdt/src
 COPY client/web client/web
 RUN npm run build --workspace client/web
 
