@@ -83,6 +83,9 @@ export const MARKS = ['bold', 'italic', 'code', 'strikethrough', 'link'] as cons
 /** A style of the text. */
 export type Mark = (typeof MARKS)[number];
 
+/** The styles that grow at their end, so that a character typed right after them takes them; inline code and links never grow. */
+export const GROWING_MARKS: readonly Mark[] = ['bold', 'italic', 'strikethrough'];
+
 /**
  * Checks that `value` is the content of a block, with exactly the fields of its type and each in
  * its range, and returns a copy with only those fields.

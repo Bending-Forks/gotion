@@ -343,6 +343,30 @@ describe('Replica, the other cases', () => {
     assert.deepEqual(texts(alice.replica.blocks()), ['', 'red']);
   });
 
+  test('a block divided in nested joined texts where the cursor is takes a new block for the characters after each join point', () => {
+    const p = page('ab', 'cd', 'ef');
+    const firstJoin = p.alice.join(p.block('ef'), p.end('cd'));
+    const bang = p.bob.type(p.end('cd'), '!');
+    p.alice.receive(bang);
+    p.bob.receive(firstJoin);
+    const secondJoin = p.alice.join(p.block('cd'), p.end('ab'));
+    const question = p.bob.type(p.end('ab'), '?');
+    p.alice.receive(question);
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['abcdef!?']);
+
+    // Enter before "f": the new block takes "f", a second one the "!" after the inner join point,
+    // a third one the "?" after the outer one, each joined at the end of the one before.
+    const place: TreePlace = { parent: null, key: keyBetween(p.place('ab').key, p.place('cd').key) };
+    const divided = p.alice.insertBlock(p.char('ef', 0), place);
+    const inner = p.alice.insertBlock(firstJoin.id, place);
+    p.alice.join(inner.id, p.char('ef', 1));
+    const outer = p.alice.insertBlock(secondJoin.id, place);
+    p.alice.join(outer.id, bang.id);
+    void divided;
+
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['abcde', 'f!?']);
+  });
+
   test('a block divided in a text joined to it from earlier in the sequence goes after it only with a key of its own', () => {
     const p = page('cd', 'ab');
     const place: TreePlace = { parent: null, key: keyBetween(null, p.place('cd').key) };

@@ -3,6 +3,7 @@ export { ProtocolError, UnsupportedVersionError } from './json.ts';
 export {
   BLOCK_TYPES,
   HEADING_LEVELS,
+  GROWING_MARKS,
   MARKS,
   decodeBlockContent,
   type BlockContent,

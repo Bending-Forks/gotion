@@ -29,7 +29,7 @@
 
 import { compareIds, idKey, type BlockId, type Id, type IdRange } from './ids.ts';
 import type { Anchor, SequencePosition, SetMark, Side } from './protocol.ts';
-import { MARKS, type Mark } from './schema.ts';
+import { GROWING_MARKS, MARKS, type Mark } from './schema.ts';
 
 type Element = {
   readonly id: Id;
@@ -226,7 +226,7 @@ export class Sequence {
       }
     }
     const start: Anchor = { element: first, side: 'before' };
-    if (!GROWING.includes(mark)) {
+    if (!GROWING_MARKS.includes(mark)) {
       return { start, end: { element: last, side: 'after' } };
     }
     return { start, end: next === undefined ? null : { element: next.id, side: 'before' } };
@@ -364,9 +364,6 @@ export class Sequence {
     return element;
   }
 }
-
-/** The styles that grow at their end, so that a character typed right after them takes them. */
-const GROWING: readonly Mark[] = ['bold', 'italic', 'strikethrough'];
 
 function isMarker(element: Element): boolean {
   return element.character === null && element.joins === null;

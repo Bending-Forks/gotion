@@ -12,6 +12,7 @@ import {
   encodeClientMessage,
   encodeOperation,
   encodeServerMessage,
+  GROWING_MARKS,
   MARKS,
   ProtocolError,
   UnsupportedVersionError,
@@ -135,9 +136,14 @@ const otherClientMessages: readonly ClientMessage[] = [
     .filter(({ mark, applied }) => mark !== 'link' || !applied)
     .map(({ mark, applied }): ClientMessage => {
       const { url: _, ...unstyled } = operations.setMark;
-      return { type: 'submitEdit', operation: { ...unstyled, mark, applied, end: null } };
+      const end = GROWING_MARKS.includes(mark) ? null : unstyled.end;
+      return { type: 'submitEdit', operation: { ...unstyled, mark, applied, end } };
     }),
-  { type: 'submitEdit', operation: { ...operations.setMark, url: 'http://example.com', start: { element: { replica: 2, counter: 7 }, side: 'after' } } },
+  ...(['bold', 'italic', 'strikethrough'] as const).map((mark): ClientMessage => {
+    const { url: _, ...unstyled } = operations.setMark;
+    return { type: 'submitEdit', operation: { ...unstyled, mark, end: { element: { replica: 1, counter: 16 }, side: 'before' } } };
+  }),
+  { type: 'submitEdit', operation: { ...operations.setMark, url: 'http://example.com', start: { element: { replica: 2, counter: 7 }, side: 'before' } } },
   ...['HTTPS://alice:pw@xn--fsq.example:8443/a', 'http://localhost:65535', 'https://例え.jp.?q', 'http://192.168.0.1#top'].map(
     (url): ClientMessage => ({ type: 'submitEdit', operation: { ...operations.setMark, url } }),
   ),
@@ -288,8 +294,7 @@ describe('every operation', () => {
   }
 
   // The JSON of version 1, which a session log may still hold: it is read as the same operation in
-  // the current version. A join of version 1 had no join point and joined only neighbours, so it
-  // reads as a join point right before the marker of the joined block.
+  // the current version, but for a join, which is refused below.
   const version1: readonly [string, Operation][] = [
     [stored.insertBlock.replace('"version":2', '"version":1'), operations.insertBlock],
     [stored.deleteText.replace('"version":2', '"version":1'), operations.deleteText],
@@ -523,7 +528,7 @@ describe('a message from the client is refused when', () => {
     ['a style Markdown cannot express', mark({ mark: 'underline' }), 'message.operation.mark'],
     ['a link applied without its URL', mark({ url: undefined }), 'message.operation.url'],
     ['a link removed with a URL', mark({ applied: false }), 'message.operation'],
-    ['a bold with a URL', mark({ mark: 'bold' }), 'message.operation'],
+    ['a bold with a URL', mark({ mark: 'bold', end: null }), 'message.operation'],
     ['a URL that is not http or https', mark({ url: 'javascript:alert(1)' }), 'message.operation.url'],
     ['a URL with a space', mark({ url: 'https://example.com/a b' }), 'message.operation.url'],
     ['a URL with a control character', mark({ url: 'https://example.com/\u0000' }), 'message.operation.url'],
@@ -535,6 +540,11 @@ describe('a message from the client is refused when', () => {
     ['a URL whose host is not an IPv6 address', mark({ url: 'https://[:::]' }), 'message.operation.url'],
     ['a URL whose host is not an IPv4 address', mark({ url: 'http://256.1.1.1' }), 'message.operation.url'],
     ['a URL whose port is out of range', mark({ url: 'https://example.com:99999' }), 'message.operation.url'],
+    ['a URL whose host ends with a number', mark({ url: 'https://example.123' }), 'message.operation.url'],
+    ['a start after an element, which would grow', mark({ start: { element: { replica: 1, counter: 12 }, side: 'after' } }), 'message.operation.start.side'],
+    ['a link that grows at its end', mark({ end: null }), 'message.operation.end'],
+    ['an inline code that grows at its end', mark({ mark: 'code', url: undefined, end: { element: { replica: 1, counter: 16 }, side: 'before' } }), 'message.operation.end'],
+    ['a bold that does not grow at its end', mark({ mark: 'bold', url: undefined }), 'message.operation.end'],
     ['applied is not a boolean', mark({ applied: 'yes' }), 'message.operation.applied'],
     ['an anchor on a side that is neither before nor after', mark({ start: { element: { replica: 1, counter: 12 }, side: 'left' } }), 'message.operation.start.side'],
     ['an anchor on an element after the operation', mark({ id: self, end: { element: { replica: 2, counter: 60 }, side: 'after' } }), 'message.operation.end.element'],

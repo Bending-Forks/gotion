@@ -38,7 +38,7 @@ import {
   type Snapshot,
   type TreePlace,
 } from './protocol.ts';
-import { decodeBlockContent, MARKS } from './schema.ts';
+import { decodeBlockContent, GROWING_MARKS, MARKS } from './schema.ts';
 
 /**
  * The number of characters of a text: its Unicode code points. A character outside the Basic
@@ -291,6 +291,14 @@ function operation(value: unknown, path: string, oldest: number = PROTOCOL_VERSI
       const applied = boolean(fields['applied'], `${path}.applied`);
       const start = anchor(fields['start'], `${path}.start`, self);
       const end = fields['end'] === null ? null : anchor(fields['end'], `${path}.end`, self);
+      // The edges follow the rules of the style, whoever built the operation: no style grows at its
+      // start, and inline code and links never grow at their end.
+      if (start.side !== 'before') {
+        throw new ProtocolError(`${path}.start.side`, 'is not before the first character');
+      }
+      if (GROWING_MARKS.includes(mark) ? end !== null && end.side !== 'before' : end?.side !== 'after') {
+        throw new ProtocolError(`${path}.end`, `does not end a mark of ${mark} by the rules of its style`);
+      }
       if (mark === 'link' && applied) {
         return { type, version, id: self, mark, applied, url: link(fields['url'], `${path}.url`), start, end };
       }
@@ -316,13 +324,15 @@ function anchor(value: unknown, path: string, self: Id): Anchor {
 const LINK = /^https?:\/\/(?:[^\s/?#@]*@)?([^\s/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#]\S*)?$/iu;
 const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u;
 const OCTET = /^\d{1,3}$/u;
+const NUMBER = /^\d+$/u;
 
 function link(value: unknown, path: string): string {
   const url = name(value, path);
   const [, host = '', port = '0'] = LINK.exec(url) ?? [];
   const labels = host.replace(/\.$/u, '').split('.');
-  const valid = labels.every((label) => OCTET.test(label))
-    ? labels.length === 4 && labels.every((label) => Number(label) <= 255)
+  // A host whose last label is a number is read as an IPv4 address, as browsers read it.
+  const valid = NUMBER.test(labels.at(-1) ?? '')
+    ? labels.length === 4 && labels.every((label) => OCTET.test(label) && Number(label) <= 255)
     : labels.every((label) => LABEL.test(label));
   if (!valid || Number(port) > 65_535) {
     throw new ProtocolError(path, 'is not an http or https URL with a host name or an IPv4 address and without whitespace');
