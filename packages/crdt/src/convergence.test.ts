@@ -407,8 +407,8 @@ function simulate(seed: number, reached: Reached): void {
       return first === undefined ? undefined : client.erase(line.characters.slice(from, from + random.between(1, 4)));
     }
     if (roll < 0.47) {
-      // Enter where the rest of the text shown is one run of the sequence, which the new marker takes whole.
-      // and with the key of the divided block the new one comes right after it.
+      // Enter where the rest of the text shown is one run of the sequence, which the new marker takes
+      // whole, and where the new block, with the key of the divided one, comes right after it.
       const at = line.characters.findIndex(
         (character, index) =>
           index >= from && client.runEnd(line.characters, index, visible, order()) === line.characters.length - 1 && client.dividesInPlace(line.block, character, order()),
