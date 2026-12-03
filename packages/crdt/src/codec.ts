@@ -70,7 +70,7 @@ export function encodeOperation(value: Operation): string {
  * @throws {ProtocolError} if it is not a valid operation.
  */
 export function decodeOperation(value: unknown): Operation {
-  return operation(value, 'operation');
+  return operation(value, 'operation', 1);
 }
 
 /**
@@ -137,9 +137,8 @@ function clientMessage(value: unknown, path: string): ClientMessage {
       object(value, path, ['type']);
       return { type };
     case 'submitEdit': {
-      // A client speaks the current version, so an operation it submits is in it too.
       const fields = object(value, path, ['type', 'operation']);
-      return { type, operation: operation(fields['operation'], `${path}.operation`, PROTOCOL_VERSION) };
+      return { type, operation: operation(fields['operation'], `${path}.operation`) };
     }
     default:
       throw new ProtocolError(`${path}.type`, `is not a message from the client: ${JSON.stringify(type)}`);
@@ -195,9 +194,10 @@ function serverMessage(value: unknown, path: string): ServerMessage {
 
 /**
  * Reads an operation of the current version, or of an older one from `oldest` on, such as those a
- * session log may still hold, and returns it in the current version.
+ * session log may still hold, and returns it in the current version. A message and a write take the
+ * current version only, since a client and Editing speak it.
  */
-function operation(value: unknown, path: string, oldest = 1): Operation {
+function operation(value: unknown, path: string, oldest: number = PROTOCOL_VERSION): Operation {
   // The version first: an operation of another version may have a type or fields this one lacks.
   const read = integer(record(value, path)['version'], `${path}.version`, 1);
   if (read > PROTOCOL_VERSION || read < oldest) {
@@ -247,12 +247,10 @@ function operation(value: unknown, path: string, oldest = 1): Operation {
     }
     case 'joinBlock': {
       if (read === 1) {
-        // Version 1 joined only neighbours, by removing the marker: the same text shows with the
-        // join point right before that marker.
-        const fields = object(value, path, ['type', 'version', 'id', 'block']);
-        const self = id(fields['id'], `${path}.id`);
-        const block = reference(fields['block'], `${path}.block`, self);
-        return { type, version, id: self, block, at: { parent: block, side: 'left' } };
+        // Version 1 removed the marker of the joined block. No join point shows the same text in
+        // every case, since a character typed at the same time right before that marker may come
+        // after the join point, and no session log holds such a join.
+        throw new UnsupportedVersionError(`${path}.version`, read, PROTOCOL_VERSION);
       }
       const fields = object(value, path, ['type', 'version', 'id', 'block', 'at']);
       const self = id(fields['id'], `${path}.id`);
@@ -311,16 +309,23 @@ function anchor(value: unknown, path: string, self: Id): Anchor {
   return { element: reference(fields['element'], `${path}.element`, self), side: oneOf(fields['side'], `${path}.side`, ANCHOR_SIDES) };
 }
 
-// An absolute http or https URL with a host, a name of letters, digits and hyphens or an IPv6
-// address, and no whitespace, so that no other scheme, such as javascript:, reaches a page through
-// a link. The library has no URL parser, since it runs on neither the browser nor Node.js types.
-const LINK =
-  /^https?:\/\/(?:[^\s/?#@]*@)?(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)*\.?|\[[\p{N}a-f:.]+\])(?::\d{1,5})?(?:[/?#]\S*)?$/iu;
+// An absolute http or https URL with a host and no whitespace, so that no other scheme, such as
+// javascript:, reaches a page through a link. The host is a name of labels of letters, digits and
+// hyphens, or an IPv4 address; an IPv6 address is refused, to keep the check short. The library
+// has no URL parser, since it runs on neither the browser nor Node.js types.
+const LINK = /^https?:\/\/(?:[^\s/?#@]*@)?([^\s/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#]\S*)?$/iu;
+const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u;
+const OCTET = /^\d{1,3}$/u;
 
 function link(value: unknown, path: string): string {
   const url = name(value, path);
-  if (!LINK.test(url)) {
-    throw new ProtocolError(path, 'is not an http or https URL without whitespace');
+  const [, host = '', port = '0'] = LINK.exec(url) ?? [];
+  const labels = host.replace(/\.$/u, '').split('.');
+  const valid = labels.every((label) => OCTET.test(label))
+    ? labels.length === 4 && labels.every((label) => Number(label) <= 255)
+    : labels.every((label) => LABEL.test(label));
+  if (!valid || Number(port) > 65_535) {
+    throw new ProtocolError(path, 'is not an http or https URL with a host name or an IPv4 address and without whitespace');
   }
   return url;
 }

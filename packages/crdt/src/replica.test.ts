@@ -333,6 +333,44 @@ describe('Replica, the other cases', () => {
     assert.deepEqual(texts(p.carol.replica.blocks()), ['abc!', 'd']);
   });
 
+  test('a join right after a page block at the top of the page has no effect, since no text comes before it', () => {
+    const alice = new Client(1);
+    const page = alice.insertBlock(null, { parent: null, key: 'a0' }, { type: 'pageBlock', subPage: 'workspace-1/page-2' });
+    const block = alice.insertBlock(page.id, { parent: null, key: 'a1' });
+    alice.type(block.id, 'red');
+    alice.join(block.id, page.id);
+
+    assert.deepEqual(texts(alice.replica.blocks()), ['', 'red']);
+  });
+
+  test('a block divided in a text joined to it from earlier in the sequence goes after it only with a key of its own', () => {
+    const p = page('cd', 'ab');
+    const place: TreePlace = { parent: null, key: keyBetween(null, p.place('cd').key) };
+    p.bob.receive(p.alice.move(p.block('ab'), place), p.alice.join(p.block('cd'), p.end('ab')));
+    assert.deepEqual(texts(p.bob.replica.blocks()), ['abcd']);
+
+    p.alice.insertBlock(p.char('cd', 0), place);
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['d', 'abc']);
+    p.bob.insertBlock(p.char('cd', 0), { parent: null, key: keyBetween(place.key, null) });
+    assert.deepEqual(texts(p.bob.replica.blocks()), ['abc', 'd']);
+  });
+
+  test('a move that would close a cycle is reported by the replica that applies it or does it again', () => {
+    const p = page('a', 'b');
+    const x = p.alice.move(p.block('a'), { parent: p.block('b'), key: 'a0' });
+    const y = p.bob.move(p.block('b'), { parent: p.block('a'), key: 'a0' });
+    assert.deepEqual([x.id.counter, x.id.replica < y.id.replica], [y.id.counter, true]);
+
+    const first = new Replica();
+    const second = new Replica();
+    for (const operation of p.base) {
+      first.apply(operation);
+      second.apply(operation);
+    }
+    assert.deepEqual([first.apply(x), first.apply(y)], [[], [y.id]]);
+    assert.deepEqual([second.apply(y), second.apply(x)], [[], [y.id]]);
+  });
+
   test('the anchors of a mark are refused when its last character comes before its first one in the sequence', () => {
     const p = page('red', 'green', 'blue');
     p.alice.move(p.block('blue'), { parent: null, key: keyBetween(p.place('red').key, p.place('green').key) });

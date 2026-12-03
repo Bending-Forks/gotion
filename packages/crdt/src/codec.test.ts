@@ -138,7 +138,7 @@ const otherClientMessages: readonly ClientMessage[] = [
       return { type: 'submitEdit', operation: { ...unstyled, mark, applied, end: null } };
     }),
   { type: 'submitEdit', operation: { ...operations.setMark, url: 'http://example.com', start: { element: { replica: 2, counter: 7 }, side: 'after' } } },
-  ...['HTTPS://alice:pw@xn--fsq.example:8443/a', 'http://[::1]:8080', 'https://例え.jp?q', 'http://192.168.0.1#top'].map(
+  ...['HTTPS://alice:pw@xn--fsq.example:8443/a', 'http://localhost:65535', 'https://例え.jp.?q', 'http://192.168.0.1#top'].map(
     (url): ClientMessage => ({ type: 'submitEdit', operation: { ...operations.setMark, url } }),
   ),
 ];
@@ -293,10 +293,6 @@ describe('every operation', () => {
   const version1: readonly [string, Operation][] = [
     [stored.insertBlock.replace('"version":2', '"version":1'), operations.insertBlock],
     [stored.deleteText.replace('"version":2', '"version":1'), operations.deleteText],
-    [
-      '{"type":"joinBlock","version":1,"id":{"replica":3,"counter":11},"block":{"replica":2,"counter":7}}',
-      { ...operations.joinBlock, at: { parent: { replica: 2, counter: 7 }, side: 'left' } },
-    ],
   ];
 
   for (const [json, operation] of version1) {
@@ -305,11 +301,14 @@ describe('every operation', () => {
     });
   }
 
-  test('of version 1 is refused with the fields or the types of version 2', () => {
+  test('of version 1 is refused when it is a join, which has no exact form in version 2', () => {
     assert.throws(
-      () => decodeOperation(JSON.parse(stored.joinBlock.replace('"version":2', '"version":1'))),
-      (error: unknown) => error instanceof ProtocolError && error.path === 'operation',
+      () => decodeOperation(JSON.parse('{"type":"joinBlock","version":1,"id":{"replica":3,"counter":11},"block":{"replica":2,"counter":7}}')),
+      (error: unknown) => error instanceof UnsupportedVersionError && error.path === 'operation.version' && error.version === 1,
     );
+  });
+
+  test('of version 1 is refused with the fields or the types of version 2', () => {
     assert.throws(
       () => decodeOperation(JSON.parse(stored.setMark.replace('"version":2', '"version":1'))),
       (error: unknown) => error instanceof ProtocolError && error.path === 'operation.type',
@@ -358,6 +357,17 @@ describe('the version of the protocol', () => {
       (error: unknown) => error instanceof UnsupportedVersionError && error.path === 'message.operation.version' && error.version === 1,
     );
     assert.deepEqual(decodeOperation(older), operations.insertBlock);
+  });
+
+  test('of an older operation relayed, in a snapshot or written is told apart', () => {
+    const older = { ...operations.insertBlock, version: 1 };
+    const isOlder = (path: string) => (error: unknown) => error instanceof UnsupportedVersionError && error.path === path && error.version === 1;
+    assert.throws(() => decodeServerMessage(JSON.stringify({ type: 'relayed', seq: 1, operation: older })), isOlder('message.operation.version'));
+    assert.throws(
+      () => decodeServerMessage(JSON.stringify({ type: 'sessionJoined', replica: 1, seq: 1, snapshot: { operations: [older] } })),
+      isOlder('message.snapshot.operations[0].version'),
+    );
+    assert.throws(() => encodeOperation(older as unknown as Operation), isOlder('operation.version'));
   });
 
   test('of a newer operation is told apart, whatever its type', () => {
@@ -521,6 +531,10 @@ describe('a message from the client is refused when', () => {
     ['a URL with a port and no host', mark({ url: 'https://:443' }), 'message.operation.url'],
     ['a URL with a user and no host', mark({ url: 'https://alice@/a' }), 'message.operation.url'],
     ['a URL whose host is not a name', mark({ url: 'https://exa_mple..com' }), 'message.operation.url'],
+    ['a URL whose host is an IPv6 address', mark({ url: 'https://[::1]' }), 'message.operation.url'],
+    ['a URL whose host is not an IPv6 address', mark({ url: 'https://[:::]' }), 'message.operation.url'],
+    ['a URL whose host is not an IPv4 address', mark({ url: 'http://256.1.1.1' }), 'message.operation.url'],
+    ['a URL whose port is out of range', mark({ url: 'https://example.com:99999' }), 'message.operation.url'],
     ['applied is not a boolean', mark({ applied: 'yes' }), 'message.operation.applied'],
     ['an anchor on a side that is neither before nor after', mark({ start: { element: { replica: 1, counter: 12 }, side: 'left' } }), 'message.operation.start.side'],
     ['an anchor on an element after the operation', mark({ id: self, end: { element: { replica: 2, counter: 60 }, side: 'after' } }), 'message.operation.end.element'],

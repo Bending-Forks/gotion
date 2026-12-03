@@ -386,6 +386,10 @@ function takeJoinPoints(joinPoints: readonly Element[], owners: ReadonlyMap<Elem
       continue;
     }
     let owner = owners.get(point);
+    if (owner === undefined) {
+      // No text comes before it, so it would show the text nowhere.
+      continue;
+    }
     while (owner !== undefined && idKey(owner.marker.id) !== joined) {
       const next = shownAt.get(idKey(owner.marker.id));
       owner = next === undefined ? undefined : owners.get(next);

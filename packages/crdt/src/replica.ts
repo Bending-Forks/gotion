@@ -36,10 +36,12 @@ export class Replica {
   /**
    * Applies `operation` to the page.
    *
+   * @returns the moves that have no effect because they would close a cycle: the one applied, or
+   *   the moves with greater ids that it undid and did again after it (see `Tree.move`).
    * @throws {Error} if it refers to an element or a block that the page does not hold; the page is
    *   then left as it was.
    */
-  apply(operation: Operation): void {
+  apply(operation: Operation): Id[] {
     switch (operation.type) {
       case 'insertBlock':
         // The parent in the tree first: the sequence checks the position before it changes, the tree
@@ -54,8 +56,7 @@ export class Replica {
         this.#set(operation.block, operation.id, operation.content);
         break;
       case 'moveBlock':
-        this.#tree.move(operation.id, operation.block, operation.place);
-        break;
+        return this.#tree.move(operation.id, operation.block, operation.place);
       case 'deleteBlock':
         this.#tree.delete(operation.id, operation.block);
         this.#sequence.deleteBlock(operation.block);
@@ -73,6 +74,7 @@ export class Replica {
         this.#sequence.setMark(operation);
         break;
     }
+    return [];
   }
 
   /** Where an element goes to come right after `after`, or at the start of the page when `after` is `null`. */
