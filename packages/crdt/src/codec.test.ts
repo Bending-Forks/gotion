@@ -138,6 +138,9 @@ const otherClientMessages: readonly ClientMessage[] = [
       return { type: 'submitEdit', operation: { ...unstyled, mark, applied, end: null } };
     }),
   { type: 'submitEdit', operation: { ...operations.setMark, url: 'http://example.com', start: { element: { replica: 2, counter: 7 }, side: 'after' } } },
+  ...['HTTPS://alice:pw@xn--fsq.example:8443/a', 'http://[::1]:8080', 'https://例え.jp?q', 'http://192.168.0.1#top'].map(
+    (url): ClientMessage => ({ type: 'submitEdit', operation: { ...operations.setMark, url } }),
+  ),
 ];
 
 const otherServerMessages: readonly ServerMessage[] = [
@@ -348,6 +351,15 @@ describe('the version of the protocol', () => {
     );
   });
 
+  test('of an older operation that a client submits is told apart, though the session log may hold it', () => {
+    const older = JSON.parse(encodeOperation(operations.insertBlock).replace('"version":2', '"version":1')) as unknown;
+    assert.throws(
+      () => decodeClientMessage(JSON.stringify({ type: 'submitEdit', operation: older })),
+      (error: unknown) => error instanceof UnsupportedVersionError && error.path === 'message.operation.version' && error.version === 1,
+    );
+    assert.deepEqual(decodeOperation(older), operations.insertBlock);
+  });
+
   test('of a newer operation is told apart, whatever its type', () => {
     assert.throws(
       () => decodeClientMessage(JSON.stringify({ type: 'submitEdit', operation: { type: 'moveText', version: 3 } })),
@@ -506,6 +518,9 @@ describe('a message from the client is refused when', () => {
     ['a URL with a space', mark({ url: 'https://example.com/a b' }), 'message.operation.url'],
     ['a URL with a control character', mark({ url: 'https://example.com/\u0000' }), 'message.operation.url'],
     ['a URL with no host', mark({ url: 'https://' }), 'message.operation.url'],
+    ['a URL with a port and no host', mark({ url: 'https://:443' }), 'message.operation.url'],
+    ['a URL with a user and no host', mark({ url: 'https://alice@/a' }), 'message.operation.url'],
+    ['a URL whose host is not a name', mark({ url: 'https://exa_mple..com' }), 'message.operation.url'],
     ['applied is not a boolean', mark({ applied: 'yes' }), 'message.operation.applied'],
     ['an anchor on a side that is neither before nor after', mark({ start: { element: { replica: 1, counter: 12 }, side: 'left' } }), 'message.operation.start.side'],
     ['an anchor on an element after the operation', mark({ id: self, end: { element: { replica: 2, counter: 60 }, side: 'after' } }), 'message.operation.end.element'],

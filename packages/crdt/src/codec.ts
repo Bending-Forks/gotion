@@ -137,8 +137,9 @@ function clientMessage(value: unknown, path: string): ClientMessage {
       object(value, path, ['type']);
       return { type };
     case 'submitEdit': {
+      // A client speaks the current version, so an operation it submits is in it too.
       const fields = object(value, path, ['type', 'operation']);
-      return { type, operation: operation(fields['operation'], `${path}.operation`) };
+      return { type, operation: operation(fields['operation'], `${path}.operation`, PROTOCOL_VERSION) };
     }
     default:
       throw new ProtocolError(`${path}.type`, `is not a message from the client: ${JSON.stringify(type)}`);
@@ -193,13 +194,13 @@ function serverMessage(value: unknown, path: string): ServerMessage {
 }
 
 /**
- * Reads an operation of the current version, or of an older one that a session log may still hold,
- * and returns it in the current version.
+ * Reads an operation of the current version, or of an older one from `oldest` on, such as those a
+ * session log may still hold, and returns it in the current version.
  */
-function operation(value: unknown, path: string): Operation {
+function operation(value: unknown, path: string, oldest = 1): Operation {
   // The version first: an operation of another version may have a type or fields this one lacks.
   const read = integer(record(value, path)['version'], `${path}.version`, 1);
-  if (read > PROTOCOL_VERSION) {
+  if (read > PROTOCOL_VERSION || read < oldest) {
     throw new UnsupportedVersionError(`${path}.version`, read, PROTOCOL_VERSION);
   }
   const version = PROTOCOL_VERSION;
@@ -310,9 +311,11 @@ function anchor(value: unknown, path: string, self: Id): Anchor {
   return { element: reference(fields['element'], `${path}.element`, self), side: oneOf(fields['side'], `${path}.side`, ANCHOR_SIDES) };
 }
 
-// An absolute http or https URL with a host, and no whitespace, so that no other scheme, such as
-// javascript:, reaches a page through a link.
-const LINK = /^https?:\/\/[^\s/?#]+[^\s]*$/iu;
+// An absolute http or https URL with a host, a name of letters, digits and hyphens or an IPv6
+// address, and no whitespace, so that no other scheme, such as javascript:, reaches a page through
+// a link. The library has no URL parser, since it runs on neither the browser nor Node.js types.
+const LINK =
+  /^https?:\/\/(?:[^\s/?#@]*@)?(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)*\.?|\[[\p{N}a-f:.]+\])(?::\d{1,5})?(?:[/?#]\S*)?$/iu;
 
 function link(value: unknown, path: string): string {
   const url = name(value, path);
