@@ -18,11 +18,14 @@ export {
   type ToDoContent,
 } from './schema.ts';
 export {
+  ANCHOR_SIDES,
   CLOSE_CODES,
   PROTOCOL_VERSION,
   REFUSAL_REASONS,
   SIDES,
   type Ack,
+  type Anchor,
+  type AnchorSide,
   type ClientMessage,
   type DeleteBlock,
   type DeleteText,
@@ -42,6 +45,7 @@ export {
   type ServerMessage,
   type SessionClosed,
   type SessionJoined,
+  type SetMark,
   type Side,
   type Snapshot,
   type SubmitEdit,

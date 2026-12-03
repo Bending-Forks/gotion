@@ -82,6 +82,16 @@ const operations: { readonly [T in Operation['type']]: Extract<Operation, { type
       { replica: 2, counter: 20, length: 1 },
     ],
   },
+  setMark: {
+    type: 'setMark',
+    version: 2,
+    id: { replica: 1, counter: 31 },
+    mark: 'link',
+    applied: true,
+    url: 'https://example.com/a?b=c#d',
+    start: { element: { replica: 1, counter: 12 }, side: 'before' },
+    end: { element: { replica: 1, counter: 15 }, side: 'after' },
+  },
 };
 
 const clientMessages: { readonly [T in ClientMessage['type']]: Extract<ClientMessage, { type: T }> } = {
@@ -121,6 +131,13 @@ const otherClientMessages: readonly ClientMessage[] = [
     type: 'submitEdit',
     operation: { ...operations.insertText, at: { parent: { replica: 1, counter: 3 }, side: 'left' } },
   },
+  ...MARKS.flatMap((mark) => [true, false].map((applied) => ({ mark, applied })))
+    .filter(({ mark, applied }) => mark !== 'link' || !applied)
+    .map(({ mark, applied }): ClientMessage => {
+      const { url: _, ...unstyled } = operations.setMark;
+      return { type: 'submitEdit', operation: { ...unstyled, mark, applied, end: null } };
+    }),
+  { type: 'submitEdit', operation: { ...operations.setMark, url: 'http://example.com', start: { element: { replica: 2, counter: 7 }, side: 'after' } } },
 ];
 
 const otherServerMessages: readonly ServerMessage[] = [
@@ -256,6 +273,8 @@ describe('every operation', () => {
       '{"type":"insertText","version":2,"id":{"replica":1,"counter":12},"at":{"parent":{"replica":2,"counter":7},"side":"right"},"text":"Ciao 👋\\nmondo\\t!"}',
     deleteText:
       '{"type":"deleteText","version":2,"id":{"replica":1,"counter":30},"ranges":[{"replica":1,"counter":12,"length":4},{"replica":2,"counter":20,"length":1}]}',
+    setMark:
+      '{"type":"setMark","version":2,"id":{"replica":1,"counter":31},"mark":"link","applied":true,"url":"https://example.com/a?b=c#d","start":{"element":{"replica":1,"counter":12},"side":"before"},"end":{"element":{"replica":1,"counter":15},"side":"after"}}',
   };
 
   for (const [type, json] of Object.entries(stored) as [Operation['type'], string][]) {
@@ -283,10 +302,14 @@ describe('every operation', () => {
     });
   }
 
-  test('of version 1 is refused with the fields of version 2', () => {
+  test('of version 1 is refused with the fields or the types of version 2', () => {
     assert.throws(
       () => decodeOperation(JSON.parse(stored.joinBlock.replace('"version":2', '"version":1'))),
       (error: unknown) => error instanceof ProtocolError && error.path === 'operation',
+    );
+    assert.throws(
+      () => decodeOperation(JSON.parse(stored.setMark.replace('"version":2', '"version":1'))),
+      (error: unknown) => error instanceof ProtocolError && error.path === 'operation.type',
     );
   });
 
@@ -409,6 +432,7 @@ function refuses(decode: (json: string) => unknown, value: unknown, path: string
 
 const submit = (operation: unknown): unknown => ({ type: 'submitEdit', operation });
 const update = (content: unknown): unknown => submit({ ...operations.updateBlock, content });
+const mark = (fields: object): unknown => submit({ ...operations.setMark, ...fields });
 const self = { replica: 1, counter: 50 };
 
 describe('a message from the client is refused when', () => {
@@ -473,6 +497,19 @@ describe('a message from the client is refused when', () => {
     ['a page block has an empty sub-page', update({ type: 'pageBlock', subPage: '' }), 'message.operation.content.subPage'],
     ['a page block has a control character in its sub-page', update({ type: 'pageBlock', subPage: 'p\u0001' }), 'message.operation.content.subPage'],
     ['a page block has a field too many', update({ type: 'pageBlock', subPage: 'p', title: 'T' }), 'message.operation.content'],
+    ['a join point comes after the operation', submit({ ...operations.joinBlock, id: self, at: { parent: { replica: 2, counter: 51 }, side: 'right' } }), 'message.operation.at.parent'],
+    ['a style Markdown cannot express', mark({ mark: 'underline' }), 'message.operation.mark'],
+    ['a link applied without its URL', mark({ url: undefined }), 'message.operation.url'],
+    ['a link removed with a URL', mark({ applied: false }), 'message.operation'],
+    ['a bold with a URL', mark({ mark: 'bold' }), 'message.operation'],
+    ['a URL that is not http or https', mark({ url: 'javascript:alert(1)' }), 'message.operation.url'],
+    ['a URL with a space', mark({ url: 'https://example.com/a b' }), 'message.operation.url'],
+    ['a URL with a control character', mark({ url: 'https://example.com/\u0000' }), 'message.operation.url'],
+    ['a URL with no host', mark({ url: 'https://' }), 'message.operation.url'],
+    ['applied is not a boolean', mark({ applied: 'yes' }), 'message.operation.applied'],
+    ['an anchor on a side that is neither before nor after', mark({ start: { element: { replica: 1, counter: 12 }, side: 'left' } }), 'message.operation.start.side'],
+    ['an anchor on an element after the operation', mark({ id: self, end: { element: { replica: 2, counter: 60 }, side: 'after' } }), 'message.operation.end.element'],
+    ['a start at the end of the sequence', mark({ start: null }), 'message.operation.start'],
   ];
 
   for (const [name, value, path] of cases) {

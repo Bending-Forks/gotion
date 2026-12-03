@@ -10,6 +10,7 @@
 import type { Id, IdRange, PositionKey, UserId } from './ids.ts';
 import {
   array,
+  boolean,
   integer,
   name,
   object,
@@ -23,9 +24,11 @@ import {
 } from './json.ts';
 import { integerLength, SMALLEST_KEY } from './keys.ts';
 import {
+  ANCHOR_SIDES,
   PROTOCOL_VERSION,
   REFUSAL_REASONS,
   SIDES,
+  type Anchor,
   type ClientMessage,
   type JoinSession,
   type Operation,
@@ -35,7 +38,7 @@ import {
   type Snapshot,
   type TreePlace,
 } from './protocol.ts';
-import { decodeBlockContent } from './schema.ts';
+import { decodeBlockContent, MARKS } from './schema.ts';
 
 /**
  * The number of characters of a text: its Unicode code points. A character outside the Basic
@@ -279,9 +282,44 @@ function operation(value: unknown, path: string): Operation {
         ranges: array(fields['ranges'], `${path}.ranges`, 1, (range, at) => idRange(range, at, self)),
       };
     }
+    case 'setMark': {
+      if (read === 1) {
+        throw new ProtocolError(`${path}.type`, 'is not an operation of version 1');
+      }
+      const fields = object(value, path, ['type', 'version', 'id', 'mark', 'applied', 'start', 'end'], ['url']);
+      const self = id(fields['id'], `${path}.id`);
+      const mark = oneOf(fields['mark'], `${path}.mark`, MARKS);
+      const applied = boolean(fields['applied'], `${path}.applied`);
+      const start = anchor(fields['start'], `${path}.start`, self);
+      const end = fields['end'] === null ? null : anchor(fields['end'], `${path}.end`, self);
+      if (mark === 'link' && applied) {
+        return { type, version, id: self, mark, applied, url: link(fields['url'], `${path}.url`), start, end };
+      }
+      if (fields['url'] !== undefined) {
+        throw new ProtocolError(path, 'has a URL, which only a link that it applies has');
+      }
+      return { type, version, id: self, mark, applied, start, end };
+    }
     default:
       throw new ProtocolError(`${path}.type`, `is not an operation: ${JSON.stringify(type)}`);
   }
+}
+
+function anchor(value: unknown, path: string, self: Id): Anchor {
+  const fields = object(value, path, ['element', 'side']);
+  return { element: reference(fields['element'], `${path}.element`, self), side: oneOf(fields['side'], `${path}.side`, ANCHOR_SIDES) };
+}
+
+// An absolute http or https URL with a host, and no whitespace, so that no other scheme, such as
+// javascript:, reaches a page through a link.
+const LINK = /^https?:\/\/[^\s/?#]+[^\s]*$/iu;
+
+function link(value: unknown, path: string): string {
+  const url = name(value, path);
+  if (!LINK.test(url)) {
+    throw new ProtocolError(path, 'is not an http or https URL without whitespace');
+  }
+  return url;
 }
 
 // The version of a client, which must be the current one.

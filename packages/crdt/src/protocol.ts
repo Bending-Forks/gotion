@@ -11,12 +11,12 @@
  */
 
 import type { BlockId, Id, IdRange, PositionKey, ReplicaId, Seq, UserId } from './ids.ts';
-import type { BlockContent } from './schema.ts';
+import type { BlockContent, Mark } from './schema.ts';
 
 /**
  * The version of the protocol that this package writes. It reads the operations of older versions
  * too, as the session log may hold them, and gives them back in this version; a client must speak
- * this one. Version 2 added the join point of {@link JoinBlock}.
+ * this one. Version 2 added the join point of {@link JoinBlock} and the marks of {@link SetMark}.
  */
 export const PROTOCOL_VERSION = 2;
 
@@ -158,6 +158,47 @@ export type DeleteText = {
   readonly ranges: readonly IdRange[];
 };
 
+/** The sides of an element of the sequence that an end of a mark is anchored to. */
+export const ANCHOR_SIDES = ['before', 'after'] as const;
+
+/** The side of an element of the sequence that an end of a mark is anchored to. */
+export type AnchorSide = (typeof ANCHOR_SIDES)[number];
+
+/**
+ * An end of a mark: the point right before or right after an element of the sequence, a character,
+ * the marker of a block or a join point, deleted or not. An element inserted later between two
+ * others comes after the point after the first one and before the point before the second one.
+ */
+export type Anchor = { readonly element: Id; readonly side: AnchorSide };
+
+/**
+ * Applies a style to the text between `start` and `end`, or removes it: a mark over the characters
+ * of the sequence, as in Peritext (Litt et al.), with no style kept on each character (ADR-01). The
+ * style of a character comes from the marks of that style that cover it, those that reach it after
+ * it was typed included, so a character typed in the middle of a mark at the same time takes its
+ * style on every replica. Of those marks, the one with the greatest id wins, applying or removing
+ * the style, or applying a link with its URL.
+ *
+ * The start is anchored before the first character. Bold, italic and strikethrough grow at their
+ * end but not at their start, so the end is anchored before the element that follows the last
+ * character, or at the end of the sequence (`null`) when no element follows it; inline code and
+ * links never grow, so their end is anchored after the last character. A removal follows the same
+ * rules (see `Replica.anchors`).
+ */
+export type SetMark = {
+  readonly type: 'setMark';
+  readonly version: ProtocolVersion;
+  readonly id: Id;
+  readonly mark: Mark;
+  /** Whether it applies the style or removes it. */
+  readonly applied: boolean;
+  /** The URL of the link it applies, `http` or `https`; only a link that it applies has one. */
+  readonly url?: string;
+  readonly start: Anchor;
+  /** The end of the mark, or `null` for the end of the sequence. */
+  readonly end: Anchor | null;
+};
+
 /**
  * An operation of the CRDT: an edit that a collaborator submits and that every replica applies.
  * The operations are generic, so a new type of block needs none of its own (QA-09).
@@ -166,7 +207,7 @@ export type DeleteText = {
  * decoders refuse one that does not. A replica applies an operation once: one whose id it already
  * holds is ignored.
  */
-export type Operation = InsertBlock | UpdateBlock | MoveBlock | DeleteBlock | JoinBlock | InsertText | DeleteText;
+export type Operation = InsertBlock | UpdateBlock | MoveBlock | DeleteBlock | JoinBlock | InsertText | DeleteText | SetMark;
 
 /**
  * Asks to join the session of the page of the WebSocket. A replica that reconnects sends `rejoin`
