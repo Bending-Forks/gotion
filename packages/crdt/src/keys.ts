@@ -56,6 +56,54 @@ export function keyBetween(before: PositionKey | null, after: PositionKey | null
   return next !== null && (after === null || next < after) ? next : integer + midpoint(fraction, null);
 }
 
+/**
+ * The key of a block that goes at `index` among siblings with the keys `keys`, in their order, and
+ * the new keys of the siblings that must be moved first, by their index. Between two siblings with
+ * different keys the block takes a key between them and no sibling moves. Between two siblings
+ * with the same key no key goes, so the siblings with that key on the side of `index` that has
+ * fewer of them, after it on a tie, move first to keys of their own, in their order, between that
+ * key and the next one on that side, and the block takes a key between theirs and that key.
+ *
+ * @throws {Error} if `index` is not between 0 and the number of keys, or the keys around it are not in order.
+ */
+export function insertionKeys(
+  keys: readonly PositionKey[],
+  index: number,
+): { readonly key: PositionKey; readonly moves: readonly { readonly index: number; readonly key: PositionKey }[] } {
+  if (!Number.isInteger(index) || index < 0 || index > keys.length) {
+    throw new Error(`${index} is not a place among ${keys.length} siblings`);
+  }
+  const before = keys[index - 1] ?? null;
+  const after = keys[index] ?? null;
+  if (before === null || after === null || before !== after) {
+    return { key: keyBetween(before, after), moves: [] };
+  }
+  let first = index - 1;
+  while (keys[first - 1] === before) {
+    first--;
+  }
+  let last = index;
+  while (keys[last + 1] === before) {
+    last++;
+  }
+  /** `count` keys in order between `low` and `high`. */
+  const between = (low: PositionKey | null, high: PositionKey | null, count: number): PositionKey[] => {
+    const made: PositionKey[] = [];
+    for (let n = 0; n < count; n++) {
+      made.push(keyBetween(made.at(-1) ?? low, high));
+    }
+    return made;
+  };
+  if (last - index + 1 <= index - first) {
+    // The block, then the siblings from `index` to `last`.
+    const [key, ...moved] = between(before, keys[last + 1] ?? null, last - index + 2) as [PositionKey, ...PositionKey[]];
+    return { key, moves: moved.map((key, n) => ({ index: index + n, key })) };
+  }
+  // The siblings from `first` to `index - 1`, then the block.
+  const made = between(keys[first - 1] ?? null, before, index - first + 1);
+  return { key: made.at(-1) as PositionKey, moves: made.slice(0, -1).map((key, n) => ({ index: first + n, key })) };
+}
+
 /** The digits of a fraction between the fractions `low` and `high`, or after `low` when `high` is `null`. */
 function midpoint(low: string, high: string | null): string {
   if (high !== null) {

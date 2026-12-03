@@ -557,6 +557,21 @@ describe('Replica, joining blocks that are not neighbours', () => {
     assert.deepEqual(texts(merge(p.base, [a], [pink, b])), ['redgreen', 'blue', 'pink']);
   });
 
+  test('a block nested in a joined one shows in its place but keeps it as its parent, among the children with their keys', () => {
+    const p = prepared(['red', 'green', 'blue'], (p) => [p.alice.move(p.block('blue'), { parent: p.block('green'), key: 'a0' })]);
+    p.alice.join(p.block('green'), p.end('red'));
+    const [red, blue] = p.alice.replica.blocks();
+
+    assert.deepEqual(blue?.place, { parent: p.block('green'), key: 'a0' });
+    assert.deepEqual(p.alice.replica.children(null), [
+      { block: p.block('red'), key: p.place('red').key },
+      { block: p.block('green'), key: p.place('green').key },
+    ]);
+    const characters = (name: string) => [...name].map((character, index) => ({ id: p.char(name, index), character }));
+    const [, , , joinPoint] = red?.elements ?? [];
+    assert.deepEqual(red?.elements, [...characters('red'), { id: joinPoint?.id, joins: p.block('green'), elements: characters('green') }]);
+  });
+
   test('the blocks nested in a joined block follow a concurrent move of it', () => {
     const p = prepared(['red', 'green', 'pink', 'blue'], (p) => [p.alice.move(p.block('blue'), { parent: p.block('green'), key: 'a0' })]);
     const a = p.alice.join(p.block('green'), p.end('red'));

@@ -255,8 +255,17 @@ describe('Sequence', () => {
     const c = alice.type(pageBlock.id, 'c');
 
     assert.deepEqual(alice.sequence.blocks(), [
-      { block: first.id, joined: false, text: [{ text: 'abc', styles: {} }] },
-      { block: pageBlock.id, joined: false, text: [] },
+      {
+        block: first.id,
+        joined: false,
+        text: [{ text: 'abc', styles: {} }],
+        elements: [
+          { id: char(ab, 0), character: 'a' },
+          { id: char(ab, 1), character: 'b' },
+          { id: c.id, character: 'c' },
+        ],
+      },
+      { block: pageBlock.id, joined: false, text: [], elements: [] },
     ]);
     assert.deepEqual(merge(base, [pageBlock, c]), ['abc', '']);
   });
@@ -304,7 +313,7 @@ describe('Sequence', () => {
     assert.throws(() => sequence.deleteBlock(unknown));
     assert.throws(() => sequence.insertJoinPoint({ replica: 1, counter: 50 }, { parent: null, side: 'right' }, unknown));
     assert.throws(() => sequence.insertJoinPoint({ replica: 1, counter: 50 }, { parent: null, side: 'right' }, char(ab, 0)), 'a character is not a block');
-    assert.deepEqual(sequence.blocks(), [{ block: block.id, joined: false, text: [{ text: 'ab', styles: {} }] }]);
+    assert.deepEqual(sequence.blocks().map(({ block, text }) => ({ block, text })), [{ block: block.id, text: [{ text: 'ab', styles: {} }] }]);
   });
 
   test('a deletion that names an element the sequence does not hold deletes nothing', () => {

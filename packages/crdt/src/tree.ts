@@ -19,11 +19,17 @@
  * @module
  */
 
-import { compareIds, idKey, type BlockId, type Id } from './ids.ts';
+import { compareIds, idKey, type BlockId, type Id, type PositionKey } from './ids.ts';
 import type { TreePlace } from './protocol.ts';
 
-/** A block shown in the tree, with the blocks shown under it in their order. */
-export type TreeNode = { readonly block: BlockId; readonly children: readonly TreeNode[] };
+/**
+ * A block shown in the tree, with its place and the blocks shown under it in their order. A block
+ * that took the place of a joined one is still under it: its place names that block as its parent.
+ */
+export type TreeNode = { readonly block: BlockId; readonly place: TreePlace; readonly children: readonly TreeNode[] };
+
+/** A child of a block, or of the page, with its key. */
+export type TreeChild = { readonly block: BlockId; readonly key: PositionKey };
 
 /** An insertion or a move, as the log keeps it to undo it and do it again. */
 type Move = {
@@ -138,6 +144,28 @@ export class Tree {
    */
   blocks(markers: readonly BlockId[], joined: readonly BlockId[] = []): TreeNode[] {
     const lifted = new Set(joined.map(idKey));
+    const children = this.#children(markers);
+    const build = (parent: string): TreeNode[] =>
+      (children.get(parent) ?? []).flatMap((move) => {
+        const nodes = build(idKey(move.block));
+        return lifted.has(idKey(move.block)) ? nodes : [{ block: move.block, place: move.place, children: nodes }];
+      });
+    return build(PAGE);
+  }
+
+  /**
+   * The children of `parent`, or of the page when it is `null`, that are not deleted, in their order,
+   * the joined ones included: those are not shown, but the blocks under them show in their place.
+   *
+   * @param markers the blocks that are not deleted, in the order of their markers in the sequence.
+   * @throws {Error} if two siblings have the same key and one of them is not in `markers`.
+   */
+  children(parent: BlockId | null, markers: readonly BlockId[]): TreeChild[] {
+    return (this.#children(markers).get(parent === null ? PAGE : idKey(parent)) ?? []).map((move) => ({ block: move.block, key: move.place.key }));
+  }
+
+  /** The moves that placed the blocks that are not marked deleted, by the key of their parent, each list in the order of the tree. */
+  #children(markers: readonly BlockId[]): Map<string, Move[]> {
     const order = new Map(markers.map((block, index) => [idKey(block), index]));
     const position = (block: BlockId): number => {
       const index = order.get(idKey(block));
@@ -160,14 +188,10 @@ export class Tree {
         siblings.push(move);
       }
     }
-    const build = (parent: string): TreeNode[] =>
-      (children.get(parent) ?? [])
-        .sort((a, b) => (a.place.key < b.place.key ? -1 : a.place.key > b.place.key ? 1 : position(a.block) - position(b.block)))
-        .flatMap((move) => {
-          const children = build(idKey(move.block));
-          return lifted.has(idKey(move.block)) ? children : [{ block: move.block, children }];
-        });
-    return build(PAGE);
+    for (const siblings of children.values()) {
+      siblings.sort((a, b) => (a.place.key < b.place.key ? -1 : a.place.key > b.place.key ? 1 : position(a.block) - position(b.block)));
+    }
+    return children;
   }
 
   #require(block: BlockId | null): void {

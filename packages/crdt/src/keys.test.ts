@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
-import { keyBetween } from './index.ts';
+import { insertionKeys, keyBetween } from './index.ts';
 
 describe('keyBetween', () => {
   test('makes the key between two keys, before the first one or after the last one', () => {
@@ -38,5 +38,50 @@ describe('keyBetween', () => {
   test('refuses two keys that are not in order, since no key goes between them', () => {
     assert.throws(() => keyBetween('a1', 'a0'));
     assert.throws(() => keyBetween('a0', 'a0'));
+  });
+});
+
+describe('insertionKeys', () => {
+  test('puts a block between two siblings with different keys without moving them', () => {
+    assert.deepEqual(insertionKeys([], 0), { key: 'a0', moves: [] });
+    assert.deepEqual(insertionKeys(['a0', 'a1'], 1), { key: 'a0V', moves: [] });
+    assert.deepEqual(insertionKeys(['a0', 'a1', 'a1'], 3), { key: 'a2', moves: [] });
+    assert.deepEqual(insertionKeys(['a1', 'a1'], 0), { key: 'a0', moves: [] });
+  });
+
+  test('between two siblings with the same key, first moves those with that key on the side that has fewer', () => {
+    assert.deepEqual(insertionKeys(['a0', 'a1', 'a1', 'a1'], 3), { key: 'a2', moves: [{ index: 3, key: 'a3' }] });
+    assert.deepEqual(insertionKeys(['a1', 'a1', 'a1', 'a2'], 1), { key: 'a0V', moves: [{ index: 0, key: 'a0' }] });
+    assert.deepEqual(insertionKeys(['a1', 'a1'], 1), { key: 'a2', moves: [{ index: 1, key: 'a3' }] });
+  });
+
+  test('gives every sibling and the block a place in the order asked for', () => {
+    const cases: string[][] = [
+      ['a1', 'a1', 'a1', 'a1', 'a1'],
+      ['Zz', 'a0', 'a0', 'a0', 'a0V', 'a0V', 'a1'],
+      ['a0', 'a0', 'a0', 'a0', 'b00'],
+    ];
+    for (const keys of cases) {
+      for (let index = 0; index <= keys.length; index++) {
+        const { key, moves } = insertionKeys(keys, index);
+        const moved = [...keys];
+        for (const move of moves) {
+          moved[move.index] = move.key;
+        }
+        const placed = moved.toSpliced(index, 0, key);
+        // Siblings with the same key keep the order of their markers, so only the order of the keys matters.
+        placed.forEach((current, n) => {
+          const previous = placed[n - 1];
+          assert.ok(previous === undefined || previous <= current, `${placed.join(' ')}, from ${keys.join(' ')} at ${index}`);
+        });
+        assert.notEqual(placed[index - 1], key);
+        assert.notEqual(placed[index + 1], key);
+      }
+    }
+  });
+
+  test('refuses a place outside the siblings', () => {
+    assert.throws(() => insertionKeys(['a0'], 2));
+    assert.throws(() => insertionKeys(['a0'], -1));
   });
 });

@@ -58,10 +58,24 @@ export type Styles = {
 export type Span = { readonly text: string; readonly styles: Styles };
 
 /**
- * A block that is not deleted, with the text it shows. A joined block shows none, since its text
- * shows at its join point, in the text of another block.
+ * What the text of a block shows, in its order: its characters that are not deleted, each with its
+ * id, and the join points that show the text of a block, each with what that text shows in turn.
  */
-export type BlockText = { readonly block: BlockId; readonly joined: boolean; readonly text: readonly Span[] };
+export type ShownElement =
+  | { readonly id: Id; readonly character: string }
+  | { readonly id: Id; readonly joins: BlockId; readonly elements: readonly ShownElement[] };
+
+/**
+ * A block that is not deleted, with the text it shows, as runs of styled characters and as its
+ * elements. A joined block shows none, since its text shows at its join point, in the text of
+ * another block.
+ */
+export type BlockText = {
+  readonly block: BlockId;
+  readonly joined: boolean;
+  readonly text: readonly Span[];
+  readonly elements: readonly ShownElement[];
+};
 
 /** A marker, with the characters and join points after it up to the next marker that holds text. */
 type Owned = { readonly marker: Element; readonly elements: Element[] };
@@ -178,6 +192,40 @@ export class Sequence {
   }
 
   /**
+   * Where an element goes to come right before `before` in the sequence, as Fugue places it: the
+   * left child of `before` if it has none, otherwise the right child of the element that precedes it.
+   *
+   * @throws {Error} if `before` is not in the sequence.
+   */
+  positionBefore(before: Id): SequencePosition {
+    let previous = this.#get(before).left.at(-1);
+    if (previous === undefined) {
+      return { parent: before, side: 'left' };
+    }
+    while (previous.right.at(-1) !== undefined) {
+      previous = previous.right.at(-1) as Element;
+    }
+    return { parent: previous.id, side: 'right' };
+  }
+
+  /**
+   * Whether the element `a` comes before the element `b` in the sequence.
+   *
+   * @throws {Error} if `a` or `b` is not in the sequence.
+   */
+  precedes(a: Id, b: Id): boolean {
+    const first = this.#get(a);
+    const second = this.#get(b);
+    // ponytail: walks the sequence up to the first of the two, the index over the sequence replaces it for long pages
+    for (const element of this.#walk()) {
+      if (element === first || element === second) {
+        return element === first && first !== second;
+      }
+    }
+    return false;
+  }
+
+  /**
    * Applies or removes a style with the mark `mark`, which every character between its anchors
    * takes, those inserted there later included.
    *
@@ -265,32 +313,42 @@ export class Sequence {
     }
     const byBlock = new Map(markers.map((marker) => [idKey(marker.marker.id), marker]));
     const shownAt = takeJoinPoints(joinPoints, owners);
-    const characters = (marker: Owned): Element[] => {
-      const shown: Element[] = [];
+    /** The characters a block shows, in their order, and its elements, each join point with what it shows. */
+    const show = (marker: Owned): { characters: Element[]; elements: ShownElement[] } => {
+      const characters: Element[] = [];
+      const elements: ShownElement[] = [];
       // Without recursion, since a block joined to one that is joined in turn makes a chain as long as the joins.
-      const stack = marker.elements.toReversed();
-      for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
+      const stack = marker.elements.toReversed().map((element) => ({ element, into: elements }));
+      for (let entry = stack.pop(); entry !== undefined; entry = stack.pop()) {
+        const { element, into } = entry;
         if (element.joins === null) {
           if (!element.deleted) {
-            shown.push(element);
+            characters.push(element);
+            into.push({ id: element.id, character: element.character as string });
           }
           continue;
         }
         const joined = byBlock.get(idKey(element.joins));
         if (joined !== undefined && !joined.marker.deleted && shownAt.get(idKey(element.joins)) === element) {
+          const shown: ShownElement[] = [];
+          into.push({ id: element.id, joins: element.joins, elements: shown });
           for (let index = joined.elements.length - 1; index >= 0; index--) {
-            stack.push(joined.elements[index] as Element);
+            stack.push({ element: joined.elements[index] as Element, into: shown });
           }
         }
       }
-      return shown;
+      return { characters, elements };
     };
     const styles = this.#styles(places);
     return markers
       .filter((marker) => !marker.marker.deleted)
       .map((marker) => {
         const joined = shownAt.has(idKey(marker.marker.id));
-        return { block: marker.marker.id, joined, text: joined ? [] : spans(characters(marker), styles) };
+        if (joined) {
+          return { block: marker.marker.id, joined, text: [], elements: [] };
+        }
+        const { characters, elements } = show(marker);
+        return { block: marker.marker.id, joined, text: spans(characters, styles), elements };
       });
   }
 

@@ -1,4 +1,4 @@
-export type { BlockId, Id, IdRange, PageId, PositionKey, ReplicaId, Seq, UserId } from './ids.ts';
+export { idKey, type BlockId, type Id, type IdRange, type PageId, type PositionKey, type ReplicaId, type Seq, type UserId } from './ids.ts';
 export { ProtocolError, UnsupportedVersionError } from './json.ts';
 export {
   BLOCK_TYPES,
@@ -53,9 +53,9 @@ export {
   type TreePlace,
   type UpdateBlock,
 } from './protocol.ts';
-export { keyBetween } from './keys.ts';
-export { Sequence, type BlockText, type Span, type Styles } from './sequence.ts';
-export { Tree, type TreeNode } from './tree.ts';
+export { insertionKeys, keyBetween } from './keys.ts';
+export { Sequence, type BlockText, type ShownElement, type Span, type Styles } from './sequence.ts';
+export { Tree, type TreeChild, type TreeNode } from './tree.ts';
 export { Replica, type ShownBlock } from './replica.ts';
 export {
   characterCount,

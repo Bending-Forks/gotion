@@ -5,17 +5,25 @@
  * @module
  */
 
+import { characterCount } from './codec.ts';
 import { compareIds, idKey, type BlockId, type Id } from './ids.ts';
-import type { Anchor, Operation, SequencePosition } from './protocol.ts';
+import type { Anchor, Operation, SequencePosition, TreePlace } from './protocol.ts';
 import type { BlockContent, Mark } from './schema.ts';
-import { Sequence, type Span } from './sequence.ts';
-import { Tree, type TreeNode } from './tree.ts';
+import { Sequence, type ShownElement, type Span } from './sequence.ts';
+import { Tree, type TreeChild, type TreeNode } from './tree.ts';
 
-/** A block shown in the page: its content, its text and the blocks shown under it, in their order. */
+/**
+ * A block shown in the page: its place in the tree, its content, its text, as runs of styled
+ * characters and as the elements that show it, and the blocks shown under it, in their order. A
+ * block that took the place of a joined one is shown where that block was, but its place is still
+ * under it, with a key among its children.
+ */
 export type ShownBlock = {
   readonly block: BlockId;
+  readonly place: TreePlace;
   readonly content: BlockContent;
   readonly text: readonly Span[];
+  readonly elements: readonly ShownElement[];
   readonly children: readonly ShownBlock[];
 };
 
@@ -32,6 +40,15 @@ export class Replica {
   readonly #tree = new Tree();
   /** The content of each block, by its key, with the id of the operation that set it. */
   readonly #contents = new Map<string, { readonly id: Id; readonly content: BlockContent }>();
+  #counter = 0;
+
+  /**
+   * The greatest counter of the operations the page holds, an insertion of text taking one per
+   * character: an operation the replica makes next takes a greater one (see {@link Id}).
+   */
+  get counter(): number {
+    return this.#counter;
+  }
 
   /**
    * Applies `operation` to the page.
@@ -42,6 +59,13 @@ export class Replica {
    *   then left as it was.
    */
   apply(operation: Operation): Id[] {
+    const skipped = this.#apply(operation);
+    const last = operation.id.counter + (operation.type === 'insertText' ? characterCount(operation.text) - 1 : 0);
+    this.#counter = Math.max(this.#counter, last);
+    return skipped;
+  }
+
+  #apply(operation: Operation): Id[] {
     switch (operation.type) {
       case 'insertBlock':
         // The parent in the tree first: the sequence checks the position before it changes, the tree
@@ -82,6 +106,25 @@ export class Replica {
     return this.#sequence.positionAfter(after);
   }
 
+  /** Where an element goes to come right before `before`, as the marker of a block inserted before another. */
+  positionBefore(before: Id): SequencePosition {
+    return this.#sequence.positionBefore(before);
+  }
+
+  /** Whether the element `a` comes before the element `b` in the sequence, as the markers of two siblings with the same key are ordered. */
+  precedes(a: Id, b: Id): boolean {
+    return this.#sequence.precedes(a, b);
+  }
+
+  /**
+   * The children of `parent`, or of the page when it is `null`, that are not deleted, in their order,
+   * each with its key: those joined to another too, whose place the blocks under them take, so that
+   * a block placed among them shows where it should.
+   */
+  children(parent: BlockId | null): TreeChild[] {
+    return this.#tree.children(parent, this.#sequence.blocks().map((text) => text.block));
+  }
+
   /**
    * The anchors of a mark of the style `mark` over the characters from `first` to `last` (see
    * `SetMark`), the start and the end of a run of text that no join point breaks.
@@ -103,12 +146,15 @@ export class Replica {
       if (content === undefined) {
         throw new Error(`${idKey(node.block)} has no content`);
       }
-      const text = byBlock.get(idKey(node.block))?.text ?? [];
+      const shown = byBlock.get(idKey(node.block));
+      const text = shown?.text ?? [];
       return {
         block: node.block,
+        place: node.place,
         content: content.content,
         // A code block shows its text plain, whatever styles concurrent marks left on it.
         text: content.content.type === 'code' && text.length > 0 ? [{ text: text.map((span) => span.text).join(''), styles: {} }] : text,
+        elements: shown?.elements ?? [],
         children: node.children.map(show),
       };
     };
