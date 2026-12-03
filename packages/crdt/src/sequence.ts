@@ -181,15 +181,18 @@ export class Sequence {
    * Applies or removes a style with the mark `mark`, which every character between its anchors
    * takes, those inserted there later included.
    *
-   * @throws {Error} if an anchor is on an element that is not in the sequence.
+   * @throws {Error} if an anchor is on an element that is not in the sequence, or a style that does
+   *   not grow ends after an element that is not a character.
    */
   setMark(mark: SetMark): void {
     if (this.#marks.has(idKey(mark.id))) {
       return;
     }
     this.#get(mark.start.element);
-    if (mark.end !== null) {
-      this.#get(mark.end.element);
+    // A style that does not grow ends after its last character: after a marker or a join point, it
+    // would cover the characters typed right before that element.
+    if (mark.end !== null && this.#get(mark.end.element).character === null && !GROWING_MARKS.includes(mark.mark)) {
+      throw new Error(`${idKey(mark.end.element)} is not a character, after which a mark of ${mark.mark} ends`);
     }
     this.#marks.set(idKey(mark.id), mark);
   }

@@ -321,16 +321,19 @@ function anchor(value: unknown, path: string, self: Id): Anchor {
 // javascript:, reaches a page through a link. The host is a name of labels of letters, digits and
 // hyphens, or an IPv4 address; an IPv6 address is refused, to keep the check short. The library
 // has no URL parser, since it runs on neither the browser nor Node.js types.
-const LINK = /^https?:\/\/(?:[^\s/?#@]*@)?([^\s/?#@:[\]]+)(?::(\d{1,5}))?(?:[/?#]\S*)?$/iu;
+const LINK = /^https?:\/\/(?:[^\s/?#@]*@)?([^\s/?#@:[\]]+)(?::(\d*))?(?:[/?#]\S*)?$/iu;
 const LABEL = /^[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?$/u;
-const OCTET = /^\d{1,3}$/u;
-const NUMBER = /^\d+$/u;
+// A part of an IPv4 address in decimal, without leading zeros, which browsers read as octal.
+const OCTET = /^(?:0|[1-9]\d{0,2})$/u;
+// A label that browsers read as a number, in decimal or hexadecimal.
+const NUMBER = /^(?:\d+|0x[\da-f]*)$/iu;
 
 function link(value: unknown, path: string): string {
   const url = name(value, path);
   const [, host = '', port = '0'] = LINK.exec(url) ?? [];
   const labels = host.replace(/\.$/u, '').split('.');
-  // A host whose last label is a number is read as an IPv4 address, as browsers read it.
+  // A host whose last label is a number is read as an IPv4 address, as browsers read it; only the
+  // four decimal parts are taken, so that no other form passes that a browser would refuse.
   const valid = NUMBER.test(labels.at(-1) ?? '')
     ? labels.length === 4 && labels.every((label) => OCTET.test(label) && Number(label) <= 255)
     : labels.every((label) => LABEL.test(label));

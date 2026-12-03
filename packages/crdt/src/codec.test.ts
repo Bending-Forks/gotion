@@ -144,7 +144,7 @@ const otherClientMessages: readonly ClientMessage[] = [
     return { type: 'submitEdit', operation: { ...unstyled, mark, end: { element: { replica: 1, counter: 16 }, side: 'before' } } };
   }),
   { type: 'submitEdit', operation: { ...operations.setMark, url: 'http://example.com', start: { element: { replica: 2, counter: 7 }, side: 'before' } } },
-  ...['HTTPS://alice:pw@xn--fsq.example:8443/a', 'http://localhost:65535', 'https://例え.jp.?q', 'http://192.168.0.1#top'].map(
+  ...['HTTPS://alice:pw@xn--fsq.example:8443/a', 'http://localhost:65535', 'https://例え.jp.?q', 'http://192.168.0.1#top', 'https://example.com:000080', 'http://0.0.0.0'].map(
     (url): ClientMessage => ({ type: 'submitEdit', operation: { ...operations.setMark, url } }),
   ),
 ];
@@ -541,6 +541,9 @@ describe('a message from the client is refused when', () => {
     ['a URL whose host is not an IPv4 address', mark({ url: 'http://256.1.1.1' }), 'message.operation.url'],
     ['a URL whose port is out of range', mark({ url: 'https://example.com:99999' }), 'message.operation.url'],
     ['a URL whose host ends with a number', mark({ url: 'https://example.123' }), 'message.operation.url'],
+    ['a URL whose host ends with a hexadecimal number', mark({ url: 'https://example.0x1' }), 'message.operation.url'],
+    ['a URL whose IPv4 address has a part with a leading zero', mark({ url: 'https://1.2.3.089' }), 'message.operation.url'],
+    ['a URL whose IPv4 address is in a short form', mark({ url: 'https://127.1' }), 'message.operation.url'],
     ['a start after an element, which would grow', mark({ start: { element: { replica: 1, counter: 12 }, side: 'after' } }), 'message.operation.start.side'],
     ['a link that grows at its end', mark({ end: null }), 'message.operation.end'],
     ['an inline code that grows at its end', mark({ mark: 'code', url: undefined, end: { element: { replica: 1, counter: 16 }, side: 'before' } }), 'message.operation.end'],

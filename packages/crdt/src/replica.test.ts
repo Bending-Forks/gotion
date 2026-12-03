@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
 import {
+  decodeOperation,
   keyBetween,
   PROTOCOL_VERSION,
   Replica,
@@ -341,6 +342,43 @@ describe('Replica, the other cases', () => {
     alice.join(block.id, page.id);
 
     assert.deepEqual(texts(alice.replica.blocks()), ['', 'red']);
+  });
+
+  test('a block divided in a joined text followed by another join point takes a new block for that join point', () => {
+    const p = page('ab', 'cd', 'ef');
+    const firstJoin = p.alice.join(p.block('cd'), p.end('ab'));
+    const move = p.bob.move(p.block('ef'), { parent: null, key: keyBetween(p.place('ab').key, p.place('cd').key) });
+    const secondJoin = p.bob.join(p.block('ef'), p.end('ab'));
+    p.alice.receive(move, secondJoin);
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['abcdef']);
+
+    // Enter before "d": the new block takes "d", a second one the join point of "ef" after the join
+    // point of "cd", joined at the end of the first.
+    const place: TreePlace = { parent: null, key: keyBetween(p.place('ab').key, p.place('cd').key) };
+    p.alice.insertBlock(p.char('cd', 0), place);
+    const after = p.alice.insertBlock(firstJoin.id, place);
+    p.alice.join(after.id, p.end('cd'));
+
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['abc', 'def']);
+  });
+
+  test('a mark of a style that does not grow is refused when its end is after an element that is not a character', () => {
+    const p = page('hello', 'world');
+    const replica = p.alice.replica;
+    const shown = replica.blocks();
+    const link = decodeOperation({
+      type: 'setMark',
+      version,
+      id: { replica: 1, counter: 50 },
+      mark: 'link',
+      applied: true,
+      url: 'https://example.com',
+      start: { element: p.char('hello', 0), side: 'before' },
+      end: { element: p.block('world'), side: 'after' },
+    });
+
+    assert.throws(() => replica.apply(link));
+    assert.deepEqual(replica.blocks(), shown);
   });
 
   test('a block divided in nested joined texts where the cursor is takes a new block for the characters after each join point', () => {
