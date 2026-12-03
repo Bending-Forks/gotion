@@ -349,8 +349,7 @@ A document of a workspace, with its metadata and its place in the page tree (US-
   policies. A page knows its parent but not its sub-pages, which only the page blocks of its tree
   name, so the deletion goes through the tree: the tree of the page is deleted, and each sub-page
   whose page block it held is deleted in turn, down to the last level.
-- The metadata is set only on the page itself. The page block shows the title, icon and cover
-  through the read model, without keeping a copy, so nothing in the block has to follow it.
+- The metadata is set only on the page itself. The page block shows the title, icon and cover through the read model, the table of the pages that the client reads as the page tree ([Editing](#editing-1)), without keeping a copy, so nothing in the block has to follow it.
 - Setting the metadata on the page itself needs a role that may change the content. The roles live in Membership, so the `AccessLookupService` is asked before the command reaches Page. It only says whether a user of the workspace can read the content or also change it. It reads a local copy of the roles, fed by the events of Membership, and asks Membership only when the copy has no row ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)).
 - The title is plain text. Icon and cover are optional. The icon is the name of an icon from the Lucide set, which the client draws, so the page stores no image. The cover is a link to an image, because no story asks for uploading files.
 

@@ -42,7 +42,7 @@
         <mxCell id="db-membership" value="Membership DB" style="shape=cylinder3;html=0;boundedLbl=1;size=10;fillColor=#edf2f7;strokeColor=#4a5568;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="305" y="440" width="110" height="80" as="geometry" />
         </mxCell>
-        <mxCell id="db-editing" value="Editing DB&#xa;log + snapshots" style="shape=cylinder3;html=0;boundedLbl=1;size=10;fillColor=#edf2f7;strokeColor=#4a5568;fontSize=12;" vertex="1" parent="1">
+        <mxCell id="db-editing" value="Editing DB&#xa;log, snapshots,&#xa;pages" style="shape=cylinder3;html=0;boundedLbl=1;size=10;fillColor=#edf2f7;strokeColor=#4a5568;fontSize=12;" vertex="1" parent="1">
           <mxGeometry x="545" y="440" width="110" height="80" as="geometry" />
         </mxCell>
         <mxCell id="db-discussion" value="Discussion DB" style="shape=cylinder3;html=0;boundedLbl=1;size=10;fillColor=#edf2f7;strokeColor=#4a5568;fontSize=12;" vertex="1" parent="1">
@@ -80,8 +80,13 @@
         <mxCell id="e-gw-membership" value="REST" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;endFill=1;html=0;strokeColor=#2d3748;labelBackgroundColor=#ffffff;fontSize=11;exitX=0;exitY=0.67;entryX=0.5;entryY=0;" edge="1" parent="1" source="gateway" target="membership">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e-gw-editing" value="WebSocket: operations, acks, presence" style="startArrow=block;startFill=1;endArrow=block;endFill=1;strokeWidth=2.5;html=0;strokeColor=#2f855a;labelBackgroundColor=#ffffff;fontSize=11;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" edge="1" parent="1" source="gateway" target="editing">
+        <mxCell id="e-gw-editing-rest" value="REST" style="endArrow=block;endFill=1;html=0;strokeColor=#2d3748;labelBackgroundColor=#ffffff;fontSize=11;exitX=0.3333;exitY=1;entryX=0.25;entryY=0;" edge="1" parent="1" source="gateway" target="editing">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e-gw-editing" value="WebSocket: operations, acks, presence" style="startArrow=block;startFill=1;endArrow=block;endFill=1;strokeWidth=2.5;html=0;strokeColor=#2f855a;labelBackgroundColor=#ffffff;fontSize=11;exitX=0.6667;exitY=1;entryX=0.75;entryY=0;" edge="1" parent="1" source="gateway" target="editing">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="70" y="0" as="offset" />
+          </mxGeometry>
         </mxCell>
         <mxCell id="e-gw-discussion" value="REST" style="edgeStyle=orthogonalEdgeStyle;rounded=0;endArrow=block;endFill=1;html=0;strokeColor=#2d3748;labelBackgroundColor=#ffffff;fontSize=11;exitX=1;exitY=0.67;entryX=0.5;entryY=0;" edge="1" parent="1" source="gateway" target="discussion">
           <mxGeometry relative="1" as="geometry" />
