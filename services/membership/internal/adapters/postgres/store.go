@@ -27,6 +27,7 @@ type Store struct {
 var (
 	_ app.WorkspaceMembershipRepository = (*Store)(nil)
 	_ app.EventPublisher                = (*Store)(nil)
+	_ app.UserWorkspaces                = (*Store)(nil)
 )
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
@@ -71,6 +72,22 @@ func (s *Store) Find(ctx context.Context, workspace domain.WorkspaceID) (*domain
 		members[i] = domain.Member{User: domain.UserID(row.UserID), Role: role}
 	}
 	return domain.RestoreWorkspaceMembership(workspace, members), nil
+}
+
+func (s *Store) WorkspacesOf(ctx context.Context, user domain.UserID) ([]app.WorkspaceRole, error) {
+	rows, err := New(s.pool).ListWorkspacesOfUser(ctx, string(user))
+	if err != nil {
+		return nil, fmt.Errorf("load the workspaces of user %s: %w", user, err)
+	}
+	workspaces := make([]app.WorkspaceRole, len(rows))
+	for i, row := range rows {
+		role, err := domain.NewRole(row.Role)
+		if err != nil {
+			return nil, fmt.Errorf("member %s of workspace %s: %w", user, row.WorkspaceID, err)
+		}
+		workspaces[i] = app.WorkspaceRole{Workspace: domain.WorkspaceID(row.WorkspaceID), Role: role}
+	}
+	return workspaces, nil
 }
 
 // Save writes the members the membership has now in place of those stored.

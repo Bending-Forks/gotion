@@ -62,6 +62,35 @@ func (q *Queries) ListMembers(ctx context.Context, workspaceID string) ([]ListMe
 	return items, nil
 }
 
+const listWorkspacesOfUser = `-- name: ListWorkspacesOfUser :many
+SELECT workspace_id, role FROM members WHERE user_id = $1 ORDER BY workspace_id
+`
+
+type ListWorkspacesOfUserRow struct {
+	WorkspaceID string
+	Role        string
+}
+
+func (q *Queries) ListWorkspacesOfUser(ctx context.Context, userID string) ([]ListWorkspacesOfUserRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspacesOfUser, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkspacesOfUserRow
+	for rows.Next() {
+		var i ListWorkspacesOfUserRow
+		if err := rows.Scan(&i.WorkspaceID, &i.Role); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockWorkspace = `-- name: LockWorkspace :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `

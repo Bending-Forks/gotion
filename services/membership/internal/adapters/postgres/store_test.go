@@ -12,6 +12,7 @@ import (
 
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/postgres"
+	"github.com/Bending-Forks/gotion/services/membership/internal/app"
 	"github.com/Bending-Forks/gotion/services/membership/internal/domain"
 	"github.com/Bending-Forks/gotion/services/membership/internal/testdb"
 )
@@ -21,6 +22,8 @@ const (
 	bob      domain.UserID      = "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
 	research domain.WorkspaceID = "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
 	unknown  domain.WorkspaceID = "9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a"
+	archive  domain.WorkspaceID = "1f2e3d4c-5b6a-4789-8a0b-c1d2e3f4a5b6"
+	carol    domain.UserID      = "8e9f0a1b-2c3d-4e5f-9a6b-7c8d9e0f1a2b"
 )
 
 func TestStore(t *testing.T) {
@@ -121,6 +124,42 @@ func TestStore(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestStoreFindsTheWorkspacesOfAUser(t *testing.T) {
+	t.Parallel()
+	pool := testdb.Open(t)
+	store := postgres.NewStore(pool)
+	ctx := t.Context()
+	for _, membership := range []*domain.WorkspaceMembership{
+		domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}}),
+		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: bob, Role: domain.Editor}}),
+	} {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			ctx, err := postgres.WithTransaction(ctx, tx, membership.Workspace())
+			if err != nil {
+				return err
+			}
+			return store.Save(ctx, membership)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		user domain.UserID
+		want []app.WorkspaceRole
+	}{
+		{"every workspace of the user, with the role in each, in the order of their identities", bob, []app.WorkspaceRole{{Workspace: archive, Role: domain.Editor}, {Workspace: research, Role: domain.Viewer}}},
+		{"a user of no workspace has none", carol, []app.WorkspaceRole{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := store.WorkspacesOf(ctx, tc.user)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("WorkspacesOf(%s) = (%+v, %v), want %+v", tc.user, got, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestStoreKeepsNothingOfAFailedTransaction(t *testing.T) {
