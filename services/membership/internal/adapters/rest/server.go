@@ -34,7 +34,7 @@ func NewServer(roleOf *app.RoleOf, membersAmong *app.MembersAmong, workspacesOf 
 // maxBody is far above the largest valid body, so a client cannot make a command read an endless one.
 const maxBody = 4 << 10
 
-// NewHandler routes the API to s. A request that does not match the specification, or whose body runs past maxBody, gets 400, and an unexpected failure 500, logged with logger.
+// NewHandler routes the API to s. A request that does not match the specification, or whose JSON runs past maxBody, gets 400, and an unexpected failure 500, logged with logger.
 func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler {
 	badRequest := func(w http.ResponseWriter, _ *http.Request, err error) {
 		writeProblem(w, problem(http.StatusBadRequest, err.Error()))
