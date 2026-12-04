@@ -231,14 +231,6 @@ export class Replica {
   }
 
   /**
-   * The last element before `element` in the sequence, deleted or not, for which `test` holds, or
-   * `null` when none does: where a cursor anchored to an element that no longer shows goes.
-   */
-  lastBefore(element: Id, test: (element: Id) => boolean): Id | null {
-    return this.#sequence.lastBefore(element, test);
-  }
-
-  /**
    * The children of `parent`, or of the page when it is `null`, that are not deleted, in their order,
    * each with its key: those joined to another too, whose place the blocks under them take, so that
    * a block placed among them shows where it should.
