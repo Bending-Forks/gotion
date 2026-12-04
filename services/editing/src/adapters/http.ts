@@ -1,12 +1,22 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import { STATUS_CODES } from 'node:http';
+import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import metrics from 'fastify-metrics';
 
 // A check of readiness resolves when its dependency is usable and rejects otherwise.
 export type Check = () => Promise<unknown>;
 
+// An error as in RFC 9457, the Problem of the contracts, titled by its status.
+export function problem(reply: FastifyReply, status: number, detail?: string) {
+  return reply
+    .code(status)
+    .type('application/problem+json')
+    .send({ title: STATUS_CODES[status] ?? 'Error', status, ...(detail === undefined ? {} : { detail }) });
+}
+
 // The Fastify server of Editing with the routes every service has: liveness, readiness and /metrics (Observability). Logs are JSON on the standard output, by pino.
 export async function buildServer(options: { logLevel: string; ready: Record<string, Check> }): Promise<FastifyInstance> {
-  const app = Fastify({ logger: { level: options.logLevel } });
+  // A path the router refuses, such as a parameter that is not valid percent-encoding or is too long for any id, does not match the contract either.
+  const app = Fastify({ logger: { level: options.logLevel }, frameworkErrors: (err, _request, reply) => void problem(reply, 400, err.message) });
   await app.register(metrics.default, { endpoint: '/metrics' });
 
   // Kubernetes polls the checks every few seconds, so their requests are not logged, as fastify-metrics does for /metrics.

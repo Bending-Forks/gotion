@@ -12,6 +12,8 @@ const app = await buildServer({
     },
   },
 });
+// A route with a parameter, for the paths the router refuses.
+app.get('/things/:id', async () => 'ok');
 after(() => app.close());
 
 test('liveness answers whatever the dependencies', async () => {
@@ -32,6 +34,15 @@ test('readiness answers 503 and names the dependency down', async () => {
   const response = await app.inject('/health/ready');
   assert.equal(response.statusCode, 503);
   assert.deepEqual(response.json(), { database: 'up', kafka: 'down' });
+});
+
+test('a path the router refuses gets a 400 Problem', async () => {
+  for (const id of ['%FF', 'a'.repeat(101)]) {
+    const response = await app.inject(`/things/${id}`);
+    assert.equal(response.statusCode, 400);
+    assert.match(String(response.headers['content-type']), /^application\/problem\+json/);
+    assert.equal(response.json().status, 400);
+  }
 });
 
 test('/metrics serves the metrics in the Prometheus format', async () => {
