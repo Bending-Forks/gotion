@@ -219,7 +219,7 @@ func TestACommandLoadsTheMembershipOnlyOnceItHoldsTheLock(t *testing.T) {
 	}
 	carolLeaves := make(chan error, 1)
 	go func() { carolLeaves <- app.NewLeaveWorkspace(store, store, store).Handle(ctx, research, carol) }()
-	waitForALockWaiter(t, pool)
+	waitForALockWaiter(t, tx)
 	membership, err := store.Find(held, research)
 	if err != nil {
 		t.Fatal(err)
@@ -250,8 +250,8 @@ func TestACommandLoadsTheMembershipOnlyOnceItHoldsTheLock(t *testing.T) {
 	}
 }
 
-// waitForALockWaiter returns once a transaction on the database of pool waits for an advisory lock.
-func waitForALockWaiter(t *testing.T, pool interface {
+// waitForALockWaiter returns once a transaction on the database of db waits for an advisory lock; it asks through db, so it needs no connection of its own.
+func waitForALockWaiter(t *testing.T, db interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }) {
 	t.Helper()
@@ -259,7 +259,7 @@ func waitForALockWaiter(t *testing.T, pool interface {
 	defer cancel()
 	for ; ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
 		var waiting bool
-		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+		if err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
