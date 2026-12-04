@@ -18,16 +18,19 @@ import {
   type TreePlace,
 } from '@gotion/crdt'
 import { expect, test } from 'vitest'
-import { Adapter, cursorOf, editorBlocks, track, type Editor } from './adapter'
+import { Adapter, cursorOf, editorBlocks, selectionOf, track, type Editor } from './adapter'
 import { schema } from './schema'
 
 /** Another collaborator, replica 1, who makes the page the tests start from; the user of the editor is replica 2. */
 class Writer {
   readonly replica = new Replica()
+  /** The operations it made, in their order. */
+  readonly operations: Operation[] = []
 
   #make<T extends Operation>(build: (id: Id) => T, number = 1): T {
     const operation = build({ replica: number, counter: this.replica.counter + 1 })
     this.replica.apply(operation)
+    this.operations.push(operation)
     return operation
   }
 
@@ -63,6 +66,11 @@ class Writer {
   type(after: Id, text: string, at = this.replica.positionAfter(after)): InsertText {
     return this.#make((id) => ({ type: 'insertText', version, id, at, text }), 3)
   }
+
+  /** Deletes the characters `ids`. */
+  erase(...ids: Id[]): DeleteText {
+    return this.#make((id) => ({ type: 'deleteText', version, id, ranges: ids.map((char) => ({ ...char, length: 1 })) }))
+  }
 }
 
 /** A page of one block per text, typed one after the other at the top of the page. */
@@ -94,14 +102,27 @@ function page(...texts: string[]) {
   }
 }
 
-/** The editor of the user on the page of `writer`, with the operations its changes make. */
-function open(writer: Writer) {
-  const replica = writer.replica
+/**
+ * The editor of the user on the page of `writer`, with the operations its changes make. With `own`, the user has a
+ * replica of their own, which gets what the writer does through `receive`, while the writer gets what the user does;
+ * otherwise the two share the replica.
+ */
+function open(writer: Writer, own = false) {
+  const replica = own ? new Replica() : writer.replica
+  if (own) {
+    writer.operations.forEach((operation) => replica.apply(operation))
+  }
   const editor: Editor = BlockNoteEditor.create({ schema, initialContent: editorBlocks(replica.blocks()) })
   editor.mount(document.body.appendChild(document.createElement('div')))
   const adapter = new Adapter(replica, 2)
   const made: Operation[] = []
-  track(editor, adapter, (operations) => made.push(...operations))
+  let delivered = writer.operations.length
+  track(editor, adapter, (operations) => {
+    made.push(...operations)
+    if (own) {
+      operations.forEach((operation) => writer.replica.apply(operation))
+    }
+  })
   const tiptap = editor._tiptapEditor
   /** The position `offset` characters into the text of the block with the key of `block`. */
   const position = (block: Id, offset: number) => {
@@ -119,6 +140,15 @@ function open(writer: Writer) {
       expect(adapter.edit(editor.document, cursorOf(editor))).toEqual([])
       expect(texts(replica.blocks())).toEqual(texts(editor.document))
       return made.splice(0)
+    },
+    /** Delivers what the writer did since the last call, then checks that the editor shows what the replica shows, and that it made no operation. */
+    receive: () => {
+      const before = made.length
+      adapter.receive(editor, writer.operations.slice(delivered))
+      delivered = writer.operations.length
+      expect(made).toHaveLength(before)
+      expect(adapter.edit(editor.document, cursorOf(editor))).toEqual([])
+      expect(shape(editor.document)).toEqual(shape(editorBlocks(replica.blocks())))
     },
     /** Puts the cursor after `offset` characters of the block with the key of `block`, or selects up to `to` characters of it. */
     cursor: (block: Id, offset: number, to = offset) => {
@@ -144,6 +174,18 @@ function open(writer: Writer) {
 }
 
 type Shown = readonly (string | Shown)[]
+
+type Shape = { readonly type: string | undefined; readonly props: object; readonly text: string; readonly children: readonly Shape[] }
+
+/** The type, the fields and the text of each block, with the blocks nested in it, of the editor or of the blocks it opens with. */
+function shape(blocks: readonly { type?: string; props?: object; content?: unknown; children?: readonly unknown[] }[]): Shape[] {
+  return blocks.map((block) => ({
+    type: block.type,
+    props: block.props ?? {},
+    text: typeof block.content === 'string' ? block.content : texts([{ ...block, children: [] } as unknown as Editor['document'][number]]).join(''),
+    children: shape((block.children ?? []) as typeof blocks),
+  }))
+}
 
 /** The text of each block, followed by the blocks nested in it, if any, in an array, from the replica or the editor. */
 function texts(blocks: readonly (ShownBlock | Editor['document'][number])[]): Shown {
@@ -619,4 +661,151 @@ test('removing the last block deletes it, and the empty paragraph BlockNote puts
   expect(e.sent()).toMatchObject([{ type: 'deleteBlock', block: p.block('abc') }])
   expect(e.replica.blocks()).toEqual([])
   expect(e.adapter.edit(e.editor.document, cursorOf(e.editor))).toEqual([])
+})
+
+test('text someone else types at the cursor shows on its right, and the cursor stays, so the two do not mix their letters', () => {
+  const p = page('Hello')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 2)
+  const typed = p.writer.type(p.char('Hello', 1), 'XY')
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['HeXYllo'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(p.block('Hello')), offset: 2 })
+
+  p.writer.type({ ...typed.id, counter: typed.id.counter + 1 }, 'Z')
+  e.receive()
+  e.type('ab')
+  e.made()
+
+  expect(texts(e.editor.document)).toEqual(['HeabXYZllo'])
+  expect(texts(p.writer.replica.blocks())).toEqual(['HeabXYZllo'])
+})
+
+test('the cursor stays on its character when someone else moves, divides or joins its block, and goes to the join point from its start', () => {
+  const p = page('A', 'Hello', 'B')
+  const w = p.writer
+  const e = open(w, true)
+  e.cursor(p.block('Hello'), 3)
+  w.move(p.block('Hello'), { parent: null, key: keyBetween(p.place('B').key, null) })
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['A', 'B', 'Hello'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(p.block('Hello')), offset: 3 })
+
+  const divided = w.insert(p.char('Hello', 1), w.replica.place(p.block('Hello')) as TreePlace)
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['A', 'B', 'He', 'llo'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(divided.id), offset: 1 })
+
+  w.join(divided.id, p.char('A', 0))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['Allo', 'B', 'He'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(p.block('A')), offset: 2 })
+
+  e.cursor(p.block('B'), 0)
+  w.join(p.block('B'), p.char('A', 0))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['ABllo', 'He'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(p.block('A')), offset: 1 })
+})
+
+test('a cursor whose character someone else deletes goes after the nearest character on its left that still shows', () => {
+  const p = page('Hi', 'Hello', 'Bye')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 3)
+  p.writer.type(p.char('Hello', 2), 'X')
+  p.writer.erase(p.char('Hello', 1), p.char('Hello', 2))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['Hi', 'HXlo', 'Bye'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(p.block('Hello')), offset: 1 })
+
+  e.cursor(p.block('Hello'), 0)
+  p.writer.delete(p.block('Hello'))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['Hi', 'Bye'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(p.block('Hi')), offset: 2 })
+})
+
+test('the edges of a selection take none of the text someone else types right at them', () => {
+  const p = page('Hello')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 1, 4)
+  p.writer.type(p.char('Hello', 0), 'X')
+  p.writer.type(p.char('Hello', 3), 'Y')
+  e.receive()
+
+  expect(texts(e.editor.document)).toEqual(['HXellYo'])
+  expect(selectionOf(e.editor)).toEqual({ from: { block: idKey(p.block('Hello')), offset: 2 }, to: { block: idKey(p.block('Hello')), offset: 5 } })
+})
+
+test('undo takes back the changes of the user and leaves those of others, in the same block too', () => {
+  const p = page('Hello', 'world')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 5)
+  e.type('!')
+  e.made()
+  p.writer.type(p.char('world', 4), '?')
+  p.writer.type(p.char('Hello', 1), 'Z')
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['HeZllo!', 'world?'])
+
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['HeZllo', 'world?'])
+  expect(e.made()).toMatchObject([{ type: 'deleteText' }])
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['HeZllo', 'world?'])
+  expect(texts(p.writer.replica.blocks())).toEqual(['HeZllo', 'world?'])
+})
+
+test('blocks someone else inserts, nests, moves, changes, joins or deletes show in the editor as in the replica', () => {
+  const p = page('one', 'two', 'three', 'four')
+  const w = p.writer
+  const e = open(w, true)
+  w.move(p.block('two'), { parent: p.block('one'), key: 'a0' })
+  w.move(p.block('four'), { parent: p.block('two'), key: 'a0' })
+  w.update(p.block('three'), { type: 'heading', level: 2 })
+  const child = w.block(p.char('three', 4), { parent: p.block('three'), key: 'a0' }, 'child')
+  w.insert({ ...child.text.id, counter: child.text.id.counter + 4 }, { parent: null, key: 'a5' }, { type: 'pageBlock', subPage: 'page-2' })
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['one', ['two', ['four']], 'three', ['child'], ''])
+  expect(e.editor.document.map((block) => block.id)).toEqual(e.replica.blocks().map((block) => idKey(block.block)))
+
+  w.join(p.block('two'), p.char('one', 2))
+  w.move(p.block('one'), { parent: p.block('three'), key: 'a1' })
+  w.delete(child.block.id)
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['three', ['onetwo', ['four']], ''])
+})
+
+test('text someone else types in a block the user made shows in that block, after characters counted as code points and line breaks', () => {
+  const p = page('a😀b', 'x\ny')
+  const e = open(p.writer, true)
+  e.cursor(p.block('x\ny'), 3)
+  e.press('Enter')
+  e.type('new')
+  const [, typed] = e.made() as [InsertBlock, InsertText]
+  p.writer.type({ ...typed.id, counter: typed.id.counter + 2 }, '!')
+  p.writer.type(p.char('a😀b', 1), 'X')
+  p.writer.type(p.char('x\ny', 1), 'Y')
+  e.receive()
+
+  expect(texts(e.editor.document)).toEqual(['a😀Xb', 'x\nYy', 'new!'])
+})
+
+test('a page emptied by someone else shows an empty paragraph that is not in the page, which the first block inserted replaces', () => {
+  const p = page('abc')
+  const e = open(p.writer, true)
+  p.writer.delete(p.block('abc'))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual([''])
+  expect(e.replica.blocks()).toEqual([])
+
+  p.writer.block(null, { parent: null, key: 'a1' }, 'Hi')
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['Hi'])
+
+  const w = new Writer()
+  const empty = open(w, true)
+  w.block(null, { parent: null, key: 'a0' }, 'Hey')
+  empty.receive()
+  expect(texts(empty.editor.document)).toEqual(['Hey'])
 })

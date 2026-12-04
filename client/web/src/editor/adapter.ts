@@ -1,4 +1,4 @@
-import type { Block, BlockNoteEditor, PartialBlock } from '@blocknote/core'
+import { getNodeById, inlineContentToNodes, type Block, type BlockNoteEditor, type PartialBlock } from '@blocknote/core'
 import {
   idKey,
   insertionKeys,
@@ -17,6 +17,7 @@ import {
   type TreeChild,
   type TreePlace,
 } from '@gotion/crdt'
+import { TextSelection, type Transaction } from 'prosemirror-state'
 import { languages, type schema } from './schema'
 
 type Schema = typeof schema
@@ -34,6 +35,15 @@ type ResolvedPos = Editor['prosemirrorState']['selection']['$head']
 
 type Character = { readonly id: Id; readonly character: string }
 
+/**
+ * Where a cursor is anchored in the CRDT: right after the element `element`, a character, or at the start of the block
+ * when it is the block itself; or right before the character, when `before`.
+ */
+type Anchor = { readonly element: Id; readonly before: boolean }
+
+/** Where an element a cursor can be anchored to shows: in the block with the key `block`, after `offset` characters of its text. */
+type Place = { readonly block: string; readonly offset: number; readonly character: boolean }
+
 /** The shown blocks of the replica, from the top down, and each one by the key of its id with its parent. */
 type View = {
   readonly roots: readonly ShownBlock[]
@@ -42,8 +52,9 @@ type View = {
 }
 
 /**
- * The outgoing half of the adapter between BlockNote and the CRDT: it turns the changes the user makes in the editor
- * into operations, and applies them to the replica of the page before it hands them on.
+ * The adapter between BlockNote and the CRDT. Its outgoing half turns the changes the user makes in the editor into
+ * operations, and applies them to the replica of the page before it hands them on; its incoming half applies the
+ * operations of the others to the replica, then to the editor.
  *
  * BlockNote reports which blocks changed, not what changed in them. So the adapter compares the editor with the
  * replica, which shows what the editor showed before the change, and makes the operations that bring the replica to
@@ -58,6 +69,8 @@ export class Adapter {
   readonly #made = new Map<string, string>()
   #operations: Operation[] = []
   #view: View | null = null
+  /** Whether it is applying remote operations to the editor, whose changes then are no edit of the user. */
+  #receiving = false
 
   /** `number` is the number of the replica in the session of the page. */
   constructor(replica: Replica, number: ReplicaId) {
@@ -77,6 +90,9 @@ export class Adapter {
    *   blocks in place, those are the ones moved.
    */
   edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null = null, moved: ReadonlySet<string> = new Set()): Operation[] {
+    if (this.#receiving) {
+      return []
+    }
     this.#operations = []
     this.#view = null
     // BlockNote shows an empty page as one empty paragraph of its own, also when the last block was just removed: the
@@ -97,6 +113,169 @@ export class Adapter {
     const operations = this.#operations
     this.#operations = []
     return operations
+  }
+
+  /**
+   * Applies `operations`, made by other replicas and delivered in an order that respects what each one builds on, first
+   * to the replica and then to `editor`, in one transaction outside the undo history, so that undo takes back only the
+   * changes of the user. The editor then shows what the replica shows, with the fewest ProseMirror steps it can within a
+   * text, and its changes make no operation.
+   *
+   * The cursor and the selection follow the characters of the CRDT, not the steps: a cursor stays right after the
+   * character on its left, or at the start of its block, which for a joined block is its join point; the start of a
+   * selection stays right before its first character, and its end right after its last one. Text typed right at them
+   * then shows outside, and a cursor follows its character when its block is moved, divided or joined. When that
+   * character no longer shows, the cursor goes right after the last element before it in the sequence that shows.
+   */
+  receive(editor: Editor, operations: readonly Operation[]): void {
+    this.#view = null
+    const before = this.#shown()
+    const { empty, anchor, head } = editor.prosemirrorState.selection
+    const selected = selectionOf(editor)
+    const from = selected === null ? null : this.#anchor(selected.from, before, !empty)
+    const to = selected === null ? null : this.#anchor(selected.to, before, false)
+    try {
+      for (const operation of operations) {
+        this.#replica.apply(operation)
+      }
+    } finally {
+      // What the replica took shows in the editor even when an operation is refused
+      this.#view = null
+      this.#receiving = true
+      try {
+        editor.transact((tr) => {
+          tr.setMeta('addToHistory', false)
+          const ids = this.#show(editor, tr, before)
+          const places = placesOf(this.#shown())
+          const start = from === null ? null : this.#locate(from, places)
+          const end = to === null ? null : this.#locate(to, places)
+          const startId = start === null ? undefined : ids.get(start.block)
+          const endId = end === null ? undefined : ids.get(end.block)
+          if (start !== null && end !== null && startId !== undefined && endId !== undefined) {
+            const [first, last] = [positionIn(tr.doc, startId, start.offset), positionIn(tr.doc, endId, end.offset)]
+            tr.setSelection(anchor > head ? TextSelection.create(tr.doc, last, first) : TextSelection.create(tr.doc, first, last))
+          }
+        })
+      } finally {
+        this.#receiving = false
+      }
+    }
+  }
+
+  /**
+   * Brings `editor`, which shows `before`, to show what the replica shows: it inserts and moves blocks, from the top
+   * down, removes those no longer shown, changes the type and the fields of the others, and edits their text.
+   *
+   * @returns the id of the block of the editor that shows each block, by its key.
+   */
+  #show(editor: Editor, tr: Transaction, before: View): Map<string, string> {
+    const after = this.#shown()
+    // The blocks of the editor, read again only after a change of its tree
+    let tree: { readonly roots: readonly EditorBlock[]; readonly byId: ReadonlyMap<string, EditorBlock> } | null = null
+    const blocks = () => {
+      if (tree === null) {
+        const roots = editor.document
+        tree = { roots, byId: new Map(flatten(roots).map((block) => [block.id, block])) }
+      }
+      return tree
+    }
+    const childrenOf = (parent: string | null): readonly EditorBlock[] => (parent === null ? blocks().roots : (blocks().byId.get(parent)?.children ?? []))
+    const ids = new Map([...blocks().byId.values()].map((block) => [this.#key(block), block.id]))
+    const taken = new Set(blocks().byId.keys())
+    const place = (list: readonly ShownBlock[], parent: string | null): void => {
+      const current = childrenOf(parent).map((block) => this.#key(block))
+      const stable = longestRun(
+        list.flatMap((shown) => {
+          const at = current.indexOf(idKey(shown.block))
+          return at === -1 ? [] : [{ id: idKey(shown.block), at, weight: 1 }]
+        }),
+      )
+      for (const [index, shown] of list.entries()) {
+        const key = idKey(shown.block)
+        if (!stable.has(key)) {
+          const id = ids.get(key)
+          const existing = id === undefined ? undefined : blocks().byId.get(id)
+          let block: EditorPartialBlock
+          if (existing === undefined) {
+            // The key is the id, unless the editor already has a block with that id, which stands for another block
+            const fresh = taken.has(key) ? crypto.randomUUID() : key
+            if (fresh !== key) {
+              this.#made.set(fresh, key)
+            }
+            ids.set(key, fresh)
+            taken.add(fresh)
+            block = partial(shown, fresh)
+          } else {
+            editor.removeBlocks([existing.id])
+            tree = null
+            block = existing
+          }
+          const previous = list[index - 1]
+          const first = childrenOf(parent)[0]
+          if (previous !== undefined) {
+            editor.insertBlocks([block], ids.get(idKey(previous.block)) as string, 'after')
+          } else if (first !== undefined) {
+            editor.insertBlocks([block], first.id, 'before')
+          } else if (parent !== null) {
+            editor.updateBlock(parent, { children: [block] })
+          }
+          tree = null
+        }
+        place(shown.children, ids.get(key) as string)
+      }
+    }
+    place(after.roots, null)
+    const remove = (blocks: readonly EditorBlock[]): void => {
+      for (const block of blocks) {
+        if (after.byKey.has(this.#key(block))) {
+          remove(block.children)
+        } else {
+          editor.removeBlocks([block.id])
+        }
+      }
+    }
+    remove(blocks().roots)
+    for (const shown of after.order) {
+      const id = ids.get(idKey(shown.block))
+      const old = before.byKey.get(idKey(shown.block))?.block
+      if (old === undefined || id === undefined) {
+        // Inserted with its text
+        continue
+      }
+      const block = JSON.stringify(old.content) === JSON.stringify(shown.content) ? undefined : editor.getBlock(id)
+      if (block !== undefined && !shows(shown.content, contentOf(block))) {
+        const { type, props } = partial(shown, id)
+        editor.updateBlock(id, { type, props } as EditorPartialBlock)
+      }
+      retext(tr, id, characters(old.elements), characters(shown.elements))
+    }
+    return ids
+  }
+
+  /** The anchor of `cursor`, a cursor in the editor when the replica showed `view`, or of the start of a selection. */
+  #anchor(cursor: Cursor, view: View, start: boolean): Anchor | null {
+    const shown = view.byKey.get(this.#made.get(cursor.block) ?? cursor.block)?.block
+    if (shown === undefined) {
+      return null
+    }
+    const text = characters(shown.elements)
+    const offset = Math.min(cursor.offset, text.length)
+    if (start && offset < text.length) {
+      return { element: (text[offset] as Character).id, before: true }
+    }
+    return { element: offset === 0 ? shown.block : (text[offset - 1] as Character).id, before: false }
+  }
+
+  /** Where the cursor anchored at `anchor` goes, in the block with the key it names. */
+  #locate(anchor: Anchor, places: ReadonlyMap<string, Place>): Cursor | null {
+    let place = places.get(idKey(anchor.element))
+    let before = anchor.before
+    if (place === undefined) {
+      const last = this.#replica.lastBefore(anchor.element, (id) => places.has(idKey(id)))
+      place = last === null ? undefined : places.get(idKey(last))
+      before = false
+    }
+    return place === undefined ? null : { block: place.block, offset: place.offset + (place.character && !before ? 1 : 0) }
   }
 
   /**
@@ -483,28 +662,115 @@ export function editorBlocks(blocks: readonly ShownBlock[]): EditorPartialBlock[
 }
 
 function partials(blocks: readonly ShownBlock[]): EditorPartialBlock[] {
-  return blocks.map((shown) => {
-    const children = partials(shown.children)
-    const id = idKey(shown.block)
-    const content = shown.text.map((span) => span.text).join('')
-    // ponytail: the text only, without its styles, which the editor gets once the adapter carries them
-    switch (shown.content.type) {
-      case 'text':
-        return { id, type: 'paragraph', content, children }
-      case 'heading':
-        return { id, type: 'heading', props: { level: shown.content.level }, content, children }
-      case 'bulletedList':
-        return { id, type: 'bulletListItem', content, children }
-      case 'numberedList':
-        return { id, type: 'numberedListItem', content, children }
-      case 'toDo':
-        return { id, type: 'checkListItem', props: { checked: shown.content.checked }, content, children }
-      case 'code':
-        return { id, type: 'codeBlock', props: { language: languageOf(shown.content) }, content, children }
-      case 'pageBlock':
-        return { id, type: 'pageBlock', props: { subPage: shown.content.subPage }, children }
-    }
+  return blocks.map((shown) => ({ ...partial(shown, idKey(shown.block)), children: partials(shown.children) }))
+}
+
+/** The block of the editor with the id `id` for `shown`, without the blocks under it. */
+function partial(shown: ShownBlock, id: string): EditorPartialBlock {
+  const content = shown.text.map((span) => span.text).join('')
+  // ponytail: the text only, without its styles, which the editor gets once the adapter carries them
+  switch (shown.content.type) {
+    case 'text':
+      return { id, type: 'paragraph', content }
+    case 'heading':
+      return { id, type: 'heading', props: { level: shown.content.level }, content }
+    case 'bulletedList':
+      return { id, type: 'bulletListItem', content }
+    case 'numberedList':
+      return { id, type: 'numberedListItem', content }
+    case 'toDo':
+      return { id, type: 'checkListItem', props: { checked: shown.content.checked }, content }
+    case 'code':
+      return { id, type: 'codeBlock', props: { language: languageOf(shown.content) }, content }
+    case 'pageBlock':
+      return { id, type: 'pageBlock', props: { subPage: shown.content.subPage } }
+  }
+}
+
+/**
+ * Edits the text of the block of the editor with the id `id` from the characters `old` to the characters `now`: it
+ * deletes the runs of characters no longer there and inserts the new ones, telling them by their ids, and keeps the
+ * others, as many as it can in their order, so that the steps are as small as the change.
+ */
+function retext(tr: Transaction, id: string, old: readonly Character[], now: readonly Character[]): void {
+  const at = new Map(old.map((character, index) => [idKey(character.id), index]))
+  const common = now.flatMap((character) => {
+    const index = at.get(idKey(character.id))
+    return index === undefined ? [] : [{ id: idKey(character.id), at: index, weight: 1 }]
   })
+  // A character comes back out of its order only when a concurrent join moves the text it is in
+  const kept = common.every((entry, index) => index === 0 || entry.at > (common[index - 1] as { at: number }).at) ? new Set(common.map((entry) => entry.id)) : longestRun(common)
+  const gone = (character: Character | undefined) => character !== undefined && !kept.has(idKey(character.id))
+  for (let end = old.length; end > 0; ) {
+    let start = end
+    while (gone(old[start - 1])) {
+      start--
+    }
+    if (start < end) {
+      tr.delete(positionIn(tr.doc, id, start), positionIn(tr.doc, id, end))
+    }
+    end = start - 1
+  }
+  for (let start = 0; start < now.length; ) {
+    let end = start
+    while (gone(now[end])) {
+      end++
+    }
+    if (end > start) {
+      const text = now.slice(start, end).map((character) => character.character).join('')
+      const position = positionIn(tr.doc, id, start)
+      tr.insert(position, inlineContentToNodes(text, tr.doc.type.schema, tr.doc.resolve(position).parent.type.name))
+    }
+    start = end + 1
+  }
+}
+
+/**
+ * Where each element a cursor can be anchored to shows, by its key: each character shown, and the start of each block
+ * that holds text, which for a joined block is its join point.
+ */
+function placesOf(view: View): Map<string, Place> {
+  const places = new Map<string, Place>()
+  for (const shown of view.order.filter((block) => block.content.type !== 'pageBlock')) {
+    const block = idKey(shown.block)
+    places.set(block, { block, offset: 0, character: false })
+    let offset = 0
+    // Without recursion, since a chain of joins is as deep as it is long
+    const stack = shown.elements.toReversed()
+    for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
+      if ('character' in element) {
+        places.set(idKey(element.id), { block, offset, character: true })
+        offset++
+      } else {
+        places.set(idKey(element.joins), { block, offset, character: false })
+        stack.push(...element.elements.toReversed())
+      }
+    }
+  }
+  return places
+}
+
+/**
+ * The ProseMirror position `offset` characters into the text of the block of the editor with the id `block`, counted
+ * as `cursorAt` counts them, which converts the other way. It relies on the shape of the BlockNote schema, which is not
+ * documented: the text of a block is the inline content of the first node inside its `blockContainer`, and a line
+ * break in it is a node of its own.
+ */
+function positionIn(doc: Transaction['doc'], block: string, offset: number): number {
+  const container = getNodeById(block, doc)
+  const content = container?.node.firstChild
+  if (container === undefined || content === null || content === undefined || !content.inlineContent) {
+    throw new Error(`the block ${block} of the editor has no text`)
+  }
+  let position = container.posBeforeNode + 2
+  let left = offset
+  for (let index = 0; index < content.childCount && left > 0; index++) {
+    const child = content.child(index)
+    const taken = child.isText ? [...(child.text ?? '')].slice(0, left) : ['\n']
+    position += child.isText ? taken.join('').length : child.nodeSize
+    left -= taken.length
+  }
+  return position
 }
 
 /** The content of the block of the CRDT for a block of the editor: its type and the fields of that type. */
