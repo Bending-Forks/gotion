@@ -127,8 +127,7 @@ The alternatives were:
 
 - acknowledge after the merge, and apply the operation to the tree asynchronously;
 - acknowledge after the operation is applied to the tree and the tree is saved;
-- acknowledge after the operation is appended to a durable log of the session, then apply it to
-  the tree.
+- acknowledge after the operation is appended to a durable log of the session, with the tree updated in memory and saved later.
 
 Acknowledging after the merge breaks QA-04: a crash between the ack and the store loses an
 acknowledged edit, and the SLI of QA-01 would time less than the real path. Saving the tree
@@ -137,9 +136,7 @@ keystroke, against the 500 ms (p95) of QA-01.
 
 **Decision.** We will acknowledge an operation only once it is appended to a durable log:
 
-- Editing checks the operation, appends it to the log of the session of its page, acknowledges
-  it to its author, relays it to the other collaborators and then applies it to the page block
-  tree;
+- Editing checks the operation and applies it to the page block tree in one step, appends it to the log of the session of its page, and only then acknowledges it to its author and relays it to the other collaborators; when the append fails, Editing discards the tree in memory and rebuilds it from the log;
 - the log is the Event Sourcing of Editing: after a restart Editing replays it onto the tree
   from the last snapshot;
 - the instant of the ack is when Editing sends it, once the append has committed, and the relays to the other collaborators leave at that same instant: there the interval of QA-01 ends and the one of QA-02 starts. Taking instead the instant the author receives it would start QA-02 on the client of the author, which gets the ack in no fixed order with the others getting the relays. Since the clocks of the clients and of Editing differ, each interval is timed on one clock, in a way that errs on the long side ([Observability](#observability));

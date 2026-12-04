@@ -344,7 +344,7 @@ A document of a workspace, with its metadata and its place in the page tree (US-
   deleting the page block in the tree of the parent page fires the matching command on Page. Each
   sub-page therefore has exactly one page block, and nothing flows back from Page to the block,
   so the loop raised while reviewing the board cannot happen.
-- The parent of a sub-page is the page whose tree holds its page block, in the same workspace. The parent creates it, through `createSubPage` on Page, so the sub-page always gets the workspace of its parent, and the `PageId` that its page block already holds. The parent itself does not change, so one command still changes one aggregate.
+- The parent of a sub-page is the page whose tree holds its page block, in the same workspace. The parent creates it, through `createSubPage` on Page, so the sub-page always gets the workspace of its parent, and the `PageId` that its page block already holds. The parent itself does not change, so one command still changes one aggregate. A page block moves only inside the tree of its page, so moving it never changes the parent of its sub-page.
 - Deleting a page is final (US-04): its content and its sub-pages are deleted with it, by
   policies. A page knows its parent but not its sub-pages, which only the page blocks of its tree
   name, so the deletion goes through the tree: the tree of the page is deleted, and each sub-page
