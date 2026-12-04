@@ -36,13 +36,16 @@ type ResolvedPos = Editor['prosemirrorState']['selection']['$head']
 type Character = { readonly id: Id; readonly character: string }
 
 /**
- * Where a cursor is anchored in the CRDT: right after the element `element`, a character, or at the start of the block
- * when it is the block itself; or right before the character, when `before`.
+ * Where a cursor is anchored in the CRDT: right before or right after the element `element`, a character, or at the
+ * start of the block when it is the block itself; or at the end of the text of the block that shows that element.
  */
-type Anchor = { readonly element: Id; readonly before: boolean }
+type Anchor = { readonly element: Id; readonly side: 'before' | 'after' | 'end' }
 
 /** Where an element a cursor can be anchored to shows: in the block with the key `block`, after `offset` characters of its text. */
 type Place = { readonly block: string; readonly offset: number; readonly character: boolean }
+
+/** Where each element a cursor can be anchored to shows, by its key, and the length of the text of each block. */
+type Places = { readonly at: ReadonlyMap<string, Place>; readonly lengths: ReadonlyMap<string, number> }
 
 /** The shown blocks of the replica, from the top down, and each one by the key of its id with its parent. */
 type View = {
@@ -123,14 +126,16 @@ export class Adapter {
    *
    * The cursor and the selection follow the characters of the CRDT, not the steps: a cursor stays right after the
    * character on its left, or at the start of its block, which for a joined block is its join point; the start of a
-   * selection stays right before its first character, and its end right after its last one. Text typed right at them
-   * then shows outside, and a cursor follows its character when its block is moved, divided or joined. When that
-   * character no longer shows, the cursor goes right after the last element before it in the sequence that shows.
+   * selection stays right before its first character, or at the end of the text of its block when it starts there, and
+   * its end right after its last one. Text typed right at them then shows outside, and a cursor follows its character
+   * when its block is moved, divided or joined. When that character no longer shows, the cursor goes right after the
+   * last element before it in the sequence that shows.
    */
   receive(editor: Editor, operations: readonly Operation[]): void {
     this.#view = null
     const before = this.#shown()
-    const { empty, anchor, head } = editor.prosemirrorState.selection
+    const { selection, storedMarks } = editor.prosemirrorState
+    const { empty, anchor, head } = selection
     const selected = selectionOf(editor)
     const from = selected === null ? null : this.#anchor(selected.from, before, !empty)
     const to = selected === null ? null : this.#anchor(selected.to, before, false)
@@ -145,8 +150,8 @@ export class Adapter {
       try {
         editor.transact((tr) => {
           tr.setMeta('addToHistory', false)
-          const ids = this.#show(editor, tr, before)
           const places = placesOf(this.#shown())
+          const ids = this.#show(editor, tr, before, places)
           const start = from === null ? null : this.#locate(from, places)
           const end = to === null ? null : this.#locate(to, places)
           const startId = start === null ? undefined : ids.get(start.block)
@@ -154,6 +159,10 @@ export class Adapter {
           if (start !== null && end !== null && startId !== undefined && endId !== undefined) {
             const [first, last] = [positionIn(tr.doc, startId, start.offset), positionIn(tr.doc, endId, end.offset)]
             tr.setSelection(anchor > head ? TextSelection.create(tr.doc, last, first) : TextSelection.create(tr.doc, first, last))
+          }
+          // Each step drops the styles the user turned on at the cursor for what they type next
+          if (storedMarks !== null && tr.selection.empty && tr.selection.$from.parent.type.allowsMarks(storedMarks)) {
+            tr.setStoredMarks(storedMarks)
           }
         })
       } finally {
@@ -163,31 +172,114 @@ export class Adapter {
   }
 
   /**
-   * Brings `editor`, which shows `before`, to show what the replica shows: it inserts and moves blocks, from the top
-   * down, removes those no longer shown, changes the type and the fields of the others, and edits their text.
+   * Brings `editor`, which shows `before`, to show what the replica shows, which `places` locates: it divides and joins
+   * blocks where ProseMirror can, inserts and moves blocks, from the top down, removes those no longer shown, changes the
+   * type and the fields of the others, and edits their text.
    *
    * @returns the id of the block of the editor that shows each block, by its key.
    */
-  #show(editor: Editor, tr: Transaction, before: View): Map<string, string> {
+  #show(editor: Editor, tr: Transaction, before: View, places: Places): Map<string, string> {
     const after = this.#shown()
-    // The blocks of the editor, read again only after a change of its tree
-    let tree: { readonly roots: readonly EditorBlock[]; readonly byId: ReadonlyMap<string, EditorBlock> } | null = null
-    const blocks = () => {
+    // The blocks of the editor, each with the id of its parent, read again only after a change of its tree
+    type Tree = { readonly roots: readonly EditorBlock[]; readonly byId: ReadonlyMap<string, EditorBlock>; readonly parents: ReadonlyMap<string, string | null> }
+    let tree: Tree | null = null
+    const blocks = (): Tree => {
       if (tree === null) {
         const roots = editor.document
-        tree = { roots, byId: new Map(flatten(roots).map((block) => [block.id, block])) }
+        const byId = new Map<string, EditorBlock>()
+        const parents = new Map<string, string | null>()
+        const visit = (list: readonly EditorBlock[], parent: string | null): void => {
+          for (const block of list) {
+            byId.set(block.id, block)
+            parents.set(block.id, parent)
+            visit(block.children, block.id)
+          }
+        }
+        visit(roots, null)
+        tree = { roots, byId, parents }
       }
       return tree
     }
     const childrenOf = (parent: string | null): readonly EditorBlock[] => (parent === null ? blocks().roots : (blocks().byId.get(parent)?.children ?? []))
     const ids = new Map([...blocks().byId.values()].map((block) => [this.#key(block), block.id]))
     const taken = new Set(blocks().byId.keys())
+    const fresh = (key: string): string => {
+      // The key is the id, unless the editor already has a block with that id, which stands for another block
+      const id = taken.has(key) ? crypto.randomUUID() : key
+      if (id !== key) {
+        this.#made.set(id, key)
+      }
+      ids.set(key, id)
+      taken.add(id)
+      return id
+    }
+    // What the block of the editor for each block shows: the characters and the content of that block
+    const showing = new Map(before.order.flatMap((shown) => (ids.has(idKey(shown.block)) ? [[idKey(shown.block), { text: characters(shown.elements), content: shown.content }] as const] : [])))
+
+    // ProseMirror joins a block to the end of the text of the block right before it, when that one has no blocks nested
+    // in it, and divides a block whose end a new block takes: the steps of the user in that text then keep their place
+    // in the undo history, which a removal followed by an insertion would map to nothing
+    for (const block of flatten(blocks().roots)) {
+      const key = this.#key(block)
+      const at = after.byKey.has(key) ? undefined : places.at.get(key)
+      const hostId = at === undefined ? undefined : ids.get(at.block)
+      const siblings = childrenOf(blocks().parents.get(block.id) ?? null)
+      const previous = siblings[siblings.findIndex((sibling) => sibling.id === block.id) - 1]
+      const old = showing.get(key)
+      const host = at === undefined ? undefined : showing.get(at.block)
+      if (
+        at === undefined ||
+        old === undefined ||
+        host === undefined ||
+        previous === undefined ||
+        previous.id !== hostId ||
+        previous.children.length > 0 ||
+        [block.type, previous.type].some((type) => type === 'codeBlock' || type === 'pageBlock') ||
+        host.text.some((character) => places.at.get(idKey(character.id))?.block === at.block && (places.at.get(idKey(character.id)) as Place).offset >= at.offset)
+      ) {
+        continue
+      }
+      tr.delete(positionIn(tr.doc, previous.id, host.text.length), positionIn(tr.doc, block.id, 0))
+      showing.set(at.block, { text: [...host.text, ...old.text], content: host.content })
+      showing.delete(key)
+      ids.delete(key)
+      tree = null
+    }
+    const owners = new Map<string, { readonly block: string; readonly index: number }>()
+    for (const [block, { text }] of showing) {
+      text.forEach((character, index) => owners.set(idKey(character.id), { block, index }))
+    }
+    const divisions = after.order.flatMap((shown) => {
+      const key = idKey(shown.block)
+      const owner = ids.has(key) ? undefined : characters(shown.elements).map((character) => owners.get(idKey(character.id))).find((found) => found !== undefined)
+      return owner === undefined ? [] : [{ key, ...owner }]
+    })
+    // From the end of each text, so that the places of the divisions before stay where they were
+    for (const division of divisions.toSorted((a, b) => b.index - a.index)) {
+      const divided = showing.get(division.block)
+      const dividedId = ids.get(division.block)
+      const now = after.byKey.get(division.block)?.block
+      const container = dividedId === undefined ? undefined : getNodeById(dividedId, tr.doc)
+      const kept = new Set(now === undefined ? [] : characters(now.elements).map((character) => idKey(character.id)))
+      if (divided === undefined || dividedId === undefined || now === undefined || container === undefined || divided.text.slice(division.index).some((character) => kept.has(idKey(character.id)))) {
+        continue
+      }
+      const id = fresh(division.key)
+      tr.split(positionIn(tr.doc, dividedId, division.index), 2, [{ type: container.node.type, attrs: { ...container.node.attrs, id } }])
+      showing.set(division.block, { text: divided.text.slice(0, division.index), content: divided.content })
+      showing.set(division.key, { text: divided.text.slice(division.index), content: divided.content })
+      tree = null
+    }
+
     const place = (list: readonly ShownBlock[], parent: string | null): void => {
       const current = childrenOf(parent).map((block) => this.#key(block))
       const stable = longestRun(
         list.flatMap((shown) => {
-          const at = current.indexOf(idKey(shown.block))
-          return at === -1 ? [] : [{ id: idKey(shown.block), at, weight: 1 }]
+          const key = idKey(shown.block)
+          const at = current.indexOf(key)
+          // Keeping one more block in place that no operation moved outweighs keeping any of those that one did
+          const still = JSON.stringify(before.byKey.get(key)?.block.place) === JSON.stringify(shown.place)
+          return at === -1 ? [] : [{ id: key, at, weight: still ? list.length + 1 : 1 }]
         }),
       )
       for (const [index, shown] of list.entries()) {
@@ -197,14 +289,7 @@ export class Adapter {
           const existing = id === undefined ? undefined : blocks().byId.get(id)
           let block: EditorPartialBlock
           if (existing === undefined) {
-            // The key is the id, unless the editor already has a block with that id, which stands for another block
-            const fresh = taken.has(key) ? crypto.randomUUID() : key
-            if (fresh !== key) {
-              this.#made.set(fresh, key)
-            }
-            ids.set(key, fresh)
-            taken.add(fresh)
-            block = partial(shown, fresh)
+            block = partial(shown, fresh(key))
           } else {
             editor.removeBlocks([existing.id])
             tree = null
@@ -237,7 +322,7 @@ export class Adapter {
     remove(blocks().roots)
     for (const shown of after.order) {
       const id = ids.get(idKey(shown.block))
-      const old = before.byKey.get(idKey(shown.block))?.block
+      const old = showing.get(idKey(shown.block))
       if (old === undefined || id === undefined) {
         // Inserted with its text
         continue
@@ -246,8 +331,14 @@ export class Adapter {
       if (block !== undefined && !shows(shown.content, contentOf(block))) {
         const { type, props } = partial(shown, id)
         editor.updateBlock(id, { type, props } as EditorPartialBlock)
+        const text = old.text.map((character) => character.character)
+        const changed = editor.getBlock(id)
+        // BlockNote drops what the new type cannot hold, as the line breaks of a paragraph turned into code
+        if (changed !== undefined && !equal(textOf(changed), text)) {
+          editor.updateBlock(id, { content: text.join('') } as EditorPartialBlock)
+        }
       }
-      retext(tr, id, characters(old.elements), characters(shown.elements))
+      retext(tr, id, old.text, characters(shown.elements))
     }
     return ids
   }
@@ -261,21 +352,25 @@ export class Adapter {
     const text = characters(shown.elements)
     const offset = Math.min(cursor.offset, text.length)
     if (start && offset < text.length) {
-      return { element: (text[offset] as Character).id, before: true }
+      return { element: (text[offset] as Character).id, side: 'before' }
     }
-    return { element: offset === 0 ? shown.block : (text[offset - 1] as Character).id, before: false }
+    // A selection that starts at the end of a block starts at the end of its text, whatever is typed there
+    return { element: offset === 0 ? shown.block : (text[offset - 1] as Character).id, side: start ? 'end' : 'after' }
   }
 
   /** Where the cursor anchored at `anchor` goes, in the block with the key it names. */
-  #locate(anchor: Anchor, places: ReadonlyMap<string, Place>): Cursor | null {
-    let place = places.get(idKey(anchor.element))
-    let before = anchor.before
+  #locate(anchor: Anchor, places: Places): Cursor | null {
+    let place = places.at.get(idKey(anchor.element))
+    let side = anchor.side
     if (place === undefined) {
-      const last = this.#replica.lastBefore(anchor.element, (id) => places.has(idKey(id)))
-      place = last === null ? undefined : places.get(idKey(last))
-      before = false
+      const last = this.#replica.lastBefore(anchor.element, (id) => places.at.has(idKey(id)))
+      place = last === null ? undefined : places.at.get(idKey(last))
+      side = side === 'end' ? 'end' : 'after'
     }
-    return place === undefined ? null : { block: place.block, offset: place.offset + (place.character && !before ? 1 : 0) }
+    if (place === undefined) {
+      return null
+    }
+    return { block: place.block, offset: side === 'end' ? (places.lengths.get(place.block) ?? 0) : place.offset + (place.character && side === 'after' ? 1 : 0) }
   }
 
   /**
@@ -726,28 +821,37 @@ function retext(tr: Transaction, id: string, old: readonly Character[], now: rea
 }
 
 /**
- * Where each element a cursor can be anchored to shows, by its key: each character shown, and the start of each block
- * that holds text, which for a joined block is its join point.
+ * Where each element a cursor can be anchored to shows: each character shown, and the start of each block that holds
+ * text, which for a joined block is its join point; and the length of the text of each block.
  */
-function placesOf(view: View): Map<string, Place> {
-  const places = new Map<string, Place>()
+function placesOf(view: View): Places {
+  const at = new Map<string, Place>()
+  const lengths = new Map<string, number>()
   for (const shown of view.order.filter((block) => block.content.type !== 'pageBlock')) {
     const block = idKey(shown.block)
-    places.set(block, { block, offset: 0, character: false })
+    at.set(block, { block, offset: 0, character: false })
     let offset = 0
     // Without recursion, since a chain of joins is as deep as it is long
     const stack = shown.elements.toReversed()
     for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
       if ('character' in element) {
-        places.set(idKey(element.id), { block, offset, character: true })
+        at.set(idKey(element.id), { block, offset, character: true })
         offset++
       } else {
-        places.set(idKey(element.joins), { block, offset, character: false })
-        stack.push(...element.elements.toReversed())
+        at.set(idKey(element.joins), { block, offset, character: false })
+        pushReversed(stack, element.elements)
       }
     }
+    lengths.set(block, offset)
   }
-  return places
+  return { at, lengths }
+}
+
+/** Pushes `elements` on `stack` from the last to the first, one at a time, since a joined text may be longer than the arguments a call takes. */
+function pushReversed(stack: ShownElement[], elements: readonly ShownElement[]): void {
+  for (let index = elements.length - 1; index >= 0; index--) {
+    stack.push(elements[index] as ShownElement)
+  }
 }
 
 /**
@@ -835,7 +939,7 @@ function characters(elements: readonly ShownElement[]): Character[] {
     if ('character' in element) {
       shown.push(element)
     } else {
-      stack.push(...element.elements.toReversed())
+      pushReversed(stack, element.elements)
     }
   }
   return shown

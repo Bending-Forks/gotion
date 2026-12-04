@@ -809,3 +809,84 @@ test('a page emptied by someone else shows an empty paragraph that is not in the
   empty.receive()
   expect(texts(empty.editor.document)).toEqual(['Hey'])
 })
+
+test('a paragraph with a line break that someone else turns into code keeps its line break in the editor', () => {
+  const p = page('a\nb')
+  const e = open(p.writer, true)
+  p.writer.update(p.block('a\nb'), { type: 'code' })
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['a\nb'])
+
+  p.writer.update(p.block('a\nb'), { type: 'text' })
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['a\nb'])
+})
+
+test('a long text that someone else joins to a block shows in the editor', () => {
+  const long = 'x'.repeat(150_000)
+  const p = page('a', long)
+  const e = open(p.writer, true)
+  p.writer.join(p.block(long), p.char('a', 0))
+  e.receive()
+
+  expect(texts(e.editor.document)).toEqual([`a${long}`])
+})
+
+test('a block someone else moves past another is the one moved in the editor, so undo still takes back what the user typed in the other', () => {
+  const p = page('alpha', 'beta', 'gamma')
+  const e = open(p.writer, true)
+  e.cursor(p.block('alpha'), 5)
+  e.type('!')
+  e.made()
+  p.writer.move(p.block('beta'), { parent: null, key: keyBetween(null, p.place('alpha').key) })
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['beta', 'alpha!', 'gamma'])
+
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['beta', 'alpha', 'gamma'])
+})
+
+test('undo still takes back what the user typed in a block someone else divides, or joins to the block before it', () => {
+  const p = page('Hello', 'world')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 5)
+  e.type('!')
+  e.made()
+  const divided = p.writer.insert(p.char('Hello', 1), p.place('Hello'))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['He', 'llo!', 'world'])
+  expect(e.editor.document[1]?.id).toBe(idKey(divided.id))
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['He', 'llo', 'world'])
+  e.made()
+
+  e.cursor(p.block('world'), 5)
+  e.type('?')
+  e.made()
+  p.writer.join(p.block('world'), p.char('Hello', 4))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['He', 'lloworld?'])
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['He', 'lloworld'])
+})
+
+test('a selection from the end of a block takes none of the text someone else types at that end', () => {
+  const p = page('alpha', 'beta')
+  const e = open(p.writer, true)
+  e.select(p.block('alpha'), 5, p.block('beta'), 2)
+  p.writer.type(p.char('alpha', 4), 'X')
+  e.receive()
+
+  expect(selectionOf(e.editor)).toEqual({ from: { block: idKey(p.block('alpha')), offset: 6 }, to: { block: idKey(p.block('beta')), offset: 2 } })
+})
+
+test('a style the user turned on at the cursor stays on when someone else edits the page', () => {
+  const p = page('Hello', 'world')
+  const e = open(p.writer, true)
+  e.cursor(p.block('world'), 5)
+  e.editor.toggleStyles({ bold: true })
+  p.writer.type(p.char('Hello', 4), '!')
+  e.receive()
+
+  expect(e.editor.getActiveStyles()).toMatchObject({ bold: true })
+})
