@@ -71,6 +71,11 @@ func CreateWorkspaceMembership(workspace WorkspaceID, creator UserID) (*Workspac
 	return membership, MemberJoined{Workspace: workspace, User: creator, Role: Admin}, nil
 }
 
+// RestoreWorkspaceMembership rebuilds a membership the repository has stored, raising no event.
+func RestoreWorkspaceMembership(workspace WorkspaceID, members []Member) *WorkspaceMembership {
+	return &WorkspaceMembership{workspace: workspace, members: slices.Clone(members)}
+}
+
 func (m *WorkspaceMembership) Workspace() WorkspaceID { return m.workspace }
 func (m *WorkspaceMembership) Members() []Member      { return slices.Clone(m.members) }
 

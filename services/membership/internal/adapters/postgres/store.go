@@ -1,0 +1,137 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/packages/chassis/outbox"
+	"github.com/Bending-Forks/gotion/services/membership/internal/app"
+	"github.com/Bending-Forks/gotion/services/membership/internal/domain"
+)
+
+// Topic is the channel of every event of Membership.
+const Topic = "membership"
+
+// Store keeps the workspace memberships and writes their events into the outbox, in the transaction of WithTransaction.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+var (
+	_ app.WorkspaceMembershipRepository = (*Store)(nil)
+	_ app.EventPublisher                = (*Store)(nil)
+)
+
+func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
+
+type txKey struct{}
+
+// WithTransaction takes in tx the lock of the membership of workspace and returns a context in which the Store writes in tx. The lock comes before any write, so the outbox sends the events of one workspace in the order of their transactions.
+func WithTransaction(ctx context.Context, tx pgx.Tx, workspace domain.WorkspaceID) (context.Context, error) {
+	if err := New(tx).LockWorkspace(ctx, string(workspace)); err != nil {
+		return nil, fmt.Errorf("lock the membership of workspace %s: %w", workspace, err)
+	}
+	return context.WithValue(ctx, txKey{}, tx), nil
+}
+
+// tx returns the transaction of WithTransaction, which every write needs.
+func tx(ctx context.Context, what string) (pgx.Tx, error) {
+	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
+	if !ok {
+		return nil, fmt.Errorf("%s outside a transaction", what)
+	}
+	return tx, nil
+}
+
+func (s *Store) Find(ctx context.Context, workspace domain.WorkspaceID) (*domain.WorkspaceMembership, error) {
+	q := New(s.pool)
+	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		q = New(tx)
+	}
+	rows, err := q.ListMembers(ctx, string(workspace))
+	if err != nil {
+		return nil, fmt.Errorf("load the members of workspace %s: %w", workspace, err)
+	}
+	if len(rows) == 0 {
+		return nil, domain.ErrMembershipNotFound
+	}
+	members := make([]domain.Member, len(rows))
+	for i, row := range rows {
+		role, err := domain.NewRole(row.Role)
+		if err != nil {
+			return nil, fmt.Errorf("member %s of workspace %s: %w", row.UserID, workspace, err)
+		}
+		members[i] = domain.Member{User: domain.UserID(row.UserID), Role: role}
+	}
+	return domain.RestoreWorkspaceMembership(workspace, members), nil
+}
+
+// Save writes the members the membership has now in place of those stored.
+func (s *Store) Save(ctx context.Context, membership *domain.WorkspaceMembership) error {
+	tx, err := tx(ctx, "save a membership")
+	if err != nil {
+		return err
+	}
+	q := New(tx)
+	workspace := string(membership.Workspace())
+	if err := q.DeleteMembers(ctx, workspace); err != nil {
+		return err
+	}
+	for _, m := range membership.Members() {
+		if err := q.InsertMember(ctx, InsertMemberParams{WorkspaceID: workspace, UserID: string(m.User), Role: m.Role.String()}); err != nil {
+			return fmt.Errorf("insert member %s: %w", m.User, err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) Delete(ctx context.Context, workspace domain.WorkspaceID) error {
+	tx, err := tx(ctx, "delete a membership")
+	if err != nil {
+		return err
+	}
+	return New(tx).DeleteMembers(ctx, string(workspace))
+}
+
+func (s *Store) PublishMemberJoined(ctx context.Context, e domain.MemberJoined) error {
+	return s.publish(ctx, "MemberJoined", e.Workspace, MemberJoinedV1{WorkspaceId: string(e.Workspace), UserId: string(e.User), Role: MemberJoinedV1Role(e.Role.String())})
+}
+
+func (s *Store) PublishWorkspaceMembershipDeleted(ctx context.Context, e domain.WorkspaceMembershipDeleted) error {
+	return s.publish(ctx, "WorkspaceMembershipDeleted", e.Workspace, WorkspaceMembershipDeletedV1{WorkspaceId: string(e.Workspace)})
+}
+
+// publish writes the event with body, generated from its schema, into the outbox, keyed by its workspace.
+func (s *Store) publish(ctx context.Context, eventType string, workspace domain.WorkspaceID, body any) error {
+	tx, err := tx(ctx, "publish "+eventType)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	var data event.EventEnvelopeData
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return err
+	}
+	envelope := event.EventEnvelope{
+		EventId:     uuid.NewString(),
+		Type:        eventType,
+		Version:     1,
+		AggregateId: string(workspace),
+		OccurredAt:  time.Now().UTC(),
+		Data:        data,
+	}
+	if err := outbox.Publish(ctx, tx, Topic, envelope); err != nil {
+		return fmt.Errorf("write %s of workspace %s into the outbox: %w", eventType, workspace, err)
+	}
+	return nil
+}

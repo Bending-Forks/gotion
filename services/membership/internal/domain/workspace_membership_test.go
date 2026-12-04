@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/Bending-Forks/gotion/services/membership/internal/domain"
@@ -50,5 +51,15 @@ func TestNewRole(t *testing.T) {
 				t.Fatalf("NewRole(%q) returned (%v, %v), want (%v, %v)", tc.value, role, err, tc.want, tc.err)
 			}
 		})
+	}
+}
+
+func TestRestoreWorkspaceMembershipKeepsItsMembers(t *testing.T) {
+	t.Parallel()
+	members := []domain.Member{{User: "alice", Role: domain.Admin}, {User: "bob", Role: domain.Viewer}}
+	membership := domain.RestoreWorkspaceMembership("research", members)
+	members[0].Role = domain.Viewer
+	if got := membership.Members(); membership.Workspace() != "research" || !slices.Equal(got, []domain.Member{{User: "alice", Role: domain.Admin}, {User: "bob", Role: domain.Viewer}}) {
+		t.Fatalf("restored %s with %+v, want research with Alice an Admin and Bob a Viewer", membership.Workspace(), got)
 	}
 }
