@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -194,6 +195,76 @@ func TestStoreKeepsNothingOfAFailedTransaction(t *testing.T) {
 	if events := outbox(t, pool); len(events) != 0 {
 		t.Errorf("outbox = %+v, want no event", events)
 	}
+}
+
+func TestACommandLoadsTheMembershipOnlyOnceItHoldsTheLock(t *testing.T) {
+	t.Parallel()
+	pool := testdb.Open(t)
+	store := postgres.NewStore(pool)
+	ctx := t.Context()
+	twoAdmins := domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}, {User: carol, Role: domain.Admin}})
+	if err := store.InTransaction(ctx, research, func(ctx context.Context) error { return store.Save(ctx, twoAdmins) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// Alice leaves in a transaction that holds the lock of research while Carol tries to leave too.
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	held, err := postgres.WithTransaction(ctx, tx, research)
+	if err != nil {
+		t.Fatal(err)
+	}
+	carolLeaves := make(chan error, 1)
+	go func() { carolLeaves <- app.NewLeaveWorkspace(store, store, store).Handle(ctx, research, carol) }()
+	waitForALockWaiter(t, pool)
+	membership, err := store.Find(held, research)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := membership.Leave(alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(held, membership); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PublishMemberLeft(held, left); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-carolLeaves; !errors.Is(err, domain.ErrLastAdmin) {
+		t.Fatalf("Carol leaving after Alice: %v, want ErrLastAdmin", err)
+	}
+	found, err := store.Find(ctx, research)
+	if want := []domain.Member{{User: bob, Role: domain.Viewer}, {User: carol, Role: domain.Admin}}; err != nil || !slices.Equal(found.Members(), want) {
+		t.Fatalf("Find = (%v, %v), want %+v", found, err, want)
+	}
+	if events := outbox(t, pool); len(events) != 1 || events[0].Type != "MemberLeft" {
+		t.Errorf("outbox = %+v, want only the Member Left of Alice", events)
+	}
+}
+
+// waitForALockWaiter returns once a transaction on the database of pool waits for an advisory lock.
+func waitForALockWaiter(t *testing.T, pool interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			return
+		}
+	}
+	t.Fatal("no transaction waits for the lock of the workspace")
 }
 
 // outbox returns the events written into the outbox, in order, checking that each goes to the topic of Membership.
