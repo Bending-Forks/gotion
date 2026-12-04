@@ -107,7 +107,7 @@ func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInRes
 		return SignIn429ApplicationProblemPlusJSONResponse{Body: problem(http.StatusTooManyRequests, err.Error()), Headers: SignIn429ResponseHeaders{RetryAfter: &retryAfter}}, nil
 	}
 	switch {
-	case errors.Is(err, domain.ErrInvalidEmail):
+	case errors.Is(err, domain.ErrInvalidEmail), errors.Is(err, domain.ErrInvalidPassword):
 		return SignIn400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
 	case errors.Is(err, domain.ErrWrongCredentials):
 		s.failed.Inc()

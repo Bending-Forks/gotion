@@ -310,6 +310,24 @@ func TestSignIn(t *testing.T) {
 		}
 	})
 
+	t.Run("refuse credentials that do not match the specification without counting a failure", func(t *testing.T) {
+		t.Parallel()
+		s := newService(t, password.Argon2id{})
+		s.register(aliceCredentials)
+		for _, body := range []string{
+			`{"email":"alice@example.com"}`,
+			`{"email":"alice@example.com","password":"short"}`,
+			`{"email":"not an address","password":"Alice's password"}`,
+		} {
+			if rec := s.signIn(body); rec.Code != http.StatusBadRequest {
+				t.Errorf("%s: status %d, want 400", body, rec.Code)
+			}
+		}
+		if n := s.counter("account_failed_sign_ins_total"); n != 0 {
+			t.Errorf("%v failed sign-ins counted, want none", n)
+		}
+	})
+
 	t.Run("the token is set in a host-only cookie that scripts cannot read and other sites cannot send, for 8 hours", func(t *testing.T) {
 		t.Parallel()
 		s := newService(t, password.Argon2id{})

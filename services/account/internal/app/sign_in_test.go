@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,6 +53,19 @@ func TestSignIn(t *testing.T) {
 		_, err := app.NewSignIn(users, attempts, verifier).Handle(t.Context(), "not an address", "Alice's password")
 		if !errors.Is(err, domain.ErrInvalidEmail) {
 			t.Fatalf("got %v, want an invalid email address", err)
+		}
+	})
+
+	t.Run("a password no user can have is refused as malformed, counting no attempt", func(t *testing.T) {
+		t.Parallel()
+		users, attempts, verifier := aliceRegistered(t)
+		for _, pw := range []string{"", "short", strings.Repeat("x", 129)} {
+			if _, err := app.NewSignIn(users, attempts, verifier).Handle(t.Context(), "alice@example.com", pw); !errors.Is(err, domain.ErrInvalidPassword) {
+				t.Errorf("password of %d characters: got %v, want an invalid password", len(pw), err)
+			}
+		}
+		if len(attempts.started) != 0 {
+			t.Errorf("%d attempts recorded, want none", len(attempts.started))
 		}
 	})
 

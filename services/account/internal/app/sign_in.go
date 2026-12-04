@@ -41,6 +41,9 @@ func (s *SignIn) Handle(ctx context.Context, address, password string) (domain.U
 	if err != nil {
 		return "", err
 	}
+	if err := domain.CheckPassword(password); err != nil {
+		return "", err
+	}
 	user, err := s.users.FindByEmail(ctx, email)
 	if err != nil {
 		return "", fmt.Errorf("find the user by email: %w", err)

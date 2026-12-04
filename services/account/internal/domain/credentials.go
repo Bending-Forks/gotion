@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/mail"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -30,6 +31,14 @@ func NewEmail(address string) (Email, error) {
 }
 
 func (e Email) String() string { return e.address }
+
+// CheckPassword refuses a password that is not 8 to 128 characters of valid UTF-8.
+func CheckPassword(password string) error {
+	if length := utf8.RuneCountInString(password); !utf8.ValidString(password) || length < 8 || length > 128 {
+		return ErrInvalidPassword
+	}
+	return nil
+}
 
 type PasswordHash struct {
 	encoded string
