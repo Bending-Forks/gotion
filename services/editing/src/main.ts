@@ -4,8 +4,12 @@ import { handleAccountEvents } from './adapters/account-events/consumer.ts';
 import { readConfig } from './adapters/config.ts';
 import { buildServer } from './adapters/http.ts';
 import { createConsumer, createProducer } from './adapters/kafka.ts';
+import { createMembershipClient } from './adapters/membership.ts';
 import { handleMembershipEvents } from './adapters/membership-events/consumer.ts';
+import { createPageRepository } from './adapters/page-store.ts';
 import { createPool, migrate } from './adapters/postgres.ts';
+import { registerRestApi } from './adapters/rest.ts';
+import { createAccessCopy, createAccessLookup } from './adapters/roles.ts';
 
 const config = readConfig(process.env);
 const ready = { database: () => pool.query('SELECT 1'), kafka: () => kafka.reachable() };
@@ -18,6 +22,7 @@ const accountEvents = createConsumer(config.kafkaBrokers, 'editing-account', poo
 const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log);
 handleAccountEvents(accountEvents, 'account', kafka.publish);
 handleMembershipEvents(membershipEvents, 'membership');
+registerRestApi(app, { pages: createPageRepository(pool), access: createAccessLookup(createAccessCopy(pool), createMembershipClient(config.membershipUrl, app.log)) });
 app.addHook('onClose', async () => {
   // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
   await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect()]);
