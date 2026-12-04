@@ -7,4 +7,6 @@ ALTER TABLE users ADD COLUMN main_workspace_id uuid REFERENCES workspaces;
 
 -- +goose Down
 ALTER TABLE users DROP COLUMN main_workspace_id;
+-- Without the column a deleted workspace would come back, so it goes.
+DELETE FROM workspaces WHERE deleted;
 ALTER TABLE workspaces DROP COLUMN deleted;

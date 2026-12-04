@@ -314,7 +314,7 @@ components:
       type: string
       minLength: 1
       maxLength: 100
-      pattern: '^[^\u0000]*[^\s\u0000][^\u0000]*$'
+      pattern: '^[^\u0000]*[^\s\u0000\u0085][^\u0000]*$'
     WorkspaceNameBody:
       type: object
       required: [name]

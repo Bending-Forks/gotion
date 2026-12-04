@@ -23,7 +23,8 @@ func TestCreateWorkspaceRejectsInvalidNames(t *testing.T) {
 	}
 
 	// PostgreSQL keeps no NUL in a text column.
-	for _, name := range []string{"", " \t\n\u00a0", "Lab\x00notes"} {
+	// The same blanks as the pattern of WorkspaceName in api/openapi.yaml.
+	for _, name := range []string{"", " \t\n\u00a0", "\u0085", "\ufeff", "Lab\x00notes"} {
 		workspace, event, err := user.CreateWorkspace("workspace-id", name)
 		if !errors.Is(err, domain.ErrInvalidWorkspaceName) || workspace != nil || event != (domain.WorkspaceCreated{}) {
 			t.Fatalf("CreateWorkspace with name %q returned (%v, %+v, %v)", name, workspace, event, err)

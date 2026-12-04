@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -26,13 +27,16 @@ type WorkspaceName struct {
 }
 
 func NewWorkspaceName(name string) (WorkspaceName, error) {
-	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 100 || strings.TrimSpace(name) == "" || strings.ContainsRune(name, 0) {
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 100 || strings.TrimFunc(name, blank) == "" || strings.ContainsRune(name, 0) {
 		return WorkspaceName{}, ErrInvalidWorkspaceName
 	}
 	return WorkspaceName{value: name}, nil
 }
 
 func (n WorkspaceName) String() string { return n.value }
+
+// blank is the space of Go plus U+FEFF, the same blanks as \s with U+0085 in the pattern of WorkspaceName in api/openapi.yaml.
+func blank(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }
 
 type Workspace struct {
 	id      WorkspaceID
