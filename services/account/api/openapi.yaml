@@ -310,11 +310,11 @@ components:
         userId:
           $ref: '#/components/schemas/Id'
     WorkspaceName:
-      description: Never blank
+      description: Never blank, and without NUL, which PostgreSQL does not store in text
       type: string
       minLength: 1
       maxLength: 100
-      pattern: '\S'
+      pattern: '^[^\u0000]*[^\s\u0000][^\u0000]*$'
     WorkspaceNameBody:
       type: object
       required: [name]

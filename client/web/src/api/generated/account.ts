@@ -179,7 +179,7 @@ export interface components {
         RegisteredUser: {
             userId: components["schemas"]["Id"];
         };
-        /** @description Never blank */
+        /** @description Never blank, and without NUL, which PostgreSQL does not store in text */
         WorkspaceName: string;
         WorkspaceNameBody: {
             name: components["schemas"]["WorkspaceName"];

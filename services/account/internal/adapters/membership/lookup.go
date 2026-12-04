@@ -45,7 +45,7 @@ func (l *Lookup) RoleOf(ctx context.Context, workspace domain.WorkspaceID, user 
 	}
 	switch {
 	// Only the problem of Membership says the user is not a member: a bare 404 may come from a wrong MEMBERSHIP_URL.
-	case resp.StatusCode() == http.StatusNotFound && resp.ApplicationproblemJSON404 != nil:
+	case resp.StatusCode() == http.StatusNotFound && resp.ApplicationproblemJSON404 != nil && resp.ApplicationproblemJSON404.Status == http.StatusNotFound:
 		return "", domain.ErrWorkspaceNotFound
 	case resp.StatusCode() != http.StatusOK || resp.JSON200 == nil || !resp.JSON200.Role.Valid():
 		return "", fmt.Errorf("%w: role of %s in %s: Membership answered %s %q", app.ErrUnavailable, user, workspace, resp.Status(), resp.Body)

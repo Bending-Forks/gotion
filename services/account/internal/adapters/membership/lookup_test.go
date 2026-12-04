@@ -79,6 +79,7 @@ func TestMembershipThatDoesNotAnswerIsUnavailable(t *testing.T) {
 		{"an answer without a role", answering(t, http.StatusOK, "application/json", `{}`)},
 		{"a role Membership does not have", answering(t, http.StatusOK, "application/json", `{"role":"Owner"}`)},
 		{"a 404 that is not a problem, as from a wrong MEMBERSHIP_URL", answering(t, http.StatusNotFound, "text/plain", "404 page not found")},
+		{"a 404 whose JSON is not the problem of the specification", answering(t, http.StatusNotFound, "application/json", `{}`)},
 		{"an answer outside the specification", answering(t, http.StatusConflict, "application/problem+json", `{"title":"Conflict","status":409}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

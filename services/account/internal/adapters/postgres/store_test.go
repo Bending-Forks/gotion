@@ -135,3 +135,49 @@ func (p failingPublisher) Publish(ctx context.Context, e domain.WorkspaceCreated
 	}
 	return errBroken
 }
+
+func TestAFailedCommandLeavesNeitherTheWorkspaceNorItsEvent(t *testing.T) {
+	t.Parallel()
+	pool, _, workspaces, _ := registerAlice(t)
+	name, err := domain.NewWorkspaceName("Research")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := workspaces.Save(t.Context(), domain.RestoreWorkspace(research, name, false)); err != nil {
+		t.Fatal(err)
+	}
+	broken := app.NewDeleteWorkspace(workspaces, failingDeletedPublisher{workspaces}, admin{}, workspaces)
+
+	if err := broken.Handle(t.Context(), research, alice); !errors.Is(err, errBroken) {
+		t.Fatalf("got %v, want the failure of the publisher", err)
+	}
+	var deleted bool
+	var events int
+	if err := pool.QueryRow(t.Context(), "SELECT (SELECT deleted FROM workspaces WHERE workspace_id = $1), (SELECT count(*) FROM watermill_outbox)", research).Scan(&deleted, &events); err != nil {
+		t.Fatal(err)
+	}
+	if deleted || events != 0 {
+		t.Errorf("deleted %v with %d events, want the workspace as it was and an empty outbox", deleted, events)
+	}
+}
+
+const research = "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+
+// admin is a Membership where everyone is an Admin.
+type admin struct{}
+
+func (admin) RoleOf(context.Context, domain.WorkspaceID, domain.UserID) (domain.Role, error) {
+	return domain.Admin, nil
+}
+
+// failingDeletedPublisher writes Workspace Deleted into the outbox, then fails, as a crash before the commit would.
+type failingDeletedPublisher struct {
+	app.WorkspaceDeletedPublisher
+}
+
+func (p failingDeletedPublisher) PublishWorkspaceDeleted(ctx context.Context, e domain.WorkspaceDeleted) error {
+	if err := p.WorkspaceDeletedPublisher.PublishWorkspaceDeleted(ctx, e); err != nil {
+		return err
+	}
+	return errBroken
+}

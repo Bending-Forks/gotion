@@ -43,17 +43,17 @@ type RegisteredUser struct {
 
 // Workspace defines model for Workspace.
 type Workspace struct {
-	// Name Never blank
+	// Name Never blank, and without NUL, which PostgreSQL does not store in text
 	Name        WorkspaceName `json:"name"`
 	WorkspaceId Id            `json:"workspaceId"`
 }
 
-// WorkspaceName Never blank
+// WorkspaceName Never blank, and without NUL, which PostgreSQL does not store in text
 type WorkspaceName = string
 
 // WorkspaceNameBody defines model for WorkspaceNameBody.
 type WorkspaceNameBody struct {
-	// Name Never blank
+	// Name Never blank, and without NUL, which PostgreSQL does not store in text
 	Name WorkspaceName `json:"name"`
 }
 
