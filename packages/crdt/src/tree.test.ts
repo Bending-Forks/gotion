@@ -305,4 +305,33 @@ describe('Tree', () => {
     assert.throws(() => tree.delete({ replica: 1, counter: 53 }, unknown));
     assert.equal(alice.render(names), 'A B');
   });
+
+  test('a block is deleted when it or a block it is nested in is marked, and no longer once moved out of it', () => {
+    const { alice, id } = page('ABC', 'B');
+
+    alice.delete(id('A'));
+    assert.deepEqual(
+      ['A', 'B', 'C'].map((name) => alice.tree.isDeleted(id(name))),
+      [true, true, false],
+    );
+
+    alice.move(id('B'), null, 'a3');
+    assert.deepEqual(
+      ['A', 'B', 'C'].map((name) => alice.tree.isDeleted(id(name))),
+      [true, false, false],
+    );
+  });
+
+  test('the place of a block is the one of the last insertion or move that took effect', () => {
+    const { alice, bob, id } = page('AB');
+
+    const a = alice.move(id('B'), id('A'), 'a0');
+    const b = bob.move(id('A'), id('B'), 'a0');
+    alice.receive(b);
+
+    assert.deepEqual(alice.tree.place(id('B')), { parent: id('A'), key: 'a0' });
+    assert.deepEqual(alice.tree.place(id('A')), { parent: null, key: 'a0' });
+    assert.equal(alice.tree.place({ replica: 7, counter: 1 }), undefined);
+    void a;
+  });
 });

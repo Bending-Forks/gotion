@@ -741,3 +741,157 @@ describe('Replica, styles as marks over the characters', () => {
     ]);
   });
 });
+
+/** A replica that received `operations`, in their order. */
+function replicaOf(...operations: Operation[]): Replica {
+  const replica = new Replica();
+  for (const operation of operations) {
+    replica.apply(operation);
+  }
+  return replica;
+}
+
+/** Orders two ids as the replicas do: by counter, then by replica. */
+function compare(a: Id, b: Id): number {
+  return a.counter - b.counter || a.replica - b.replica;
+}
+
+describe('Replica, joins with no effect', () => {
+  test('of two joins of the same block, the one with the greater id is reported in both orders', () => {
+    const p = page('Hello', 'world');
+    const a = p.alice.join(p.block('world'), p.end('Hello'));
+    const b = p.bob.join(p.block('world'), p.end('Hello'));
+    assert.ok(compare(a.id, b.id) < 0);
+
+    const first = replicaOf(...p.base);
+    const second = replicaOf(...p.base);
+    assert.deepEqual([first.apply(a), first.apply(b)], [[], [b.id]]);
+    assert.deepEqual([second.apply(b), second.apply(a)], [[], [b.id]]);
+    assert.deepEqual(second.apply(a), [], 'an operation received twice takes effect once');
+  });
+
+  test('of two joins that would show the text of a block inside itself, the one with the greater id is reported in both orders', () => {
+    const p = page('red', 'green', 'blue');
+    const moved = p.alice.move(p.block('blue'), { parent: null, key: keyBetween(p.place('red').key, p.place('green').key) });
+    const a = p.alice.join(p.block('green'), p.end('blue'));
+    const b = p.bob.join(p.block('blue'), p.end('green'));
+    assert.ok(compare(b.id, a.id) < 0);
+
+    const first = replicaOf(...p.base, moved);
+    const second = replicaOf(...p.base, moved);
+    assert.deepEqual([first.apply(a), first.apply(b)], [[], [a.id]]);
+    assert.deepEqual([second.apply(b), second.apply(a)], [[], [a.id]]);
+  });
+
+  test('a join right after a page block at the top of the page is reported, since no text comes before it', () => {
+    const alice = new Client(1);
+    const page = alice.insertBlock(null, { parent: null, key: 'a0' }, { type: 'pageBlock', subPage: 'workspace-1/page-2' });
+    const block = alice.insertBlock(page.id, { parent: null, key: 'a1' });
+    alice.type(block.id, 'red');
+    const join: JoinBlock = { type: 'joinBlock', version, id: { replica: 1, counter: 9 }, block: block.id, at: alice.replica.positionAfter(page.id) };
+
+    assert.deepEqual(alice.replica.apply(join), [join.id]);
+  });
+});
+
+describe('Replica, withdrawing operations', () => {
+  test('withdrawing an update gives the block the content of the operation with the greatest id among the others', () => {
+    const p = page('Review');
+    const todo = p.alice.update(p.block('Review'), { type: 'toDo', checked: false });
+    p.bob.receive(todo);
+    const checked = p.bob.update(p.block('Review'), { type: 'toDo', checked: true });
+    p.alice.receive(checked);
+    const pageBlock = p.alice.update(p.block('Review'), { type: 'pageBlock', subPage: 'workspace-1/page-2' });
+    assert.deepEqual(p.alice.replica.blocks()[0]?.content, pageBlock.content);
+
+    p.alice.replica.withdraw([pageBlock]);
+
+    assert.deepEqual(p.alice.replica.blocks()[0]?.content, { type: 'toDo', checked: true });
+  });
+
+  test('withdrawing insertions of text, of a block and of a join point, a move and a mark gives back the page as it was', () => {
+    const p = page('Hello', 'world');
+    const shown = p.alice.replica.blocks();
+    const typed = p.alice.type(p.end('Hello'), '!');
+    const divided = p.alice.insertBlock(p.char('world', 2), p.place('world'));
+    const joined = p.alice.join(p.block('world'), typed.id);
+    const moved = p.alice.move(divided.id, { parent: null, key: keyBetween(null, p.place('Hello').key) });
+    const bold = p.alice.mark('bold', p.char('Hello', 0), typed.id);
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['ld', 'Hello!wor']);
+
+    p.alice.replica.withdraw([bold, moved, joined, divided, typed]);
+
+    assert.deepEqual(p.alice.replica.blocks(), shown);
+    assert.equal(p.alice.replica.place(divided.id), undefined);
+  });
+
+  test('withdrawing a deletion keeps deleted what another deletion deleted too', () => {
+    const p = page('Hello', 'world');
+    p.alice.receive(p.bob.erase(p.char('Hello', 0)), p.bob.deleteBlock(p.block('world')));
+    const erased = p.alice.erase(p.char('Hello', 0), p.char('Hello', 1));
+    const deleted = p.alice.deleteBlock(p.block('world'));
+
+    p.alice.replica.withdraw([erased, deleted]);
+
+    assert.deepEqual(texts(p.alice.replica.blocks()), ['ello']);
+    assert.ok(p.alice.replica.isDeleted(p.block('world')));
+  });
+
+  test('withdrawing an element without what was inserted next to it, or a mark anchored to it, throws and leaves the page as it was', () => {
+    const p = page('Hello');
+    const typed = p.alice.type(p.end('Hello'), '!');
+    const next = p.alice.type(typed.id, '?');
+    const shown = p.alice.replica.blocks();
+
+    assert.throws(() => p.alice.replica.withdraw([typed]));
+    assert.deepEqual(p.alice.replica.blocks(), shown);
+
+    p.alice.replica.withdraw([next]);
+    p.alice.mark('code', p.char('Hello', 0), typed.id);
+    assert.throws(() => p.alice.replica.withdraw([typed]));
+  });
+
+  test('withdrawing an operation the page does not hold changes nothing', () => {
+    const p = page('Hello');
+    const shown = p.alice.replica.blocks();
+    const typed = p.alice.type(p.end('Hello'), '!');
+    p.alice.replica.withdraw([typed]);
+
+    p.alice.replica.withdraw([typed]);
+
+    assert.deepEqual(p.alice.replica.blocks(), shown);
+  });
+});
+
+describe('Replica, what Editing asks of it', () => {
+  test('the blocks in the page are those shown and those whose text shows in one of them', () => {
+    const p = page('red', 'green', 'blue', 'pink');
+    const all = ['red', 'green', 'blue', 'pink'];
+    const names = (blocks: readonly Id[]): string[] => blocks.map((block) => all.find((name) => compare(p.block(name), block) === 0) ?? '?');
+    p.alice.join(p.block('green'), p.end('red'));
+    p.alice.move(p.block('pink'), { parent: p.block('green'), key: 'a0' });
+    assert.deepEqual(names(p.alice.replica.present()), ['red', 'pink', 'blue', 'green']);
+
+    p.alice.deleteBlock(p.block('red'));
+
+    assert.deepEqual(names(p.alice.replica.present()), ['pink', 'blue']);
+    assert.deepEqual(
+      all.map((name) => p.alice.replica.isDeleted(p.block(name))),
+      [true, false, false, false],
+    );
+  });
+
+  test('a block inserted in the text of another divides it only when characters or join points follow its marker there', () => {
+    const p = page('Hello', 'world');
+    const divided = p.alice.insertBlock(p.char('Hello', 1), p.place('Hello'));
+    const before = p.alice.insertBlock(p.end('Hello'), p.place('world'));
+    const pageBlock = p.alice.insertBlock(p.char('world', 0), p.place('world'), { type: 'pageBlock', subPage: 'workspace-1/page-2' });
+    p.alice.erase(p.char('world', 3), p.end('world'));
+    const afterDeleted = p.alice.insertBlock(p.char('world', 2), p.place('world'));
+
+    assert.deepEqual(p.alice.replica.divides(divided.id), p.block('Hello'));
+    assert.equal(p.alice.replica.divides(before.id), null);
+    assert.equal(p.alice.replica.divides(pageBlock.id), null);
+    assert.equal(p.alice.replica.divides(afterDeleted.id), null);
+  });
+});

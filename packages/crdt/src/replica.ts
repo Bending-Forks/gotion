@@ -33,13 +33,15 @@ export type ShownBlock = {
  * operation whose id it already holds has no effect.
  *
  * The content of a block is a last-writer-wins register: of the insertion and the updates of a
- * block, the one with the greatest id sets it, whatever the order they arrive in.
+ * block, the one with the greatest id sets it, whatever the order they arrive in. The replica keeps
+ * them all, so that withdrawing one gives the block the content of the greatest among the others.
  */
 export class Replica {
   readonly #sequence = new Sequence();
   readonly #tree = new Tree();
-  /** The content of each block, by its key, with the id of the operation that set it. */
-  readonly #contents = new Map<string, { readonly id: Id; readonly content: BlockContent }>();
+  /** The insertion and the updates of each block, by its key, each with the content it sets, ordered by id. */
+  // ponytail: keeps every update forever, so that a withdrawal can go back to the one before; dropping old ones needs to know which updates every replica holds
+  readonly #contents = new Map<string, { readonly id: Id; readonly content: BlockContent }[]>();
   #counter = 0;
 
   /**
@@ -54,7 +56,9 @@ export class Replica {
    * Applies `operation` to the page.
    *
    * @returns the moves that have no effect because they would close a cycle: the one applied, or
-   *   the moves with greater ids that it undid and did again after it (see `Tree.move`).
+   *   the moves with greater ids that it undid and did again after it (see `Tree.move`); and the
+   *   joins that have no effect: the one applied, or those with greater ids that it deprived of their
+   *   effect (see `Sequence.insertJoinPoint`).
    * @throws {Error} if it refers to an element or a block that the page does not hold; the page is
    *   then left as it was.
    */
@@ -83,22 +87,114 @@ export class Replica {
         return this.#tree.move(operation.id, operation.block, operation.place);
       case 'deleteBlock':
         this.#tree.delete(operation.id, operation.block);
-        this.#sequence.deleteBlock(operation.block);
+        this.#sequence.deleteBlock(operation.id, operation.block);
         break;
       case 'joinBlock':
-        this.#sequence.insertJoinPoint(operation.id, operation.at, operation.block);
-        break;
+        return this.#sequence.insertJoinPoint(operation.id, operation.at, operation.block);
       case 'insertText':
         this.#sequence.insertText(operation.id, operation.at, operation.text);
         break;
       case 'deleteText':
-        this.#sequence.deleteText(operation.ranges);
+        this.#sequence.deleteText(operation.id, operation.ranges);
         break;
       case 'setMark':
         this.#sequence.setMark(operation);
         break;
     }
     return [];
+  }
+
+  /**
+   * Takes back `operations`, as if the page had never received them: those of a refusal, which
+   * lists the refused operation and those of its author that build on it. Each block gets back the
+   * content of the greatest of its insertion and updates that are left, and the moves with greater
+   * ids are done again. An operation the page does not hold is ignored.
+   *
+   * @throws {Error} if it would take back an element of the sequence without the elements inserted
+   *   next to it or the marks anchored to it; the page is then left as it was.
+   */
+  withdraw(operations: readonly Operation[]): void {
+    this.#sequence.withdraw(
+      operations.flatMap((operation) =>
+        operation.type === 'insertText' ? [...operation.text].map((_, index) => ({ replica: operation.id.replica, counter: operation.id.counter + index })) : [operation.id],
+      ),
+    );
+    this.#tree.withdraw(operations.map((operation) => operation.id));
+    for (const operation of operations) {
+      if (operation.type === 'insertBlock') {
+        this.#contents.delete(idKey(operation.id));
+      } else if (operation.type === 'updateBlock') {
+        const contents = this.#contents.get(idKey(operation.block));
+        const index = contents?.findIndex((content) => compareIds(content.id, operation.id) === 0) ?? -1;
+        if (index !== -1) {
+          contents?.splice(index, 1);
+        }
+      }
+    }
+  }
+
+  /** Whether `block` is deleted: deleted itself, or nested in a deleted block (see `Tree`). */
+  isDeleted(block: BlockId): boolean {
+    return this.#tree.isDeleted(block);
+  }
+
+  /** The place of `block` in the tree, if the page holds it: where its insertion or the move of it that took effect last put it. */
+  place(block: BlockId): TreePlace | undefined {
+    return this.#tree.place(block);
+  }
+
+  /**
+   * The blocks still in the page: those shown, from the top down, then those joined to a block
+   * still in the page, whose text shows there. A block leaves the page when it is deleted, nested in
+   * a deleted block, or joined to a block that leaves it.
+   */
+  present(): BlockId[] {
+    const markers = this.#sequence.markers();
+    const joinedTo = new Map(markers.flatMap((marker) => (marker.joinedTo === null ? [] : [[idKey(marker.block), marker.joinedTo] as const])));
+    const shown = new Map<string, BlockId>();
+    const visit = (nodes: readonly TreeNode[]): void => {
+      for (const node of nodes) {
+        shown.set(idKey(node.block), node.block);
+        visit(node.children);
+      }
+    };
+    visit(this.#tree.blocks(markers.map((marker) => marker.block), markers.filter((marker) => marker.joinedTo !== null).map((marker) => marker.block)));
+    // A joined block is in the page when the block at the end of its chain of joins is shown.
+    const joined: BlockId[] = [];
+    const settled = new Map<string, boolean>();
+    for (const marker of markers.filter((marker) => marker.joinedTo !== null)) {
+      const chain: string[] = [];
+      let at: BlockId | undefined = marker.block;
+      let present = false;
+      while (at !== undefined) {
+        const key = idKey(at);
+        const known = shown.has(key) ? true : settled.get(key);
+        if (known !== undefined) {
+          present = known;
+          break;
+        }
+        chain.push(key);
+        at = joinedTo.get(key);
+      }
+      for (const key of chain) {
+        settled.set(key, present);
+      }
+      if (present) {
+        joined.push(marker.block);
+      }
+    }
+    return [...shown.values(), ...joined];
+  }
+
+  /**
+   * The block whose text the marker of `block` divides, `null` if it divides none: the block before
+   * it in the sequence that holds text, when the marker takes from it characters that are not
+   * deleted, or join points (see `Sequence.divides`).
+   *
+   * @throws {Error} if `block` is not in the page.
+   */
+  divides(block: BlockId): BlockId | null {
+    return this.#sequence.divides(block);
   }
 
   /** Where an element goes to come right after `after`, or at the start of the page when `after` is `null`. */
@@ -151,7 +247,7 @@ export class Replica {
     const texts = this.#sequence.blocks();
     const byBlock = new Map(texts.map((text) => [idKey(text.block), text]));
     const show = (node: TreeNode): ShownBlock => {
-      const content = this.#contents.get(idKey(node.block));
+      const content = this.#contents.get(idKey(node.block))?.at(-1);
       if (content === undefined) {
         throw new Error(`${idKey(node.block)} has no content`);
       }
@@ -179,9 +275,11 @@ export class Replica {
   }
 
   #set(block: BlockId, id: Id, content: BlockContent): void {
-    const current = this.#contents.get(idKey(block));
-    if (current === undefined || compareIds(id, current.id) > 0) {
-      this.#contents.set(idKey(block), { id, content });
+    const contents = this.#contents.get(idKey(block)) ?? [];
+    const index = contents.findLastIndex((set) => compareIds(set.id, id) <= 0);
+    if (contents[index] === undefined || compareIds(contents[index].id, id) !== 0) {
+      contents.splice(index + 1, 0, { id, content });
     }
+    this.#contents.set(idKey(block), contents);
   }
 }

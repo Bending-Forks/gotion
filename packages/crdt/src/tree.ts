@@ -123,6 +123,23 @@ export class Tree {
     }
   }
 
+  /** Whether `block` is deleted: marked by a deletion, or nested in a block that is. */
+  isDeleted(block: BlockId): boolean {
+    // ponytail: gathers the marks on every call, a count of the marks of each block replaces it for pages with many deletions
+    const marked = new Set(this.#deletions.values());
+    for (let at: BlockId | null = block; at !== null; at = this.#places.get(idKey(at))?.place.parent ?? null) {
+      if (marked.has(idKey(at))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The place of `block`, where the last insertion or move of it that took effect put it, if the tree holds it. */
+  place(block: BlockId): TreePlace | undefined {
+    return this.#places.get(idKey(block))?.place;
+  }
+
   /** Whether `block` is `ancestor` or nested in it: then a move of `ancestor` under `block` would close a cycle. */
   isWithin(block: BlockId, ancestor: BlockId): boolean {
     for (let at: BlockId | null = block; at !== null; at = this.#places.get(idKey(at))?.place.parent ?? null) {

@@ -39,6 +39,8 @@ type Element = {
   readonly holdsText: boolean;
   /** For a join point, the block whose text shows there. */
   readonly joins: BlockId | null;
+  /** The element it was inserted next to, `null` for the root. */
+  readonly parent: Element | null;
   readonly left: Element[];
   readonly right: Element[];
   /** A deleted character, or the marker of a deleted block. */
@@ -87,10 +89,12 @@ type Owned = { readonly marker: Element; readonly elements: Element[] };
  */
 export class Sequence {
   /** The root of the tree, which has only right children. */
-  readonly #root: Element = { id: { replica: 0, counter: 0 }, character: null, holdsText: false, joins: null, left: [], right: [], deleted: false };
+  readonly #root: Element = { id: { replica: 0, counter: 0 }, character: null, holdsText: false, joins: null, parent: null, left: [], right: [], deleted: false };
   readonly #elements = new Map<string, Element>();
   /** The marks of the styles, by their key. They stay, like the deleted characters they may cover. */
   readonly #marks = new Map<string, SetMark>();
+  /** The elements each deletion deleted, by its id, so that withdrawing it can tell what stays deleted. */
+  readonly #deletions = new Map<string, readonly Element[]>();
 
   /**
    * Inserts the characters of `text` at `at`: the first one has the id `id`, and each next one is
@@ -127,24 +131,36 @@ export class Sequence {
   /**
    * Inserts at `at` the join point `id` of the block `block`, where the text of that block shows.
    *
+   * @returns the join points that have no effect: this one, or those with greater ids that it
+   *   deprived of their effect, because they join a block already joined, would show the text of a
+   *   block inside itself, or have no block that holds text before them.
    * @throws {Error} if the parent of `at` is not in the sequence, or `block` is not the marker of a block.
    */
-  insertJoinPoint(id: Id, at: SequencePosition, block: BlockId): void {
+  insertJoinPoint(id: Id, at: SequencePosition, block: BlockId): Id[] {
     if (this.#elements.has(idKey(id))) {
-      return;
+      return [];
     }
     if (!isMarker(this.#get(block))) {
       throw new Error(`${idKey(block)} is not the marker of a block`);
     }
     this.#attach(id, this.#parent(at), at.side, { character: null, holdsText: false, joins: block });
+    const { joinPoints, owners } = this.#scan();
+    const shown = new Set(takeJoinPoints(joinPoints, owners).values());
+    return joinPoints
+      .filter((point) => compareIds(point.id, id) >= 0 && !shown.has(point))
+      .map((point) => point.id)
+      .sort(compareIds);
   }
 
   /**
-   * Deletes the characters of `ranges`, all or none.
+   * Deletes the characters of `ranges` with the deletion `id`, all or none.
    *
    * @throws {Error} if an id is not a character of the sequence.
    */
-  deleteText(ranges: readonly IdRange[]): void {
+  deleteText(id: Id, ranges: readonly IdRange[]): void {
+    if (this.#deletions.has(idKey(id))) {
+      return;
+    }
     const deleted: Element[] = [];
     for (const { replica, counter, length } of ranges) {
       for (let offset = 0; offset < length; offset++) {
@@ -158,19 +174,65 @@ export class Sequence {
     for (const element of deleted) {
       element.deleted = true;
     }
+    this.#deletions.set(idKey(id), deleted);
   }
 
   /**
-   * Deletes the characters of a block, those inserted in it later included, and keeps its marker.
+   * Deletes the characters of a block with the deletion `id`, those inserted in it later included,
+   * and keeps its marker.
    *
    * @throws {Error} if `block` is not the marker of a block of the sequence.
    */
-  deleteBlock(block: BlockId): void {
+  deleteBlock(id: Id, block: BlockId): void {
     const element = this.#get(block);
     if (!isMarker(element)) {
       throw new Error(`${idKey(block)} is not the marker of a block`);
     }
     element.deleted = true;
+    this.#deletions.set(idKey(id), [element]);
+  }
+
+  /**
+   * Takes back the elements, the deletions and the marks with the ids `ids`, as if the sequence had
+   * never received them: an insertion of text names each of its characters. An element goes only
+   * with the elements inserted next to it and the marks anchored to it. What another deletion also
+   * deleted stays deleted. An id the sequence does not hold is ignored.
+   *
+   * @throws {Error} if an element it takes back has an element inserted next to it, or a mark
+   *   anchored to it, that it does not take back; the sequence is then left as it was.
+   */
+  withdraw(ids: readonly Id[]): void {
+    const keys = new Set(ids.map(idKey));
+    const gone = new Set(ids.flatMap((id) => this.#elements.get(idKey(id)) ?? []));
+    for (const element of gone) {
+      const kept = [...element.left, ...element.right].find((child) => !gone.has(child));
+      if (kept !== undefined) {
+        throw new Error(`${idKey(kept.id)} was inserted next to ${idKey(element.id)}, which is taken back without it`);
+      }
+    }
+    for (const [key, mark] of this.#marks) {
+      const anchored = [mark.start, mark.end].some((anchor) => anchor !== null && gone.has(this.#get(anchor.element)));
+      if (anchored && !keys.has(key)) {
+        throw new Error(`the mark ${key} is anchored to an element that is taken back without it`);
+      }
+    }
+    for (const element of gone) {
+      const parent = element.parent as Element;
+      const siblings = parent.left.includes(element) ? parent.left : parent.right;
+      siblings.splice(siblings.indexOf(element), 1);
+      this.#elements.delete(idKey(element.id));
+    }
+    const restored: Element[] = [];
+    for (const key of keys) {
+      this.#marks.delete(key);
+      restored.push(...(this.#deletions.get(key) ?? []));
+      this.#deletions.delete(key);
+    }
+    // ponytail: looks through every deletion on each withdrawal, which only a refusal causes; a count of the deletions of each element replaces it if refusals get frequent
+    const stillDeleted = new Set([...this.#deletions.values()].flat());
+    for (const element of restored) {
+      element.deleted = stillDeleted.has(element);
+    }
   }
 
   /**
@@ -309,34 +371,58 @@ export class Sequence {
     return { start, end: next === undefined ? null : { element: next.id, side: 'before' } };
   }
 
-  /** The blocks that are not deleted, in the order of their markers, each with the text it shows. */
-  blocks(): BlockText[] {
-    const markers: Owned[] = [];
-    const joinPoints: Element[] = [];
-    /** The marker that each join point belongs to. */
-    const owners = new Map<Element, Owned>();
-    /** The place of each element in the walk. */
-    const places = new Map<Element, number>();
-    let owner: Owned | undefined;
-    // ponytail: walks the whole tree on every read, an index over the sequence replaces it for long pages
+  /**
+   * The markers of the blocks that are not deleted, in their order, each with the block it is
+   * joined to when its join point has effect: the block of the marker that the join point belongs
+   * to, whose text shows its text.
+   */
+  markers(): { readonly block: BlockId; readonly joinedTo: BlockId | null }[] {
+    const { markers, joinPoints, owners } = this.#scan();
+    const shownAt = takeJoinPoints(joinPoints, owners);
+    return markers
+      .filter((marker) => !marker.marker.deleted)
+      .map((marker) => {
+        const point = shownAt.get(idKey(marker.marker.id));
+        return { block: marker.marker.id, joinedTo: point === undefined ? null : ((owners.get(point) as Owned).marker.id) };
+      });
+  }
+
+  /**
+   * The block whose text the marker of `block` divides: the nearest marker before it of a block
+   * that holds text, deleted or not, when the marker takes characters that are not deleted, or join
+   * points, from its text. `null` when it takes none of them, when no such marker comes before it,
+   * or when `block` holds no text, as a page block does.
+   *
+   * @throws {Error} if `block` is not in the sequence.
+   */
+  divides(block: BlockId): BlockId | null {
+    const marker = this.#get(block);
+    if (!isMarker(marker) || !marker.holdsText) {
+      return null;
+    }
+    let owner: Element | null = null;
+    let seen = false;
+    // ponytail: walks the sequence up to the end of the text of the marker, the index over the sequence replaces it for long pages
     for (const element of this.#walk()) {
-      places.set(element, places.size);
-      if (isMarker(element)) {
-        const marker = { marker: element, elements: [] };
-        markers.push(marker);
+      if (element === marker) {
+        seen = true;
+      } else if (isMarker(element)) {
         if (element.holdsText) {
-          owner = marker;
+          if (seen) {
+            break;
+          }
+          owner = element;
         }
-        continue;
-      }
-      owner?.elements.push(element);
-      if (element.joins !== null) {
-        joinPoints.push(element);
-        if (owner !== undefined) {
-          owners.set(element, owner);
-        }
+      } else if (seen && (element.joins !== null || !element.deleted)) {
+        return owner?.id ?? null;
       }
     }
+    return null;
+  }
+
+  /** The blocks that are not deleted, in the order of their markers, each with the text it shows. */
+  blocks(): BlockText[] {
+    const { markers, joinPoints, owners, places } = this.#scan();
     const byBlock = new Map(markers.map((marker) => [idKey(marker.marker.id), marker]));
     const shownAt = takeJoinPoints(joinPoints, owners);
     /** The characters a block shows, in their order, and its elements, each join point with what it shows. */
@@ -415,6 +501,39 @@ export class Sequence {
     };
   }
 
+  /**
+   * Walks the sequence once: the markers in their order, each with the characters and join points
+   * after it up to the next marker that holds text, the join points with the marker each one belongs
+   * to, and the place of each element in the walk.
+   */
+  #scan(): { markers: Owned[]; joinPoints: Element[]; owners: Map<Element, Owned>; places: Map<Element, number> } {
+    const markers: Owned[] = [];
+    const joinPoints: Element[] = [];
+    const owners = new Map<Element, Owned>();
+    const places = new Map<Element, number>();
+    let owner: Owned | undefined;
+    // ponytail: walks the whole tree on every read, an index over the sequence replaces it for long pages
+    for (const element of this.#walk()) {
+      places.set(element, places.size);
+      if (isMarker(element)) {
+        const marker = { marker: element, elements: [] };
+        markers.push(marker);
+        if (element.holdsText) {
+          owner = marker;
+        }
+        continue;
+      }
+      owner?.elements.push(element);
+      if (element.joins !== null) {
+        joinPoints.push(element);
+        if (owner !== undefined) {
+          owners.set(element, owner);
+        }
+      }
+    }
+    return { markers, joinPoints, owners, places };
+  }
+
   /** The elements in the order of the sequence, without recursion, since a run of text is a chain as deep as it is long. */
   *#walk(): Generator<Element> {
     const stack = this.#root.right.toReversed().map((element) => ({ element, expand: true }));
@@ -443,7 +562,7 @@ export class Sequence {
   }
 
   #attach(id: Id, parent: Element, side: Side, kind: Pick<Element, 'character' | 'holdsText' | 'joins'>): Element {
-    const element: Element = { id, ...kind, left: [], right: [], deleted: false };
+    const element: Element = { id, ...kind, parent, left: [], right: [], deleted: false };
     const siblings = side === 'left' ? parent.left : parent.right;
     const index = siblings.findIndex((sibling) => compareIds(sibling.id, id) > 0);
     siblings.splice(index === -1 ? siblings.length : index, 0, element);

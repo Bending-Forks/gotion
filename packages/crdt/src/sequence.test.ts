@@ -55,11 +55,11 @@ class Replica {
 
   erase(...ids: Id[]): Op {
     const ranges = ids.map((id) => ({ ...id, length: 1 }));
-    return this.#make(1, () => (sequence) => sequence.deleteText(ranges));
+    return this.#make(1, (id) => (sequence) => sequence.deleteText(id, ranges));
   }
 
   deleteBlock(block: Id): Op {
-    return this.#make(1, () => (sequence) => sequence.deleteBlock(block));
+    return this.#make(1, (id) => (sequence) => sequence.deleteBlock(id, block));
   }
 
   #make(length: number, apply: (id: Id) => (sequence: Sequence) => void): Op {
@@ -308,9 +308,9 @@ describe('Sequence', () => {
     const unknown = { replica: 7, counter: 1 };
 
     assert.throws(() => sequence.insertText({ replica: 1, counter: 50 }, { parent: unknown, side: 'right' }, 'x'));
-    assert.throws(() => sequence.deleteText([{ ...unknown, length: 1 }]));
-    assert.throws(() => sequence.deleteText([{ ...block.id, length: 1 }]), 'a marker is not a character');
-    assert.throws(() => sequence.deleteBlock(unknown));
+    assert.throws(() => sequence.deleteText({ replica: 1, counter: 51 }, [{ ...unknown, length: 1 }]));
+    assert.throws(() => sequence.deleteText({ replica: 1, counter: 52 }, [{ ...block.id, length: 1 }]), 'a marker is not a character');
+    assert.throws(() => sequence.deleteBlock({ replica: 1, counter: 53 }, unknown));
     assert.throws(() => sequence.insertJoinPoint({ replica: 1, counter: 50 }, { parent: null, side: 'right' }, unknown));
     assert.throws(() => sequence.insertJoinPoint({ replica: 1, counter: 50 }, { parent: null, side: 'right' }, char(ab, 0)), 'a character is not a block');
     assert.deepEqual(sequence.blocks().map(({ block, text }) => ({ block, text })), [{ block: block.id, text: [{ text: 'ab', styles: {} }] }]);
@@ -321,7 +321,7 @@ describe('Sequence', () => {
     const [ab] = typed;
     assert.ok(ab);
 
-    assert.throws(() => alice.sequence.deleteText([{ ...char(ab, 0), length: 1 }, { replica: 7, counter: 1, length: 1 }]));
+    assert.throws(() => alice.sequence.deleteText({ replica: 1, counter: 50 }, [{ ...char(ab, 0), length: 1 }, { replica: 7, counter: 1, length: 1 }]));
     assert.deepEqual(
       alice.sequence.blocks().map((block) => block.text.map((span) => span.text).join('')),
       ['ab'],
