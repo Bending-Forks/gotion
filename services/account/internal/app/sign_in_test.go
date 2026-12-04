@@ -82,6 +82,18 @@ func TestSignIn(t *testing.T) {
 		}
 	})
 
+	t.Run("a password that could not be checked counts as no failure", func(t *testing.T) {
+		t.Parallel()
+		users, attempts, _ := aliceRegistered(t)
+		stuck := &passwordVerifier{err: context.Canceled}
+		if _, err := app.NewSignIn(users, attempts, stuck).Handle(t.Context(), "alice@example.com", "a wrong password"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want the failure of the check", err)
+		}
+		if n := len(attempts.failures("alice")); n != 0 {
+			t.Errorf("%d failed sign-ins recorded, want none", n)
+		}
+	})
+
 	t.Run("after five failed sign-ins the sixth is throttled even with the correct password", func(t *testing.T) {
 		t.Parallel()
 		users, attempts, verifier := aliceRegistered(t)
@@ -128,6 +140,8 @@ type passwordVerifier struct {
 	calls int
 	// onVerify, if set, runs during each check.
 	onVerify func()
+	// err, if set, ends each check without a verdict.
+	err error
 }
 
 func (v *passwordVerifier) Verify(_ context.Context, hash domain.PasswordHash, password string) (bool, error) {
@@ -135,10 +149,13 @@ func (v *passwordVerifier) Verify(_ context.Context, hash domain.PasswordHash, p
 	if v.onVerify != nil {
 		v.onVerify()
 	}
+	if v.err != nil {
+		return false, v.err
+	}
 	return hash.String() == "hash of "+password, nil
 }
 
-// signInAttempts keeps each attempt as a failure until it succeeds.
+// signInAttempts keeps each attempt as a failure until it is forgotten.
 type signInAttempts struct {
 	started []startedSignIn
 }
@@ -146,13 +163,13 @@ type signInAttempts struct {
 type startedSignIn struct {
 	user      domain.UserID
 	at        time.Time
-	succeeded bool
+	forgotten bool
 }
 
 func (a *signInAttempts) failures(user domain.UserID) []time.Time {
 	var failures []time.Time
 	for _, s := range a.started {
-		if s.user == user && !s.succeeded {
+		if s.user == user && !s.forgotten {
 			failures = append(failures, s.at)
 		}
 	}
@@ -167,10 +184,10 @@ func (a *signInAttempts) Start(_ context.Context, user domain.UserID, now time.T
 	return int64(len(a.started) - 1), nil
 }
 
-func (a *signInAttempts) Succeed(ctx context.Context, attempt int64) error {
+func (a *signInAttempts) Forget(ctx context.Context, attempt int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	a.started[attempt].succeeded = true
+	a.started[attempt].forgotten = true
 	return nil
 }

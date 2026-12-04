@@ -69,6 +69,6 @@ func (a *SignInAttempts) Start(ctx context.Context, user domain.UserID, now time
 	return attempt, err
 }
 
-func (a *SignInAttempts) Succeed(ctx context.Context, attempt int64) error {
+func (a *SignInAttempts) Forget(ctx context.Context, attempt int64) error {
 	return New(a.pool).DeleteFailedSignIn(ctx, attempt)
 }

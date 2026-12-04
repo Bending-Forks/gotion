@@ -87,7 +87,7 @@ func TestFailedSignIns(t *testing.T) {
 		}
 	})
 
-	t.Run("an attempt that succeeds counts no more", func(t *testing.T) {
+	t.Run("an attempt forgotten counts no more", func(t *testing.T) {
 		t.Parallel()
 		pool, _, _, _ := registerAlice(t)
 		attempts := postgres.NewSignInAttempts(pool)
@@ -95,7 +95,7 @@ func TestFailedSignIns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := attempts.Succeed(t.Context(), attempt); err != nil {
+		if err := attempts.Forget(t.Context(), attempt); err != nil {
 			t.Fatal(err)
 		}
 		if n := failedSignIns(t, pool); n != 0 {

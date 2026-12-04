@@ -20,14 +20,14 @@ type PasswordVerifier interface {
 
 // SignInAttempts keeps the failed sign-ins of each user where every instance of Account counts them.
 type SignInAttempts interface {
-	// Start records an attempt of user at now, counted as failed until Succeed, unless check refuses it: check gets the failed sign-ins of user, and no other attempt of user starts until it returns.
+	// Start records an attempt of user at now, counted as failed until Forget, unless check refuses it: check gets the failed sign-ins of user, and no other attempt of user starts until it returns.
 	Start(ctx context.Context, user domain.UserID, now time.Time, check func(failures []time.Time) error) (attempt int64, err error)
-	Succeed(ctx context.Context, attempt int64) error
+	Forget(ctx context.Context, attempt int64) error
 }
 
-// succeedTimeout bounds the removal of an attempt whose password was right.
+// forgetTimeout bounds the removal of an attempt that did not fail.
 // shortcut: one fixed value, until the services are measured on the reference deployment.
-const succeedTimeout = 5 * time.Second
+const forgetTimeout = 5 * time.Second
 
 type SignIn struct {
 	users    UsersByEmail
@@ -39,7 +39,7 @@ func NewSignIn(users UsersByEmail, attempts SignInAttempts, verifier PasswordVer
 	return &SignIn{users: users, attempts: attempts, verifier: verifier}
 }
 
-// Handle returns the user whose credentials these are. It changes no user; the attempt counts as failed unless the password is right.
+// Handle returns the user whose credentials these are. It changes no user; the attempt counts as failed when the password is wrong.
 func (s *SignIn) Handle(ctx context.Context, address, password string) (domain.UserID, error) {
 	email, err := domain.NewEmail(address)
 	if err != nil {
@@ -66,18 +66,22 @@ func (s *SignIn) Handle(ctx context.Context, address, password string) (domain.U
 	if err != nil {
 		return "", fmt.Errorf("start a sign-in of %s: %w", user.ID(), err)
 	}
-	ok, err := s.verifier.Verify(ctx, user.PasswordHash(), password)
-	if err != nil {
-		return "", fmt.Errorf("verify the password of %s: %w", user.ID(), err)
-	}
-	if !ok {
+	ok, verifyErr := s.verifier.Verify(ctx, user.PasswordHash(), password)
+	if verifyErr == nil && !ok {
 		return "", domain.ErrWrongCredentials
 	}
-	// The password is right, so a client that goes away now must not leave the attempt counted as failed; the deadline still lets the server stop.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), succeedTimeout)
+	// A password that is right, or that could not be checked, is no failure. The client may have gone, so the removal has a context of its own, whose deadline still lets the server stop.
+	forgetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), forgetTimeout)
 	defer cancel()
-	if err := s.attempts.Succeed(ctx, attempt); err != nil {
-		return "", fmt.Errorf("record the sign-in of %s: %w", user.ID(), err)
+	var forgetErr error
+	if err := s.attempts.Forget(forgetCtx, attempt); err != nil {
+		forgetErr = fmt.Errorf("forget the sign-in attempt of %s: %w", user.ID(), err)
+	}
+	if verifyErr != nil {
+		verifyErr = fmt.Errorf("verify the password of %s: %w", user.ID(), verifyErr)
+	}
+	if err := errors.Join(verifyErr, forgetErr); err != nil {
+		return "", err
 	}
 	return user.ID(), nil
 }
