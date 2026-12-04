@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"time"
 
@@ -68,7 +69,7 @@ func NewServer(register *app.Register, registered func(ctx context.Context, e do
 // maxBody is far above the largest valid credentials, so a client cannot make Register read an endless body.
 const maxBody = 4 << 10
 
-// NewHandler routes the client API to s. A request that does not match the specification, or whose JSON runs past maxBody, gets 400, and an unexpected failure 500, logged with logger.
+// NewHandler routes the client API to s. A request that does not match the specification, whose body is not JSON or whose JSON runs past maxBody, gets 400, and an unexpected failure 500, logged with logger.
 func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler {
 	badRequest := func(w http.ResponseWriter, _ *http.Request, err error) {
 		writeProblem(w, problem(http.StatusBadRequest, err.Error()))
@@ -80,7 +81,20 @@ func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler
 			writeProblem(w, problem(http.StatusInternalServerError, "the request failed"))
 		},
 	})
-	return http.MaxBytesHandler(HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest}), maxBody)
+	return http.MaxBytesHandler(jsonOnly(HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest})), maxBody)
+}
+
+// jsonOnly answers 400 to a body that is not application/json. A form that another site posts goes out as text/plain without the browser asking, and could otherwise sign the user in as someone else.
+func jsonOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength != 0 {
+			if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
+				writeProblem(w, problem(http.StatusBadRequest, "the body must be application/json"))
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (RegisterResponseObject, error) {

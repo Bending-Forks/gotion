@@ -328,6 +328,21 @@ func TestSignIn(t *testing.T) {
 		}
 	})
 
+	t.Run("refuse credentials that are not sent as JSON, as a form posted from another site would be", func(t *testing.T) {
+		t.Parallel()
+		s := newService(t, password.Argon2id{})
+		s.register(aliceCredentials)
+		for _, contentType := range []string{"text/plain", "application/x-www-form-urlencoded", ""} {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions", strings.NewReader(aliceCredentials))
+			req.Header.Set("Content-Type", contentType)
+			rec := httptest.NewRecorder()
+			s.api.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest || rec.Header().Get("Set-Cookie") != "" {
+				t.Errorf("Content-Type %q: status %d with cookie %q, want 400 and no cookie", contentType, rec.Code, rec.Header().Get("Set-Cookie"))
+			}
+		}
+	})
+
 	t.Run("the token is set in a host-only cookie that scripts cannot read and other sites cannot send, for 8 hours", func(t *testing.T) {
 		t.Parallel()
 		s := newService(t, password.Argon2id{})
