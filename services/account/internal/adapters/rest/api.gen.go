@@ -8,6 +8,7 @@ package rest
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -40,6 +41,16 @@ type RegisteredUser struct {
 	UserId Id `json:"userId"`
 }
 
+// Workspace defines model for Workspace.
+type Workspace struct {
+	// Name Never blank
+	Name        WorkspaceName `json:"name"`
+	WorkspaceId Id            `json:"workspaceId"`
+}
+
+// WorkspaceName Never blank
+type WorkspaceName = string
+
 // WorkspaceId defines model for WorkspaceId.
 type WorkspaceId = Id
 
@@ -49,11 +60,30 @@ type XUserId = Id
 // BadRequest An error, as in RFC 9457
 type BadRequest = Problem
 
+// FindUserByEmailParams defines parameters for FindUserByEmail.
+type FindUserByEmailParams struct {
+	Email Email `form:"email" json:"email"`
+}
+
+// GetWorkspaceNamesParams defines parameters for GetWorkspaceNames.
+type GetWorkspaceNamesParams struct {
+	Id []Id `form:"id" json:"id"`
+}
+
 // RegisterJSONRequestBody defines body for Register for application/json ContentType.
 type RegisterJSONRequestBody = Credentials
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// FindUserByEmail The UserId registered with an email address, for Membership
+	// (GET /internal/v1/users)
+	FindUserByEmail(w http.ResponseWriter, r *http.Request, params FindUserByEmailParams)
+	// GetMainWorkspace The main workspace of a user, for the gateway
+	// (GET /internal/v1/users/{userId}/main-workspace)
+	GetMainWorkspace(w http.ResponseWriter, r *http.Request, userId Id)
+	// GetWorkspaceNames The names of a batch of workspaces, for the gateway
+	// (GET /internal/v1/workspaces)
+	GetWorkspaceNames(w http.ResponseWriter, r *http.Request, params GetWorkspaceNamesParams)
 	// Register Register
 	// (POST /v1/users)
 	Register(w http.ResponseWriter, r *http.Request)
@@ -67,6 +97,98 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// FindUserByEmail operation middleware
+func (siw *ServerInterfaceWrapper) FindUserByEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FindUserByEmailParams
+
+	// ------------- Required query parameter "email" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "email", r.URL.Query(), &params.Email, runtime.BindQueryParameterOptions{Type: "string", Format: "email"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "email"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "email", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FindUserByEmail(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMainWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) GetMainWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "userId" -------------
+	var userId Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userId", r.PathValue("userId"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMainWorkspace(w, r, userId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetWorkspaceNames operation middleware
+func (siw *ServerInterfaceWrapper) GetWorkspaceNames(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetWorkspaceNamesParams
+
+	// ------------- Required query parameter "id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "id", r.URL.Query(), &params.Id, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetWorkspaceNames(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // Register operation middleware
 func (siw *ServerInterfaceWrapper) Register(w http.ResponseWriter, r *http.Request) {
@@ -203,11 +325,128 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/users", wrapper.Register)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/users", wrapper.FindUserByEmail)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/workspaces", wrapper.GetWorkspaceNames)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/users/{userId}/main-workspace", wrapper.GetMainWorkspace)
 
 	return m
 }
 
 type BadRequestApplicationProblemPlusJSONResponse Problem
+
+type FindUserByEmailRequestObject struct {
+	Params FindUserByEmailParams
+}
+
+type FindUserByEmailResponseObject interface {
+	VisitFindUserByEmailResponse(w http.ResponseWriter) error
+}
+
+type FindUserByEmail200JSONResponse RegisteredUser
+
+func (response FindUserByEmail200JSONResponse) VisitFindUserByEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FindUserByEmail404ApplicationProblemPlusJSONResponse Problem
+
+func (response FindUserByEmail404ApplicationProblemPlusJSONResponse) VisitFindUserByEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMainWorkspaceRequestObject struct {
+	UserId Id `json:"userId"`
+}
+
+type GetMainWorkspaceResponseObject interface {
+	VisitGetMainWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type GetMainWorkspace200JSONResponse struct {
+	WorkspaceId *Id `json:"workspaceId,omitempty"`
+}
+
+func (response GetMainWorkspace200JSONResponse) VisitGetMainWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMainWorkspace404ApplicationProblemPlusJSONResponse Problem
+
+func (response GetMainWorkspace404ApplicationProblemPlusJSONResponse) VisitGetMainWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWorkspaceNamesRequestObject struct {
+	Params GetWorkspaceNamesParams
+}
+
+type GetWorkspaceNamesResponseObject interface {
+	VisitGetWorkspaceNamesResponse(w http.ResponseWriter) error
+}
+
+type GetWorkspaceNames200JSONResponse struct {
+	Workspaces []Workspace `json:"workspaces"`
+}
+
+func (response GetWorkspaceNames200JSONResponse) VisitGetWorkspaceNamesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetWorkspaceNames400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetWorkspaceNames400ApplicationProblemPlusJSONResponse) VisitGetWorkspaceNamesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type RegisterRequestObject struct {
 	Body *RegisterJSONRequestBody
@@ -263,6 +502,15 @@ func (response Register409ApplicationProblemPlusJSONResponse) VisitRegisterRespo
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// FindUserByEmail The UserId registered with an email address, for Membership
+	// (GET /internal/v1/users)
+	FindUserByEmail(ctx context.Context, request FindUserByEmailRequestObject) (FindUserByEmailResponseObject, error)
+	// GetMainWorkspace The main workspace of a user, for the gateway
+	// (GET /internal/v1/users/{userId}/main-workspace)
+	GetMainWorkspace(ctx context.Context, request GetMainWorkspaceRequestObject) (GetMainWorkspaceResponseObject, error)
+	// GetWorkspaceNames The names of a batch of workspaces, for the gateway
+	// (GET /internal/v1/workspaces)
+	GetWorkspaceNames(ctx context.Context, request GetWorkspaceNamesRequestObject) (GetWorkspaceNamesResponseObject, error)
 	// Register Register
 	// (POST /v1/users)
 	Register(ctx context.Context, request RegisterRequestObject) (RegisterResponseObject, error)
@@ -308,6 +556,84 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// FindUserByEmail operation middleware
+func (sh *strictHandler) FindUserByEmail(w http.ResponseWriter, r *http.Request, params FindUserByEmailParams) {
+	var request FindUserByEmailRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.FindUserByEmail(ctx, request.(FindUserByEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FindUserByEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FindUserByEmailResponseObject); ok {
+		if err := validResponse.VisitFindUserByEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMainWorkspace operation middleware
+func (sh *strictHandler) GetMainWorkspace(w http.ResponseWriter, r *http.Request, userId Id) {
+	var request GetMainWorkspaceRequestObject
+
+	request.UserId = userId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetMainWorkspace(ctx, request.(GetMainWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMainWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMainWorkspaceResponseObject); ok {
+		if err := validResponse.VisitGetMainWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetWorkspaceNames operation middleware
+func (sh *strictHandler) GetWorkspaceNames(w http.ResponseWriter, r *http.Request, params GetWorkspaceNamesParams) {
+	var request GetWorkspaceNamesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetWorkspaceNames(ctx, request.(GetWorkspaceNamesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetWorkspaceNames")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetWorkspaceNamesResponseObject); ok {
+		if err := validResponse.VisitGetWorkspaceNamesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // Register operation middleware

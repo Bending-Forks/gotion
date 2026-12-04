@@ -12,5 +12,7 @@ sql:
           - db_type: uuid
             go_type: string
           - db_type: uuid
-            go_type: string
+            go_type:
+              type: string
+              pointer: true
             nullable: true

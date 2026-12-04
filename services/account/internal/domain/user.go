@@ -4,7 +4,10 @@ import "errors"
 
 type UserID string
 
-var ErrInvalidUserID = errors.New("user ID must not be empty")
+var (
+	ErrInvalidUserID = errors.New("user ID must not be empty")
+	ErrUserNotFound  = errors.New("no such user")
+)
 
 type User struct {
 	id           UserID

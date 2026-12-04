@@ -9,9 +9,10 @@ import (
 )
 
 type User struct {
-	UserID       string
-	Email        string
-	PasswordHash string
+	UserID          string
+	Email           string
+	PasswordHash    string
+	MainWorkspaceID *string
 }
 
 type UserRegisteredApplied struct {
@@ -36,4 +37,5 @@ type WatermillOutbox struct {
 type Workspace struct {
 	WorkspaceID string
 	Name        string
+	Deleted     bool
 }

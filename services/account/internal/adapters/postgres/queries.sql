@@ -18,3 +18,15 @@ VALUES ($1, $2);
 INSERT INTO user_registered_applied (user_id)
 VALUES ($1)
 ON CONFLICT (user_id) DO NOTHING;
+
+-- name: FindUserIDByEmail :one
+SELECT user_id FROM users WHERE email = $1;
+
+-- name: GetMainWorkspace :one
+SELECT main_workspace_id FROM users WHERE user_id = $1;
+
+-- name: ListWorkspaceNames :many
+SELECT workspace_id, name
+FROM workspaces
+WHERE workspace_id = ANY(@ids::uuid[]) AND NOT deleted
+ORDER BY workspace_id;

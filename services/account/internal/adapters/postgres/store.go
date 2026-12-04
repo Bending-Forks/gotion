@@ -38,6 +38,7 @@ type Users struct {
 var (
 	_ app.UserRepository    = (*Users)(nil)
 	_ app.EmailAvailability = (*Users)(nil)
+	_ app.UserQueries       = (*Users)(nil)
 )
 
 func NewUsers(pool *pgxpool.Pool) *Users { return &Users{pool: pool} }
@@ -62,6 +63,25 @@ func (u *Users) FindByID(ctx context.Context, id domain.UserID) (*domain.User, e
 	return domain.RestoreUser(domain.UserID(row.UserID), email, hash), nil
 }
 
+func (u *Users) FindIDByEmail(ctx context.Context, email domain.Email) (domain.UserID, error) {
+	id, err := queries(ctx, u.pool).FindUserIDByEmail(ctx, email.String())
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", domain.ErrUserNotFound
+	}
+	return domain.UserID(id), err
+}
+
+func (u *Users) MainWorkspaceOf(ctx context.Context, user domain.UserID) (domain.WorkspaceID, error) {
+	main, err := queries(ctx, u.pool).GetMainWorkspace(ctx, string(user))
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", domain.ErrUserNotFound
+	case err != nil || main == nil:
+		return "", err
+	}
+	return domain.WorkspaceID(*main), nil
+}
+
 // Save inserts a new user; the unique email constraint turns the second of two concurrent registrations into domain.ErrEmailInUse.
 func (u *Users) Save(ctx context.Context, user *domain.User) error {
 	err := queries(ctx, u.pool).InsertUser(ctx, InsertUserParams{
@@ -83,6 +103,7 @@ type Workspaces struct {
 var (
 	_ app.WorkspaceRepository       = (*Workspaces)(nil)
 	_ app.WorkspaceCreatedPublisher = (*Workspaces)(nil)
+	_ app.WorkspaceNames            = (*Workspaces)(nil)
 )
 
 func NewWorkspaces(pool *pgxpool.Pool) *Workspaces { return &Workspaces{pool: pool} }
@@ -108,6 +129,26 @@ func (w *Workspaces) Save(ctx context.Context, workspace *domain.Workspace) erro
 		WorkspaceID: string(workspace.ID()),
 		Name:        workspace.Name().String(),
 	})
+}
+
+func (w *Workspaces) NamesOf(ctx context.Context, ids []domain.WorkspaceID) ([]*domain.Workspace, error) {
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = string(id)
+	}
+	rows, err := queries(ctx, w.pool).ListWorkspaceNames(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	workspaces := make([]*domain.Workspace, len(rows))
+	for i, row := range rows {
+		name, err := domain.NewWorkspaceName(row.Name)
+		if err != nil {
+			return nil, fmt.Errorf("workspace %s: %w", row.WorkspaceID, err)
+		}
+		workspaces[i] = domain.RestoreWorkspace(domain.WorkspaceID(row.WorkspaceID), name)
+	}
+	return workspaces, nil
 }
 
 // Publish writes Workspace Created into the outbox; it must run inside ApplyOnce.

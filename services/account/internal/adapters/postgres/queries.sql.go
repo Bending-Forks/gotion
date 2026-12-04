@@ -9,15 +9,43 @@ import (
 	"context"
 )
 
+const findUserIDByEmail = `-- name: FindUserIDByEmail :one
+SELECT user_id FROM users WHERE email = $1
+`
+
+func (q *Queries) FindUserIDByEmail(ctx context.Context, email string) (string, error) {
+	row := q.db.QueryRow(ctx, findUserIDByEmail, email)
+	var user_id string
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
+const getMainWorkspace = `-- name: GetMainWorkspace :one
+SELECT main_workspace_id FROM users WHERE user_id = $1
+`
+
+func (q *Queries) GetMainWorkspace(ctx context.Context, userID string) (*string, error) {
+	row := q.db.QueryRow(ctx, getMainWorkspace, userID)
+	var main_workspace_id *string
+	err := row.Scan(&main_workspace_id)
+	return main_workspace_id, err
+}
+
 const getUser = `-- name: GetUser :one
 SELECT user_id, email, password_hash
 FROM users
 WHERE user_id = $1
 `
 
-func (q *Queries) GetUser(ctx context.Context, userID string) (User, error) {
+type GetUserRow struct {
+	UserID       string
+	Email        string
+	PasswordHash string
+}
+
+func (q *Queries) GetUser(ctx context.Context, userID string) (GetUserRow, error) {
 	row := q.db.QueryRow(ctx, getUser, userID)
-	var i User
+	var i GetUserRow
 	err := row.Scan(&i.UserID, &i.Email, &i.PasswordHash)
 	return i, err
 }
@@ -62,6 +90,38 @@ func (q *Queries) IsEmailAvailable(ctx context.Context, email string) (bool, err
 	var not_exists bool
 	err := row.Scan(&not_exists)
 	return not_exists, err
+}
+
+const listWorkspaceNames = `-- name: ListWorkspaceNames :many
+SELECT workspace_id, name
+FROM workspaces
+WHERE workspace_id = ANY($1::uuid[]) AND NOT deleted
+ORDER BY workspace_id
+`
+
+type ListWorkspaceNamesRow struct {
+	WorkspaceID string
+	Name        string
+}
+
+func (q *Queries) ListWorkspaceNames(ctx context.Context, ids []string) ([]ListWorkspaceNamesRow, error) {
+	rows, err := q.db.Query(ctx, listWorkspaceNames, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWorkspaceNamesRow
+	for rows.Next() {
+		var i ListWorkspaceNamesRow
+		if err := rows.Scan(&i.WorkspaceID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markUserRegisteredApplied = `-- name: MarkUserRegisteredApplied :execrows

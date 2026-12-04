@@ -31,6 +31,11 @@ type Workspace struct {
 	name WorkspaceName
 }
 
+// RestoreWorkspace rebuilds a workspace the repository has stored, raising no event.
+func RestoreWorkspace(id WorkspaceID, name WorkspaceName) *Workspace {
+	return &Workspace{id: id, name: name}
+}
+
 func (w *Workspace) ID() WorkspaceID     { return w.id }
 func (w *Workspace) Name() WorkspaceName { return w.name }
 

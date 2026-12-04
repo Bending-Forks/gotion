@@ -69,7 +69,9 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), logger), http.NewServeMux(), logger)))
+	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), logger), http.NewServeMux(), logger)
+	mux.Handle("/v1/", m.Instrument("rest", api))
+	mux.Handle("/internal/v1/", m.Instrument("query", api))
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -114,7 +116,7 @@ func newFirstWorkspace(pool *pgxpool.Pool) func(ctx context.Context, e domain.Us
 	}
 }
 
-// newAPI builds the client API on the database of pool, hashing the passwords with hasher.
+// newAPI builds the client API and the queries on the database of pool, hashing the passwords with hasher.
 // Once a user is committed, firstWorkspace runs in a transaction of its own. A failure there is logged with logger and leaves the user with no workspace, the empty directory from which a user creates one by hand.
 func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error, logger *slog.Logger) *rest.Server {
 	users := pg.NewUsers(pool)
@@ -124,5 +126,5 @@ func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(c
 		if err := firstWorkspace(ctx, e); err != nil {
 			logger.ErrorContext(ctx, "first workspace not created", "user", e.UserID, "error", err)
 		}
-	})
+	}, app.NewFindUserByEmail(users), app.NewWorkspaceNamesOf(pg.NewWorkspaces(pool)), app.NewMainWorkspaceOf(users))
 }
