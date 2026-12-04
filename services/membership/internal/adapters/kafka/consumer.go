@@ -3,6 +3,7 @@ package kafka
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 
 	"github.com/google/uuid"
@@ -80,9 +81,12 @@ func check(data event.EventEnvelopeData, body any) error {
 	return json.Unmarshal(raw, body)
 }
 
-// id takes a UUID only, the type of an identity in the database, in the one spelling PostgreSQL writes.
+// id takes a UUID in the form of the schema, with its hyphens, and returns it in the one spelling PostgreSQL writes.
 func id(data event.EventEnvelopeData, field string) (string, error) {
 	s, _ := data[field].(string)
+	if len(s) != 36 {
+		return "", fmt.Errorf("%s is not a UUID with its hyphens", field)
+	}
 	u, err := uuid.Parse(s)
 	return u.String(), err
 }

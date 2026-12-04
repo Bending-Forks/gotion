@@ -123,6 +123,40 @@ func TestStore(t *testing.T) {
 	})
 }
 
+func TestStoreKeepsNothingOfAFailedTransaction(t *testing.T) {
+	t.Parallel()
+	pool := testdb.Open(t)
+	store := postgres.NewStore(pool)
+	ctx := t.Context()
+	membership, joined, err := domain.CreateWorkspaceMembership(research, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("the handler fails after its writes")
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		ctx, err := postgres.WithTransaction(ctx, tx, research)
+		if err != nil {
+			return err
+		}
+		if err := store.Save(ctx, membership); err != nil {
+			return err
+		}
+		if err := store.PublishMemberJoined(ctx, joined); err != nil {
+			return err
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("error = %v, want the failure", err)
+	}
+	if _, err := store.Find(ctx, research); !errors.Is(err, domain.ErrMembershipNotFound) {
+		t.Errorf("Find = %v, want ErrMembershipNotFound", err)
+	}
+	if events := outbox(t, pool); len(events) != 0 {
+		t.Errorf("outbox = %+v, want no event", events)
+	}
+}
+
 // outbox returns the events written into the outbox, in order, checking that each goes to the topic of Membership.
 func outbox(t *testing.T, pool interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)

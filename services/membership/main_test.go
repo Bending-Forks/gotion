@@ -51,6 +51,7 @@ func TestMembershipFollowsTheWorkspacesOfAccount(t *testing.T) {
 		deleted, deleted,
 		envelope("WorkspaceCreated", uuid.NewString(), map[string]any{"workspaceId": "research", "creatorId": alice}),
 		envelope("WorkspaceCreated", uuid.NewString(), map[string]any{"workspaceId": uuid.NewString()}),
+		envelope("WorkspaceCreated", uuid.NewString(), map[string]any{"workspaceId": strings.ReplaceAll(uuid.NewString(), "-", ""), "creatorId": alice}),
 		envelope("WorkspaceCreated", last, map[string]any{"workspaceId": last, "creatorId": bob}),
 	)
 	// The last event is read after all the others.
