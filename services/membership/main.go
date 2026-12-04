@@ -72,7 +72,9 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/internal/v1/", m.Instrument("query", rest.NewHandler(newAPI(pool), http.NewServeMux(), logger)))
+	api := rest.NewHandler(newAPI(pool), http.NewServeMux(), logger)
+	mux.Handle("/v1/", m.Instrument("rest", api))
+	mux.Handle("/internal/v1/", m.Instrument("query", api))
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -107,8 +109,9 @@ func run(logger *slog.Logger) error {
 	return nil
 }
 
-// newAPI answers the queries of the other services on the database of pool.
+// newAPI answers the client API and the queries of the other services on the database of pool.
 func newAPI(pool *pgxpool.Pool) *rest.Server {
 	store := pg.NewStore(pool)
-	return rest.NewServer(app.NewRoleOf(store), app.NewMembersAmong(store), app.NewWorkspacesOfUser(store))
+	return rest.NewServer(app.NewRoleOf(store), app.NewMembersAmong(store), app.NewWorkspacesOfUser(store),
+		app.NewListMembers(store), app.NewChangeMemberRole(store, store, store), app.NewRemoveMember(store, store, store), app.NewLeaveWorkspace(store, store, store))
 }

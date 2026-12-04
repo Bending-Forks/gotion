@@ -19,15 +19,22 @@ type Server struct {
 	roleOf       *app.RoleOf
 	membersAmong *app.MembersAmong
 	workspacesOf *app.WorkspacesOfUser
+	listMembers  *app.ListMembers
+	changeRole   *app.ChangeMemberRole
+	remove       *app.RemoveMember
+	leave        *app.LeaveWorkspace
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
-func NewServer(roleOf *app.RoleOf, membersAmong *app.MembersAmong, workspacesOf *app.WorkspacesOfUser) *Server {
-	return &Server{roleOf: roleOf, membersAmong: membersAmong, workspacesOf: workspacesOf}
+func NewServer(roleOf *app.RoleOf, membersAmong *app.MembersAmong, workspacesOf *app.WorkspacesOfUser, listMembers *app.ListMembers, changeRole *app.ChangeMemberRole, remove *app.RemoveMember, leave *app.LeaveWorkspace) *Server {
+	return &Server{roleOf: roleOf, membersAmong: membersAmong, workspacesOf: workspacesOf, listMembers: listMembers, changeRole: changeRole, remove: remove, leave: leave}
 }
 
-// NewHandler routes the API to s. A request that does not match the specification gets 400, and an unexpected failure 500, logged with logger.
+// maxBody is far above the largest valid body, so a client cannot make a command read an endless one.
+const maxBody = 4 << 10
+
+// NewHandler routes the API to s. A request that does not match the specification, or whose body runs past maxBody, gets 400, and an unexpected failure 500, logged with logger.
 func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler {
 	badRequest := func(w http.ResponseWriter, _ *http.Request, err error) {
 		writeProblem(w, problem(http.StatusBadRequest, err.Error()))
@@ -39,7 +46,7 @@ func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler
 			writeProblem(w, problem(http.StatusInternalServerError, "the request failed"))
 		},
 	})
-	return HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest})
+	return http.MaxBytesHandler(HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest}), maxBody)
 }
 
 func (s *Server) GetRole(ctx context.Context, req GetRoleRequestObject) (GetRoleResponseObject, error) {
@@ -68,12 +75,16 @@ func (s *Server) FindMembers(ctx context.Context, req FindMembersRequestObject) 
 	if err != nil {
 		return nil, err
 	}
-	body := FindMembers200JSONResponse{Members: make([]Member, len(members))}
+	return FindMembers200JSONResponse(membersBody(members)), nil
+}
+
+func membersBody(members []domain.Member) Members {
+	body := Members{Members: make([]Member, len(members))}
 	for i, m := range members {
 		// The identity cannot be malformed: the database keeps it as a UUID.
 		body.Members[i] = Member{UserId: uuid.MustParse(string(m.User)), Role: Role(m.Role.String())}
 	}
-	return body, nil
+	return body
 }
 
 func (s *Server) GetUserWorkspaces(ctx context.Context, req GetUserWorkspacesRequestObject) (GetUserWorkspacesResponseObject, error) {
@@ -91,6 +102,64 @@ func (s *Server) GetUserWorkspaces(ctx context.Context, req GetUserWorkspacesReq
 		body.Workspaces[i].WorkspaceId = uuid.MustParse(string(w.Workspace))
 	}
 	return body, nil
+}
+
+func (s *Server) ListMembers(ctx context.Context, req ListMembersRequestObject) (ListMembersResponseObject, error) {
+	members, err := s.listMembers.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()))
+	if errors.Is(err, domain.ErrNotMember) {
+		return ListMembers404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return ListMembers200JSONResponse(membersBody(members)), nil
+}
+
+func (s *Server) ChangeMemberRole(ctx context.Context, req ChangeMemberRoleRequestObject) (ChangeMemberRoleResponseObject, error) {
+	role, err := domain.NewRole(string(req.Body.Role))
+	if err != nil {
+		return ChangeMemberRole400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
+	}
+	err = s.changeRole.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()), domain.UserID(req.MemberId.String()), role)
+	switch {
+	case errors.Is(err, domain.ErrNotMember):
+		return ChangeMemberRole404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	case errors.Is(err, domain.ErrNotAdmin):
+		return ChangeMemberRole403ApplicationProblemPlusJSONResponse{NotAdminApplicationProblemPlusJSONResponse(problem(http.StatusForbidden, err.Error()))}, nil
+	case errors.Is(err, domain.ErrLastAdmin):
+		return ChangeMemberRole409ApplicationProblemPlusJSONResponse{LastAdminApplicationProblemPlusJSONResponse(problem(http.StatusConflict, err.Error()))}, nil
+	case err != nil:
+		return nil, err
+	}
+	return ChangeMemberRole204Response{}, nil
+}
+
+func (s *Server) RemoveMember(ctx context.Context, req RemoveMemberRequestObject) (RemoveMemberResponseObject, error) {
+	err := s.remove.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()), domain.UserID(req.MemberId.String()))
+	switch {
+	case errors.Is(err, domain.ErrNotMember):
+		return RemoveMember404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	case errors.Is(err, domain.ErrNotAdmin):
+		return RemoveMember403ApplicationProblemPlusJSONResponse{NotAdminApplicationProblemPlusJSONResponse(problem(http.StatusForbidden, err.Error()))}, nil
+	case errors.Is(err, domain.ErrLastAdmin):
+		return RemoveMember409ApplicationProblemPlusJSONResponse{LastAdminApplicationProblemPlusJSONResponse(problem(http.StatusConflict, err.Error()))}, nil
+	case err != nil:
+		return nil, err
+	}
+	return RemoveMember204Response{}, nil
+}
+
+func (s *Server) LeaveWorkspace(ctx context.Context, req LeaveWorkspaceRequestObject) (LeaveWorkspaceResponseObject, error) {
+	err := s.leave.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()))
+	switch {
+	case errors.Is(err, domain.ErrNotMember):
+		return LeaveWorkspace404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	case errors.Is(err, domain.ErrLastAdmin):
+		return LeaveWorkspace409ApplicationProblemPlusJSONResponse{LastAdminApplicationProblemPlusJSONResponse(problem(http.StatusConflict, err.Error()))}, nil
+	case err != nil:
+		return nil, err
+	}
+	return LeaveWorkspace204Response{}, nil
 }
 
 func problem(status int, detail string) Problem {

@@ -28,15 +28,12 @@ const (
 	missing  = "9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a"
 )
 
-// queries is the API of Membership on a database of its own, where Alice is an Admin of both workspaces, Bob a Viewer of research and an Editor of archive.
-func queries(t *testing.T) func(t *testing.T, path string) response {
+// api is the API of Membership on a database of its own, which holds memberships.
+func api(t *testing.T, memberships ...*domain.WorkspaceMembership) http.Handler {
 	t.Helper()
 	pool := testdb.Open(t)
 	store := pg.NewStore(pool)
-	for _, membership := range []*domain.WorkspaceMembership{
-		domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}}),
-		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}}),
-	} {
+	for _, membership := range memberships {
 		if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
 			ctx, err := pg.WithTransaction(t.Context(), tx, membership.Workspace())
 			if err != nil {
@@ -47,16 +44,40 @@ func queries(t *testing.T) func(t *testing.T, path string) response {
 			t.Fatal(err)
 		}
 	}
-	api := rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
+	return rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
+}
+
+// call sends h a request as user, with body as JSON; an empty user or body is left out.
+func call(t *testing.T, h http.Handler, method, path, user, body string) response {
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+	if user != "" {
+		req.Header.Set("X-User-Id", user)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	r := response{status: rec.Code, contentType: rec.Header().Get("Content-Type"), raw: rec.Body.String()}
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &r.body); err != nil {
+			t.Fatalf("%s %s: %v in %s", method, path, err, rec.Body)
+		}
+	}
+	return r
+}
+
+// queries asks the API where Alice is an Admin of both workspaces, Bob a Viewer of research and an Editor of archive.
+func queries(t *testing.T) func(t *testing.T, path string) response {
+	t.Helper()
+	h := api(t,
+		domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}}),
+		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}}),
+	)
 	return func(t *testing.T, path string) response {
 		t.Helper()
-		rec := httptest.NewRecorder()
-		api.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
-		r := response{status: rec.Code, contentType: rec.Header().Get("Content-Type"), raw: rec.Body.String()}
-		if err := json.Unmarshal(rec.Body.Bytes(), &r.body); err != nil {
-			t.Fatalf("GET %s: %v in %s", path, err, rec.Body)
-		}
-		return r
+		return call(t, h, http.MethodGet, path, "", "")
 	}
 }
 

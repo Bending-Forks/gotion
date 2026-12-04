@@ -10,3 +10,7 @@ output-options:
     - getRole
     - findMembers
     - getUserWorkspaces
+    - listMembers
+    - changeMemberRole
+    - removeMember
+    - leaveWorkspace
