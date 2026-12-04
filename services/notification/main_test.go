@@ -270,8 +270,10 @@ func TestReadTheNotifications(t *testing.T) {
 
 	t.Run("listing delivers the notifications, the newest first", func(t *testing.T) {
 		invitation := raise(t, bob, domain.NewInvitation(domain.WorkspaceID(research), domain.UserID(alice)))
-		time.Sleep(10 * time.Millisecond) // a later raised_at, so the mention comes first
 		mention := raise(t, bob, domain.NewMention(domain.WorkspaceID(research), domain.PageID(page), domain.ThreadID(thread), domain.CommentID(comment), domain.UserID(alice)))
+		if _, err := pool.Exec(t.Context(), "UPDATE notifications SET raised_at = raised_at - interval '1 minute' WHERE id = $1", invitation); err != nil {
+			t.Fatal(err)
+		}
 		want := []map[string]any{
 			{"notificationId": mention, "subject": "mention", "workspaceId": research, "from": alice, "read": false, "pageId": page, "threadId": thread, "commentId": comment},
 			{"notificationId": invitation, "subject": "invitation", "workspaceId": research, "from": alice, "read": false},
@@ -289,13 +291,16 @@ func TestReadTheNotifications(t *testing.T) {
 	t.Run("Mark a notification as read", func(t *testing.T) {
 		carol := uuid.NewString()
 		invitation := delivered(t, carol)
-		time.Sleep(10 * time.Millisecond)
-		delivered(t, carol)
+		other := delivered(t, carol)
 		if rec := call(t, http.MethodPost, "/v1/notifications/"+invitation+"/read", carol); rec.Code != http.StatusNoContent {
 			t.Fatalf("got %d %s, want 204", rec.Code, rec.Body)
 		}
-		if got := list(t, carol); got[1]["read"] != true || got[0]["read"] != false {
-			t.Fatalf("Carol has %v, want only the first invitation read", got)
+		read := map[any]any{}
+		for _, n := range list(t, carol) {
+			read[n["notificationId"]] = n["read"]
+		}
+		if want := map[any]any{invitation: true, other: false}; !reflect.DeepEqual(read, want) {
+			t.Fatalf("Carol has %v read, want %v", read, want)
 		}
 		// Marking it again changes nothing, and delivering it again does not take it back.
 		if rec := call(t, http.MethodPost, "/v1/notifications/"+invitation+"/read", carol); rec.Code != http.StatusNoContent {
