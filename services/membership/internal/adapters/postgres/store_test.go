@@ -133,7 +133,7 @@ func TestStoreFindsTheWorkspacesOfAUser(t *testing.T) {
 	ctx := t.Context()
 	for _, membership := range []*domain.WorkspaceMembership{
 		domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}}),
-		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: bob, Role: domain.Editor}}),
+		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}}),
 	} {
 		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 			ctx, err := postgres.WithTransaction(ctx, tx, membership.Workspace())

@@ -28,14 +28,14 @@ const (
 	missing  = "9e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a"
 )
 
-// queries is the API of Membership on a database of its own, where Alice is an Admin and Bob a Viewer of research, and Bob an Editor of archive.
-func queries(t *testing.T) func(path string) response {
+// queries is the API of Membership on a database of its own, where Alice is an Admin of both workspaces, Bob a Viewer of research and an Editor of archive.
+func queries(t *testing.T) func(t *testing.T, path string) response {
 	t.Helper()
 	pool := testdb.Open(t)
 	store := pg.NewStore(pool)
 	for _, membership := range []*domain.WorkspaceMembership{
 		domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}}),
-		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: bob, Role: domain.Editor}}),
+		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}}),
 	} {
 		if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
 			ctx, err := pg.WithTransaction(t.Context(), tx, membership.Workspace())
@@ -48,7 +48,7 @@ func queries(t *testing.T) func(path string) response {
 		}
 	}
 	api := rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
-	return func(path string) response {
+	return func(t *testing.T, path string) response {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
@@ -85,7 +85,7 @@ func TestQueriesOfTheOtherServices(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
 				t.Fatal(err)
 			}
-			if r := get(tc.path); r.status != tc.status || !reflect.DeepEqual(r.body, want) {
+			if r := get(t, tc.path); r.status != tc.status || !reflect.DeepEqual(r.body, want) {
 				t.Errorf("status %d with %v, want %d with %v", r.status, r.body, tc.status, want)
 			}
 		})
@@ -103,7 +103,7 @@ func TestAWorkspaceThatDoesNotExistAnswersAsOneTheUserIsNotAMemberOf(t *testing.
 		{"the members", "/internal/v1/workspaces/" + research + "/members?userId=" + carol, "/internal/v1/workspaces/" + missing + "/members?userId=" + carol, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			notMember, missing := get(tc.notMember), get(tc.missing)
+			notMember, missing := get(t, tc.notMember), get(t, tc.missing)
 			if notMember.status != tc.status || notMember.status != missing.status || notMember.contentType != missing.contentType || notMember.raw != missing.raw {
 				t.Errorf("not a member: %d %s %s, no workspace: %d %s %s, want the same answer, byte for byte, with status %d", notMember.status, notMember.contentType, notMember.raw, missing.status, missing.contentType, missing.raw, tc.status)
 			}
@@ -125,7 +125,7 @@ func TestQueriesOutsideTheSpecificationAreRefused(t *testing.T) {
 		{"a workspace that is not a UUID", "/internal/v1/workspaces/research/members/" + bob + "/role"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if r := get(tc.path); r.status != http.StatusBadRequest {
+			if r := get(t, tc.path); r.status != http.StatusBadRequest {
 				t.Errorf("status %d with %v, want 400", r.status, r.body)
 			}
 		})

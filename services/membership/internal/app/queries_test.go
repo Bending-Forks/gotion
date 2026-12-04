@@ -18,11 +18,11 @@ const (
 	unknown domain.WorkspaceID = "unknown"
 )
 
-// twoWorkspaces has Alice an Admin and Bob a Viewer of research, and Bob an Editor of archive.
+// twoWorkspaces has Alice an Admin of both, Bob a Viewer of research and an Editor of archive.
 func twoWorkspaces() memberships {
 	return memberships{
 		research: domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}}),
-		archive:  domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: bob, Role: domain.Editor}}),
+		archive:  domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}}),
 	}
 }
 
