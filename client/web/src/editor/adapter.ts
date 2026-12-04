@@ -129,7 +129,8 @@ export class Adapter {
    * selection stays right before its first character, or at the end of the text of its block when it starts there, and
    * its end right after its last one. Text typed right at them then shows outside, and a cursor follows its character
    * when its block is moved, divided or joined. When that character no longer shows, the cursor goes right after the
-   * last element before it in the sequence that shows.
+   * nearest character on its left that the editor showed and still shows, or to the start of its block if that still
+   * shows; the start of a selection goes first right before the nearest selected character that still shows.
    */
   receive(editor: Editor, operations: readonly Operation[]): void {
     this.#view = null
@@ -139,6 +140,7 @@ export class Adapter {
     const selected = selectionOf(editor)
     const from = selected === null ? null : this.#anchor(selected.from, before, !empty)
     const to = selected === null ? null : this.#anchor(selected.to, before, false)
+    const order = [...placesOf(before).at.keys()]
     try {
       for (const operation of operations) {
         this.#replica.apply(operation)
@@ -152,8 +154,8 @@ export class Adapter {
           tr.setMeta('addToHistory', false)
           const places = placesOf(this.#shown())
           const ids = this.#show(editor, tr, before, places)
-          const start = from === null ? null : this.#locate(from, places)
-          const end = to === null ? null : this.#locate(to, places)
+          const start = from === null ? null : locate(from, places, order, to)
+          const end = to === null ? null : locate(to, places, order)
           const startId = start === null ? undefined : ids.get(start.block)
           const endId = end === null ? undefined : ids.get(end.block)
           if (start !== null && end !== null && startId !== undefined && endId !== undefined) {
@@ -330,13 +332,22 @@ export class Adapter {
       const block = JSON.stringify(old.content) === JSON.stringify(shown.content) ? undefined : editor.getBlock(id)
       if (block !== undefined && !shows(shown.content, contentOf(block))) {
         const { type, props } = partial(shown, id)
-        editor.updateBlock(id, { type, props } as EditorPartialBlock)
-        const text = old.text.map((character) => character.character)
-        const changed = editor.getBlock(id)
-        // BlockNote drops what the new type cannot hold, as the line breaks of a paragraph turned into code
-        if (changed !== undefined && !equal(textOf(changed), text)) {
-          editor.updateBlock(id, { content: text.join('') } as EditorPartialBlock)
+        const { node, posBeforeNode } = getNodeById(id, tr.doc) ?? {}
+        const content = node?.firstChild
+        const schema = tr.doc.type.schema
+        // A code block holds neither line breaks nor styles, and BlockNote would replace the text of a block that becomes
+        // one with its plain text, which drops the line breaks and the steps of the user in it from the undo history: the
+        // line breaks become newlines and the styles go first, in steps that keep the text where it is
+        if (schema.nodes[type as string]?.spec.code === true && content !== undefined && content !== null && posBeforeNode !== undefined) {
+          const start = posBeforeNode + 2
+          content.forEach((child, offset) => {
+            if (child.type === schema.linebreakReplacement) {
+              tr.replaceWith(start + offset, start + offset + 1, schema.text('\n'))
+            }
+          })
+          tr.removeMark(start, start + content.content.size)
         }
+        editor.updateBlock(id, { type, props } as EditorPartialBlock)
       }
       retext(tr, id, old.text, characters(shown.elements))
     }
@@ -358,20 +369,6 @@ export class Adapter {
     return { element: offset === 0 ? shown.block : (text[offset - 1] as Character).id, side: start ? 'end' : 'after' }
   }
 
-  /** Where the cursor anchored at `anchor` goes, in the block with the key it names. */
-  #locate(anchor: Anchor, places: Places): Cursor | null {
-    let place = places.at.get(idKey(anchor.element))
-    let side = anchor.side
-    if (place === undefined) {
-      const last = this.#replica.lastBefore(anchor.element, (id) => places.at.has(idKey(id)))
-      place = last === null ? undefined : places.at.get(idKey(last))
-      side = side === 'end' ? 'end' : 'after'
-    }
-    if (place === undefined) {
-      return null
-    }
-    return { block: place.block, offset: side === 'end' ? (places.lengths.get(place.block) ?? 0) : place.offset + (place.character && side === 'after' ? 1 : 0) }
-  }
 
   /**
    * Joins a block gone from the editor to the block that took its text, as the selection before the change tells: a
@@ -845,6 +842,29 @@ function placesOf(view: View): Places {
     lengths.set(block, offset)
   }
   return { at, lengths }
+}
+
+/**
+ * Where the cursor anchored at `anchor` goes, in the block with the key it names, when the editor shows what `places`
+ * locates. When its element no longer shows, the cursor goes right after the nearest element on its left in `order`,
+ * the elements as the editor showed them, that still shows; the start of a selection, anchored right before its first
+ * character, goes first right before the nearest one on its right that still shows, up to the element of `end`.
+ */
+function locate(anchor: Anchor, places: Places, order: readonly string[], end: Anchor | null = null): Cursor | null {
+  let place = places.at.get(idKey(anchor.element))
+  let side = anchor.side
+  if (place === undefined) {
+    const at = order.indexOf(idKey(anchor.element))
+    const bound = end === null ? -1 : order.indexOf(idKey(end.element))
+    const right = side === 'before' ? order.slice(at + 1, bound + 1).find((key) => places.at.has(key)) : undefined
+    const left = order.slice(0, Math.max(at, 0)).findLast((key) => places.at.has(key))
+    place = places.at.get(right ?? left ?? '')
+    side = right !== undefined ? 'before' : side === 'end' ? 'end' : 'after'
+  }
+  if (place === undefined) {
+    return null
+  }
+  return { block: place.block, offset: side === 'end' ? (places.lengths.get(place.block) ?? 0) : place.offset + (place.character && side === 'after' ? 1 : 0) }
 }
 
 /** Pushes `elements` on `stack` from the last to the first, one at a time, since a joined text may be longer than the arguments a call takes. */

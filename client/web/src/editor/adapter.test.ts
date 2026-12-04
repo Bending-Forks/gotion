@@ -890,3 +890,43 @@ test('a style the user turned on at the cursor stays on when someone else edits 
 
   expect(e.editor.getActiveStyles()).toMatchObject({ bold: true })
 })
+
+test('a cursor whose character someone else deletes goes right after the nearest character on its left that the editor showed, also across a join point', () => {
+  const p = page('alpha', 'B')
+  const e = open(p.writer, true)
+  const joined = p.writer.join(p.block('B'), p.char('alpha', 4))
+  const x = p.writer.type(joined.id, 'x')
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['alphaBx'])
+  e.cursor(p.block('alpha'), 7)
+  p.writer.erase(x.id)
+  e.receive()
+
+  expect(selectionOf(e.editor)).toEqual({ from: { block: idKey(p.block('alpha')), offset: 6 }, to: { block: idKey(p.block('alpha')), offset: 6 } })
+})
+
+test('a selection whose first characters someone else deletes starts at the first one left, and keeps its end', () => {
+  const p = page('ab', 'cd')
+  const e = open(p.writer, true)
+  e.select(p.block('ab'), 0, p.block('cd'), 1)
+  p.writer.delete(p.block('ab'))
+  p.writer.type(p.char('cd', 0), 'X')
+  e.receive()
+
+  expect(texts(e.editor.document)).toEqual(['cXd'])
+  expect(selectionOf(e.editor)).toEqual({ from: { block: idKey(p.block('cd')), offset: 0 }, to: { block: idKey(p.block('cd')), offset: 1 } })
+})
+
+test('undo still takes back what the user typed in a paragraph with a line break that someone else turns into code', () => {
+  const p = page('a\nb')
+  const e = open(p.writer, true)
+  e.cursor(p.block('a\nb'), 3)
+  e.type('!')
+  e.made()
+  p.writer.update(p.block('a\nb'), { type: 'code' })
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['a\nb!'])
+
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['a\nb'])
+})
