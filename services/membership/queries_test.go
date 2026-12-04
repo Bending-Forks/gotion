@@ -29,7 +29,7 @@ const (
 )
 
 // queries is the API of Membership on a database of its own, where Alice is an Admin and Bob a Viewer of research, and Bob an Editor of archive.
-func queries(t *testing.T) func(path string) (int, map[string]any) {
+func queries(t *testing.T) func(path string) response {
 	t.Helper()
 	pool := testdb.Open(t)
 	store := pg.NewStore(pool)
@@ -48,16 +48,22 @@ func queries(t *testing.T) func(path string) (int, map[string]any) {
 		}
 	}
 	api := rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
-	return func(path string) (int, map[string]any) {
+	return func(path string) response {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		api.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
-		var body map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		r := response{status: rec.Code, contentType: rec.Header().Get("Content-Type"), raw: rec.Body.String()}
+		if err := json.Unmarshal(rec.Body.Bytes(), &r.body); err != nil {
 			t.Fatalf("GET %s: %v in %s", path, err, rec.Body)
 		}
-		return rec.Code, body
+		return r
 	}
+}
+
+type response struct {
+	status           int
+	contentType, raw string
+	body             map[string]any
 }
 
 func TestQueriesOfTheOtherServices(t *testing.T) {
@@ -79,8 +85,8 @@ func TestQueriesOfTheOtherServices(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
 				t.Fatal(err)
 			}
-			if status, body := get(tc.path); status != tc.status || !reflect.DeepEqual(body, want) {
-				t.Errorf("status %d with %v, want %d with %v", status, body, tc.status, want)
+			if r := get(tc.path); r.status != tc.status || !reflect.DeepEqual(r.body, want) {
+				t.Errorf("status %d with %v, want %d with %v", r.status, r.body, tc.status, want)
 			}
 		})
 	}
@@ -97,10 +103,9 @@ func TestAWorkspaceThatDoesNotExistAnswersAsOneTheUserIsNotAMemberOf(t *testing.
 		{"the members", "/internal/v1/workspaces/" + research + "/members?userId=" + carol, "/internal/v1/workspaces/" + missing + "/members?userId=" + carol, http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			notMemberStatus, notMember := get(tc.notMember)
-			missingStatus, missing := get(tc.missing)
-			if notMemberStatus != tc.status || missingStatus != tc.status || !reflect.DeepEqual(notMember, missing) {
-				t.Errorf("not a member: %d %v, no workspace: %d %v, want the same answer with status %d", notMemberStatus, notMember, missingStatus, missing, tc.status)
+			notMember, missing := get(tc.notMember), get(tc.missing)
+			if notMember.status != tc.status || notMember.status != missing.status || notMember.contentType != missing.contentType || notMember.raw != missing.raw {
+				t.Errorf("not a member: %d %s %s, no workspace: %d %s %s, want the same answer, byte for byte, with status %d", notMember.status, notMember.contentType, notMember.raw, missing.status, missing.contentType, missing.raw, tc.status)
 			}
 		})
 	}
@@ -120,8 +125,8 @@ func TestQueriesOutsideTheSpecificationAreRefused(t *testing.T) {
 		{"a workspace that is not a UUID", "/internal/v1/workspaces/research/members/" + bob + "/role"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if status, body := get(tc.path); status != http.StatusBadRequest {
-				t.Errorf("status %d with %v, want 400", status, body)
+			if r := get(tc.path); r.status != http.StatusBadRequest {
+				t.Errorf("status %d with %v, want 400", r.status, r.body)
 			}
 		})
 	}
