@@ -213,7 +213,7 @@ classDiagram
       workspace: WorkspaceId
       metadata: PageMetadata
       createSubPage(id) SubPage
-      openSession(collaborator) RealTimeEditingSession
+      openSession() RealTimeEditingSession
     }
     class RootPage
     class SubPage {
@@ -414,7 +414,7 @@ The shared editing of one page (US-08). It is identified by the `PageId` of its 
 while reviewing the board, the session exists even with a single collaborator: the first Join
 session opens it, so editing alone and editing together follow the same path.
 
-- Opening goes through `openSession` on Page, so a session exists only for a page that exists, and it starts with the collaborator who joined in its presence. It keeps the workspace of its page, which never changes, for the checks on later joins and edits. The page itself does not change, so one command still changes one aggregate.
+- Opening goes through `openSession` on Page, so a session exists only for a page that exists; the Join session that opens it then adds its collaborator, who starts its presence. It keeps the workspace of its page, which never changes, for the checks on later joins and edits. The page itself does not change, so one command still changes one aggregate.
 - Join session gives the replica of the collaborator its number, the next one of the page, and the session records the user it gave it to, so two replicas of the same page never share one ([CRDT package](implementation.html#crdt-package)). A replica that reconnects keeps its number if the session gave it to the same user, even after Editing restarts; an older connection of that replica still open is closed first. Submit edit refuses an operation that carries another number than the one of its replica, or a counter that does not grow past the last one of its replica, unless the operation is already in the log: Editing acknowledges it again if it is the same operation, without checking it again, and closes the connection as malformed otherwise (ADR-02).
 - Only a collaborator who has joined can submit edits, and only with a role that may change the content. A Viewer can join to follow the edits and appear in the presence, but cannot submit. Before Join session and Submit edit reach the session, or Page when it opens one, the `AccessLookupService` is asked whether whoever joins can read the content and whoever submits an edit can also change it.
 - The presence is the set of users who have the page open: Join session adds the user, and Leave session removes them, as does the end of their connection without one. A user with the page open in two tabs appears once, until the last of the two leaves. The presence is neither stored nor in the session log: it is not content of the page, so no replay and no replica needs it, and after a crash of Editing it would be stale anyway, since the connections are gone and the clients that join again build it anew.
