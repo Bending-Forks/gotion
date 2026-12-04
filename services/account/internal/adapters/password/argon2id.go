@@ -57,6 +57,10 @@ func (Argon2id) Verify(_ context.Context, hash domain.PasswordHash, password str
 	if _, err := fmt.Sscanf(fields[3], "m=%d,t=%d,p=%d", &memory, &passes, &parallelism); err != nil {
 		return false, fmt.Errorf("the parameters of the password hash: %w", err)
 	}
+	// argon2.IDKey panics below one pass or one lane.
+	if passes < 1 || parallelism < 1 {
+		return false, fmt.Errorf("the password hash has %d passes and %d lanes, want at least one of each", passes, parallelism)
+	}
 	b64 := base64.RawStdEncoding
 	salt, err := b64.DecodeString(fields[4])
 	if err != nil {

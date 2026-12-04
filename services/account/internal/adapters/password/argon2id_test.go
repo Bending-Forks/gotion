@@ -87,6 +87,8 @@ func TestVerifyRefusesAHashItCannotRead(t *testing.T) {
 		"$argon2id$v=18$m=19456,t=2,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5",
 		"$argon2id$v=19$m=19456,t=2$c2FsdHNhbHRzYWx0c2FsdA$a2V5",
 		"$argon2id$v=19$m=19456,t=2,p=1$not base64!$a2V5",
+		"$argon2id$v=19$m=19456,t=0,p=1$c2FsdHNhbHRzYWx0c2FsdA$a2V5",
+		"$argon2id$v=19$m=19456,t=2,p=0$c2FsdHNhbHRzYWx0c2FsdA$a2V5",
 	} {
 		hash, err := domain.NewPasswordHash(encoded)
 		if err != nil {
