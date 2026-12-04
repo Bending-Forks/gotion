@@ -316,7 +316,7 @@ jobs:
           timeout 120 sh -c 'until [ "$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/v1/directory)" = 401 ]; do sleep 2; done'
       # Every service with a main becomes ready: a new one joins the list with its main. Only the client is published, so the probes go from its container
       - run: |
-          for service in editing membership discussion notification gateway; do
+          for service in account membership editing discussion notification gateway; do
             timeout 300 sh -c "until docker compose exec -T web wget -qO /dev/null http://$service:8080/health/ready; do sleep 5; done"
           done
       - if: failure()
@@ -374,8 +374,7 @@ jobs:
           kubectl delete job kafka-topics --namespace gotion --ignore-not-found
           kubectl apply -k deploy/kubernetes
       - run: kubectl wait --namespace gotion --for=condition=Complete job/kafka-topics --timeout=300s
-      # Account exits at once until its main is written, and joins the wait with it
-      - run: kubectl wait --namespace gotion --for=condition=Ready pods --selector='app.kubernetes.io/name,app.kubernetes.io/name notin (account)' --timeout=300s
+      - run: kubectl wait --namespace gotion --for=condition=Ready pods --selector=app.kubernetes.io/name --timeout=300s
       # Nothing is reachable from outside but through the Ingress, which leads only to the client and the gateway; both Services reach their pods, and the gateway refuses a request with no sign-in token
       - run: |
           [ "$(kubectl get services --namespace gotion -o jsonpath='{.items[*].spec.type}' | tr ' ' '\n' | sort -u)" = ClusterIP ]
