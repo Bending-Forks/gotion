@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import confluent from '@confluentinc/kafka-javascript';
 
+const { ErrorCodes } = confluent.KafkaJS;
+
 // For the integration tests against a real Kafka at `brokers`, the TEST_KAFKA_BROKERS, where they create and delete their own topics. Call connect first and close last.
 export function createTestKafka(brokers: string[]) {
   const kafka = new confluent.KafkaJS.Kafka({ kafkaJS: { brokers, logLevel: confluent.KafkaJS.logLevel.NOTHING } });
@@ -11,11 +13,15 @@ export function createTestKafka(brokers: string[]) {
     kafka,
     admin,
     connect: () => admin.connect(),
-    // A topic of its own for each test, with three partitions as compose.yaml creates them.
-    async createTopic(): Promise<string> {
-      const topic = `editing-test-${crypto.randomUUID()}`;
+    // A topic of its own for each test, with three partitions as compose.yaml creates them: topic, when the test needs its name before the topic exists.
+    async createTopic(topic = `editing-test-${crypto.randomUUID()}`): Promise<string> {
       // A broker in a container on a busy machine may take longer than the 5 s the client waits by default.
-      await admin.createTopics({ topics: [{ topic, numPartitions: 3 }], timeout: 30_000 });
+      const create = () => admin.createTopics({ topics: [{ topic, numPartitions: 3 }], timeout: 30_000 });
+      // Once it knows the brokers of the cluster, the client closes its connection to the bootstrap broker, and fails a request still waiting there: right after connect, that can be this one. librdkafka asks to send such a request again, and the client counts a topic that the first request did create as created.
+      await create().catch((err) => {
+        if (!err?.errors?.every((e: { code?: number }) => e.code === ErrorCodes.ERR__DESTROY_BROKER || e.code === ErrorCodes.ERR__TRANSPORT)) throw err;
+        return create();
+      });
       topics.push(topic);
       return topic;
     },
