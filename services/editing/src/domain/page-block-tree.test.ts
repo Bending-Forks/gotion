@@ -50,6 +50,11 @@ class Author {
     return this.#make((id) => ({ type: 'deleteBlock', version, id, block }));
   }
 
+  erase(...ids: Id[]): Operation {
+    const ranges = ids.map((id) => ({ ...id, length: 1 }));
+    return this.#make((id) => ({ type: 'deleteText', version, id, ranges }));
+  }
+
   /** Joins `block` to the block before, with its join point right after `after`. */
   join(block: Id, after: Id): Operation {
     const at = this.replica.positionAfter(after);
@@ -268,6 +273,17 @@ describe('Page Block Tree, the rules it checks', () => {
 
     refused(p.tree, divided);
     refused(p.tree, p.bob.type(divided.id, '!'));
+  });
+
+  test('a block inserted before characters erased from a deleted block is refused, since text typed after them would show in it', () => {
+    const p = page(['Hello', 'world', 'foo']);
+    const erased = p.alice.erase(p.char('world', 3), p.char('world', 4));
+    p.tree.apply(erased);
+    p.tree.apply(p.alice.deleteBlock(p.block('world')));
+    p.bob.receive(erased);
+
+    refused(p.tree, p.bob.insertBlock(p.char('world', 2), { parent: null, key: keyBetween('a1', 'a2') }), p.bob);
+    assert.deepEqual(p.tree.apply(p.bob.insertBlock(p.end('world'), { parent: null, key: keyBetween('a1', 'a2') })), []);
   });
 
   test('a block divided before the deletion of the block arrives keeps its text, and only the deleted block gets a Block Deleted', () => {

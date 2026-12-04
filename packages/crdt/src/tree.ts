@@ -102,10 +102,11 @@ export class Tree {
    * Takes back the operations with the ids `ids`, as if the tree had never received them: those of
    * a refusal, which lists the refused operation and those of its author that build on it. The
    * moves with greater ids are done again, and one that a withdrawn move made skip may take effect.
-   * Withdrawing an insertion without the operations that build on it leaves them under a block
-   * that is not there.
+   *
+   * @throws {Error} as {@link Tree.checkWithdraw}; the tree is then left as it was.
    */
   withdraw(ids: readonly Id[]): void {
+    this.checkWithdraw(ids);
     const withdrawn = new Set(ids.map(idKey));
     for (const id of withdrawn) {
       this.#deletions.delete(id);
@@ -119,6 +120,27 @@ export class Tree {
         this.#moves.delete(idKey(move.id));
       } else {
         this.#do(move);
+      }
+    }
+  }
+
+  /**
+   * Checks that {@link Tree.withdraw} can take back the operations with the ids `ids`, changing
+   * nothing.
+   *
+   * @throws {Error} if an insertion, a move or a deletion it does not take back names a block whose
+   *   insertion it takes back, as the block it moves or deletes or as the parent of its place.
+   */
+  checkWithdraw(ids: readonly Id[]): void {
+    const withdrawn = new Set(ids.map(idKey));
+    for (const move of this.#log) {
+      if (!withdrawn.has(idKey(move.id)) && [move.block, move.place.parent].some((block) => block !== null && withdrawn.has(idKey(block)))) {
+        throw new Error(`${idKey(move.id)} names a block that is taken back without it`);
+      }
+    }
+    for (const [id, block] of this.#deletions) {
+      if (!withdrawn.has(id) && withdrawn.has(block)) {
+        throw new Error(`the deletion ${id} deletes ${block}, which is taken back without it`);
       }
     }
   }

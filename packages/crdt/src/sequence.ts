@@ -143,13 +143,20 @@ export class Sequence {
     if (!isMarker(this.#get(block))) {
       throw new Error(`${idKey(block)} is not the marker of a block`);
     }
+    const before = this.#shownJoinPoints();
     this.#attach(id, this.#parent(at), at.side, { character: null, holdsText: false, joins: block });
-    const { joinPoints, owners } = this.#scan();
-    const shown = new Set(takeJoinPoints(joinPoints, owners).values());
-    return joinPoints
-      .filter((point) => compareIds(point.id, id) >= 0 && !shown.has(point))
+    const after = this.#shownJoinPoints();
+    return [this.#get(id), ...before]
+      .filter((point) => !after.has(point))
       .map((point) => point.id)
       .sort(compareIds);
+  }
+
+  /** The join points that have an effect. */
+  #shownJoinPoints(): Set<Element> {
+    // ponytail: walks the whole sequence, twice for each join; the index over the sequence replaces it for long pages
+    const { joinPoints, owners } = this.#scan();
+    return new Set(takeJoinPoints(joinPoints, owners).values());
   }
 
   /**
@@ -195,11 +202,13 @@ export class Sequence {
   /**
    * Takes back the elements, the deletions and the marks with the ids `ids`, as if the sequence had
    * never received them: an insertion of text names each of its characters. An element goes only
-   * with the elements inserted next to it and the marks anchored to it. What another deletion also
-   * deleted stays deleted. An id the sequence does not hold is ignored.
+   * with the elements inserted next to it, the marks anchored to it, the join points of its block
+   * and the deletions that deleted it. What another deletion also deleted stays deleted. An id the
+   * sequence does not hold is ignored.
    *
-   * @throws {Error} if an element it takes back has an element inserted next to it, or a mark
-   *   anchored to it, that it does not take back; the sequence is then left as it was.
+   * @throws {Error} if an element it takes back has an element inserted next to it, a mark anchored
+   *   to it, a join point of its block or a deletion that deleted it, that it does not take back;
+   *   the sequence is then left as it was.
    */
   withdraw(ids: readonly Id[]): void {
     const keys = new Set(ids.map(idKey));
@@ -216,6 +225,17 @@ export class Sequence {
         throw new Error(`the mark ${key} is anchored to an element that is taken back without it`);
       }
     }
+    const markers = new Set([...gone].filter(isMarker).map((marker) => idKey(marker.id)));
+    for (const element of this.#elements.values()) {
+      if (element.joins !== null && !gone.has(element) && markers.has(idKey(element.joins))) {
+        throw new Error(`the join point ${idKey(element.id)} joins ${idKey(element.joins)}, which is taken back without it`);
+      }
+    }
+    for (const [key, deleted] of this.#deletions) {
+      if (!keys.has(key) && deleted.some((element) => gone.has(element))) {
+        throw new Error(`the deletion ${key} deleted an element that is taken back without it`);
+      }
+    }
     for (const element of gone) {
       const parent = element.parent as Element;
       const siblings = parent.left.includes(element) ? parent.left : parent.right;
@@ -225,7 +245,9 @@ export class Sequence {
     const restored: Element[] = [];
     for (const key of keys) {
       this.#marks.delete(key);
-      restored.push(...(this.#deletions.get(key) ?? []));
+      for (const element of this.#deletions.get(key) ?? []) {
+        restored.push(element);
+      }
       this.#deletions.delete(key);
     }
     // ponytail: looks through every deletion on each withdrawal, which only a refusal causes; a count of the deletions of each element replaces it if refusals get frequent
@@ -389,9 +411,10 @@ export class Sequence {
 
   /**
    * The block whose text the marker of `block` divides: the nearest marker before it of a block
-   * that holds text, deleted or not, when the marker takes characters that are not deleted, or join
-   * points, from its text. `null` when it takes none of them, when no such marker comes before it,
-   * or when `block` holds no text, as a page block does.
+   * that holds text, deleted or not, when the marker takes characters, deleted or not, or join
+   * points from its text. A deleted character counts, since text typed after it at the same time
+   * would go to the new block. `null` when it takes none of them, when no such marker comes before
+   * it, or when `block` holds no text, as a page block does.
    *
    * @throws {Error} if `block` is not in the sequence.
    */
@@ -413,7 +436,7 @@ export class Sequence {
           }
           owner = element;
         }
-      } else if (seen && (element.joins !== null || !element.deleted)) {
+      } else if (seen) {
         return owner?.id ?? null;
       }
     }

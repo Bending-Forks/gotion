@@ -111,9 +111,18 @@ export class Replica {
    * ids are done again. An operation the page does not hold is ignored.
    *
    * @throws {Error} if it would take back an element of the sequence without the elements inserted
-   *   next to it or the marks anchored to it; the page is then left as it was.
+   *   next to it or the marks anchored to it, or a block without an operation that names it; the
+   *   page is then left as it was.
    */
   withdraw(operations: readonly Operation[]): void {
+    const keys = new Set(operations.map((operation) => idKey(operation.id)));
+    for (const operation of operations) {
+      const kept = operation.type === 'insertBlock' ? this.#contents.get(idKey(operation.id))?.find((content) => !keys.has(idKey(content.id))) : undefined;
+      if (kept !== undefined) {
+        throw new Error(`the update ${idKey(kept.id)} names ${idKey(operation.id)}, which is taken back without it`);
+      }
+    }
+    this.#tree.checkWithdraw(operations.map((operation) => operation.id));
     this.#sequence.withdraw(
       operations.flatMap((operation) =>
         operation.type === 'insertText' ? [...operation.text].map((_, index) => ({ replica: operation.id.replica, counter: operation.id.counter + index })) : [operation.id],
@@ -188,8 +197,8 @@ export class Replica {
 
   /**
    * The block whose text the marker of `block` divides, `null` if it divides none: the block before
-   * it in the sequence that holds text, when the marker takes from it characters that are not
-   * deleted, or join points (see `Sequence.divides`).
+   * it in the sequence that holds text, when the marker takes from it characters, deleted or not,
+   * or join points (see `Sequence.divides`).
    *
    * @throws {Error} if `block` is not in the page.
    */

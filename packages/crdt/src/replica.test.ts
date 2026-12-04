@@ -792,6 +792,19 @@ describe('Replica, joins with no effect', () => {
 
     assert.deepEqual(alice.replica.apply(join), [join.id]);
   });
+
+  test('a join reports only the joins it deprives of their effect, not one that had none already', () => {
+    const p = page('red', 'green', 'blue', 'pink');
+    const typed = p.bob.type(p.end('blue'), '!');
+    const a = p.alice.join(p.block('green'), p.end('red'));
+    const b = p.bob.join(p.block('green'), p.end('red'));
+    const c = p.carol.join(p.block('pink'), p.end('blue'));
+    assert.ok(compare(a.id, c.id) < 0 && compare(c.id, b.id) < 0);
+
+    const replica = replicaOf(...p.base, typed, a);
+    assert.deepEqual(replica.apply(b), [b.id]);
+    assert.deepEqual(replica.apply(c), []);
+  });
 });
 
 describe('Replica, withdrawing operations', () => {
@@ -851,6 +864,41 @@ describe('Replica, withdrawing operations', () => {
     assert.throws(() => p.alice.replica.withdraw([typed]));
   });
 
+  test('withdrawing a block without an operation that names it throws and leaves the page as it was', () => {
+    const named: ((p: ReturnType<typeof page>, block: Id) => Operation)[] = [
+      (p, block) => p.alice.insertBlock(null, { parent: block, key: 'a0' }),
+      (p, block) => p.alice.move(p.block('Hello'), { parent: block, key: 'a0' }),
+      (p, block) => p.alice.update(block, { type: 'heading', level: 1 }),
+      (p, block) => p.alice.deleteBlock(block),
+      (p, block) => p.alice.join(block, p.end('Hello')),
+    ];
+    for (const make of named) {
+      const p = page('Hello', 'world');
+      const block = p.alice.insertBlock(p.end('world'), { parent: null, key: keyBetween(p.place('world').key, null) });
+      const operation = make(p, block.id);
+      const shown = p.alice.replica.blocks();
+
+      assert.throws(() => p.alice.replica.withdraw([block]), operation.type);
+      assert.deepEqual(p.alice.replica.blocks(), shown, operation.type);
+      p.alice.replica.withdraw([operation, block]);
+      assert.equal(p.alice.replica.place(block.id), undefined, operation.type);
+    }
+  });
+
+  test('withdrawing a deletion of a long text gives back all of it', () => {
+    const p = page('Hello');
+    const shown = texts(p.alice.replica.blocks());
+    const length = 150_000;
+    const typed = p.alice.type(p.end('Hello'), 'x'.repeat(length));
+    const erased: Operation = { type: 'deleteText', version, id: { replica: 1, counter: lastCounter(typed) + 1 }, ranges: [{ ...typed.id, length }] };
+    p.alice.receive(erased);
+    assert.deepEqual(texts(p.alice.replica.blocks()), shown);
+
+    p.alice.replica.withdraw([erased]);
+
+    assert.equal(texts(p.alice.replica.blocks())[0], `Hello${'x'.repeat(length)}`);
+  });
+
   test('withdrawing an operation the page does not hold changes nothing', () => {
     const p = page('Hello');
     const shown = p.alice.replica.blocks();
@@ -881,7 +929,7 @@ describe('Replica, what Editing asks of it', () => {
     );
   });
 
-  test('a block inserted in the text of another divides it only when characters or join points follow its marker there', () => {
+  test('a block inserted in the text of another divides it only when characters, deleted or not, or join points follow its marker there', () => {
     const p = page('Hello', 'world');
     const divided = p.alice.insertBlock(p.char('Hello', 1), p.place('Hello'));
     const before = p.alice.insertBlock(p.end('Hello'), p.place('world'));
@@ -892,6 +940,6 @@ describe('Replica, what Editing asks of it', () => {
     assert.deepEqual(p.alice.replica.divides(divided.id), p.block('Hello'));
     assert.equal(p.alice.replica.divides(before.id), null);
     assert.equal(p.alice.replica.divides(pageBlock.id), null);
-    assert.equal(p.alice.replica.divides(afterDeleted.id), null);
+    assert.deepEqual(p.alice.replica.divides(afterDeleted.id), p.block('world'));
   });
 });
