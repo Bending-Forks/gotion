@@ -403,7 +403,7 @@ A new block type is a new subtype of `BlockContent` and its rendering, both insi
 | Update block | Same | None: the operation stays in the session log |
 | Move or nest block | Same | Block Moved, for a page block that moved |
 | Delete block | Same | Block Deleted |
-| Join block | Same | Block Deleted, for the joined block, when its text shows in a block already deleted; otherwise none: the threads of the joined block keep their anchor and show on the block that shows its text |
+| Join block | Same | Block Deleted, for each block whose text the join shows in a block already deleted: the joined block and the blocks whose text shows in it; otherwise none: the threads of the joined block keep their anchor and show on the block that shows its text |
 | Edit text | Same | None: the operation stays in the session log |
 | Delete block tree | Policy *whenever a page is deleted, delete its block tree* | Block Tree Deleted |
 

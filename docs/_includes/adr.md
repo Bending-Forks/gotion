@@ -607,7 +607,7 @@ shown:     A "aaa", C "cccbbb"
 
 **Consequences.** On the good side:
 
-- A block can be joined to the one before whatever moves, nestings and deletions came first: Editing refuses no join because of them.
+- A block can be joined to the one before whatever moves, nestings and deletions came first: Editing refuses no join because of them, except the join of a block that is itself deleted or nested in a deleted block, as it refuses any change to such a block.
 - No character is copied, so an edit made meanwhile on the text of a joined block keeps its effect (QA-05), as with the divisions of ADR-01.
 - A join point is placed like a character, and which joins take effect depends only on the operations a replica holds and on their identities, not on the order it applied them in: two replicas that hold the same operations show the same page (QA-05), although each applies its own operations before those of the others.
 - A marker is never removed, so a character changes marker only when a division inserts a new one before it.
