@@ -25,6 +25,7 @@ var (
 	ErrInvalidUserID      = errors.New("user ID must not be empty")
 	ErrInvalidRole        = errors.New("a role is Admin, Editor or Viewer")
 	ErrMembershipNotFound = errors.New("no membership for this workspace")
+	ErrNotMember          = errors.New("the user is not a member of the workspace")
 )
 
 func NewRole(name string) (Role, error) {
@@ -78,6 +79,16 @@ func RestoreWorkspaceMembership(workspace WorkspaceID, members []Member) *Worksp
 
 func (m *WorkspaceMembership) Workspace() WorkspaceID { return m.workspace }
 func (m *WorkspaceMembership) Members() []Member      { return slices.Clone(m.members) }
+
+// RoleOf returns the role of user, or ErrNotMember.
+func (m *WorkspaceMembership) RoleOf(user UserID) (Role, error) {
+	for _, member := range m.members {
+		if member.User == user {
+			return member.Role, nil
+		}
+	}
+	return Role{}, ErrNotMember
+}
 
 // Delete raises the event of a membership deleted with its workspace; the repository removes it.
 func (m *WorkspaceMembership) Delete() WorkspaceMembershipDeleted {

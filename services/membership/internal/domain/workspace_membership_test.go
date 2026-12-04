@@ -63,3 +63,25 @@ func TestRestoreWorkspaceMembershipKeepsItsMembers(t *testing.T) {
 		t.Fatalf("restored %s with %+v, want research with Alice an Admin and Bob a Viewer", membership.Workspace(), got)
 	}
 }
+
+func TestRoleOf(t *testing.T) {
+	t.Parallel()
+	membership := domain.RestoreWorkspaceMembership("research", []domain.Member{{User: "alice", Role: domain.Admin}, {User: "bob", Role: domain.Viewer}})
+	for _, tc := range []struct {
+		name string
+		user domain.UserID
+		want domain.Role
+		err  error
+	}{
+		{"A member has the role of the membership", "bob", domain.Viewer, nil},
+		{"A user outside the membership is not a member", "carol", domain.Role{}, domain.ErrNotMember},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			role, err := membership.RoleOf(tc.user)
+			if role != tc.want || !errors.Is(err, tc.err) {
+				t.Fatalf("RoleOf(%q) returned (%v, %v), want (%v, %v)", tc.user, role, err, tc.want, tc.err)
+			}
+		})
+	}
+}
