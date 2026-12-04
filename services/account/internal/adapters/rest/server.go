@@ -7,30 +7,62 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/token"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
 )
+
+// TokenCookie carries the sign-in token. The prefix __Host- makes the browser keep it only from a secure origin, for this host and every path.
+const TokenCookie = "__Host-gotion-token"
 
 // Server answers the client API and the queries of the other services with the application services; it turns their refusals into the status codes of the specification.
 type Server struct {
 	register *app.Register
 	// registered gets User Registered once the user is committed.
 	registered      func(ctx context.Context, e domain.UserRegistered)
+	signIn          *app.SignIn
 	createWorkspace *app.CreateWorkspace
 	renameWorkspace *app.RenameWorkspace
 	deleteWorkspace *app.DeleteWorkspace
 	findUser        *app.FindUserByEmail
 	workspaceNames  *app.WorkspaceNamesOf
 	mainWorkspace   *app.MainWorkspaceOf
+	signer          *token.Signer
+	failed          prometheus.Counter
+	throttled       prometheus.Counter
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
-func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), createWorkspace *app.CreateWorkspace, renameWorkspace *app.RenameWorkspace, deleteWorkspace *app.DeleteWorkspace, findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf) *Server {
-	return &Server{register: register, registered: registered, createWorkspace: createWorkspace, renameWorkspace: renameWorkspace, deleteWorkspace: deleteWorkspace, findUser: findUser, workspaceNames: workspaceNames, mainWorkspace: mainWorkspace}
+// NewServer registers on registerer the counters of the failed and the throttled sign-ins.
+func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), signIn *app.SignIn, createWorkspace *app.CreateWorkspace, renameWorkspace *app.RenameWorkspace, deleteWorkspace *app.DeleteWorkspace, findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf, signer *token.Signer, registerer prometheus.Registerer) *Server {
+	s := &Server{
+		register:        register,
+		registered:      registered,
+		signIn:          signIn,
+		createWorkspace: createWorkspace,
+		renameWorkspace: renameWorkspace,
+		deleteWorkspace: deleteWorkspace,
+		findUser:        findUser,
+		workspaceNames:  workspaceNames,
+		mainWorkspace:   mainWorkspace,
+		signer:          signer,
+		failed: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "account_failed_sign_ins_total",
+			Help: "Sign-ins refused for an unknown email address or a wrong password.",
+		}),
+		throttled: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "account_throttled_sign_ins_total",
+			Help: "Sign-ins refused because their account had too many failed ones.",
+		}),
+	}
+	registerer.MustRegister(s.failed, s.throttled)
+	return s
 }
 
 // maxBody is far above the largest valid credentials, so a client cannot make Register read an endless body.
@@ -64,6 +96,39 @@ func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (Regis
 	s.registered(ctx, registered)
 	// The identity cannot be malformed: Register creates it as a UUID.
 	return Register201JSONResponse{UserId: uuid.MustParse(string(registered.UserID))}, nil
+}
+
+// SignIn sets the token of the user in TokenCookie, which lasts as long as the token.
+func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInResponseObject, error) {
+	user, err := s.signIn.Handle(ctx, req.Body.Email, req.Body.Password)
+	if throttled, ok := errors.AsType[*domain.SignInThrottledError](err); ok {
+		s.throttled.Inc()
+		retryAfter := int((throttled.RetryAfter + time.Second - 1) / time.Second)
+		return SignIn429ApplicationProblemPlusJSONResponse{Body: problem(http.StatusTooManyRequests, err.Error()), Headers: SignIn429ResponseHeaders{RetryAfter: &retryAfter}}, nil
+	}
+	switch {
+	case errors.Is(err, domain.ErrInvalidEmail):
+		return SignIn400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
+	case errors.Is(err, domain.ErrWrongCredentials):
+		s.failed.Inc()
+		return SignIn401ApplicationProblemPlusJSONResponse(problem(http.StatusUnauthorized, err.Error())), nil
+	case err != nil:
+		return nil, err
+	}
+	signed, err := s.signer.Sign(string(user), time.Now())
+	if err != nil {
+		return nil, fmt.Errorf("sign the token of %s: %w", user, err)
+	}
+	cookie := (&http.Cookie{
+		Name:     TokenCookie,
+		Value:    signed,
+		Path:     "/",
+		MaxAge:   int(token.TTL / time.Second),
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+	}).String()
+	return SignIn204Response{Headers: SignIn204ResponseHeaders{SetCookie: &cookie}}, nil
 }
 
 func (s *Server) CreateWorkspace(ctx context.Context, req CreateWorkspaceRequestObject) (CreateWorkspaceResponseObject, error) {
