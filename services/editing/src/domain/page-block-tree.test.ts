@@ -155,7 +155,7 @@ describe('Page Block Tree, the rules it checks', () => {
     refused(p.tree, p.alice.update(block.id, pageBlock(SUB)), p.alice);
   });
 
-  test('a page block is refused when its sub-page is held by another page block of the tree or is not a UUID in lower case', () => {
+  test('a page block is refused when its sub-page is or was held by another page block of the tree, or is not a UUID in lower case', () => {
     const p = page(['red']);
     const first = p.bob.insertBlock(p.end('red'), { parent: null, key: 'a5' }, pageBlock(SUB));
     p.tree.apply(first);
@@ -164,6 +164,9 @@ describe('Page Block Tree, the rules it checks', () => {
     refused(p.tree, p.alice.insertBlock(first.id, { parent: null, key: 'a6' }, pageBlock(SUB)), p.alice);
     refused(p.tree, p.alice.insertBlock(first.id, { parent: null, key: 'a6' }, pageBlock(OTHER_SUB.toUpperCase())), p.alice);
     refused(p.tree, p.alice.insertBlock(first.id, { parent: null, key: 'a6' }, pageBlock('workspace-1/page-2')), p.alice);
+
+    p.tree.apply(p.alice.deleteBlock(first.id));
+    refused(p.tree, p.alice.insertBlock(p.end('red'), { parent: null, key: 'a6' }, pageBlock(SUB)), p.alice);
   });
 
   test('an update, a move, a deletion or a join of a deleted block, or of a block nested in one, is refused', () => {
@@ -284,6 +287,14 @@ describe('Page Block Tree, the rules it checks', () => {
 
     refused(p.tree, p.bob.insertBlock(p.char('world', 2), { parent: null, key: keyBetween('a1', 'a2') }), p.bob);
     assert.deepEqual(p.tree.apply(p.bob.insertBlock(p.end('world'), { parent: null, key: keyBetween('a1', 'a2') })), []);
+  });
+
+  test('a block inserted before a join point in the text of a deleted block is refused, though it takes no character', () => {
+    const p = page(['Hello', 'world', 'foo']);
+    p.tree.apply(p.alice.join(p.block('foo'), p.end('world')));
+    p.tree.apply(p.alice.deleteBlock(p.block('world')));
+
+    refused(p.tree, p.alice.insertBlock(p.end('world'), { parent: null, key: 'a2' }), p.alice);
   });
 
   test('a block inserted in the text of a block joined to a deleted one is refused, though no deletion marks the joined block', () => {
