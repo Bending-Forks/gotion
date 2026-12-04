@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +24,9 @@ import (
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres"
 	"github.com/Bending-Forks/gotion/services/notification/internal/adapters/kafka"
+	pg "github.com/Bending-Forks/gotion/services/notification/internal/adapters/postgres"
+	"github.com/Bending-Forks/gotion/services/notification/internal/adapters/rest"
+	"github.com/Bending-Forks/gotion/services/notification/internal/domain"
 	"github.com/Bending-Forks/gotion/services/notification/migrations"
 )
 
@@ -207,4 +214,98 @@ func openDatabase(t *testing.T) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// Integration test of the client API against a real PostgreSQL, in TEST_DATABASE_URL, skipped without it.
+func TestReadTheNotifications(t *testing.T) {
+	pool := openDatabase(t)
+	store := pg.NewStore(pool)
+	api := rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
+	alice, bob := uuid.NewString(), uuid.NewString()
+	research, page, thread, comment := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	raise := func(recipient string, subject domain.Subject) string {
+		t.Helper()
+		n, _ := domain.Raise(domain.NotificationID(uuid.NewString()), domain.UserID(recipient), subject)
+		if err := store.Save(t.Context(), n); err != nil {
+			t.Fatal(err)
+		}
+		return string(n.ID())
+	}
+	invitation := raise(bob, domain.NewInvitation(domain.WorkspaceID(research), domain.UserID(alice)))
+	time.Sleep(10 * time.Millisecond) // a later raised_at, so the mention comes first
+	mention := raise(bob, domain.NewMention(domain.WorkspaceID(research), domain.PageID(page), domain.ThreadID(thread), domain.CommentID(comment), domain.UserID(alice)))
+	call := func(method, path, user string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+		req.Header.Set("X-User-Id", user)
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		return rec
+	}
+	list := func(user string) []map[string]any {
+		t.Helper()
+		rec := call(http.MethodGet, "/v1/notifications", user)
+		var body struct{ Notifications []map[string]any }
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); rec.Code != http.StatusOK || err != nil {
+			t.Fatalf("GET /v1/notifications: %d %s", rec.Code, rec.Body)
+		}
+		return body.Notifications
+	}
+	status := func(id string) string {
+		t.Helper()
+		var s string
+		if err := pool.QueryRow(t.Context(), "SELECT status FROM notifications WHERE id = $1", id).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	t.Run("listing delivers the notifications, the newest first", func(t *testing.T) {
+		want := []map[string]any{
+			{"notificationId": mention, "subject": "mention", "workspaceId": research, "from": alice, "read": false, "pageId": page, "threadId": thread, "commentId": comment},
+			{"notificationId": invitation, "subject": "invitation", "workspaceId": research, "from": alice, "read": false},
+		}
+		if got := list(bob); !reflect.DeepEqual(got, want) {
+			t.Fatalf("Bob has %v, want %v", got, want)
+		}
+		if status(invitation) != "delivered" || status(mention) != "delivered" {
+			t.Fatalf("statuses %s and %s, want delivered", status(invitation), status(mention))
+		}
+		if got := list(alice); len(got) != 0 {
+			t.Fatalf("Alice sees %v", got)
+		}
+	})
+	t.Run("Mark a notification as read", func(t *testing.T) {
+		if rec := call(http.MethodPost, "/v1/notifications/"+invitation+"/read", bob); rec.Code != http.StatusNoContent {
+			t.Fatalf("got %d %s, want 204", rec.Code, rec.Body)
+		}
+		if got := list(bob); got[1]["read"] != true || got[0]["read"] != false {
+			t.Fatalf("Bob has %v, want only the invitation read", got)
+		}
+		// Marking it again changes nothing, and delivering it again does not take it back.
+		if rec := call(http.MethodPost, "/v1/notifications/"+invitation+"/read", bob); rec.Code != http.StatusNoContent {
+			t.Fatalf("again: got %d %s, want 204", rec.Code, rec.Body)
+		}
+		if err := store.Advance(t.Context(), domain.Restore(domain.NotificationID(invitation), domain.UserID(bob), domain.NewInvitation(domain.WorkspaceID(research), domain.UserID(alice)), domain.Delivered)); err != nil || status(invitation) != "read" {
+			t.Fatalf("delivered after read: %v, status %s", err, status(invitation))
+		}
+	})
+	t.Run("only the recipient marks a notification as read", func(t *testing.T) {
+		missing := call(http.MethodPost, "/v1/notifications/"+uuid.NewString()+"/read", alice)
+		other := call(http.MethodPost, "/v1/notifications/"+mention+"/read", alice)
+		if other.Code != http.StatusNotFound || other.Body.String() != missing.Body.String() {
+			t.Fatalf("Alice got %d %s, want the 404 of a notification that does not exist, %s", other.Code, other.Body, missing.Body)
+		}
+		if status(mention) != "delivered" {
+			t.Fatalf("status %s, want delivered", status(mention))
+		}
+	})
+	t.Run("a request outside the specification", func(t *testing.T) {
+		if rec := call(http.MethodPost, "/v1/notifications/not-a-uuid/read", bob); rec.Code != http.StatusBadRequest {
+			t.Fatalf("got %d, want 400", rec.Code)
+		}
+		if rec := call(http.MethodGet, "/v1/notifications", "not-a-uuid"); rec.Code != http.StatusBadRequest {
+			t.Fatalf("got %d, want 400", rec.Code)
+		}
+	})
 }

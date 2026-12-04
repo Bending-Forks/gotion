@@ -26,7 +26,7 @@ export function Directory() {
       <h1>Welcome to Gotion</h1>
       <p>You belong to no workspace yet: create one, or accept an invitation from your inbox.</p>
       <CreateWorkspace />
-      {/* shortcut: Notification has no client API yet, so the inbox is empty here and in the sidebar; load it once it has */}
+      {/* shortcut: the client does not load the notifications yet, so the inbox is empty here and in the sidebar; load them with GET /v1/notifications, and mark one read with POST /v1/notifications/{id}/read */}
       <Inbox notifications={[]} />
     </main>
   )

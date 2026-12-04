@@ -119,6 +119,7 @@ services:
       MEMBERSHIP_URL: http://membership:8080
       EDITING_URL: http://editing:8080
       DISCUSSION_URL: http://discussion:8080
+      NOTIFICATION_URL: http://notification:8080
 
   # The client, with nginx.conf in place of the one of its image: the same static files, and /v1 forwarded to the gateway
   web:

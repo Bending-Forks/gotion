@@ -9,6 +9,44 @@ import (
 	"context"
 )
 
+const advanceStatus = `-- name: AdvanceStatus :exec
+UPDATE notifications SET status = $1
+WHERE id = $2 AND array_position(ARRAY['raised', 'delivered', 'read'], status) < array_position(ARRAY['raised', 'delivered', 'read'], $1::text)
+`
+
+type AdvanceStatusParams struct {
+	Status string
+	ID     string
+}
+
+// The status only moves forward, also when two requests change it at once.
+func (q *Queries) AdvanceStatus(ctx context.Context, arg AdvanceStatusParams) error {
+	_, err := q.db.Exec(ctx, advanceStatus, arg.Status, arg.ID)
+	return err
+}
+
+const getNotification = `-- name: GetNotification :one
+SELECT id, recipient, subject, workspace_id, by_user, page_id, thread_id, comment_id, status, raised_at FROM notifications WHERE id = $1
+`
+
+func (q *Queries) GetNotification(ctx context.Context, id string) (Notification, error) {
+	row := q.db.QueryRow(ctx, getNotification, id)
+	var i Notification
+	err := row.Scan(
+		&i.ID,
+		&i.Recipient,
+		&i.Subject,
+		&i.WorkspaceID,
+		&i.ByUser,
+		&i.PageID,
+		&i.ThreadID,
+		&i.CommentID,
+		&i.Status,
+		&i.RaisedAt,
+	)
+	return i, err
+}
+
 const insertNotification = `-- name: InsertNotification :exec
 INSERT INTO notifications (id, recipient, subject, workspace_id, by_user, page_id, thread_id, comment_id, status)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -39,4 +77,39 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 		arg.Status,
 	)
 	return err
+}
+
+const notificationsOf = `-- name: NotificationsOf :many
+SELECT id, recipient, subject, workspace_id, by_user, page_id, thread_id, comment_id, status, raised_at FROM notifications WHERE recipient = $1 ORDER BY raised_at DESC, id
+`
+
+func (q *Queries) NotificationsOf(ctx context.Context, recipient string) ([]Notification, error) {
+	rows, err := q.db.Query(ctx, notificationsOf, recipient)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Notification
+	for rows.Next() {
+		var i Notification
+		if err := rows.Scan(
+			&i.ID,
+			&i.Recipient,
+			&i.Subject,
+			&i.WorkspaceID,
+			&i.ByUser,
+			&i.PageID,
+			&i.ThreadID,
+			&i.CommentID,
+			&i.Status,
+			&i.RaisedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

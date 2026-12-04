@@ -1,0 +1,124 @@
+openapi: 3.1.0
+info:
+  title: Notification
+  version: 1.0.0
+  description: >-
+    The in-app notifications of invitations and mentions. The client API under /v1 is forwarded by the API gateway, which sets X-User-Id from the sign-in token. A user sees and reads only the notifications addressed to them; one addressed to someone else is answered as one that does not exist.
+tags:
+  - name: client
+    description: The client API, through the API gateway
+paths:
+  /v1/notifications:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+    get:
+      tags: [client]
+      operationId: listNotifications
+      summary: The notifications of the user
+      description: >-
+        Every notification addressed to the user, read ones included, the newest first. Answering delivers the ones not delivered yet: delivering one again changes nothing.
+      responses:
+        '200':
+          description: The notifications of the user
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notifications]
+                properties:
+                  notifications:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Notification'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /v1/notifications/{notificationId}/read:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+      - $ref: '#/components/parameters/NotificationId'
+    post:
+      tags: [client]
+      operationId: markAsRead
+      summary: Mark as read
+      description: >-
+        Marks the notification as read; marking it again changes nothing. Reading an invitation does not accept it.
+      responses:
+        '204':
+          description: The notification is read
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotificationNotFound'
+components:
+  parameters:
+    XUserId:
+      name: X-User-Id
+      in: header
+      required: true
+      description: The signed-in user, set by the API gateway from the sign-in token
+      schema:
+        $ref: '#/components/schemas/Id'
+    NotificationId:
+      name: notificationId
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  responses:
+    BadRequest:
+      description: The request does not match its schema
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotificationNotFound:
+      description: The notification does not exist or is addressed to another user; the two are answered alike
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    Id:
+      type: string
+      format: uuid
+    Notification:
+      type: object
+      required: [notificationId, subject, workspaceId, from, read]
+      properties:
+        notificationId:
+          $ref: '#/components/schemas/Id'
+        subject:
+          description: What the notification is about, an invitation to a workspace or a mention in a comment
+          type: string
+          enum: [invitation, mention]
+        workspaceId:
+          description: The workspace of the invitation, or of the comment
+          $ref: '#/components/schemas/Id'
+        from:
+          description: Who invited, or who wrote the comment
+          $ref: '#/components/schemas/Id'
+        read:
+          type: boolean
+        pageId:
+          description: The page of the comment; only for a mention
+          $ref: '#/components/schemas/Id'
+        threadId:
+          description: The thread of the comment; only for a mention
+          $ref: '#/components/schemas/Id'
+        commentId:
+          description: The comment; only for a mention
+          $ref: '#/components/schemas/Id'
+    Problem:
+      description: An error, as in RFC 9457
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

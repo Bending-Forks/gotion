@@ -75,7 +75,7 @@ func gateway(t *testing.T) (string, string, *received) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := proxy.New(proxy.Services{Account: u, Membership: u, Editing: u, Discussion: u, EditingInstances: []*url.URL{u}}, time.Second, slog.New(slog.DiscardHandler))
+	api := proxy.New(proxy.Services{Account: u, Membership: u, Editing: u, Discussion: u, Notification: u, EditingInstances: []*url.URL{u}}, time.Second, slog.New(slog.DiscardHandler))
 	srv := httptest.NewServer(routes(verifier, "https://gotion.example", api, metrics.New()))
 	t.Cleanup(srv.Close)
 	return srv.URL, signed, got

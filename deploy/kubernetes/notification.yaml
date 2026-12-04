@@ -1,4 +1,4 @@
-# Notification, a Deployment behind a Service like Account; it only consumes events, so nothing calls it yet
+# Notification, a Deployment behind a Service like Account; only the gateway calls it, with the client API
 apiVersion: v1
 kind: Service
 metadata:

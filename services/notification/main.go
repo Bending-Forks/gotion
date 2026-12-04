@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
@@ -21,6 +23,9 @@ import (
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres"
 	"github.com/Bending-Forks/gotion/packages/chassis/server"
 	"github.com/Bending-Forks/gotion/services/notification/internal/adapters/kafka"
+	pg "github.com/Bending-Forks/gotion/services/notification/internal/adapters/postgres"
+	"github.com/Bending-Forks/gotion/services/notification/internal/adapters/rest"
+	"github.com/Bending-Forks/gotion/services/notification/internal/app"
 	"github.com/Bending-Forks/gotion/services/notification/migrations"
 )
 
@@ -61,6 +66,7 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
+	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(newAPI(pool), http.NewServeMux(), logger)))
 
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -88,4 +94,10 @@ func run(logger *slog.Logger) error {
 		return cause
 	}
 	return nil
+}
+
+// newAPI builds the client API on the database of pool.
+func newAPI(pool *pgxpool.Pool) *rest.Server {
+	store := pg.NewStore(pool)
+	return rest.NewServer(app.NewDeliverNotifications(store), app.NewMarkAsRead(store))
 }

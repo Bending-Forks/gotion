@@ -66,6 +66,7 @@ func newProxy(t *testing.T) (http.Handler, *arrivals) {
 		Membership:       fakeService(t, "membership", got, noContent),
 		Editing:          editing,
 		Discussion:       fakeService(t, "discussion", got, noContent),
+		Notification:     fakeService(t, "notification", got, noContent),
 		EditingInstances: []*url.URL{editing},
 	}, timeout, slog.New(slog.DiscardHandler)), got
 }
@@ -93,6 +94,8 @@ func TestEachRequestReachesTheServiceOfItsResource(t *testing.T) {
 		{http.MethodGet, p + "/threads", "discussion"},
 		{http.MethodPost, th + "/comments", "discussion"},
 		{http.MethodPost, th + "/resolve", "discussion"},
+		{http.MethodGet, "/v1/notifications", "notification"},
+		{http.MethodPost, "/v1/notifications/" + alice + "/read", "notification"},
 	} {
 		t.Run(tt.method+" "+tt.uri, func(t *testing.T) {
 			t.Parallel()
@@ -128,7 +131,6 @@ func TestPathsOfNoClientAPIAreNotForwarded(t *testing.T) {
 	for _, uri := range []string{
 		"/internal/v1/users?email=alice@example.com",
 		"/internal/v1/users/" + alice + "/workspaces",
-		"/v1/notifications",
 		"/v1/",
 		"/v1",
 		"/v1/pages",
@@ -158,7 +160,7 @@ func TestServiceThatDoesNotAnswerGetsABadGateway(t *testing.T) {
 	silent := fakeService(t, "membership", got, func(http.ResponseWriter, *http.Request) { <-answered })
 	// Registered after the server, so it runs before the server closes and waits for this handler.
 	t.Cleanup(func() { close(answered) })
-	handler := proxy.New(proxy.Services{Account: refused, Membership: silent, Editing: refused, Discussion: refused, EditingInstances: []*url.URL{silent}}, 100*time.Millisecond, slog.New(slog.DiscardHandler))
+	handler := proxy.New(proxy.Services{Account: refused, Membership: silent, Editing: refused, Discussion: refused, Notification: refused, EditingInstances: []*url.URL{silent}}, 100*time.Millisecond, slog.New(slog.DiscardHandler))
 
 	for name, uri := range map[string]string{
 		"refuses the connection": "/v1/sessions",

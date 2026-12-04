@@ -61,7 +61,7 @@ func run(logger *slog.Logger) error {
 	var services proxy.Services
 	for name, target := range map[string]**url.URL{
 		"account": &services.Account, "membership": &services.Membership,
-		"editing": &services.Editing, "discussion": &services.Discussion,
+		"editing": &services.Editing, "discussion": &services.Discussion, "notification": &services.Notification,
 	} {
 		raw, err := config.ServiceURL(name)
 		if err != nil {

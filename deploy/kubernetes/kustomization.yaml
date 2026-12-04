@@ -45,6 +45,7 @@ configMapGenerator:
       - MEMBERSHIP_URL=http://membership:8080
       - EDITING_URL=http://editing:8080
       - DISCUSSION_URL=http://discussion:8080
+      - NOTIFICATION_URL=http://notification:8080
 
 # The images that the job publish of the CI pushes to GHCR for a commit of main, all with the same tag, so that one commit names the whole system; an update changes every tag together
 images:

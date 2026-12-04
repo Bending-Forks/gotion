@@ -15,7 +15,7 @@ import (
 
 // Services are the base URLs of the services whose client API the gateway forwards.
 type Services struct {
-	Account, Membership, Editing, Discussion *url.URL
+	Account, Membership, Editing, Discussion, Notification *url.URL
 	// EditingInstances are the instances of Editing in the order of their ordinals, each the one relay of its pages.
 	EditingInstances []*url.URL
 }
@@ -45,6 +45,7 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 		}},
 		{s.Editing, []string{"/v1/pages/"}},
 		{s.Discussion, []string{"/v1/pages/{pageId}/threads", "/v1/pages/{pageId}/threads/", "/v1/threads/"}},
+		{s.Notification, []string{"/v1/notifications", "/v1/notifications/"}},
 	} {
 		forward := bounded(forwarder(func(*http.Request) *url.URL { return route.target }, transport, logger), timeout)
 		for _, pattern := range route.patterns {
