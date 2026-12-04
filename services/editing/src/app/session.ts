@@ -230,7 +230,8 @@ export class EditingSessions {
         void this.#enqueue(open, async () => {
           open.waiting--;
           queued.shift();
-          if (dropped.delete(operation)) return;
+          // Refused with an operation it builds on: its counters are used all the same, as those of any refused operation.
+          if (dropped.delete(operation)) return void (open.session.follows(replica, operation) && open.session.record(operation));
           await this.#submit(open, connection, replica, operation, allowed, refuse);
         });
       },

@@ -281,6 +281,24 @@ describe('Submit edit', () => {
     assert.equal(entries.length, 2, 'nothing is appended twice');
   });
 
+  test('counts as used the counters of an operation refused with one it builds on', async () => {
+    const { sessions, control } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.hold = true;
+
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.submit({ ...block(1, 2), place: { parent: { replica: 7, counter: 1 }, key: 'a0' } });
+    await alice.participant.submit(text(1, 3, { replica: 1, counter: 2 }, 'abc'));
+    control.hold = false;
+    control.release();
+    await settled();
+    await alice.participant.submit(text(1, 4, { replica: 1, counter: 1 }, 'z'));
+    await settled();
+
+    assert.deepEqual(alice.messages.at(-1), { type: 'refused', ids: [{ replica: 1, counter: 4 }], reason: 'invalid' });
+  });
+
   test('closes as malformed a connection that submits an id of the log with another operation', async () => {
     const { sessions } = memoryPorts();
     const session = sessions();

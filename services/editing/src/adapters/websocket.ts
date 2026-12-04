@@ -20,17 +20,20 @@ export const SESSION_LIMITS: SessionLimits = { maxPayload: 1024 * 1024, maxBuffe
 /** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. */
 export function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void } {
   const close = (reason: keyof typeof CLOSE_CODES) => socket.close(CLOSE_CODES[reason]);
-  // What may wait to be sent: maxBuffered, plus the answer to Join session until it has gone.
-  let limit = maxBuffered;
-  const send = (message: ServerMessage, answer = false) => {
+  // The bytes of the answer to Join session not written yet: they do not count against maxBuffered.
+  let answer = 0;
+  const send = (message: ServerMessage, ofAnswer = false) => {
     if (socket.readyState !== socket.OPEN) return;
     const text = encodeServerMessage(message);
     const bytes = Buffer.byteLength(text);
-    if (socket.bufferedAmount === 0) limit = maxBuffered;
-    // The answer to Join session, snapshot or missed operations, goes whatever its size, since the log of the page bounds it.
-    if (answer) limit += bytes;
-    // A client that reads too slowly would make Editing hold ever more of its messages: it joins again later instead. A message that finds nothing waiting goes whatever its size.
-    else if (socket.bufferedAmount > 0 && socket.bufferedAmount + bytes > limit) return close('unavailable');
+    if (ofAnswer) {
+      // The answer, snapshot or missed operations, goes whatever its size, since the log of the page bounds it.
+      answer += bytes;
+      return socket.send(text, () => (answer -= bytes));
+    }
+    // A client that reads too slowly would make Editing hold ever more of its messages: it joins again later instead. A message that finds nothing else waiting goes whatever its size.
+    const waiting = socket.bufferedAmount - answer;
+    if (waiting > 0 && waiting + bytes > maxBuffered) return close('unavailable');
     socket.send(text);
   };
   return {

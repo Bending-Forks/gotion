@@ -196,15 +196,24 @@ test('Leave session closes the connection only after the ack of the operations s
   assert.equal(alice.closed(), 1000);
 });
 
-test('the answer to a join goes whatever its size; past it, a client that does not read is closed once 1 000 bytes more wait', () => {
-  // A socket that never sends: what it is given waits until the test drains it.
+test('the answer to a join goes whatever its size; besides it, a client that does not read is closed once 1 000 bytes more wait', () => {
+  // A socket that writes only when the test says so: what it is given waits until then.
   const socket = {
     OPEN: 1,
     readyState: 1,
     bufferedAmount: 0,
     code: undefined as number | undefined,
-    send(text: string) {
-      this.bufferedAmount += Buffer.byteLength(text);
+    unwritten: [] as { bytes: number; written?: () => void }[],
+    send(text: string, written?: () => void) {
+      const bytes = Buffer.byteLength(text);
+      this.bufferedAmount += bytes;
+      this.unwritten.push({ bytes, written });
+    },
+    write(count: number) {
+      for (const { bytes, written } of this.unwritten.splice(0, count)) {
+        this.bufferedAmount -= bytes;
+        written?.();
+      }
     },
     close(code: number) {
       this.code = code;
@@ -219,13 +228,18 @@ test('the answer to a join goes whatever its size; past it, a client that does n
   connection.joined(1, 20, undefined, Array.from({ length: 20 }, (_, index) => ({ seq: index + 1, operation: block(9, index + 1) })));
   const answer = socket.bufferedAmount;
   assert.ok(answer > 2000);
-  relayUntilClosed(21);
+  connection.relayed(21, block(9, 21));
+  assert.equal(socket.code, undefined, 'the answer leaves room for 1 000 bytes more');
+  relayUntilClosed(22);
   assert.equal(socket.code, CLOSE_CODES.unavailable);
-  assert.ok(socket.bufferedAmount > answer && socket.bufferedAmount <= answer + 1000);
+  assert.ok(socket.bufferedAmount - answer <= 1000);
 
-  // Once everything has gone, the answer no longer counts.
-  Object.assign(socket, { readyState: 1, code: undefined, bufferedAmount: 0 });
-  relayUntilClosed(100);
+  // The answer is written while a relay still waits: from then on it no longer counts.
+  const again = connectionOf(Object.assign(socket, { readyState: 1, code: undefined, bufferedAmount: 0, unwritten: [] }) as unknown as Parameters<typeof connectionOf>[0], 1000);
+  again.joined(1, 20, undefined, Array.from({ length: 20 }, (_, index) => ({ seq: index + 1, operation: block(9, index + 1) })));
+  again.relayed(21, block(9, 21));
+  socket.write(21);
+  for (let seq = 22; socket.code === undefined; seq++) again.relayed(seq, block(9, seq));
   assert.ok(socket.bufferedAmount <= 1000);
 });
 

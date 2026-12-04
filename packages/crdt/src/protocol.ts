@@ -276,7 +276,7 @@ export const REFUSAL_REASONS = ['invalid', 'forbidden'] as const;
  * Why Editing refused an operation: it breaks a rule of the Page Block Tree (`invalid`), or the role
  * of the author does not allow changing the content (`forbidden`). A role that could not be checked
  * refuses no operation: it closes the connection as `unavailable`, and the replica submits the
- * operation again once it joins again (ADR-03).
+ * operation again once it joins again.
  */
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
