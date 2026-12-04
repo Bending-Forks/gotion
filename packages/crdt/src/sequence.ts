@@ -310,6 +310,27 @@ export class Sequence {
   }
 
   /**
+   * The last element before `element` in the sequence, deleted or not, for which `test` holds, or
+   * `null` when none does.
+   *
+   * @throws {Error} if `element` is not in the sequence.
+   */
+  lastBefore(element: Id, test: (element: Id) => boolean): Id | null {
+    const target = this.#get(element);
+    let last: Id | null = null;
+    // ponytail: walks the sequence up to the element, the index over the sequence replaces it for long pages
+    for (const other of this.#walk()) {
+      if (other === target) {
+        break;
+      }
+      if (test(other.id)) {
+        last = other.id;
+      }
+    }
+    return last;
+  }
+
+  /**
    * The last element that belongs to the same text as `after`: the last one before the next marker
    * of a block that holds text, deleted elements and those of a page block included, or `after`
    * itself. An element placed right after it takes none of the elements of that text, those that
