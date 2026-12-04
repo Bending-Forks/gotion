@@ -75,6 +75,134 @@ func (j *MemberJoinedV1) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// A member has left a workspace.
+type MemberLeftV1 struct {
+	// UserId corresponds to the JSON schema field "userId".
+	UserId string `json:"userId" yaml:"userId" mapstructure:"userId"`
+
+	// WorkspaceId corresponds to the JSON schema field "workspaceId".
+	WorkspaceId string `json:"workspaceId" yaml:"workspaceId" mapstructure:"workspaceId"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberLeftV1) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["userId"]; raw != nil && !ok {
+		return fmt.Errorf("field userId in MemberLeftV1: required")
+	}
+	if _, ok := raw["workspaceId"]; raw != nil && !ok {
+		return fmt.Errorf("field workspaceId in MemberLeftV1: required")
+	}
+	type Plain MemberLeftV1
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MemberLeftV1(plain)
+	return nil
+}
+
+// An Admin has removed a member from a workspace.
+type MemberRemovedV1 struct {
+	// UserId corresponds to the JSON schema field "userId".
+	UserId string `json:"userId" yaml:"userId" mapstructure:"userId"`
+
+	// WorkspaceId corresponds to the JSON schema field "workspaceId".
+	WorkspaceId string `json:"workspaceId" yaml:"workspaceId" mapstructure:"workspaceId"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberRemovedV1) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["userId"]; raw != nil && !ok {
+		return fmt.Errorf("field userId in MemberRemovedV1: required")
+	}
+	if _, ok := raw["workspaceId"]; raw != nil && !ok {
+		return fmt.Errorf("field workspaceId in MemberRemovedV1: required")
+	}
+	type Plain MemberRemovedV1
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MemberRemovedV1(plain)
+	return nil
+}
+
+// An Admin has changed the role of a member.
+type MemberRoleChangedV1 struct {
+	// The new role of the member.
+	Role MemberRoleChangedV1Role `json:"role" yaml:"role" mapstructure:"role"`
+
+	// UserId corresponds to the JSON schema field "userId".
+	UserId string `json:"userId" yaml:"userId" mapstructure:"userId"`
+
+	// WorkspaceId corresponds to the JSON schema field "workspaceId".
+	WorkspaceId string `json:"workspaceId" yaml:"workspaceId" mapstructure:"workspaceId"`
+}
+
+type MemberRoleChangedV1Role string
+
+const MemberRoleChangedV1RoleAdmin MemberRoleChangedV1Role = "Admin"
+const MemberRoleChangedV1RoleEditor MemberRoleChangedV1Role = "Editor"
+const MemberRoleChangedV1RoleViewer MemberRoleChangedV1Role = "Viewer"
+
+var enumValues_MemberRoleChangedV1Role = []interface{}{
+	"Admin",
+	"Editor",
+	"Viewer",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberRoleChangedV1Role) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_MemberRoleChangedV1Role {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_MemberRoleChangedV1Role, v)
+	}
+	*j = MemberRoleChangedV1Role(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberRoleChangedV1) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["role"]; raw != nil && !ok {
+		return fmt.Errorf("field role in MemberRoleChangedV1: required")
+	}
+	if _, ok := raw["userId"]; raw != nil && !ok {
+		return fmt.Errorf("field userId in MemberRoleChangedV1: required")
+	}
+	if _, ok := raw["workspaceId"]; raw != nil && !ok {
+		return fmt.Errorf("field workspaceId in MemberRoleChangedV1: required")
+	}
+	type Plain MemberRoleChangedV1
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MemberRoleChangedV1(plain)
+	return nil
+}
+
 // The membership of a deleted workspace is deleted, and with it every member and
 // invitation.
 type WorkspaceMembershipDeletedV1 struct {

@@ -230,3 +230,63 @@ func outbox(t *testing.T, pool interface {
 	}
 	return events
 }
+
+func TestStoreRunsACommandInATransactionOfItsOwn(t *testing.T) {
+	t.Parallel()
+	pool := testdb.Open(t)
+	store := postgres.NewStore(pool)
+	ctx := t.Context()
+	membership := domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}})
+
+	failure := errors.New("the command fails after its writes")
+	err := store.InTransaction(ctx, research, func(ctx context.Context) error {
+		if err := store.Save(ctx, membership); err != nil {
+			return err
+		}
+		if err := store.PublishMemberLeft(ctx, domain.MemberLeft{Workspace: research, User: carol}); err != nil {
+			return err
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("error = %v, want the failure", err)
+	}
+	if _, err := store.Find(ctx, research); !errors.Is(err, domain.ErrMembershipNotFound) {
+		t.Fatalf("after a failed command Find = %v, want ErrMembershipNotFound", err)
+	}
+
+	if err := store.InTransaction(ctx, research, func(ctx context.Context) error {
+		if err := store.Save(ctx, membership); err != nil {
+			return err
+		}
+		if err := store.PublishMemberRoleChanged(ctx, domain.MemberRoleChanged{Workspace: research, User: bob, Role: domain.Editor}); err != nil {
+			return err
+		}
+		if err := store.PublishMemberRemoved(ctx, domain.MemberRemoved{Workspace: research, User: bob}); err != nil {
+			return err
+		}
+		return store.PublishMemberLeft(ctx, domain.MemberLeft{Workspace: research, User: carol})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := store.Find(ctx, research); err != nil || !slices.Equal(found.Members(), membership.Members()) {
+		t.Fatalf("Find = (%v, %v), want the saved members", found, err)
+	}
+	events := outbox(t, pool)
+	if len(events) != 3 {
+		t.Fatalf("%d events in the outbox, want only those of the command that committed", len(events))
+	}
+	for i, want := range []struct {
+		eventType string
+		data      map[string]any
+	}{
+		{"MemberRoleChanged", map[string]any{"workspaceId": string(research), "userId": string(bob), "role": "Editor"}},
+		{"MemberRemoved", map[string]any{"workspaceId": string(research), "userId": string(bob)}},
+		{"MemberLeft", map[string]any{"workspaceId": string(research), "userId": string(carol)}},
+	} {
+		e := events[i]
+		if e.Type != want.eventType || e.Version != 1 || e.AggregateId != string(research) || !maps.Equal(e.Data, want.data) {
+			t.Errorf("event %d = %+v, want %s with %v", i, e, want.eventType, want.data)
+		}
+	}
+}

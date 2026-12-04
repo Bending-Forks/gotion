@@ -2,4 +2,4 @@
 package postgres
 
 //go:generate go tool sqlc generate
-//go:generate go tool go-jsonschema --struct-name-from-title -p postgres -o events.gen.go ../../../api/events/member-joined.v1.json ../../../api/events/workspace-membership-deleted.v1.json
+//go:generate go tool go-jsonschema --struct-name-from-title -p postgres -o events.gen.go ../../../api/events/member-joined.v1.json ../../../api/events/member-role-changed.v1.json ../../../api/events/member-removed.v1.json ../../../api/events/member-left.v1.json ../../../api/events/workspace-membership-deleted.v1.json

@@ -28,6 +28,7 @@ var (
 	_ app.WorkspaceMembershipRepository = (*Store)(nil)
 	_ app.EventPublisher                = (*Store)(nil)
 	_ app.UserWorkspaces                = (*Store)(nil)
+	_ app.Transactor                    = (*Store)(nil)
 )
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
@@ -40,6 +41,17 @@ func WithTransaction(ctx context.Context, tx pgx.Tx, workspace domain.WorkspaceI
 		return nil, fmt.Errorf("lock the membership of workspace %s: %w", workspace, err)
 	}
 	return context.WithValue(ctx, txKey{}, tx), nil
+}
+
+// InTransaction runs fn in a transaction of its own, with the lock of the membership of workspace, as a command of the client API needs.
+func (s *Store) InTransaction(ctx context.Context, workspace domain.WorkspaceID, fn func(ctx context.Context) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		ctx, err := WithTransaction(ctx, tx, workspace)
+		if err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
 }
 
 // tx returns the transaction of WithTransaction, which every write needs.
@@ -119,6 +131,18 @@ func (s *Store) Delete(ctx context.Context, workspace domain.WorkspaceID) error 
 
 func (s *Store) PublishMemberJoined(ctx context.Context, e domain.MemberJoined) error {
 	return s.publish(ctx, "MemberJoined", e.Workspace, MemberJoinedV1{WorkspaceId: string(e.Workspace), UserId: string(e.User), Role: MemberJoinedV1Role(e.Role.String())})
+}
+
+func (s *Store) PublishMemberRoleChanged(ctx context.Context, e domain.MemberRoleChanged) error {
+	return s.publish(ctx, "MemberRoleChanged", e.Workspace, MemberRoleChangedV1{WorkspaceId: string(e.Workspace), UserId: string(e.User), Role: MemberRoleChangedV1Role(e.Role.String())})
+}
+
+func (s *Store) PublishMemberRemoved(ctx context.Context, e domain.MemberRemoved) error {
+	return s.publish(ctx, "MemberRemoved", e.Workspace, MemberRemovedV1{WorkspaceId: string(e.Workspace), UserId: string(e.User)})
+}
+
+func (s *Store) PublishMemberLeft(ctx context.Context, e domain.MemberLeft) error {
+	return s.publish(ctx, "MemberLeft", e.Workspace, MemberLeftV1{WorkspaceId: string(e.Workspace), UserId: string(e.User)})
 }
 
 func (s *Store) PublishWorkspaceMembershipDeleted(ctx context.Context, e domain.WorkspaceMembershipDeleted) error {

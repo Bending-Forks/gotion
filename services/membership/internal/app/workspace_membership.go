@@ -17,7 +17,15 @@ type WorkspaceMembershipRepository interface {
 
 type EventPublisher interface {
 	PublishMemberJoined(ctx context.Context, event domain.MemberJoined) error
+	PublishMemberRoleChanged(ctx context.Context, event domain.MemberRoleChanged) error
+	PublishMemberRemoved(ctx context.Context, event domain.MemberRemoved) error
+	PublishMemberLeft(ctx context.Context, event domain.MemberLeft) error
 	PublishWorkspaceMembershipDeleted(ctx context.Context, event domain.WorkspaceMembershipDeleted) error
+}
+
+// Transactor runs fn in one transaction that holds the lock of the membership of workspace; the repository and the publisher called with the context fn receives take part in it.
+type Transactor interface {
+	InTransaction(ctx context.Context, workspace domain.WorkspaceID, fn func(ctx context.Context) error) error
 }
 
 // CreateWorkspaceMembership is the policy run on Workspace Created.
