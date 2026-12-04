@@ -39,3 +39,29 @@ SELECT workspace_id, name
 FROM workspaces
 WHERE workspace_id = ANY(@ids::uuid[]) AND NOT deleted
 ORDER BY workspace_id;
+
+-- name: GetUserByEmail :one
+SELECT user_id, email, password_hash
+FROM users
+WHERE email = $1;
+
+-- name: LockSignIns :exec
+SELECT pg_advisory_xact_lock(hashtextextended('sign-in ' || @user_id::text, 0));
+
+-- name: DeleteFailedSignInsUntil :exec
+DELETE FROM failed_sign_ins
+WHERE user_id = $1 AND failed_at <= $2;
+
+-- name: ListFailedSignIns :many
+SELECT failed_at
+FROM failed_sign_ins
+WHERE user_id = $1;
+
+-- name: InsertFailedSignIn :one
+INSERT INTO failed_sign_ins (user_id, failed_at)
+VALUES ($1, $2)
+RETURNING attempt_id;
+
+-- name: DeleteFailedSignIn :exec
+DELETE FROM failed_sign_ins
+WHERE attempt_id = $1;

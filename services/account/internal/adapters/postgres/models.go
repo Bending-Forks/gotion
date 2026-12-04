@@ -8,6 +8,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type FailedSignIn struct {
+	AttemptID int64
+	UserID    string
+	FailedAt  pgtype.Timestamptz
+}
+
 type User struct {
 	UserID          string
 	Email           string
