@@ -7,4 +7,4 @@
 
 ## State
 
-Every service, the gateway and the client are in it, and the `system` job of the CI starts them and checks the client, the gateway and the probes of every service. Creating a workspace by hand and opening a page do not work yet; some variables, such as the `MEMBERSHIP_URL` of Account and the `ACCOUNT_URL` of Membership, follow the connectors of the report, not code that reads them yet.
+Every service, the gateway and the client are in it, and the `system` job of the CI starts them and checks the client, the gateway and the probes of every service. Creating a workspace by hand and opening a page do not work yet; some variables, such as the `ACCOUNT_URL` of Membership, follow the connectors of the report, not code that reads them yet.

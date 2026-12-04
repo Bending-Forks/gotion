@@ -50,6 +50,19 @@ func (q *Queries) GetUser(ctx context.Context, userID string) (GetUserRow, error
 	return i, err
 }
 
+const getWorkspace = `-- name: GetWorkspace :one
+SELECT workspace_id, name, deleted
+FROM workspaces
+WHERE workspace_id = $1
+`
+
+func (q *Queries) GetWorkspace(ctx context.Context, workspaceID string) (Workspace, error) {
+	row := q.db.QueryRow(ctx, getWorkspace, workspaceID)
+	var i Workspace
+	err := row.Scan(&i.WorkspaceID, &i.Name, &i.Deleted)
+	return i, err
+}
+
 const insertUser = `-- name: InsertUser :exec
 INSERT INTO users (user_id, email, password_hash)
 VALUES ($1, $2, $3)
@@ -63,21 +76,6 @@ type InsertUserParams struct {
 
 func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) error {
 	_, err := q.db.Exec(ctx, insertUser, arg.UserID, arg.Email, arg.PasswordHash)
-	return err
-}
-
-const insertWorkspace = `-- name: InsertWorkspace :exec
-INSERT INTO workspaces (workspace_id, name)
-VALUES ($1, $2)
-`
-
-type InsertWorkspaceParams struct {
-	WorkspaceID string
-	Name        string
-}
-
-func (q *Queries) InsertWorkspace(ctx context.Context, arg InsertWorkspaceParams) error {
-	_, err := q.db.Exec(ctx, insertWorkspace, arg.WorkspaceID, arg.Name)
 	return err
 }
 
@@ -124,6 +122,15 @@ func (q *Queries) ListWorkspaceNames(ctx context.Context, ids []string) ([]ListW
 	return items, nil
 }
 
+const lockWorkspace = `-- name: LockWorkspace :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+func (q *Queries) LockWorkspace(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, lockWorkspace, workspaceID)
+	return err
+}
+
 const markUserRegisteredApplied = `-- name: MarkUserRegisteredApplied :execrows
 INSERT INTO user_registered_applied (user_id)
 VALUES ($1)
@@ -136,4 +143,21 @@ func (q *Queries) MarkUserRegisteredApplied(ctx context.Context, userID string) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveWorkspace = `-- name: SaveWorkspace :exec
+INSERT INTO workspaces (workspace_id, name, deleted)
+VALUES ($1, $2, $3)
+ON CONFLICT (workspace_id) DO UPDATE SET name = EXCLUDED.name, deleted = EXCLUDED.deleted
+`
+
+type SaveWorkspaceParams struct {
+	WorkspaceID string
+	Name        string
+	Deleted     bool
+}
+
+func (q *Queries) SaveWorkspace(ctx context.Context, arg SaveWorkspaceParams) error {
+	_, err := q.db.Exec(ctx, saveWorkspace, arg.WorkspaceID, arg.Name, arg.Deleted)
+	return err
 }

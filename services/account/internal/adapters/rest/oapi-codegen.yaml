@@ -8,6 +8,9 @@ output-options:
   # The operations Account answers so far; each one joins the list with its handler.
   include-operation-ids:
     - register
+    - createWorkspace
+    - renameWorkspace
+    - deleteWorkspace
     - findUserByEmail
     - getWorkspaceNames
     - getMainWorkspace

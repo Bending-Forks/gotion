@@ -95,6 +95,13 @@ func (s userStore) Save(_ context.Context, user *domain.User) error {
 
 type workspaceStore map[domain.WorkspaceID]*domain.Workspace
 
+func (s workspaceStore) Find(_ context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
+	if workspace, ok := s[id]; ok {
+		return workspace, nil
+	}
+	return nil, domain.ErrWorkspaceNotFound
+}
+
 func (s workspaceStore) Save(_ context.Context, workspace *domain.Workspace) error {
 	s[workspace.ID()] = workspace
 	return nil

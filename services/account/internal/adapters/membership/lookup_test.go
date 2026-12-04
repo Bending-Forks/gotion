@@ -1,0 +1,90 @@
+package membership_test
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/sony/gobreaker/v2"
+
+	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
+	"github.com/Bending-Forks/gotion/services/account/internal/adapters/membership"
+	"github.com/Bending-Forks/gotion/services/account/internal/app"
+	"github.com/Bending-Forks/gotion/services/account/internal/domain"
+)
+
+const (
+	workspace domain.WorkspaceID = "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+	alice     domain.UserID      = "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
+)
+
+// roleOf asks the Membership at server through the query client that main gives the adapter, with a short timeout.
+func roleOf(t *testing.T, server string) (domain.Role, error) {
+	t.Helper()
+	lookup, err := membership.NewLookup(server, queryclient.New(100*time.Millisecond, gobreaker.Settings{Name: "membership"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lookup.RoleOf(t.Context(), workspace, alice)
+}
+
+// answering is a Membership that answers every query with status and body.
+func answering(t *testing.T, status int, body string) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/internal/v1/workspaces/"+string(workspace)+"/members/"+string(alice)+"/role" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestTheRoleOfAMember(t *testing.T) {
+	t.Parallel()
+	if role, err := roleOf(t, answering(t, http.StatusOK, `{"role":"Admin"}`)); err != nil || role != domain.Admin {
+		t.Errorf("RoleOf = %q, %v; want Admin", role, err)
+	}
+}
+
+func TestNoRoleOfANonMemberAnswersAsAWorkspaceThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+	if role, err := roleOf(t, answering(t, http.StatusNotFound, `{"title":"Not Found","status":404}`)); !errors.Is(err, domain.ErrWorkspaceNotFound) {
+		t.Errorf("RoleOf = %q, %v; want ErrWorkspaceNotFound", role, err)
+	}
+}
+
+func TestMembershipThatDoesNotAnswerIsUnavailable(t *testing.T) {
+	t.Parallel()
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	t.Cleanup(slow.Close)
+	unreachable := httptest.NewServer(http.NotFoundHandler())
+	unreachable.Close()
+
+	for _, tc := range []struct{ name, server string }{
+		{"a failing Membership", answering(t, http.StatusInternalServerError, "down")},
+		{"a slow Membership", slow.URL},
+		{"an unreachable Membership", unreachable.URL},
+		{"an answer without a role", answering(t, http.StatusOK, `{}`)},
+		{"a role Membership does not have", answering(t, http.StatusOK, `{"role":"Owner"}`)},
+		{"an answer outside the specification", answering(t, http.StatusConflict, `{}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if role, err := roleOf(t, tc.server); !errors.Is(err, app.ErrUnavailable) {
+				t.Errorf("RoleOf = %q, %v; want ErrUnavailable", role, err)
+			}
+		})
+	}
+}

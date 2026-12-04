@@ -40,7 +40,8 @@ func newService(t *testing.T, hasher app.PasswordHasher) *service {
 func newServiceOn(t *testing.T, pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error) *service {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
-	return &service{t: t, pool: pool, api: rest.NewHandler(newAPI(pool, hasher, firstWorkspace, logger), http.NewServeMux(), logger)}
+	// Registration asks Membership nothing.
+	return &service{t: t, pool: pool, api: rest.NewHandler(newAPI(pool, hasher, firstWorkspace, nil, logger), http.NewServeMux(), logger)}
 }
 
 // register sends a registration and returns the status and the UserId of the answer, if any.

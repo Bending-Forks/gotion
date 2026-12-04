@@ -18,16 +18,19 @@ import (
 type Server struct {
 	register *app.Register
 	// registered gets User Registered once the user is committed.
-	registered     func(ctx context.Context, e domain.UserRegistered)
-	findUser       *app.FindUserByEmail
-	workspaceNames *app.WorkspaceNamesOf
-	mainWorkspace  *app.MainWorkspaceOf
+	registered      func(ctx context.Context, e domain.UserRegistered)
+	createWorkspace *app.CreateWorkspace
+	renameWorkspace *app.RenameWorkspace
+	deleteWorkspace *app.DeleteWorkspace
+	findUser        *app.FindUserByEmail
+	workspaceNames  *app.WorkspaceNamesOf
+	mainWorkspace   *app.MainWorkspaceOf
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
-func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf) *Server {
-	return &Server{register: register, registered: registered, findUser: findUser, workspaceNames: workspaceNames, mainWorkspace: mainWorkspace}
+func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), createWorkspace *app.CreateWorkspace, renameWorkspace *app.RenameWorkspace, deleteWorkspace *app.DeleteWorkspace, findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf) *Server {
+	return &Server{register: register, registered: registered, createWorkspace: createWorkspace, renameWorkspace: renameWorkspace, deleteWorkspace: deleteWorkspace, findUser: findUser, workspaceNames: workspaceNames, mainWorkspace: mainWorkspace}
 }
 
 // maxBody is far above the largest valid credentials, so a client cannot make Register read an endless body.
@@ -61,6 +64,61 @@ func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (Regis
 	s.registered(ctx, registered)
 	// The identity cannot be malformed: Register creates it as a UUID.
 	return Register201JSONResponse{UserId: uuid.MustParse(string(registered.UserID))}, nil
+}
+
+func (s *Server) CreateWorkspace(ctx context.Context, req CreateWorkspaceRequestObject) (CreateWorkspaceResponseObject, error) {
+	workspace, err := s.createWorkspace.Handle(ctx, domain.UserID(req.Params.XUserId.String()), req.Body.Name)
+	if errors.Is(err, domain.ErrInvalidWorkspaceName) {
+		return CreateWorkspace400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The identity cannot be malformed: CreateWorkspace creates it as a UUID.
+	return CreateWorkspace201JSONResponse{WorkspaceId: uuid.MustParse(string(workspace.ID())), Name: workspace.Name().String()}, nil
+}
+
+func (s *Server) RenameWorkspace(ctx context.Context, req RenameWorkspaceRequestObject) (RenameWorkspaceResponseObject, error) {
+	err := s.renameWorkspace.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()), req.Body.Name)
+	switch {
+	case err == nil:
+		return RenameWorkspace204Response{}, nil
+	case errors.Is(err, domain.ErrInvalidWorkspaceName):
+		return RenameWorkspace400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
+	case errors.Is(err, domain.ErrNotAdmin):
+		return RenameWorkspace403ApplicationProblemPlusJSONResponse{NotAdminApplicationProblemPlusJSONResponse(notAdmin)}, nil
+	case isNotFound(err):
+		return RenameWorkspace404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(notFound)}, nil
+	case errors.Is(err, app.ErrUnavailable):
+		return RenameWorkspace503ApplicationProblemPlusJSONResponse{UnavailableApplicationProblemPlusJSONResponse(unavailable)}, nil
+	}
+	return nil, err
+}
+
+func (s *Server) DeleteWorkspace(ctx context.Context, req DeleteWorkspaceRequestObject) (DeleteWorkspaceResponseObject, error) {
+	err := s.deleteWorkspace.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()))
+	switch {
+	case err == nil:
+		return DeleteWorkspace204Response{}, nil
+	case errors.Is(err, domain.ErrNotAdmin):
+		return DeleteWorkspace403ApplicationProblemPlusJSONResponse{NotAdminApplicationProblemPlusJSONResponse(notAdmin)}, nil
+	case isNotFound(err):
+		return DeleteWorkspace404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(notFound)}, nil
+	case errors.Is(err, app.ErrUnavailable):
+		return DeleteWorkspace503ApplicationProblemPlusJSONResponse{UnavailableApplicationProblemPlusJSONResponse(unavailable)}, nil
+	}
+	return nil, err
+}
+
+// The refusals of the workspace commands carry fixed details, so a workspace the user is not a member of, one that does not exist and one that is deleted get the same answer.
+var (
+	notAdmin    = problem(http.StatusForbidden, domain.ErrNotAdmin.Error())
+	notFound    = problem(http.StatusNotFound, domain.ErrWorkspaceNotFound.Error())
+	unavailable = problem(http.StatusServiceUnavailable, app.ErrUnavailable.Error())
+)
+
+func isNotFound(err error) bool {
+	return errors.Is(err, domain.ErrWorkspaceNotFound) || errors.Is(err, domain.ErrWorkspaceDeleted)
 }
 
 func (s *Server) FindUserByEmail(ctx context.Context, req FindUserByEmailRequestObject) (FindUserByEmailResponseObject, error) {

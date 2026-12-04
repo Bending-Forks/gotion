@@ -95,7 +95,7 @@ func (u *Users) Save(ctx context.Context, user *domain.User) error {
 	return err
 }
 
-// Workspaces keeps the workspaces and writes Workspace Created into the outbox, in the transaction of ApplyOnce.
+// Workspaces keeps the workspaces and writes their events into the outbox, in the transaction of ApplyOnce or InTransaction.
 type Workspaces struct {
 	pool *pgxpool.Pool
 }
@@ -103,6 +103,8 @@ type Workspaces struct {
 var (
 	_ app.WorkspaceRepository       = (*Workspaces)(nil)
 	_ app.WorkspaceCreatedPublisher = (*Workspaces)(nil)
+	_ app.WorkspaceDeletedPublisher = (*Workspaces)(nil)
+	_ app.Transactor                = (*Workspaces)(nil)
 	_ app.WorkspaceNames            = (*Workspaces)(nil)
 )
 
@@ -124,10 +126,36 @@ func (w *Workspaces) ApplyOnce(ctx context.Context, registered domain.UserRegist
 	})
 }
 
+// InTransaction takes the lock of the workspace before fn writes anything, so the outbox sends the events of a workspace in order.
+func (w *Workspaces) InTransaction(ctx context.Context, workspace domain.WorkspaceID, fn func(ctx context.Context) error) error {
+	return pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		if err := New(tx).LockWorkspace(ctx, string(workspace)); err != nil {
+			return fmt.Errorf("lock workspace %s: %w", workspace, err)
+		}
+		return fn(context.WithValue(ctx, txKey{}, tx))
+	})
+}
+
+func (w *Workspaces) Find(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error) {
+	row, err := queries(ctx, w.pool).GetWorkspace(ctx, string(id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrWorkspaceNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load workspace %s: %w", id, err)
+	}
+	name, err := domain.NewWorkspaceName(row.Name)
+	if err != nil {
+		return nil, fmt.Errorf("workspace %s: %w", id, err)
+	}
+	return domain.RestoreWorkspace(id, name, row.Deleted), nil
+}
+
 func (w *Workspaces) Save(ctx context.Context, workspace *domain.Workspace) error {
-	return queries(ctx, w.pool).InsertWorkspace(ctx, InsertWorkspaceParams{
+	return queries(ctx, w.pool).SaveWorkspace(ctx, SaveWorkspaceParams{
 		WorkspaceID: string(workspace.ID()),
 		Name:        workspace.Name().String(),
+		Deleted:     workspace.Deleted(),
 	})
 }
 
@@ -146,31 +174,41 @@ func (w *Workspaces) NamesOf(ctx context.Context, ids []domain.WorkspaceID) ([]*
 		if err != nil {
 			return nil, fmt.Errorf("workspace %s: %w", row.WorkspaceID, err)
 		}
-		workspaces[i] = domain.RestoreWorkspace(domain.WorkspaceID(row.WorkspaceID), name)
+		workspaces[i] = domain.RestoreWorkspace(domain.WorkspaceID(row.WorkspaceID), name, false)
 	}
 	return workspaces, nil
 }
 
-// Publish writes Workspace Created into the outbox; it must run inside ApplyOnce.
+// Publish writes Workspace Created into the outbox; it must run inside ApplyOnce or InTransaction.
 func (w *Workspaces) Publish(ctx context.Context, e domain.WorkspaceCreated) error {
+	return publish(ctx, "WorkspaceCreated", e.WorkspaceID, WorkspaceCreatedV1{WorkspaceId: string(e.WorkspaceID), CreatorId: string(e.CreatorID)})
+}
+
+// PublishWorkspaceDeleted writes Workspace Deleted into the outbox; it must run inside InTransaction.
+func (w *Workspaces) PublishWorkspaceDeleted(ctx context.Context, e domain.WorkspaceDeleted) error {
+	return publish(ctx, "WorkspaceDeleted", e.WorkspaceID, WorkspaceDeletedV1{WorkspaceId: string(e.WorkspaceID)})
+}
+
+// publish writes the event of the workspace, version 1 of its type, into the outbox, in the transaction of the context.
+func publish(ctx context.Context, eventType string, workspace domain.WorkspaceID, body any) error {
 	tx, ok := ctx.Value(txKey{}).(pgx.Tx)
 	if !ok {
-		return errors.New("publish Workspace Created outside a transaction")
+		return fmt.Errorf("publish %s outside a transaction", eventType)
 	}
-	data, err := toData(WorkspaceCreatedV1{WorkspaceId: string(e.WorkspaceID), CreatorId: string(e.CreatorID)})
+	data, err := toData(body)
 	if err != nil {
 		return err
 	}
 	envelope := event.EventEnvelope{
 		EventId:     uuid.NewString(),
-		Type:        "WorkspaceCreated",
+		Type:        eventType,
 		Version:     1,
-		AggregateId: string(e.WorkspaceID),
+		AggregateId: string(workspace),
 		OccurredAt:  time.Now().UTC(),
 		Data:        data,
 	}
 	if err := outbox.Publish(ctx, tx, Topic, envelope); err != nil {
-		return fmt.Errorf("write Workspace Created of %s into the outbox: %w", e.WorkspaceID, err)
+		return fmt.Errorf("write %s of %s into the outbox: %w", eventType, workspace, err)
 	}
 	return nil
 }

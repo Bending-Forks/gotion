@@ -10,9 +10,18 @@ WHERE user_id = $1;
 INSERT INTO users (user_id, email, password_hash)
 VALUES ($1, $2, $3);
 
--- name: InsertWorkspace :exec
-INSERT INTO workspaces (workspace_id, name)
-VALUES ($1, $2);
+-- name: SaveWorkspace :exec
+INSERT INTO workspaces (workspace_id, name, deleted)
+VALUES ($1, $2, $3)
+ON CONFLICT (workspace_id) DO UPDATE SET name = EXCLUDED.name, deleted = EXCLUDED.deleted;
+
+-- name: GetWorkspace :one
+SELECT workspace_id, name, deleted
+FROM workspaces
+WHERE workspace_id = $1;
+
+-- name: LockWorkspace :exec
+SELECT pg_advisory_xact_lock(hashtextextended(@workspace_id::text, 0));
 
 -- name: MarkUserRegisteredApplied :execrows
 INSERT INTO user_registered_applied (user_id)

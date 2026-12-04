@@ -10,6 +10,8 @@ import (
 const firstWorkspaceName = "My workspace"
 
 type WorkspaceRepository interface {
+	// Find returns a deleted workspace too, and domain.ErrWorkspaceNotFound when no workspace has the identity.
+	Find(ctx context.Context, id domain.WorkspaceID) (*domain.Workspace, error)
 	Save(ctx context.Context, workspace *domain.Workspace) error
 }
 

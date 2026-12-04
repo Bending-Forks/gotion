@@ -34,3 +34,27 @@ func (j *WorkspaceCreatedV1) UnmarshalJSON(value []byte) error {
 	*j = WorkspaceCreatedV1(plain)
 	return nil
 }
+
+// An Admin has deleted a workspace, which accepts no further command.
+type WorkspaceDeletedV1 struct {
+	// WorkspaceId corresponds to the JSON schema field "workspaceId".
+	WorkspaceId string `json:"workspaceId" yaml:"workspaceId" mapstructure:"workspaceId"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkspaceDeletedV1) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["workspaceId"]; raw != nil && !ok {
+		return fmt.Errorf("field workspaceId in WorkspaceDeletedV1: required")
+	}
+	type Plain WorkspaceDeletedV1
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkspaceDeletedV1(plain)
+	return nil
+}
