@@ -23,7 +23,7 @@ function pages(...stored: Page[]) {
     },
     getRoot: async () => undefined,
     add: async () => {},
-    save: async () => {},
+    save: async () => true,
     remove: async () => {},
   };
   return { repository, asked };
