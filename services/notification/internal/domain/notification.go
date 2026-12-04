@@ -1,5 +1,7 @@
 package domain
 
+import "errors"
+
 type (
 	NotificationID string
 	UserID         string
@@ -48,6 +50,12 @@ func (s Subject) Comment() (PageID, ThreadID, CommentID, bool) {
 	return s.page, s.thread, s.comment, s.kind == Mention
 }
 
+// ErrNotificationNotFound tells that no notification has the identity asked for.
+var ErrNotificationNotFound = errors.New("the notification does not exist")
+
+// ErrNotRecipient refuses Mark as read to anyone but the recipient.
+var ErrNotRecipient = errors.New("only the recipient marks a notification as read")
+
 // Status only moves forward, in the order of its values.
 type Status int
 
@@ -77,3 +85,29 @@ func (n *Notification) ID() NotificationID { return n.id }
 func (n *Notification) Recipient() UserID  { return n.recipient }
 func (n *Notification) Subject() Subject   { return n.subject }
 func (n *Notification) Status() Status     { return n.status }
+
+// Restore rebuilds a notification the repository kept.
+func Restore(id NotificationID, recipient UserID, subject Subject, status Status) *Notification {
+	return &Notification{id: id, recipient: recipient, subject: subject, status: status}
+}
+
+// Deliver is Deliver notification: a raised notification becomes delivered. Delivering it again, or once it is read, changes nothing, and Deliver returns false.
+func (n *Notification) Deliver() bool {
+	if n.status != Raised {
+		return false
+	}
+	n.status = Delivered
+	return true
+}
+
+// MarkAsRead is Mark as read, by a user: only the recipient may, even before the notification is delivered. Reading it again changes nothing, and MarkAsRead returns false.
+func (n *Notification) MarkAsRead(by UserID) (bool, error) {
+	if by != n.recipient {
+		return false, ErrNotRecipient
+	}
+	if n.status == Read {
+		return false, nil
+	}
+	n.status = Read
+	return true, nil
+}

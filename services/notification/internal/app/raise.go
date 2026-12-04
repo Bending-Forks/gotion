@@ -10,6 +10,12 @@ import (
 
 type NotificationRepository interface {
 	Save(ctx context.Context, n *domain.Notification) error
+	// Of returns the notifications of recipient, the newest first.
+	Of(ctx context.Context, recipient domain.UserID) ([]*domain.Notification, error)
+	// Find returns the notification id, or domain.ErrNotificationNotFound.
+	Find(ctx context.Context, id domain.NotificationID) (*domain.Notification, error)
+	// Advance keeps the status of n, unless the status kept is already past it: two requests that change it at once never take it back.
+	Advance(ctx context.Context, n *domain.Notification) error
 }
 
 // RaiseNotification is Raise notification, for the policies that tell the invitee of an invitation and every user mentioned in a comment.
