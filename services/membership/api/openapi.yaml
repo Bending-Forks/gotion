@@ -29,6 +29,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Members'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
   /v1/workspaces/{workspaceId}/members/{memberId}:
@@ -44,6 +46,8 @@ paths:
       responses:
         '204':
           description: Removed
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '403':
           $ref: '#/components/responses/NotAdmin'
         '404':
@@ -89,6 +93,8 @@ paths:
       responses:
         '204':
           description: The user is no longer a member
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
