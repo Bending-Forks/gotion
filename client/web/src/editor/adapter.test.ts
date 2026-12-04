@@ -930,3 +930,30 @@ test('undo still takes back what the user typed in a paragraph with a line break
   e.editor.undo()
   expect(texts(e.editor.document)).toEqual(['a\nb'])
 })
+
+test('undo of what the user typed where someone else then divides the block keeps the division, and the text after it', () => {
+  const p = page('abcdef')
+  const e = open(p.writer, true)
+  e.cursor(p.block('abcdef'), 3)
+  e.type('WXYZ')
+  const [typed] = e.made() as [InsertText]
+  const divided = p.writer.insert({ replica: typed.id.replica, counter: typed.id.counter + 1 }, p.place('abcdef'))
+  e.receive()
+  expect(texts(e.editor.document)).toEqual(['abcWX', 'YZdef'])
+
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['abc', 'YZdef'])
+  expect(e.editor.document.map((block) => block.id)).toEqual([idKey(p.block('abcdef')), idKey(divided.id)])
+  expect(e.made().map((operation) => operation.type)).toEqual(['deleteText'])
+})
+
+test('a selection from the end of a block keeps what it selected when someone else joins the next block to it', () => {
+  const p = page('alpha', 'beta')
+  const e = open(p.writer, true)
+  e.select(p.block('alpha'), 5, p.block('beta'), 2)
+  p.writer.join(p.block('beta'), p.char('alpha', 4))
+  e.receive()
+
+  expect(texts(e.editor.document)).toEqual(['alphabeta'])
+  expect(selectionOf(e.editor)).toEqual({ from: { block: idKey(p.block('alpha')), offset: 5 }, to: { block: idKey(p.block('alpha')), offset: 7 } })
+})
