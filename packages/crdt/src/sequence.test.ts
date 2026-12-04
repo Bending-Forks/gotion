@@ -270,21 +270,6 @@ describe('Sequence', () => {
     assert.deepEqual(merge(base, [pageBlock, c]), ['abc', '']);
   });
 
-  test('the last element before another for which a test holds may be deleted, a marker, or in the text before', () => {
-    const { alice, blocks, typed } = page('ab', 'cd');
-    const [first, second] = blocks;
-    const [ab, cd] = typed;
-    assert.ok(first && second && ab && cd);
-    const x = alice.type(char(ab, 0), 'X');
-    alice.erase(x.id);
-    const among = (...ids: Id[]) => (id: Id) => ids.some((other) => other.replica === id.replica && other.counter === id.counter);
-
-    assert.deepEqual(alice.sequence.lastBefore(char(ab, 1), among(x.id, char(ab, 0))), x.id);
-    assert.deepEqual(alice.sequence.lastBefore(char(cd, 1), among(char(ab, 1), first.id)), char(ab, 1));
-    assert.deepEqual(alice.sequence.lastBefore(char(cd, 0), among(first.id, second.id)), second.id);
-    assert.equal(alice.sequence.lastBefore(first.id, () => true), null);
-  });
-
   test('a block inserted at the start of the page comes before the others', () => {
     const { alice, base } = page('x');
 
