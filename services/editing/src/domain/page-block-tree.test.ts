@@ -286,6 +286,17 @@ describe('Page Block Tree, the rules it checks', () => {
     assert.deepEqual(p.tree.apply(p.bob.insertBlock(p.end('world'), { parent: null, key: keyBetween('a1', 'a2') })), []);
   });
 
+  test('a block inserted in the text of a block joined to a deleted one is refused, though no deletion marks the joined block', () => {
+    const p = page(['Hello', 'world']);
+    const joined = p.alice.join(p.block('world'), p.end('Hello'));
+    const deleted = p.alice.deleteBlock(p.block('Hello'));
+    p.tree.apply(joined);
+    assert.deepEqual(named(p.tree.apply(deleted), p.name), ['BlockDeleted Hello []', 'BlockDeleted world []']);
+    p.bob.receive(joined, deleted);
+
+    refused(p.tree, p.bob.insertBlock(p.char('world', 1), { parent: null, key: 'a2' }), p.bob);
+  });
+
   test('a block divided before the deletion of the block arrives keeps its text, and only the deleted block gets a Block Deleted', () => {
     const p = page(['Hello', 'world']);
     const divided = p.bob.insertBlock(p.char('world', 1), { parent: null, key: 'a2' });
