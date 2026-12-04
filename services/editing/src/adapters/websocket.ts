@@ -18,21 +18,29 @@ export type SessionLimits = { maxPayload: number; maxBuffered: number; maxWaitin
 export const SESSION_LIMITS: SessionLimits = { maxPayload: 1024 * 1024, maxBuffered: 1024 * 1024, maxWaiting: 1000 };
 
 /** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. */
-function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void } {
+export function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void } {
   const close = (reason: keyof typeof CLOSE_CODES) => socket.close(CLOSE_CODES[reason]);
-  const send = (message: ServerMessage) => {
+  // What may wait to be sent: maxBuffered, plus the answer to Join session until it has gone.
+  let limit = maxBuffered;
+  const send = (message: ServerMessage, answer = false) => {
     if (socket.readyState !== socket.OPEN) return;
     const text = encodeServerMessage(message);
-    // A client that reads too slowly would make Editing hold ever more of its messages: it joins again later instead.
-    // A message goes alone whatever its size, so the snapshot of a long page still reaches a client that has nothing waiting.
-    if (socket.bufferedAmount > 0 && socket.bufferedAmount + Buffer.byteLength(text) > maxBuffered) return close('unavailable');
+    const bytes = Buffer.byteLength(text);
+    if (socket.bufferedAmount === 0) limit = maxBuffered;
+    // The answer to Join session, snapshot or missed operations, goes whatever its size, since the log of the page bounds it.
+    if (answer) limit += bytes;
+    // A client that reads too slowly would make Editing hold ever more of its messages: it joins again later instead. A message that finds nothing waiting goes whatever its size.
+    else if (socket.bufferedAmount > 0 && socket.bufferedAmount + bytes > limit) return close('unavailable');
     socket.send(text);
   };
   return {
     get open() {
       return socket.readyState === socket.OPEN;
     },
-    joined: (replica, seq, snapshot) => send({ type: 'sessionJoined', replica, seq, ...(snapshot && { snapshot: { operations: snapshot } }) }),
+    joined: (replica, seq, snapshot, missed) => {
+      send({ type: 'sessionJoined', replica, seq, ...(snapshot && { snapshot: { operations: snapshot } }) }, true);
+      for (const entry of missed) send({ type: 'relayed', seq: entry.seq, operation: entry.operation }, true);
+    },
     ack: (id, seq) => send({ type: 'ack', id, seq }),
     relayed: (seq, operation) => send({ type: 'relayed', seq, operation }),
     refused: (ids, reason) => send({ type: 'refused', ids, reason }),

@@ -153,7 +153,6 @@ const otherServerMessages: readonly ServerMessage[] = [
   { type: 'sessionJoined', replica: 4, seq: 413 },
   { type: 'sessionJoined', replica: 1, seq: 0, snapshot: { operations: [] } },
   { type: 'refused', ids: [{ replica: 1, counter: 12 }], reason: 'forbidden' },
-  { type: 'refused', ids: [{ replica: 1, counter: 12 }], reason: 'unavailable' },
   { type: 'presence', collaborators: [] },
 ];
 
@@ -575,6 +574,7 @@ describe('a message from Editing is refused when', () => {
     ],
     ['a refusal lists no operation', { type: 'refused', ids: [], reason: 'invalid' }, 'message.ids'],
     ['a refusal has an unknown reason', { type: 'refused', ids: [{ replica: 1, counter: 1 }], reason: 'busy' }, 'message.reason'],
+    ['a refusal is unavailable, which closes the connection instead', { type: 'refused', ids: [{ replica: 1, counter: 1 }], reason: 'unavailable' }, 'message.reason'],
     ['a presence lists a user twice', { type: 'presence', collaborators: ['alice', 'alice'] }, 'message.collaborators'],
     ['a presence lists an empty user', { type: 'presence', collaborators: [''] }, 'message.collaborators[0]'],
     ['a presence carries cursors', { type: 'presence', collaborators: [], cursors: [] }, 'message'],

@@ -17,7 +17,10 @@ function connection() {
   const messages: Message[] = [];
   const recorder: Connection & { open: boolean } = {
     open: true,
-    joined: (replica, seq, snapshot) => void messages.push({ type: 'joined', replica, seq, snapshot }),
+    joined: (replica, seq, snapshot, missed) => {
+      messages.push({ type: 'joined', replica, seq, snapshot });
+      for (const entry of missed) messages.push({ type: 'relayed', seq: entry.seq, operation: entry.operation });
+    },
     ack: (id, seq) => void messages.push({ type: 'ack', id, seq }),
     relayed: (seq, operation) => void messages.push({ type: 'relayed', seq, operation }),
     refused: (ids, reason) => void messages.push({ type: 'refused', ids, reason }),
@@ -172,20 +175,35 @@ describe('Submit edit', () => {
     assert.deepEqual(viewer.of('relayed').map((m) => m.seq), [1, 2, 3]);
   });
 
-  test('refuses the operations of a Viewer as forbidden, and of an author whose role cannot be told as unavailable, without appending them', async () => {
-    const { sessions, accesses, entries } = memoryPorts();
+  test('refuses the operations of a Viewer as forbidden, without appending them', async () => {
+    const { sessions, entries } = memoryPorts();
     const session = sessions();
     const viewer = await joined(session, VIEWER);
-    const bob = await joined(session, BOB);
 
     await viewer.participant.submit(block(1, 1));
-    accesses.set(BOB, 'unavailable');
-    await bob.participant.submit(block(2, 1));
     await settled();
 
     assert.deepEqual(viewer.messages.slice(1), [{ type: 'refused', ids: [{ replica: 1, counter: 1 }], reason: 'forbidden' }]);
-    assert.deepEqual(bob.messages.slice(1), [{ type: 'refused', ids: [{ replica: 2, counter: 1 }], reason: 'unavailable' }]);
     assert.deepEqual(entries, []);
+  });
+
+  test('closes as unavailable the connection of an author whose role cannot be told, and takes the same operation once it joins again', async () => {
+    const { sessions, accesses, entries } = memoryPorts();
+    const session = sessions();
+    const bob = await joined(session, BOB);
+    accesses.set(BOB, 'unavailable');
+
+    await bob.participant.submit(block(1, 1));
+    await bob.participant.submit(block(1, 2));
+    await settled();
+
+    assert.deepEqual(bob.messages.slice(1), [{ type: 'closed', reason: 'unavailable' }]);
+    assert.deepEqual(entries, [], 'none of its queued operations runs');
+    accesses.set(BOB, 'change');
+    const again = await joined(session, BOB, { replica: 1, seq: 0 });
+    await again.participant.submit(block(1, 1));
+    await settled();
+    assert.deepEqual(again.messages.at(-1), { type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 });
   });
 
   test('refuses as invalid an operation that breaks a rule of the tree, and the next one of its author that builds on it', async () => {
@@ -204,6 +222,29 @@ describe('Submit edit', () => {
     ]);
     assert.deepEqual(bob.messages.slice(1), [], 'no other replica sees a refused operation');
     assert.deepEqual(entries, []);
+  });
+
+  test('refuses with an operation, in the same refusal, the operations of its author already waiting that build on it, directly or through each other', async () => {
+    const { sessions, entries, control } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.hold = true;
+
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.submit({ ...block(1, 2), place: { parent: { replica: 7, counter: 1 }, key: 'a0' } });
+    await alice.participant.submit(text(1, 3, { replica: 1, counter: 2 }, 'ab'));
+    await alice.participant.submit(text(1, 5, { replica: 1, counter: 1 }, 'x'));
+    await alice.participant.submit(text(1, 6, { replica: 1, counter: 4 }, 'y'));
+    control.hold = false;
+    control.release();
+    await settled();
+
+    assert.deepEqual(alice.messages.slice(1), [
+      { type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 },
+      { type: 'refused', ids: [{ replica: 1, counter: 2 }, { replica: 1, counter: 3 }, { replica: 1, counter: 6 }], reason: 'invalid' },
+      { type: 'ack', id: { replica: 1, counter: 5 }, seq: 2 },
+    ]);
+    assert.equal(entries.length, 2);
   });
 
   test('refuses a page block whose sub-page exists', async () => {

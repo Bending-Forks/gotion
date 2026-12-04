@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { CLOSE_CODES, decodeServerMessage, encodeClientMessage, type ClientMessage, type Operation, type ServerMessage } from '@gotion/crdt';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ALICE, BOB, block, memoryPorts, PAGE, STRANGER, text, VIEWER } from '../app/session-fixture.ts';
-import { registerSessions, SESSION_LIMITS } from './websocket.ts';
+import { connectionOf, registerSessions, SESSION_LIMITS } from './websocket.ts';
 
 let app: FastifyInstance;
 let base: string;
@@ -194,6 +194,39 @@ test('Leave session closes the connection only after the ack of the operations s
 
   assert.deepEqual(alice.messages.slice(1), [{ type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 }]);
   assert.equal(alice.closed(), 1000);
+});
+
+test('the answer to a join goes whatever its size; past it, a client that does not read is closed once 1 000 bytes more wait', () => {
+  // A socket that never sends: what it is given waits until the test drains it.
+  const socket = {
+    OPEN: 1,
+    readyState: 1,
+    bufferedAmount: 0,
+    code: undefined as number | undefined,
+    send(text: string) {
+      this.bufferedAmount += Buffer.byteLength(text);
+    },
+    close(code: number) {
+      this.code = code;
+      this.readyState = 3;
+    },
+  };
+  const connection = connectionOf(socket as unknown as Parameters<typeof connectionOf>[0], 1000);
+  const relayUntilClosed = (from: number) => {
+    for (let seq = from; socket.code === undefined; seq++) connection.relayed(seq, block(9, seq));
+  };
+
+  connection.joined(1, 20, undefined, Array.from({ length: 20 }, (_, index) => ({ seq: index + 1, operation: block(9, index + 1) })));
+  const answer = socket.bufferedAmount;
+  assert.ok(answer > 2000);
+  relayUntilClosed(21);
+  assert.equal(socket.code, CLOSE_CODES.unavailable);
+  assert.ok(socket.bufferedAmount > answer && socket.bufferedAmount <= answer + 1000);
+
+  // Once everything has gone, the answer no longer counts.
+  Object.assign(socket, { readyState: 1, code: undefined, bufferedAmount: 0 });
+  relayUntilClosed(100);
+  assert.ok(socket.bufferedAmount <= 1000);
 });
 
 test('a client whose messages pile up past the bound while the role of an operation is asked is closed as unavailable', async () => {

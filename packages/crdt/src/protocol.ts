@@ -270,12 +270,13 @@ export type SessionJoined = {
 export type Ack = { readonly type: 'ack'; readonly id: Id; readonly seq: Seq };
 
 /** The reasons for refusing an operation. */
-export const REFUSAL_REASONS = ['invalid', 'forbidden', 'unavailable'] as const;
+export const REFUSAL_REASONS = ['invalid', 'forbidden'] as const;
 
 /**
- * Why Editing refused an operation: it breaks a rule of the Page Block Tree (`invalid`), the role of
- * the author does not allow changing the content (`forbidden`), or the role could not be checked
- * because Membership did not answer (`unavailable`, ADR-03).
+ * Why Editing refused an operation: it breaks a rule of the Page Block Tree (`invalid`), or the role
+ * of the author does not allow changing the content (`forbidden`). A role that could not be checked
+ * refuses no operation: it closes the connection as `unavailable`, and the replica submits the
+ * operation again once it joins again (ADR-03).
  */
 export type RefusalReason = (typeof REFUSAL_REASONS)[number];
 
@@ -340,8 +341,9 @@ export const CLOSE_CODES = {
    */
   unsupportedVersion: 4426,
   /**
-   * The session cannot go on here for now: the role could not be checked when joining, or another
-   * instance of Editing extended the log of the page. The client joins again later, with `rejoin`.
+   * The session cannot go on here for now: the role could not be checked when joining or for an
+   * operation, or another instance of Editing extended the log of the page. The client joins again
+   * later, with `rejoin`, and submits again the operations that got no ack.
    */
   unavailable: 4503,
 } as const;

@@ -1,17 +1,14 @@
 import type { Id, Operation, PageId, ReplicaId, Seq } from '../domain/document.ts';
 import type { Page } from '../domain/page.ts';
 import { PageBlockTree, PageBlockTreeError, type BlockEvent } from '../domain/page-block-tree.ts';
-import { sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
+import { buildsOn, sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
 import { RolesUnavailableError, type AccessLookupService, type UserId } from './access.ts';
 import type { PageRepository } from './page-repository.ts';
 import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog } from './session-log.ts';
 import { checkNewSubPage } from './submit-edit.ts';
 
-/**
- * Why an operation is refused: it breaks a rule of the Page Block Tree or of the session, the role
- * of its author may not change the content, or the role could not be told.
- */
-export type RefusalReason = 'invalid' | 'forbidden' | 'unavailable';
+/** Why an operation is refused: it breaks a rule of the Page Block Tree or of the session, or the role of its author may not change the content. */
+export type RefusalReason = 'invalid' | 'forbidden';
 
 /**
  * Why the session ends for a connection: a message out of the protocol, a page the user may not
@@ -23,13 +20,17 @@ export type CloseReason = 'malformed' | 'forbidden' | 'replaced' | 'unavailable'
 export interface Connection {
   /** Whether the connection is still open: a join whose connection closed meanwhile takes no replica over. */
   readonly open: boolean;
-  /** Join session succeeded: the number of the replica, the last `seq` of the page, and the operations up to it on a first join. */
-  joined(replica: ReplicaId, seq: Seq, snapshot: readonly Operation[] | undefined): void;
+  /**
+   * Join session succeeded: the number of the replica and the last `seq` of the page, with the
+   * operations up to it on a first join (`snapshot`), or those after the `seq` of a rejoin, which
+   * the replica missed and gets as relays (`missed`).
+   */
+  joined(replica: ReplicaId, seq: Seq, snapshot: readonly Operation[] | undefined, missed: readonly LoggedOperation[]): void;
   /** An operation of the replica is in the session log at `seq`. */
   ack(id: Id, seq: Seq): void;
   /** An operation in the session log at `seq`, of another replica or of this one after a rejoin. */
   relayed(seq: Seq, operation: Operation): void;
-  /** Operations of the replica that reached neither the log nor another replica. */
+  /** Operations of the replica that reached neither the log nor another replica: one, and those of the replica waiting in the queue that build on it. */
   refused(ids: readonly Id[], reason: RefusalReason): void;
   /** Ends the session for this connection. */
   close(reason: CloseReason): void;
@@ -199,21 +200,38 @@ export class EditingSessions {
     open.connections.set(replica, connection);
     open.session.join(replica, user);
     // A first join gets the operations as its snapshot, a resumed one as relays.
-    connection.joined(replica, seq, resumed ? undefined : logged.map((entry) => entry.operation));
-    if (resumed) for (const entry of logged) connection.relayed(entry.seq, entry.operation);
+    connection.joined(replica, seq, resumed ? undefined : logged.map((entry) => entry.operation), resumed ? logged : []);
     return this.#participant(open, connection, replica, user);
   }
 
   #participant(open: OpenPage, connection: Connection, replica: ReplicaId, user: UserId): Participant {
+    // The operations of the replica waiting in the queue of the page, and those of them already refused with an operation they build on.
+    const queued: Operation[] = [];
+    const dropped = new Set<Operation>();
+    const refuse = (operation: Operation, reason: RefusalReason) => {
+      const refused = [operation];
+      for (const later of queued) {
+        if (!buildsOn(later, refused)) continue;
+        refused.push(later);
+        dropped.add(later);
+      }
+      connection.refused(
+        refused.map((each) => each.id),
+        reason,
+      );
+    };
     return {
       submit: async (operation) => {
         // The role is asked outside the queue of the page, so a slow Membership holds up only this replica; its answer counts once the operation is known to be a new one.
         const allowed = await allows(this.#ports.access.canChange(user, open.session.workspace));
         if (open.waiting >= this.#ports.maxWaiting) return connection.close('unavailable');
         open.waiting++;
+        queued.push(operation);
         void this.#enqueue(open, async () => {
           open.waiting--;
-          await this.#submit(open, connection, replica, operation, allowed);
+          queued.shift();
+          if (dropped.delete(operation)) return;
+          await this.#submit(open, connection, replica, operation, allowed, refuse);
         });
       },
       leave: () =>
@@ -225,30 +243,35 @@ export class EditingSessions {
     };
   }
 
-  async #submit(open: OpenPage, connection: Connection, replica: ReplicaId, operation: Operation, allowed: boolean | 'unavailable'): Promise<void> {
+  async #submit(
+    open: OpenPage,
+    connection: Connection,
+    replica: ReplicaId,
+    operation: Operation,
+    allowed: boolean | 'unavailable',
+    refuse: (operation: Operation, reason: RefusalReason) => void,
+  ): Promise<void> {
     // A replica that left, or that a newer connection took over, is no longer in the session.
     if (open.discarded || open.connections.get(replica) !== connection) return;
     const { session } = open;
     if (!session.follows(replica, operation)) {
       // Submitted again after a reconnect: acknowledged again, without checking it again, if the log has the same operation.
       const logged = await this.#ports.log.find(session.page, operation.id);
-      if (!logged) return connection.refused([operation.id], 'invalid');
-      if (!sameOperation(logged.operation, operation)) {
-        // Out of the protocol: the replica leaves at once, so none of its operations queued after this one runs.
-        open.connections.delete(replica);
-        session.leave(replica);
-        return connection.close('malformed');
-      }
+      if (!logged) return refuse(operation, 'invalid');
+      // Out of the protocol: the replica leaves at once, so none of its operations queued after this one runs.
+      if (!sameOperation(logged.operation, operation)) return this.#end(open, replica, connection, 'malformed');
       return connection.ack(operation.id, logged.seq);
     }
+    // The role could not be told: the replica leaves at once and submits the operation again once it joins again, so its counter is not recorded.
+    if (allowed === 'unavailable') return this.#end(open, replica, connection, 'unavailable');
     session.record(operation);
-    if (allowed !== true) return connection.refused([operation.id], allowed === false ? 'forbidden' : 'unavailable');
+    if (!allowed) return refuse(operation, 'forbidden');
     let events: BlockEvent[];
     try {
       await checkNewSubPage(this.#ports.pages, operation);
       events = open.tree.apply(operation);
     } catch (err) {
-      if (err instanceof PageBlockTreeError) return connection.refused([operation.id], 'invalid');
+      if (err instanceof PageBlockTreeError) return refuse(operation, 'invalid');
       throw err;
     }
     let seq: Seq;
@@ -258,10 +281,17 @@ export class EditingSessions {
     } catch (err) {
       if (!(err instanceof SubPageTakenError)) throw err;
       await this.#replay(open);
-      return connection.refused([operation.id], 'invalid');
+      return refuse(operation, 'invalid');
     }
     for (const [other, peer] of open.connections) if (other !== replica) peer.relayed(seq, operation);
     for (const event of events) this.#ports.events(event);
+  }
+
+  /** Ends the session for a connection at once: none of its operations still in the queue runs. */
+  #end(open: OpenPage, replica: ReplicaId, connection: Connection, reason: CloseReason): void {
+    open.connections.delete(replica);
+    open.session.leave(replica);
+    connection.close(reason);
   }
 
   /** Runs `command` after the commands of the page queued before it; a failure discards the session. Resolves once it has run. */

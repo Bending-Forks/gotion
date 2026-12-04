@@ -1,9 +1,42 @@
-import { characterCount, encodeOperation, type Operation, type PageId, type ReplicaId, type UserId } from '@gotion/crdt';
+import { characterCount, encodeOperation, type Id, type IdRange, type Operation, type PageId, type ReplicaId, type UserId } from '@gotion/crdt';
 import type { WorkspaceId } from './page.ts';
 
 /** The last counter an operation takes: an insertion of text takes one per character. */
 function lastCounter(operation: Operation): number {
   return operation.id.counter + (operation.type === 'insertText' ? characterCount(operation.text) - 1 : 0);
+}
+
+/** The ids an operation refers to, as ranges of the counters of one replica. */
+function references(operation: Operation): IdRange[] {
+  const one = (id: Id | null | undefined): IdRange[] => (id ? [{ replica: id.replica, counter: id.counter, length: 1 }] : []);
+  switch (operation.type) {
+    case 'insertBlock':
+      return [...one(operation.at.parent), ...one(operation.place.parent)];
+    case 'updateBlock':
+    case 'deleteBlock':
+      return one(operation.block);
+    case 'moveBlock':
+      return [...one(operation.block), ...one(operation.place.parent)];
+    case 'joinBlock':
+      return [...one(operation.block), ...one(operation.at.parent)];
+    case 'insertText':
+      return one(operation.at.parent);
+    case 'deleteText':
+      return [...operation.ranges];
+    case 'setMark':
+      return [...one(operation.start.element), ...one(operation.end?.element)];
+  }
+}
+
+/**
+ * Whether `operation` builds on one of `refused`: it refers to the id of one of them, or to an id
+ * one of them inserted, such as a character of its text. Its author made it on a replica that held
+ * them, so it is refused with them.
+ */
+export function buildsOn(operation: Operation, refused: readonly Operation[]): boolean {
+  return references(operation).some((range) =>
+    refused.some((other) => other.id.replica === range.replica && other.id.counter < range.counter + range.length && range.counter <= lastCounter(other)),
+  );
 }
 
 /**
