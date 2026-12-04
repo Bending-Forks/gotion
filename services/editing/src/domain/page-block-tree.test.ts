@@ -1,0 +1,391 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { keyBetween, PROTOCOL_VERSION, Replica, type BlockContent, type Id, type Operation, type ShownBlock, type TreePlace } from '@gotion/crdt';
+import { PageBlockTree, PageBlockTreeError, type BlockEvent } from './page-block-tree.ts';
+
+const version = PROTOCOL_VERSION;
+const TEXT: BlockContent = { type: 'text' };
+const PAGE = '1e7a3c5b-9d2f-4a6e-8c1b-3f5d7a9e2c41';
+const SUB = '2c4e6a8b-1d3f-4b5c-9e7a-0f2d4c6e8a52';
+const OTHER_SUB = '3d5f7b9c-2e4a-4c6d-8f1b-1a3c5e7d9b63';
+const pageBlock = (subPage: string): BlockContent => ({ type: 'pageBlock', subPage });
+
+// A collaborator who makes operations on the replica of their client, as the client does, and
+// receives those that Editing accepted.
+class Author {
+  readonly replica = new Replica();
+  readonly #number: number;
+  #counter = 0;
+
+  constructor(number: number) {
+    this.#number = number;
+  }
+
+  receive(...operations: Operation[]): void {
+    for (const operation of operations) {
+      this.replica.apply(operation);
+      this.#counter = Math.max(this.#counter, operation.id.counter + (operation.type === 'insertText' ? [...operation.text].length - 1 : 0));
+    }
+  }
+
+  insertBlock(after: Id | null, place: TreePlace, content: BlockContent = TEXT): Operation & { type: 'insertBlock' } {
+    const at = this.replica.positionAfter(after);
+    return this.#make((id) => ({ type: 'insertBlock', version, id, at, place, content }));
+  }
+
+  type(after: Id, text: string): Operation & { type: 'insertText' } {
+    const at = this.replica.positionAfter(after);
+    return this.#make((id) => ({ type: 'insertText', version, id, at, text }));
+  }
+
+  update(block: Id, content: BlockContent): Operation {
+    return this.#make((id) => ({ type: 'updateBlock', version, id, block, content }));
+  }
+
+  move(block: Id, place: TreePlace): Operation {
+    return this.#make((id) => ({ type: 'moveBlock', version, id, block, place }));
+  }
+
+  deleteBlock(block: Id): Operation {
+    return this.#make((id) => ({ type: 'deleteBlock', version, id, block }));
+  }
+
+  /** Joins `block` to the block before, with its join point right after `after`. */
+  join(block: Id, after: Id): Operation {
+    const at = this.replica.positionAfter(after);
+    return this.#make((id) => ({ type: 'joinBlock', version, id, block, at }));
+  }
+
+  #make<T extends Operation>(build: (id: Id) => T): T {
+    const operation = build({ replica: this.#number, counter: this.#counter + 1 });
+    this.receive(operation);
+    return operation;
+  }
+}
+
+/**
+ * The tree of a page in Editing, with Alice who typed one block per name at the top of the page,
+ * one after the other, and Bob who received them. `nested` names the blocks to nest under the
+ * nearest block before them that is not nested. Each block is named by its text.
+ */
+function page(names: readonly string[], nested: readonly string[] = []) {
+  const tree = new PageBlockTree(PAGE);
+  const alice = new Author(1);
+  const bob = new Author(2);
+  const blocks = new Map<string, Id>();
+  const ends = new Map<string, Id>();
+  let after: Id | null = null;
+  let key: string | null = null;
+  let top: Id | null = null;
+  for (const name of names) {
+    key = keyBetween(key, null);
+    const block = alice.insertBlock(after, { parent: nested.includes(name) ? top : null, key });
+    const text = alice.type(block.id, name);
+    tree.apply(block);
+    tree.apply(text);
+    bob.receive(block, text);
+    blocks.set(name, block.id);
+    after = { replica: 1, counter: text.id.counter + [...name].length - 1 };
+    ends.set(name, after);
+    top = nested.includes(name) ? top : block.id;
+  }
+  const find = (map: ReadonlyMap<string, Id>, name: string): Id => {
+    const found = map.get(name);
+    assert.ok(found, name);
+    return found;
+  };
+  return {
+    tree,
+    alice,
+    bob,
+    block: (name: string): Id => find(blocks, name),
+    end: (name: string): Id => find(ends, name),
+    /** The id of the character at `index` of the text of the block named `name`. */
+    char: (name: string, index: number): Id => ({ replica: 1, counter: find(blocks, name).counter + 1 + index }),
+    /** The name of the block `id`. */
+    name: (id: Id): string => [...blocks].find(([, block]) => block.counter === id.counter && block.replica === id.replica)?.[0] ?? `${id.replica}:${id.counter}`,
+  };
+}
+
+type Shown = readonly (string | Shown)[];
+
+/** The text of each block shown, followed by the blocks nested in it, if any, in an array. */
+function texts(blocks: readonly ShownBlock[]): Shown {
+  return blocks.flatMap((block) => {
+    const text = block.text.map((span) => span.text).join('');
+    return block.children.length === 0 ? [text] : [text, texts(block.children)];
+  });
+}
+
+/**
+ * Applies `operation` and checks that the tree refuses it and stays as it was; then its author, if
+ * given, withdraws it, as the client does on a refusal.
+ */
+function refused(tree: PageBlockTree, operation: Operation, author?: Author): void {
+  const shown = tree.blocks();
+  assert.throws(() => tree.apply(operation), PageBlockTreeError);
+  assert.deepEqual(tree.blocks(), shown);
+  author?.replica.withdraw([operation]);
+}
+
+/** The events as their types and the names of their blocks, with the page blocks deleted with them. */
+function named(events: readonly BlockEvent[], name: (id: Id) => string): string[] {
+  return events.map((event) =>
+    event.type === 'BlockDeleted' ? `${event.type} ${name(event.blockId)} [${event.pageBlocks.map((block) => name(block.blockId)).join(' ')}]` : `${event.type} ${name(event.blockId)}`,
+  );
+}
+
+describe('Page Block Tree, the rules it checks', () => {
+  test('an update that turns a block into a page block is refused', () => {
+    const p = page(['Review']);
+    refused(p.tree, p.alice.update(p.block('Review'), pageBlock(SUB)), p.alice);
+  });
+
+  test('a page block is never updated, not even with the same sub-page', () => {
+    const p = page(['red']);
+    const block = p.alice.insertBlock(p.end('red'), { parent: null, key: 'a5' }, pageBlock(SUB));
+    p.tree.apply(block);
+
+    refused(p.tree, p.alice.update(block.id, TEXT), p.alice);
+    refused(p.tree, p.alice.update(block.id, pageBlock(SUB)), p.alice);
+  });
+
+  test('a page block is refused when its sub-page is held by another page block of the tree or is not a UUID in lower case', () => {
+    const p = page(['red']);
+    const first = p.bob.insertBlock(p.end('red'), { parent: null, key: 'a5' }, pageBlock(SUB));
+    p.tree.apply(first);
+    p.alice.receive(first);
+
+    refused(p.tree, p.alice.insertBlock(first.id, { parent: null, key: 'a6' }, pageBlock(SUB)), p.alice);
+    refused(p.tree, p.alice.insertBlock(first.id, { parent: null, key: 'a6' }, pageBlock(OTHER_SUB.toUpperCase())), p.alice);
+    refused(p.tree, p.alice.insertBlock(first.id, { parent: null, key: 'a6' }, pageBlock('workspace-1/page-2')), p.alice);
+  });
+
+  test('an update, a move, a deletion or a join of a deleted block, or of a block nested in one, is refused', () => {
+    const p = page(['Method', 'Step 1', 'Result'], ['Step 1']);
+    const deleted = p.alice.deleteBlock(p.block('Method'));
+    p.tree.apply(deleted);
+
+    for (const block of [p.block('Method'), p.block('Step 1')]) {
+      refused(p.tree, p.bob.update(block, { type: 'heading', level: 2 }), p.bob);
+      refused(p.tree, p.bob.move(block, { parent: null, key: 'a5' }), p.bob);
+      refused(p.tree, p.bob.deleteBlock(block), p.bob);
+    }
+    refused(p.tree, p.bob.join(p.block('Step 1'), p.end('Result')), p.bob);
+  });
+
+  test('an insertion or a move under a deleted block, or under a block nested in one, is refused', () => {
+    const p = page(['Method', 'Step 1', 'Result'], ['Step 1']);
+    p.tree.apply(p.alice.deleteBlock(p.block('Method')));
+
+    for (const parent of [p.block('Method'), p.block('Step 1')]) {
+      refused(p.tree, p.bob.insertBlock(p.end('Result'), { parent, key: 'a5' }), p.bob);
+      refused(p.tree, p.bob.move(p.block('Result'), { parent, key: 'a5' }), p.bob);
+    }
+  });
+
+  test('text typed in a deleted block is accepted and stays hidden', () => {
+    const p = page(['red', 'green']);
+    p.tree.apply(p.alice.deleteBlock(p.block('green')));
+
+    assert.deepEqual(p.tree.apply(p.bob.type(p.end('green'), '!')), []);
+    assert.deepEqual(texts(p.tree.blocks()), ['red']);
+  });
+
+  test('a move that would nest a block under itself or under a block nested in it is refused, and the tree stays unchanged', () => {
+    const p = page(['Method', 'Step 1'], ['Step 1']);
+    refused(p.tree, p.alice.move(p.block('Method'), { parent: p.block('Step 1'), key: 'a0' }), p.alice);
+    refused(p.tree, p.alice.move(p.block('Method'), { parent: p.block('Method'), key: 'a0' }), p.alice);
+    assert.deepEqual(texts(p.tree.blocks()), ['Method', ['Step 1']]);
+  });
+
+  test('of two concurrent moves that close a cycle, the one that arrives second is refused, whichever has the greater id', () => {
+    for (const second of ['smaller', 'greater']) {
+      const p = page(['a', 'b']);
+      const x = p.alice.move(p.block('a'), { parent: p.block('b'), key: 'a0' });
+      const y = p.bob.move(p.block('b'), { parent: p.block('a'), key: 'a0' });
+      const [first, arriving] = second === 'greater' ? [x, y] : [y, x];
+
+      p.tree.apply(first);
+      refused(p.tree, arriving);
+      assert.deepEqual(texts(p.tree.blocks()), first === x ? ['b', ['a']] : ['a', ['b']], second);
+    }
+  });
+
+  test('joining a page block is refused', () => {
+    const p = page(['red']);
+    const block = p.alice.insertBlock(p.end('red'), { parent: null, key: 'a5' }, pageBlock(SUB));
+    p.tree.apply(block);
+
+    refused(p.tree, p.alice.join(block.id, p.end('red')), p.alice);
+  });
+
+  test('a join point with no block that holds text before it is refused', () => {
+    const tree = new PageBlockTree(PAGE);
+    const alice = new Author(1);
+    const top = alice.insertBlock(null, { parent: null, key: 'a0' }, pageBlock(SUB));
+    const block = alice.insertBlock(top.id, { parent: null, key: 'a1' });
+    for (const operation of [top, block, alice.type(block.id, 'red')]) {
+      tree.apply(operation);
+    }
+
+    refused(tree, alice.join(block.id, top.id), alice);
+  });
+
+  test('a join of a block already joined is refused, whichever join has the greater id', () => {
+    for (const second of ['smaller', 'greater']) {
+      const p = page(['Hello', 'world']);
+      const a = p.alice.join(p.block('world'), p.end('Hello'));
+      const b = p.bob.join(p.block('world'), p.end('Hello'));
+      const [first, arriving] = second === 'greater' ? [a, b] : [b, a];
+
+      p.tree.apply(first);
+      refused(p.tree, arriving);
+      assert.deepEqual(texts(p.tree.blocks()), ['Helloworld'], second);
+    }
+  });
+
+  test('a join that would show the text of a block inside itself is refused, whichever join has the greater id', () => {
+    for (const second of ['smaller', 'greater']) {
+      const p = page(['red', 'green', 'blue']);
+      const moved = p.alice.move(p.block('blue'), { parent: null, key: keyBetween('a0', 'a1') });
+      p.tree.apply(moved);
+      p.bob.receive(moved);
+      const a = p.alice.join(p.block('green'), p.end('blue'));
+      const b = p.bob.join(p.block('blue'), p.end('green'));
+      const [first, arriving] = second === 'greater' ? [a, b] : [b, a];
+
+      p.tree.apply(first);
+      refused(p.tree, arriving);
+      assert.deepEqual(texts(p.tree.blocks()), first === a ? ['red', 'bluegreen'] : ['red', 'greenblue'], second);
+    }
+  });
+
+  test('a block inserted in the text of a deleted block is refused, and so is what builds on it', () => {
+    const p = page(['Hello', 'world']);
+    p.tree.apply(p.alice.deleteBlock(p.block('world')));
+    const divided = p.bob.insertBlock(p.char('world', 1), { parent: null, key: 'a2' });
+
+    refused(p.tree, divided);
+    refused(p.tree, p.bob.type(divided.id, '!'));
+  });
+
+  test('a block divided before the deletion of the block arrives keeps its text, and only the deleted block gets a Block Deleted', () => {
+    const p = page(['Hello', 'world']);
+    const divided = p.bob.insertBlock(p.char('world', 1), { parent: null, key: 'a2' });
+    p.tree.apply(divided);
+
+    assert.deepEqual(named(p.tree.apply(p.alice.deleteBlock(p.block('world'))), p.name), ['BlockDeleted world []']);
+    assert.deepEqual(texts(p.tree.blocks()), ['Hello', 'rld']);
+  });
+
+  test('a block inserted where it takes no text of a deleted block is accepted', () => {
+    const p = page(['Hello', 'world', 'foo']);
+    const deleted = p.alice.deleteBlock(p.block('world'));
+    p.tree.apply(deleted);
+    p.bob.receive(deleted);
+
+    assert.deepEqual(p.tree.apply(p.bob.insertBlock(p.end('world'), { parent: null, key: keyBetween('a1', 'a2') })), []);
+    assert.deepEqual(texts(p.tree.blocks()), ['Hello', '', 'foo']);
+  });
+
+  test('an operation that names what the page does not hold is refused, and so is a deletion of text that covers a marker', () => {
+    const p = page(['red']);
+    const missing: Id = { replica: 9, counter: 1 };
+    refused(p.tree, { type: 'updateBlock', version, id: { replica: 1, counter: 49 }, block: missing, content: TEXT });
+    refused(p.tree, { type: 'deleteText', version, id: { replica: 1, counter: 50 }, ranges: [{ ...p.block('red'), length: 1 }] });
+    refused(p.tree, { type: 'insertText', version, id: { replica: 1, counter: 51 }, at: { parent: missing, side: 'right' }, text: '!' });
+  });
+});
+
+describe('Page Block Tree, the events it derives from the effect of an operation', () => {
+  test('inserting a page block emits Block Inserted with its sub-page, inserting another block nothing', () => {
+    const p = page(['red']);
+    const block = p.alice.insertBlock(p.end('red'), { parent: null, key: 'a5' }, pageBlock(SUB));
+
+    assert.deepEqual(p.tree.apply(block), [{ type: 'BlockInserted', pageId: PAGE, blockId: block.id, subPage: SUB }]);
+    assert.deepEqual(p.tree.apply(p.alice.insertBlock(block.id, { parent: null, key: 'a6' })), []);
+  });
+
+  test('moving a page block emits Block Moved, a move that leaves it where it is or moves another block nothing', () => {
+    const p = page(['red', 'green']);
+    const block = p.alice.insertBlock(p.end('green'), { parent: null, key: 'a5' }, pageBlock(SUB));
+    p.tree.apply(block);
+    p.bob.receive(block);
+    const x = p.alice.move(block.id, { parent: p.block('red'), key: 'a0' });
+    const y = p.bob.move(block.id, { parent: p.block('green'), key: 'a0' });
+
+    assert.deepEqual(p.tree.apply(y), [{ type: 'BlockMoved', pageId: PAGE, blockId: block.id, subPage: SUB }]);
+    assert.deepEqual(p.tree.apply(x), [], 'the move with the greater id keeps the block where it put it');
+    assert.deepEqual(p.tree.apply(p.alice.move(p.block('red'), { parent: null, key: 'a9' })), []);
+  });
+
+  test('deleting a block emits a Block Deleted for it and for each block nested in it, each with the page blocks deleted with it', () => {
+    const p = page(['Method', 'Step 1', 'Step 2', 'Result'], ['Step 1', 'Step 2']);
+    const sub = p.alice.insertBlock(p.end('Step 2'), { parent: p.block('Step 2'), key: 'a0' }, pageBlock(SUB));
+    p.tree.apply(sub);
+    const name = (id: Id): string => (id.counter === sub.id.counter && id.replica === sub.id.replica ? 'sub' : p.name(id));
+
+    assert.deepEqual(named(p.tree.apply(p.alice.deleteBlock(p.block('Method'))), name), [
+      'BlockDeleted Method [sub]',
+      'BlockDeleted Step 1 []',
+      'BlockDeleted Step 2 [sub]',
+      'BlockDeleted sub [sub]',
+    ]);
+    assert.deepEqual(texts(p.tree.blocks()), ['Result']);
+  });
+
+  test('deleting a block emits a Block Deleted for each block whose text it shows, through every join, but not for the blocks nested in them', () => {
+    const p = page(['red', 'green', 'blue', 'pink']);
+    for (const operation of [
+      p.alice.move(p.block('pink'), { parent: p.block('green'), key: 'a0' }),
+      p.alice.join(p.block('green'), p.end('red')),
+      p.alice.join(p.block('blue'), p.end('green')),
+    ]) {
+      p.tree.apply(operation);
+    }
+    assert.deepEqual(texts(p.tree.blocks()), ['redgreenblue', 'pink']);
+
+    assert.deepEqual(named(p.tree.apply(p.alice.deleteBlock(p.block('red'))), p.name), ['BlockDeleted red []', 'BlockDeleted green []', 'BlockDeleted blue []']);
+    assert.deepEqual(texts(p.tree.blocks()), ['pink']);
+  });
+
+  test('a join to a block deleted before it arrives emits a Block Deleted for the joined block', () => {
+    const p = page(['red', 'green']);
+    p.tree.apply(p.alice.deleteBlock(p.block('red')));
+
+    assert.deepEqual(named(p.tree.apply(p.bob.join(p.block('green'), p.end('red'))), p.name), ['BlockDeleted green []']);
+    assert.deepEqual(texts(p.tree.blocks()), []);
+  });
+
+  test('deleting the old parent of a joined block emits no Block Deleted for it, since its text shows elsewhere', () => {
+    const p = page(['red', 'green', 'blue'], ['blue']);
+    p.tree.apply(p.alice.join(p.block('blue'), p.end('red')));
+
+    assert.deepEqual(named(p.tree.apply(p.alice.deleteBlock(p.block('green'))), p.name), ['BlockDeleted green []']);
+    assert.deepEqual(texts(p.tree.blocks()), ['redblue']);
+  });
+
+  test('an update changes the type of a block, which keeps its id and its place, and emits nothing', () => {
+    const p = page(['Question', 'Method', 'Result']);
+    const shown = p.tree.blocks();
+
+    assert.deepEqual(p.tree.apply(p.alice.update(p.block('Method'), { type: 'heading', level: 2 })), []);
+    const updated = p.tree.blocks();
+    assert.deepEqual(
+      updated.map((block) => [block.block, block.content.type]),
+      shown.map((block) => [block.block, block.block === p.block('Method') ? 'heading' : 'text']),
+    );
+  });
+
+  test('deleting the tree emits Block Tree Deleted with the page blocks it still holds', () => {
+    const p = page(['red', 'green']);
+    const kept = p.alice.insertBlock(p.end('red'), { parent: null, key: keyBetween('a0', 'a1') }, pageBlock(SUB));
+    const gone = p.alice.insertBlock(p.end('green'), { parent: p.block('green'), key: 'a0' }, pageBlock(OTHER_SUB));
+    for (const operation of [kept, gone, p.alice.deleteBlock(p.block('green'))]) {
+      p.tree.apply(operation);
+    }
+
+    assert.deepEqual(p.tree.delete(), { pageId: PAGE, pageBlocks: [{ blockId: kept.id, subPage: SUB }] });
+  });
+});

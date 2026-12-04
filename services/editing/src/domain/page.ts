@@ -32,7 +32,7 @@ const ICON = /^[A-Z][A-Za-z0-9]{0,63}$/;
 // The characters RFC 3986 allows in a URI, with a % only before a percent-encoded byte: no space, no backslash, and no NUL, which PostgreSQL could not store either.
 const COVER = /^https?:\/\/(?:[\w\-.~:/?#[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+$/;
 // The form crypto.randomUUID and PostgreSQL write, so that an id has one spelling only.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function checked({ title, icon, cover }: PageMetadata): PageMetadata {
   // A character is a code point, as maxLength counts it in the contract.
