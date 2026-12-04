@@ -83,6 +83,7 @@ const notificationsOf = `-- name: NotificationsOf :many
 SELECT id, recipient, subject, workspace_id, by_user, page_id, thread_id, comment_id, status, raised_at FROM notifications WHERE recipient = $1 ORDER BY raised_at DESC, id
 `
 
+// shortcut: every notification of the user in one answer, with no pages; page them once users keep many.
 func (q *Queries) NotificationsOf(ctx context.Context, recipient string) ([]Notification, error) {
 	rows, err := q.db.Query(ctx, notificationsOf, recipient)
 	if err != nil {
