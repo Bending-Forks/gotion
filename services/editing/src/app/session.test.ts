@@ -12,15 +12,19 @@ type Message =
   | { type: 'refused'; ids: readonly Id[]; reason: RefusalReason }
   | { type: 'closed'; reason: CloseReason };
 
-// A connection that records what the session sends it.
+// A connection that records what the session sends it; it stays open until the test or the session closes it.
 function connection() {
   const messages: Message[] = [];
-  const recorder: Connection = {
+  const recorder: Connection & { open: boolean } = {
+    open: true,
     joined: (replica, seq, snapshot) => void messages.push({ type: 'joined', replica, seq, snapshot }),
     ack: (id, seq) => void messages.push({ type: 'ack', id, seq }),
     relayed: (seq, operation) => void messages.push({ type: 'relayed', seq, operation }),
     refused: (ids, reason) => void messages.push({ type: 'refused', ids, reason }),
-    close: (reason) => void messages.push({ type: 'closed', reason }),
+    close: (reason) => {
+      recorder.open = false;
+      messages.push({ type: 'closed', reason });
+    },
   };
   return { connection: recorder, messages, of: <T extends Message['type']>(type: T) => messages.filter((m): m is Extract<Message, { type: T }> => m.type === type) };
 }
@@ -101,6 +105,42 @@ describe('Join session', () => {
 
     assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(1, 1)] }]);
     assert.deepEqual(ahead.messages, [{ type: 'joined', replica: 3, seq: 1, snapshot: [block(1, 1)] }]);
+  });
+
+  test('closes every connection of the page as unavailable when the log holds operations past the seq of the session, and the next join replays the log', async () => {
+    const { sessions, entries, failures } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    entries.push({ seq: 1, operation: block(9, 1) });
+
+    const late = connection();
+    assert.equal(await session.join(late.connection, BOB, PAGE, undefined), undefined);
+
+    assert.deepEqual(late.messages, [{ type: 'closed', reason: 'unavailable' }]);
+    assert.deepEqual(alice.messages.slice(1), [{ type: 'closed', reason: 'unavailable' }]);
+    assert.equal(failures.length, 1);
+    const again = await joined(session, ALICE, { replica: 1, seq: 0 });
+    assert.deepEqual(again.messages, [
+      { type: 'joined', replica: 1, seq: 1, snapshot: undefined },
+      { type: 'relayed', seq: 1, operation: block(9, 1) },
+    ]);
+  });
+
+  test('a rejoin whose connection closed before its turn leaves the open connection of the replica alone', async () => {
+    const { sessions } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+
+    const gone = connection();
+    const joining = session.join(gone.connection, ALICE, PAGE, { replica: 1, seq: 0 });
+    gone.connection.open = false;
+
+    assert.equal(await joining, undefined);
+    assert.deepEqual(gone.messages, []);
+    assert.equal(alice.connection.open, true);
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    assert.deepEqual(alice.messages.at(-1), { type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 });
   });
 });
 
@@ -213,6 +253,22 @@ describe('Submit edit', () => {
     assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'malformed' });
   });
 
+  test('a connection closed as malformed leaves at once: its operations queued after it never reach the log', async () => {
+    const { sessions, entries } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    await alice.participant.submit(block(1, 1));
+    await settled();
+
+    await alice.participant.submit({ ...block(1, 1), content: { type: 'heading', level: 2 } });
+    await alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'x'));
+    await settled();
+
+    assert.equal(entries.length, 1);
+    assert.deepEqual(bob.messages.slice(1), [{ type: 'relayed', seq: 1, operation: block(1, 1) }]);
+  });
+
   test('hands the events of an operation on only once it is in the log', async () => {
     const { sessions, control, events } = memoryPorts();
     const session = sessions();
@@ -305,10 +361,14 @@ test('Leave session: a replica that left gets no more operations, and its own qu
   const bob = await joined(session, BOB);
 
   await bob.participant.submit(block(2, 1));
-  bob.participant.leave();
+  let left = false;
+  const leaving = bob.participant.leave().then(() => (left = true));
+  assert.equal(left, false);
   await alice.participant.submit(text(1, 2, { replica: 2, counter: 1 }, 'x'));
-  await settled();
+  await leaving;
 
+  assert.deepEqual(bob.messages.slice(1), [{ type: 'ack', id: { replica: 2, counter: 1 }, seq: 1 }], 'Leave session resolves after the ack of the operation before it');
+  await settled();
   assert.equal(entries.length, 2);
   assert.deepEqual(bob.messages.slice(1), [{ type: 'ack', id: { replica: 2, counter: 1 }, seq: 1 }]);
 });

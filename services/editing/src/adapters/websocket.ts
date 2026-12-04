@@ -8,21 +8,30 @@ import { problem } from './http.ts';
 // Any case: the ids are then read in lower case, the one spelling the pages are stored with.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The bounds of a connection, in bytes: the largest message Editing reads, and what may wait to be sent to a client before Editing closes its connection. */
-export type SessionLimits = { maxPayload: number; maxBuffered: number };
+/**
+ * The bounds of a session: the largest message Editing reads and what may wait to be sent to a
+ * client, in bytes, and the operations that may wait in the queue of a page, which also bounds the
+ * messages that wait on one connection. Past any of them Editing closes the connection.
+ */
+export type SessionLimits = { maxPayload: number; maxBuffered: number; maxWaiting: number };
 
-export const SESSION_LIMITS: SessionLimits = { maxPayload: 1024 * 1024, maxBuffered: 1024 * 1024 };
+export const SESSION_LIMITS: SessionLimits = { maxPayload: 1024 * 1024, maxBuffered: 1024 * 1024, maxWaiting: 1000 };
 
 /** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. */
 function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void } {
   const close = (reason: keyof typeof CLOSE_CODES) => socket.close(CLOSE_CODES[reason]);
   const send = (message: ServerMessage) => {
     if (socket.readyState !== socket.OPEN) return;
+    const text = encodeServerMessage(message);
     // A client that reads too slowly would make Editing hold ever more of its messages: it joins again later instead.
-    if (socket.bufferedAmount > maxBuffered) return close('unavailable');
-    socket.send(encodeServerMessage(message));
+    // A message goes alone whatever its size, so the snapshot of a long page still reaches a client that has nothing waiting.
+    if (socket.bufferedAmount > 0 && socket.bufferedAmount + Buffer.byteLength(text) > maxBuffered) return close('unavailable');
+    socket.send(text);
   };
   return {
+    get open() {
+      return socket.readyState === socket.OPEN;
+    },
     joined: (replica, seq, snapshot) => send({ type: 'sessionJoined', replica, seq, ...(snapshot && { snapshot: { operations: snapshot } }) }),
     ack: (id, seq) => send({ type: 'ack', id, seq }),
     relayed: (seq, operation) => send({ type: 'relayed', seq, operation }),
@@ -58,6 +67,7 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
         let joined = false;
         let participant: Participant | undefined;
         let steps: Promise<unknown> = Promise.resolve();
+        let waiting = 0;
         const then = (step: () => unknown) => {
           steps = steps.then(step).catch((err: unknown) => {
             request.log.error({ err, page }, 'the session of a connection failed');
@@ -66,8 +76,11 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
         };
 
         // Attached at once, so no message is lost while an earlier one is handled.
-        socket.on('message', (data, isBinary) =>
+        socket.on('message', (data, isBinary) => {
+          // The messages wait here while Join session or the role of an earlier operation is asked.
+          if (++waiting > limits.maxWaiting) return connection.close('unavailable');
           then(async () => {
+            waiting--;
             if (socket.readyState !== socket.OPEN) return;
             let message: ClientMessage;
             try {
@@ -85,12 +98,14 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
             } else if (message.type === 'submitEdit') {
               await participant.submit(message.operation);
             } else {
-              participant.leave();
+              const leaving = participant;
               participant = undefined;
+              // The operations submitted before Leave session get their ack before the connection closes.
+              await leaving.leave();
               socket.close(1000);
             }
-          }),
-        );
+          });
+        });
         socket.on('close', () => then(() => participant?.leave()));
       },
     );

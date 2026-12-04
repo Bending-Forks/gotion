@@ -4,7 +4,7 @@ import { PageBlockTree, PageBlockTreeError, type BlockEvent } from '../domain/pa
 import { sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
 import { RolesUnavailableError, type AccessLookupService, type UserId } from './access.ts';
 import type { PageRepository } from './page-repository.ts';
-import { PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog } from './session-log.ts';
+import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog } from './session-log.ts';
 import { checkNewSubPage } from './submit-edit.ts';
 
 /**
@@ -21,6 +21,8 @@ export type CloseReason = 'malformed' | 'forbidden' | 'replaced' | 'unavailable'
 
 /** The connection of one replica to the session of its page, on which the session answers it. */
 export interface Connection {
+  /** Whether the connection is still open: a join whose connection closed meanwhile takes no replica over. */
+  readonly open: boolean;
   /** Join session succeeded: the number of the replica, the last `seq` of the page, and the operations up to it on a first join. */
   joined(replica: ReplicaId, seq: Seq, snapshot: readonly Operation[] | undefined): void;
   /** An operation of the replica is in the session log at `seq`. */
@@ -48,8 +50,8 @@ export type Rejoin = { readonly replica: ReplicaId; readonly seq: Seq };
 export type Participant = {
   /** Submit edit: resolves once the operation is queued in the session of the page, in the order of the calls. */
   submit(operation: Operation): Promise<void>;
-  /** Leave session, after the operations already submitted. */
-  leave(): void;
+  /** Leave session, after the operations already submitted: resolves once the replica has left. */
+  leave(): Promise<void>;
 };
 
 export type SessionPorts = {
@@ -133,7 +135,14 @@ export class EditingSessions {
     }
     const open = this.#opened(page!);
     const { promise, resolve } = Promise.withResolvers<Participant | undefined>();
-    this.#enqueue(open, async () => resolve(await this.#join(open, connection, user, rejoin)));
+    void this.#enqueue(open, async () => {
+      // A join that fails leaves the connection with no participant.
+      try {
+        resolve(await this.#join(open, connection, user, rejoin));
+      } finally {
+        resolve(undefined);
+      }
+    });
     return promise;
   }
 
@@ -143,7 +152,7 @@ export class EditingSessions {
     if (!open) {
       const opened = new OpenPage(page.openSession());
       this.#open.set(page.id, opened);
-      this.#enqueue(opened, async () => {
+      void this.#enqueue(opened, async () => {
         opened.log = await PageLog.open(page.id, this.#ports.log, opened);
         await this.#replay(opened);
       });
@@ -175,13 +184,17 @@ export class EditingSessions {
     let logged: LoggedOperation[];
     try {
       resumed = rejoin !== undefined && rejoin.seq <= seq && (await this.#ports.replicas.userOf(page, rejoin.replica)) === user;
+      logged = await this.#ports.log.after(page, resumed ? rejoin!.seq : 0);
+      // The log goes past the seq of this instance: another instance has extended it, so this session is stale.
+      if ((logged.at(-1)?.seq ?? 0) > seq) throw new LogExtendedError(page, seq + 1);
       replica = resumed ? rejoin!.replica : await this.#ports.replicas.add(page, user);
-      logged = (await this.#ports.log.after(page, resumed ? rejoin!.seq : 0)).filter((entry) => entry.seq <= seq);
     } catch (err) {
-      this.#ports.failed(err);
       connection.close('unavailable');
+      if (err instanceof LogExtendedError) this.#discard(open, err);
+      else this.#ports.failed(err);
       return undefined;
     }
+    if (!connection.open) return undefined;
     open.connections.get(replica)?.close('replaced');
     open.connections.set(replica, connection);
     open.session.join(replica, user);
@@ -198,7 +211,7 @@ export class EditingSessions {
         const allowed = await allows(this.#ports.access.canChange(user, open.session.workspace));
         if (open.waiting >= this.#ports.maxWaiting) return connection.close('unavailable');
         open.waiting++;
-        this.#enqueue(open, async () => {
+        void this.#enqueue(open, async () => {
           open.waiting--;
           await this.#submit(open, connection, replica, operation, allowed);
         });
@@ -220,7 +233,12 @@ export class EditingSessions {
       // Submitted again after a reconnect: acknowledged again, without checking it again, if the log has the same operation.
       const logged = await this.#ports.log.find(session.page, operation.id);
       if (!logged) return connection.refused([operation.id], 'invalid');
-      if (!sameOperation(logged.operation, operation)) return connection.close('malformed');
+      if (!sameOperation(logged.operation, operation)) {
+        // Out of the protocol: the replica leaves at once, so none of its operations queued after this one runs.
+        open.connections.delete(replica);
+        session.leave(replica);
+        return connection.close('malformed');
+      }
       return connection.ack(operation.id, logged.seq);
     }
     session.record(operation);
@@ -246,9 +264,10 @@ export class EditingSessions {
     for (const event of events) this.#ports.events(event);
   }
 
-  /** Runs `command` after the commands of the page queued before it; a failure discards the session. */
-  #enqueue(open: OpenPage, command: () => Promise<void>): void {
+  /** Runs `command` after the commands of the page queued before it; a failure discards the session. Resolves once it has run. */
+  #enqueue(open: OpenPage, command: () => Promise<void>): Promise<void> {
     open.queue = open.queue.then(command).catch((err: unknown) => this.#discard(open, err));
+    return open.queue;
   }
 
   #discard(open: OpenPage, err: unknown): void {

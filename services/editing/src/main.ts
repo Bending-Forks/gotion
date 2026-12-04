@@ -12,7 +12,7 @@ import { createPool, migrate } from './adapters/postgres.ts';
 import { createReplicaRegistry } from './adapters/replica-store.ts';
 import { registerRestApi } from './adapters/rest.ts';
 import { createAccessCopy, createAccessLookup } from './adapters/roles.ts';
-import { registerSessions } from './adapters/websocket.ts';
+import { registerSessions, SESSION_LIMITS } from './adapters/websocket.ts';
 import { EditingSessions } from './app/session.ts';
 
 const config = readConfig(process.env);
@@ -36,7 +36,7 @@ const sessions = new EditingSessions({
   replicas: createReplicaRegistry(pool),
   events: publishBlockEvents(kafka.publish, app.log),
   failed: (err) => app.log.error({ err }, 'a session of a page failed'),
-  maxWaiting: 1000,
+  maxWaiting: SESSION_LIMITS.maxWaiting,
 });
 registerSessions(app, sessions);
 app.addHook('onClose', async () => {

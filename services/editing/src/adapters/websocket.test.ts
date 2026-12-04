@@ -4,7 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { CLOSE_CODES, decodeServerMessage, encodeClientMessage, type ClientMessage, type Operation, type ServerMessage } from '@gotion/crdt';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ALICE, BOB, block, memoryPorts, PAGE, STRANGER, text, VIEWER } from '../app/session-fixture.ts';
-import { registerSessions } from './websocket.ts';
+import { registerSessions, SESSION_LIMITS } from './websocket.ts';
 
 let app: FastifyInstance;
 let base: string;
@@ -179,6 +179,35 @@ test('Leave session ends the connection, and the replica gets no more operations
 
   assert.equal(bob.closed(), 1000);
   assert.equal(bob.messages.length, 1);
+});
+
+test('Leave session closes the connection only after the ack of the operations submitted before it', async () => {
+  const alice = await joined(ALICE);
+  fakes.control.hold = true;
+  alice.submit(block(1, 1));
+  alice.send({ type: 'leaveSession' });
+  await sleep(20);
+  assert.equal(alice.closed(), undefined);
+
+  fakes.control.release();
+  await alice.until(() => alice.closed() !== undefined);
+
+  assert.deepEqual(alice.messages.slice(1), [{ type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 }]);
+  assert.equal(alice.closed(), 1000);
+});
+
+test('a client whose messages pile up past the bound while the role of an operation is asked is closed as unavailable', async () => {
+  await app.close();
+  app = Fastify();
+  registerSessions(app, fakes.sessions(), { ...SESSION_LIMITS, maxWaiting: 2 });
+  base = (await app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http/, 'ws');
+  const alice = await joined(ALICE);
+  fakes.ports.access.canChange = () => new Promise(() => {});
+
+  for (let counter = 1; counter <= 4; counter++) alice.submit(block(1, counter));
+  await alice.until(() => alice.closed() !== undefined);
+
+  assert.equal(alice.closed(), CLOSE_CODES.unavailable);
 });
 
 test('the upgrade of a request without a user or with a page that is no UUID is refused with a Problem', async () => {
