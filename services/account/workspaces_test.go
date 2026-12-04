@@ -126,6 +126,7 @@ func TestWorkspaceCommandsOutsideTheSpecificationAreRefused(t *testing.T) {
 		{"create with a name of 101 characters", http.MethodPost, "/v1/workspaces", alice, `{"name":"` + strings.Repeat("a", 101) + `"}`},
 		{"create without a user", http.MethodPost, "/v1/workspaces", "", `{"name":"Lab"}`},
 		{"rename to an empty name", http.MethodPatch, "/v1/workspaces/" + research, alice, `{"name":""}`},
+		{"rename to a name with NUL", http.MethodPatch, "/v1/workspaces/" + research, alice, `{"name":"Lab\u0000notes"}`},
 		{"rename a workspace that is not a UUID", http.MethodPatch, "/v1/workspaces/research", alice, `{"name":"Lab notes"}`},
 		{"delete without a user", http.MethodDelete, "/v1/workspaces/" + research, "", ""},
 	} {

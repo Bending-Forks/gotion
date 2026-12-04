@@ -75,8 +75,7 @@ func (s *RenameWorkspace) Handle(ctx context.Context, id domain.WorkspaceID, use
 	if err != nil {
 		return err
 	}
-	role, err := roleOf(ctx, s.members, id, user)
-	if err != nil {
+	if err := checkAdmin(ctx, s.members, id, user); err != nil {
 		return err
 	}
 	return s.tx.InTransaction(ctx, id, func(ctx context.Context) error {
@@ -84,7 +83,8 @@ func (s *RenameWorkspace) Handle(ctx context.Context, id domain.WorkspaceID, use
 		if err != nil {
 			return err
 		}
-		if err := workspace.Rename(role, workspaceName); err != nil {
+		// No other context subscribes to Workspace Renamed, so Account does not publish it.
+		if _, err := workspace.Rename(workspaceName); err != nil {
 			return err
 		}
 		return s.workspaces.Save(ctx, workspace)
@@ -104,8 +104,7 @@ func NewDeleteWorkspace(workspaces WorkspaceRepository, publisher WorkspaceDelet
 }
 
 func (s *DeleteWorkspace) Handle(ctx context.Context, id domain.WorkspaceID, user domain.UserID) error {
-	role, err := roleOf(ctx, s.members, id, user)
-	if err != nil {
+	if err := checkAdmin(ctx, s.members, id, user); err != nil {
 		return err
 	}
 	return s.tx.InTransaction(ctx, id, func(ctx context.Context) error {
@@ -113,7 +112,7 @@ func (s *DeleteWorkspace) Handle(ctx context.Context, id domain.WorkspaceID, use
 		if err != nil {
 			return err
 		}
-		deleted, err := workspace.Delete(role)
+		deleted, err := workspace.Delete()
 		if err != nil {
 			return err
 		}
@@ -124,11 +123,14 @@ func (s *DeleteWorkspace) Handle(ctx context.Context, id domain.WorkspaceID, use
 	})
 }
 
-// roleOf asks Membership before the transaction, so no lock is held while it answers.
-func roleOf(ctx context.Context, members MembershipLookupService, workspace domain.WorkspaceID, user domain.UserID) (domain.Role, error) {
+// checkAdmin refuses a user who is not an Admin of the workspace, with domain.ErrNotAdmin. The role is held by Membership, so it is a precondition of the command, asked before the transaction so that no lock waits on Membership.
+func checkAdmin(ctx context.Context, members MembershipLookupService, workspace domain.WorkspaceID, user domain.UserID) error {
 	role, err := members.RoleOf(ctx, workspace, user)
 	if err != nil {
-		return "", fmt.Errorf("ask Membership for the role of %s in %s: %w", user, workspace, err)
+		return fmt.Errorf("ask Membership for the role of %s in %s: %w", user, workspace, err)
 	}
-	return role, nil
+	if role != domain.Admin {
+		return domain.ErrNotAdmin
+	}
+	return nil
 }

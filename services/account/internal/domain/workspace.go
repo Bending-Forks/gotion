@@ -10,7 +10,7 @@ type WorkspaceID string
 
 var (
 	ErrInvalidWorkspaceID   = errors.New("workspace ID must not be empty")
-	ErrInvalidWorkspaceName = errors.New("workspace name must not be blank and must be at most 100 characters")
+	ErrInvalidWorkspaceName = errors.New("workspace name must not be blank, must be at most 100 characters and must not contain NUL")
 	ErrWorkspaceNotFound    = errors.New("no such workspace")
 	ErrWorkspaceDeleted     = errors.New("the workspace is deleted")
 	ErrNotAdmin             = errors.New("only an Admin of the workspace may rename or delete it")
@@ -26,7 +26,7 @@ type WorkspaceName struct {
 }
 
 func NewWorkspaceName(name string) (WorkspaceName, error) {
-	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 100 || strings.TrimSpace(name) == "" {
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 100 || strings.TrimSpace(name) == "" || strings.ContainsRune(name, 0) {
 		return WorkspaceName{}, ErrInvalidWorkspaceName
 	}
 	return WorkspaceName{value: name}, nil
@@ -49,30 +49,22 @@ func (w *Workspace) ID() WorkspaceID     { return w.id }
 func (w *Workspace) Name() WorkspaceName { return w.name }
 func (w *Workspace) Deleted() bool       { return w.deleted }
 
-// administer refuses a command of someone who is not an Admin, and any command on a deleted workspace.
-func (w *Workspace) administer(role Role) error {
+// Rename is Rename workspace; only an Admin may issue it, which the application service checks first.
+func (w *Workspace) Rename(name WorkspaceName) (WorkspaceRenamed, error) {
 	switch {
 	case w.deleted:
-		return ErrWorkspaceDeleted
-	case role != Admin:
-		return ErrNotAdmin
-	}
-	return nil
-}
-
-// Rename is Rename workspace by a member with role.
-func (w *Workspace) Rename(role Role, name WorkspaceName) error {
-	if err := w.administer(role); err != nil {
-		return err
+		return WorkspaceRenamed{}, ErrWorkspaceDeleted
+	case name == WorkspaceName{}:
+		return WorkspaceRenamed{}, ErrInvalidWorkspaceName
 	}
 	w.name = name
-	return nil
+	return WorkspaceRenamed{WorkspaceID: w.id, Name: name}, nil
 }
 
-// Delete is Delete workspace by a member with role.
-func (w *Workspace) Delete(role Role) (WorkspaceDeleted, error) {
-	if err := w.administer(role); err != nil {
-		return WorkspaceDeleted{}, err
+// Delete is Delete workspace; only an Admin may issue it, which the application service checks first.
+func (w *Workspace) Delete() (WorkspaceDeleted, error) {
+	if w.deleted {
+		return WorkspaceDeleted{}, ErrWorkspaceDeleted
 	}
 	w.deleted = true
 	return WorkspaceDeleted{WorkspaceID: w.id}, nil
@@ -85,4 +77,9 @@ type WorkspaceCreated struct {
 
 type WorkspaceDeleted struct {
 	WorkspaceID WorkspaceID
+}
+
+type WorkspaceRenamed struct {
+	WorkspaceID WorkspaceID
+	Name        WorkspaceName
 }

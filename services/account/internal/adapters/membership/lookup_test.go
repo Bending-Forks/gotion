@@ -30,15 +30,15 @@ func roleOf(t *testing.T, server string) (domain.Role, error) {
 	return lookup.RoleOf(t.Context(), workspace, alice)
 }
 
-// answering is a Membership that answers every query with status and body.
-func answering(t *testing.T, status int, body string) string {
+// answering is a Membership that answers the role of alice in workspace with status and body, of type contentType.
+func answering(t *testing.T, status int, contentType, body string) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/internal/v1/workspaces/"+string(workspace)+"/members/"+string(alice)+"/role" {
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Type", contentType)
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
@@ -48,14 +48,14 @@ func answering(t *testing.T, status int, body string) string {
 
 func TestTheRoleOfAMember(t *testing.T) {
 	t.Parallel()
-	if role, err := roleOf(t, answering(t, http.StatusOK, `{"role":"Admin"}`)); err != nil || role != domain.Admin {
+	if role, err := roleOf(t, answering(t, http.StatusOK, "application/json", `{"role":"Admin"}`)); err != nil || role != domain.Admin {
 		t.Errorf("RoleOf = %q, %v; want Admin", role, err)
 	}
 }
 
 func TestNoRoleOfANonMemberAnswersAsAWorkspaceThatDoesNotExist(t *testing.T) {
 	t.Parallel()
-	if role, err := roleOf(t, answering(t, http.StatusNotFound, `{"title":"Not Found","status":404}`)); !errors.Is(err, domain.ErrWorkspaceNotFound) {
+	if role, err := roleOf(t, answering(t, http.StatusNotFound, "application/problem+json", `{"title":"Not Found","status":404}`)); !errors.Is(err, domain.ErrWorkspaceNotFound) {
 		t.Errorf("RoleOf = %q, %v; want ErrWorkspaceNotFound", role, err)
 	}
 }
@@ -73,12 +73,13 @@ func TestMembershipThatDoesNotAnswerIsUnavailable(t *testing.T) {
 	unreachable.Close()
 
 	for _, tc := range []struct{ name, server string }{
-		{"a failing Membership", answering(t, http.StatusInternalServerError, "down")},
+		{"a failing Membership", answering(t, http.StatusInternalServerError, "text/plain", "down")},
 		{"a slow Membership", slow.URL},
 		{"an unreachable Membership", unreachable.URL},
-		{"an answer without a role", answering(t, http.StatusOK, `{}`)},
-		{"a role Membership does not have", answering(t, http.StatusOK, `{"role":"Owner"}`)},
-		{"an answer outside the specification", answering(t, http.StatusConflict, `{}`)},
+		{"an answer without a role", answering(t, http.StatusOK, "application/json", `{}`)},
+		{"a role Membership does not have", answering(t, http.StatusOK, "application/json", `{"role":"Owner"}`)},
+		{"a 404 that is not a problem, as from a wrong MEMBERSHIP_URL", answering(t, http.StatusNotFound, "text/plain", "404 page not found")},
+		{"an answer outside the specification", answering(t, http.StatusConflict, "application/problem+json", `{"title":"Conflict","status":409}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

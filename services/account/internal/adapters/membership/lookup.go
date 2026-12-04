@@ -29,7 +29,7 @@ func NewLookup(server string, doer HttpRequestDoer) (*Lookup, error) {
 	return &Lookup{client: client}, nil
 }
 
-// RoleOf returns the role of user in workspace; any failure of the query, or an answer outside the specification, is app.ErrUnavailable, so the command is refused.
+// RoleOf returns the role of user in workspace, or domain.ErrWorkspaceNotFound when Membership answers that the user is not a member; any failure of the query, or an answer outside the specification, is app.ErrUnavailable, so the command is refused.
 func (l *Lookup) RoleOf(ctx context.Context, workspace domain.WorkspaceID, user domain.UserID) (domain.Role, error) {
 	ws, err := uuid.Parse(string(workspace))
 	if err != nil {
@@ -44,7 +44,8 @@ func (l *Lookup) RoleOf(ctx context.Context, workspace domain.WorkspaceID, user 
 		return "", fmt.Errorf("%w: role of %s in %s: %w", app.ErrUnavailable, user, workspace, err)
 	}
 	switch {
-	case resp.StatusCode() == http.StatusNotFound:
+	// Only the problem of Membership says the user is not a member: a bare 404 may come from a wrong MEMBERSHIP_URL.
+	case resp.StatusCode() == http.StatusNotFound && resp.ApplicationproblemJSON404 != nil:
 		return "", domain.ErrWorkspaceNotFound
 	case resp.StatusCode() != http.StatusOK || resp.JSON200 == nil || !resp.JSON200.Role.Valid():
 		return "", fmt.Errorf("%w: role of %s in %s: Membership answered %s %q", app.ErrUnavailable, user, workspace, resp.Status(), resp.Body)

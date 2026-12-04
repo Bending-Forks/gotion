@@ -22,7 +22,8 @@ func TestCreateWorkspaceRejectsInvalidNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, name := range []string{"", " \t\n\u00a0"} {
+	// PostgreSQL keeps no NUL in a text column.
+	for _, name := range []string{"", " \t\n\u00a0", "Lab\x00notes"} {
 		workspace, event, err := user.CreateWorkspace("workspace-id", name)
 		if !errors.Is(err, domain.ErrInvalidWorkspaceName) || workspace != nil || event != (domain.WorkspaceCreated{}) {
 			t.Fatalf("CreateWorkspace with name %q returned (%v, %+v, %v)", name, workspace, event, err)
@@ -39,52 +40,47 @@ func research(t *testing.T, deleted bool) *domain.Workspace {
 	return domain.RestoreWorkspace("workspace-id", name, deleted)
 }
 
-func TestAnAdminRenamesAWorkspace(t *testing.T) {
+func TestRenameAWorkspace(t *testing.T) {
 	t.Parallel()
 	workspace := research(t, false)
 	name, err := domain.NewWorkspaceName("Lab notes")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := workspace.Rename(domain.Admin, name); err != nil || workspace.Name() != name {
-		t.Fatalf("Rename = %v, name %q, want the workspace named Lab notes", err, workspace.Name())
+	renamed, err := workspace.Rename(name)
+	if err != nil || workspace.Name() != name || renamed != (domain.WorkspaceRenamed{WorkspaceID: "workspace-id", Name: name}) {
+		t.Fatalf("Rename = (%+v, %v), name %q, want Workspace Renamed to Lab notes", renamed, err, workspace.Name())
 	}
 }
 
-func TestAnAdminDeletesAWorkspace(t *testing.T) {
+func TestRenameRefusesANameThatWasNeverChecked(t *testing.T) {
 	t.Parallel()
 	workspace := research(t, false)
-	deleted, err := workspace.Delete(domain.Admin)
+	if renamed, err := workspace.Rename(domain.WorkspaceName{}); !errors.Is(err, domain.ErrInvalidWorkspaceName) || renamed != (domain.WorkspaceRenamed{}) || workspace.Name().String() != "Research" {
+		t.Fatalf("Rename = (%+v, %v), name %q, want ErrInvalidWorkspaceName and the name unchanged", renamed, err, workspace.Name())
+	}
+}
+
+func TestDeleteAWorkspace(t *testing.T) {
+	t.Parallel()
+	workspace := research(t, false)
+	deleted, err := workspace.Delete()
 	if err != nil || deleted != (domain.WorkspaceDeleted{WorkspaceID: "workspace-id"}) || !workspace.Deleted() {
 		t.Fatalf("Delete = (%+v, %v), deleted %v, want Workspace Deleted of the workspace", deleted, err, workspace.Deleted())
 	}
 }
 
-func TestWorkspaceAdministrationRefusals(t *testing.T) {
+func TestADeletedWorkspaceAcceptsNoFurtherCommand(t *testing.T) {
 	t.Parallel()
 	name, err := domain.NewWorkspaceName("Lab notes")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		rule    string
-		role    domain.Role
-		deleted bool
-		want    error
-	}{
-		{"an Editor neither renames nor deletes", "Editor", false, domain.ErrNotAdmin},
-		{"a Viewer neither renames nor deletes", "Viewer", false, domain.ErrNotAdmin},
-		{"a deleted workspace accepts no further command", domain.Admin, true, domain.ErrWorkspaceDeleted},
-	} {
-		t.Run(tc.rule, func(t *testing.T) {
-			t.Parallel()
-			workspace := research(t, tc.deleted)
-			if err := workspace.Rename(tc.role, name); !errors.Is(err, tc.want) || workspace.Name().String() != "Research" {
-				t.Errorf("Rename = %v, name %q, want %v and the name unchanged", err, workspace.Name(), tc.want)
-			}
-			if event, err := workspace.Delete(tc.role); !errors.Is(err, tc.want) || event != (domain.WorkspaceDeleted{}) || workspace.Deleted() != tc.deleted {
-				t.Errorf("Delete = (%+v, %v), want %v and the workspace unchanged", event, err, tc.want)
-			}
-		})
+	workspace := research(t, true)
+	if renamed, err := workspace.Rename(name); !errors.Is(err, domain.ErrWorkspaceDeleted) || renamed != (domain.WorkspaceRenamed{}) || workspace.Name().String() != "Research" {
+		t.Errorf("Rename = (%+v, %v), name %q, want ErrWorkspaceDeleted and the name unchanged", renamed, err, workspace.Name())
+	}
+	if deleted, err := workspace.Delete(); !errors.Is(err, domain.ErrWorkspaceDeleted) || deleted != (domain.WorkspaceDeleted{}) {
+		t.Errorf("Delete = (%+v, %v), want ErrWorkspaceDeleted", deleted, err)
 	}
 }
