@@ -30,10 +30,11 @@ function metadataOf(body: unknown): PageMetadata | undefined {
  */
 export function registerRestApi(app: FastifyInstance, { pages, access }: { pages: PageRepository; access: AccessLookupService }) {
   void app.register(async (api) => {
-    // A body Fastify refuses, such as malformed JSON, is answered as a Problem too.
-    api.setErrorHandler((err: FastifyError, _request, reply) => {
+    // A body Fastify refuses, such as malformed JSON, is answered as a Problem too; any other error is logged, and the client is told nothing of it.
+    api.setErrorHandler((err: FastifyError, request, reply) => {
       if (err.statusCode !== undefined && err.statusCode < 500) return problem(reply, err.statusCode, STATUS_CODES[err.statusCode] ?? 'Bad Request', err.message);
-      throw err;
+      request.log.error({ err }, 'the request failed');
+      return problem(reply, 500, 'Internal Server Error');
     });
 
     api.put<{ Params: { pageId: string } }>('/v1/pages/:pageId/metadata', async (request, reply) => {

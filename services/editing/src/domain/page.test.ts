@@ -72,6 +72,7 @@ describe('a page', () => {
     'a cover with a space': { title: '', cover: 'https://example.com/my cover.png' },
     'a cover with a backslash': { title: '', cover: 'https://example.com/a\\b.png' },
     'a cover with a character a URI does not allow': { title: '', cover: 'https://example.com/<cover>.png' },
+    'a cover with a second # in its fragment': { title: '', cover: 'https://example.com/cover.png#one#two' },
     'a cover with brackets outside the host': { title: '', cover: 'https://example.com/a[b].png' },
     'a cover with a malformed percent-encoding': { title: '', cover: 'https://example.com/cover%zz.png' },
     'a cover with a NUL': { title: '', cover: 'https://example.com/cover\u0000.png' },

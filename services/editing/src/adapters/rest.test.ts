@@ -29,7 +29,7 @@ const membership = createServer((req, res) => {
 const denies = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(404, { 'content-type': 'application/problem+json' }).end(JSON.stringify({ title: 'Not Found', status: 404 }));
 let membershipUrl: string;
 before(async () => {
-  await new Promise<void>((resolve) => membership.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) => membership.once('error', reject).listen(0, '127.0.0.1', resolve));
   membershipUrl = `http://127.0.0.1:${(membership.address() as AddressInfo).port}`;
 });
 after(() => {
@@ -130,7 +130,7 @@ describe('PUT /v1/pages/{pageId}/metadata', () => {
 
   test('with no row in the copy of the roles, a Membership that is unreachable gives 503, and the page does not change', async () => {
     const closed = createServer();
-    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolve, reject) => closed.once('error', reject).listen(0, '127.0.0.1', resolve));
     const port = (closed.address() as AddressInfo).port;
     await new Promise((resolve) => closed.close(resolve));
 
@@ -138,6 +138,17 @@ describe('PUT /v1/pages/{pageId}/metadata', () => {
     assertProblem(await api.put(carol, { title: 'Mine' }), 503);
     assert.deepEqual(api.metadata(), { title: 'Experiments', icon: 'FlaskConical', cover });
     await api.close();
+  });
+
+  test('a failure of the store gets a 500 Problem that tells nothing of it', async () => {
+    const app = Fastify({ logger: false });
+    const failing = { get: async () => Promise.reject(new Error('connection to 10.0.0.7 refused')) } as unknown as PageRepository;
+    registerRestApi(app, { pages: failing, access: createAccessLookup({ get: async () => 'change' }, { access: async () => undefined }) });
+    const response = await app.inject({ method: 'PUT', url: `/v1/pages/${page}/metadata`, headers: { 'x-user-id': alice }, payload: { title: 'Lab' } });
+
+    assertProblem(response, 500);
+    assert.doesNotMatch(response.body, /10\.0\.0\.7/);
+    await app.close();
   });
 
   test('a request outside the contract gets 400, and the page does not change', async () => {
