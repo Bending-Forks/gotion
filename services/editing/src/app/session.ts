@@ -1,0 +1,262 @@
+import type { Id, Operation, PageId, ReplicaId, Seq } from '../domain/document.ts';
+import type { Page } from '../domain/page.ts';
+import { PageBlockTree, PageBlockTreeError, type BlockEvent } from '../domain/page-block-tree.ts';
+import { sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
+import { RolesUnavailableError, type AccessLookupService, type UserId } from './access.ts';
+import type { PageRepository } from './page-repository.ts';
+import { PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog } from './session-log.ts';
+import { checkNewSubPage } from './submit-edit.ts';
+
+/**
+ * Why an operation is refused: it breaks a rule of the Page Block Tree or of the session, the role
+ * of its author may not change the content, or the role could not be told.
+ */
+export type RefusalReason = 'invalid' | 'forbidden' | 'unavailable';
+
+/**
+ * Why the session ends for a connection: a message out of the protocol, a page the user may not
+ * read, a newer connection of the same replica, or a session that cannot go on here for now.
+ */
+export type CloseReason = 'malformed' | 'forbidden' | 'replaced' | 'unavailable';
+
+/** The connection of one replica to the session of its page, on which the session answers it. */
+export interface Connection {
+  /** Join session succeeded: the number of the replica, the last `seq` of the page, and the operations up to it on a first join. */
+  joined(replica: ReplicaId, seq: Seq, snapshot: readonly Operation[] | undefined): void;
+  /** An operation of the replica is in the session log at `seq`. */
+  ack(id: Id, seq: Seq): void;
+  /** An operation in the session log at `seq`, of another replica or of this one after a rejoin. */
+  relayed(seq: Seq, operation: Operation): void;
+  /** Operations of the replica that reached neither the log nor another replica. */
+  refused(ids: readonly Id[], reason: RefusalReason): void;
+  /** Ends the session for this connection. */
+  close(reason: CloseReason): void;
+}
+
+/** The numbers Editing gave to the replicas of each page, with the user it gave each one to. */
+export interface ReplicaRegistry {
+  /** Gives a new replica of `page` the next number of the page, recorded with `user`. */
+  add(page: PageId, user: UserId): Promise<ReplicaId>;
+  /** The user `replica` of `page` was given to, if it was given. */
+  userOf(page: PageId, replica: ReplicaId): Promise<UserId | undefined>;
+}
+
+/** A replica that joins again: its number and the last `seq` it holds. */
+export type Rejoin = { readonly replica: ReplicaId; readonly seq: Seq };
+
+/** A replica that joined the session of a page, on its connection. */
+export type Participant = {
+  /** Submit edit: resolves once the operation is queued in the session of the page, in the order of the calls. */
+  submit(operation: Operation): Promise<void>;
+  /** Leave session, after the operations already submitted. */
+  leave(): void;
+};
+
+export type SessionPorts = {
+  pages: PageRepository;
+  access: AccessLookupService;
+  log: SessionLog;
+  replicas: ReplicaRegistry;
+  /** Takes each event of an operation once the operation is in the session log. */
+  events: (event: BlockEvent) => void;
+  /** Learns of a failure that discarded a session or failed a join. */
+  failed: (error: unknown) => void;
+  /** The operations that may wait in the queue of a page: the next one closes its connection as unavailable. */
+  maxWaiting: number;
+};
+
+/** The state of one page whose session this instance of Editing holds. */
+class OpenPage implements Collaborators {
+  readonly session: RealTimeEditingSession;
+  readonly connections = new Map<ReplicaId, Connection>();
+  tree: PageBlockTree;
+  log: PageLog | undefined;
+  /** The commands of the page, one at a time: each runs once the one before it has finished. */
+  queue: Promise<void> = Promise.resolve();
+  waiting = 0;
+  discarded = false;
+
+  constructor(session: RealTimeEditingSession) {
+    this.session = session;
+    this.tree = new PageBlockTree(session.page);
+  }
+
+  ack(_page: PageId, id: Id, seq: Seq): void {
+    this.connections.get(id.replica)?.ack(id, seq);
+  }
+}
+
+/** Says whether a lookup of the roles allows, or `unavailable` when the role could not be told. */
+async function allows(lookup: Promise<boolean>): Promise<boolean | 'unavailable'> {
+  try {
+    return await lookup;
+  } catch (err) {
+    if (err instanceof RolesUnavailableError) return 'unavailable';
+    throw err;
+  }
+}
+
+/**
+ * The Real-time Editing Sessions this instance of Editing holds, and their commands: Join session,
+ * Submit edit and Leave session. Each page takes its commands one at a time, so every operation is
+ * checked on a Page Block Tree that holds every operation accepted before it, and appended at the
+ * next `seq`; only then is it acknowledged to its author and relayed to the other replicas, and its
+ * events handed on.
+ *
+ * An append that fails leaves the tree with an operation the log does not have. When another page
+ * block already holds its sub-page, the tree is rebuilt from the log and the operation refused;
+ * any other failure, another instance that extended the log included, discards the session and
+ * closes its connections as unavailable, and the replicas join again later.
+ */
+export class EditingSessions {
+  readonly #ports: SessionPorts;
+  // ponytail: a page stays in memory until Editing stops or discards its session; evicting the pages nobody has open needs the snapshots, so a page opens again without replaying its whole log.
+  readonly #open = new Map<PageId, OpenPage>();
+
+  constructor(ports: SessionPorts) {
+    this.#ports = ports;
+  }
+
+  /**
+   * Join session: the user joins the session of the page with a new replica, or with the replica of
+   * `rejoin` if Editing gave it to the same user for this page and it holds no `seq` past the log.
+   * The connection gets the answer, or is closed: `forbidden` when the page does not exist or the
+   * user may not read it, `unavailable` when the role could not be told. Resolves with the
+   * participant, or undefined once the connection is closed.
+   */
+  async join(connection: Connection, user: UserId, pageId: PageId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
+    const page = await this.#ports.pages.get(pageId);
+    const readable = page && (await allows(this.#ports.access.canRead(user, page.workspace)));
+    if (readable !== true) {
+      connection.close(readable === 'unavailable' ? 'unavailable' : 'forbidden');
+      return undefined;
+    }
+    const open = this.#opened(page!);
+    const { promise, resolve } = Promise.withResolvers<Participant | undefined>();
+    this.#enqueue(open, async () => resolve(await this.#join(open, connection, user, rejoin)));
+    return promise;
+  }
+
+  /** The session of a page, opened by the first join: it replays the log of the page before any other command of it. */
+  #opened(page: Page): OpenPage {
+    let open = this.#open.get(page.id);
+    if (!open) {
+      const opened = new OpenPage(page.openSession());
+      this.#open.set(page.id, opened);
+      this.#enqueue(opened, async () => {
+        opened.log = await PageLog.open(page.id, this.#ports.log, opened);
+        await this.#replay(opened);
+      });
+      open = opened;
+    }
+    return open;
+  }
+
+  /** Rebuilds the tree of the page from its log, up to the `seq` this instance has reached. */
+  async #replay(open: OpenPage): Promise<void> {
+    const tree = new PageBlockTree(open.session.page);
+    for (const { seq, operation } of await this.#ports.log.after(open.session.page, 0)) {
+      if (seq > open.log!.seq) break;
+      tree.apply(operation);
+      open.session.record(operation);
+    }
+    open.tree = tree;
+  }
+
+  async #join(open: OpenPage, connection: Connection, user: UserId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
+    if (open.discarded) {
+      connection.close('unavailable');
+      return undefined;
+    }
+    const { page } = open.session;
+    const seq = open.log!.seq;
+    let resumed: boolean;
+    let replica: ReplicaId;
+    let logged: LoggedOperation[];
+    try {
+      resumed = rejoin !== undefined && rejoin.seq <= seq && (await this.#ports.replicas.userOf(page, rejoin.replica)) === user;
+      replica = resumed ? rejoin!.replica : await this.#ports.replicas.add(page, user);
+      logged = (await this.#ports.log.after(page, resumed ? rejoin!.seq : 0)).filter((entry) => entry.seq <= seq);
+    } catch (err) {
+      this.#ports.failed(err);
+      connection.close('unavailable');
+      return undefined;
+    }
+    open.connections.get(replica)?.close('replaced');
+    open.connections.set(replica, connection);
+    open.session.join(replica, user);
+    // A first join gets the operations as its snapshot, a resumed one as relays.
+    connection.joined(replica, seq, resumed ? undefined : logged.map((entry) => entry.operation));
+    if (resumed) for (const entry of logged) connection.relayed(entry.seq, entry.operation);
+    return this.#participant(open, connection, replica, user);
+  }
+
+  #participant(open: OpenPage, connection: Connection, replica: ReplicaId, user: UserId): Participant {
+    return {
+      submit: async (operation) => {
+        // The role is asked outside the queue of the page, so a slow Membership holds up only this replica; its answer counts once the operation is known to be a new one.
+        const allowed = await allows(this.#ports.access.canChange(user, open.session.workspace));
+        if (open.waiting >= this.#ports.maxWaiting) return connection.close('unavailable');
+        open.waiting++;
+        this.#enqueue(open, async () => {
+          open.waiting--;
+          await this.#submit(open, connection, replica, operation, allowed);
+        });
+      },
+      leave: () =>
+        this.#enqueue(open, async () => {
+          if (open.connections.get(replica) !== connection) return;
+          open.connections.delete(replica);
+          open.session.leave(replica);
+        }),
+    };
+  }
+
+  async #submit(open: OpenPage, connection: Connection, replica: ReplicaId, operation: Operation, allowed: boolean | 'unavailable'): Promise<void> {
+    // A replica that left, or that a newer connection took over, is no longer in the session.
+    if (open.discarded || open.connections.get(replica) !== connection) return;
+    const { session } = open;
+    if (!session.follows(replica, operation)) {
+      // Submitted again after a reconnect: acknowledged again, without checking it again, if the log has the same operation.
+      const logged = await this.#ports.log.find(session.page, operation.id);
+      if (!logged) return connection.refused([operation.id], 'invalid');
+      if (!sameOperation(logged.operation, operation)) return connection.close('malformed');
+      return connection.ack(operation.id, logged.seq);
+    }
+    session.record(operation);
+    if (allowed !== true) return connection.refused([operation.id], allowed === false ? 'forbidden' : 'unavailable');
+    let events: BlockEvent[];
+    try {
+      await checkNewSubPage(this.#ports.pages, operation);
+      events = open.tree.apply(operation);
+    } catch (err) {
+      if (err instanceof PageBlockTreeError) return connection.refused([operation.id], 'invalid');
+      throw err;
+    }
+    let seq: Seq;
+    try {
+      // The log acknowledges the operation to its author once the append commits.
+      seq = await open.log!.append(operation);
+    } catch (err) {
+      if (!(err instanceof SubPageTakenError)) throw err;
+      await this.#replay(open);
+      return connection.refused([operation.id], 'invalid');
+    }
+    for (const [other, peer] of open.connections) if (other !== replica) peer.relayed(seq, operation);
+    for (const event of events) this.#ports.events(event);
+  }
+
+  /** Runs `command` after the commands of the page queued before it; a failure discards the session. */
+  #enqueue(open: OpenPage, command: () => Promise<void>): void {
+    open.queue = open.queue.then(command).catch((err: unknown) => this.#discard(open, err));
+  }
+
+  #discard(open: OpenPage, err: unknown): void {
+    this.#ports.failed(err);
+    if (open.discarded) return;
+    open.discarded = true;
+    if (this.#open.get(open.session.page) === open) this.#open.delete(open.session.page);
+    for (const connection of open.connections.values()) connection.close('unavailable');
+    open.connections.clear();
+  }
+}

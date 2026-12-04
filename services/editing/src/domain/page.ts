@@ -1,4 +1,5 @@
 import type { PageId } from '@gotion/crdt';
+import { RealTimeEditingSession } from './session.ts';
 
 export type WorkspaceId = string;
 
@@ -77,6 +78,14 @@ export abstract class Page {
    */
   createSubPage(id: PageId): SubPage {
     return new SubPage(id, this.workspace, this.id);
+  }
+
+  /**
+   * Opens the Real-time Editing Session of this page, which the first Join session needs: a session
+   * exists only for a page that exists. This page does not change.
+   */
+  openSession(): RealTimeEditingSession {
+    return new RealTimeEditingSession(this.id, this.workspace);
   }
 
   /** Delete page, final: throws {@link PageError} if `cause` may not delete this form of page. */

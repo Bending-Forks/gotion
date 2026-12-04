@@ -1,0 +1,314 @@
+import assert from 'node:assert/strict';
+import { describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import type { Id, Operation, ReplicaId, Seq } from '../domain/document.ts';
+import { ALICE, BOB, block, memoryPorts, PAGE, pageBlock, STRANGER, text, VIEWER } from './session-fixture.ts';
+import type { CloseReason, Connection, Participant, RefusalReason } from './session.ts';
+
+type Message =
+  | { type: 'joined'; replica: ReplicaId; seq: Seq; snapshot: readonly Operation[] | undefined }
+  | { type: 'ack'; id: Id; seq: Seq }
+  | { type: 'relayed'; seq: Seq; operation: Operation }
+  | { type: 'refused'; ids: readonly Id[]; reason: RefusalReason }
+  | { type: 'closed'; reason: CloseReason };
+
+// A connection that records what the session sends it.
+function connection() {
+  const messages: Message[] = [];
+  const recorder: Connection = {
+    joined: (replica, seq, snapshot) => void messages.push({ type: 'joined', replica, seq, snapshot }),
+    ack: (id, seq) => void messages.push({ type: 'ack', id, seq }),
+    relayed: (seq, operation) => void messages.push({ type: 'relayed', seq, operation }),
+    refused: (ids, reason) => void messages.push({ type: 'refused', ids, reason }),
+    close: (reason) => void messages.push({ type: 'closed', reason }),
+  };
+  return { connection: recorder, messages, of: <T extends Message['type']>(type: T) => messages.filter((m): m is Extract<Message, { type: T }> => m.type === type) };
+}
+
+// The commands of a page run one after the other on promises that the fakes settle at once: they are all done once the event loop moves on.
+const settled = () => setImmediate();
+
+async function joined(sessions: ReturnType<ReturnType<typeof memoryPorts>['sessions']>, user: string, rejoin?: { replica: ReplicaId; seq: Seq }) {
+  const client = connection();
+  const participant = await sessions.join(client.connection, user, PAGE, rejoin);
+  return { ...client, participant: participant as Participant };
+}
+
+describe('Join session', () => {
+  test('gives each replica the next number of the page and the snapshot of the log up to its seq', async () => {
+    const { sessions, entries } = memoryPorts();
+    entries.push({ seq: 1, operation: block(9, 1) });
+    const session = sessions();
+
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+
+    assert.deepEqual(alice.messages, [{ type: 'joined', replica: 1, seq: 1, snapshot: [block(9, 1)] }]);
+    assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(9, 1)] }]);
+  });
+
+  test('closes the connection as forbidden for a non-member and for a page that does not exist, as unavailable when the role cannot be told', async () => {
+    const { sessions, accesses } = memoryPorts();
+    accesses.set(BOB, 'unavailable');
+    const session = sessions();
+
+    const stranger = connection();
+    assert.equal(await session.join(stranger.connection, STRANGER, PAGE, undefined), undefined);
+    const nowhere = connection();
+    assert.equal(await session.join(nowhere.connection, ALICE, '4e6a8c0d-3f5b-4d7e-9a2c-2b4d6f8e0c74', undefined), undefined);
+    const bob = connection();
+    assert.equal(await session.join(bob.connection, BOB, PAGE, undefined), undefined);
+
+    assert.deepEqual(stranger.messages, [{ type: 'closed', reason: 'forbidden' }]);
+    assert.deepEqual(nowhere.messages, [{ type: 'closed', reason: 'forbidden' }]);
+    assert.deepEqual(bob.messages, [{ type: 'closed', reason: 'unavailable' }]);
+  });
+
+  test('a rejoin of the same user resumes its number, closes its older connection as replaced and relays every operation after its seq, its own included', async () => {
+    const { sessions } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    await alice.participant.submit(block(1, 1));
+    await bob.participant.submit(text(2, 2, { replica: 1, counter: 1 }, 'hi'));
+    await alice.participant.submit(text(1, 4, { replica: 2, counter: 3 }, '!'));
+    await settled();
+
+    const again = await joined(session, ALICE, { replica: 1, seq: 1 });
+
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'replaced' });
+    assert.deepEqual(again.messages, [
+      { type: 'joined', replica: 1, seq: 3, snapshot: undefined },
+      { type: 'relayed', seq: 2, operation: text(2, 2, { replica: 1, counter: 1 }, 'hi') },
+      { type: 'relayed', seq: 3, operation: text(1, 4, { replica: 2, counter: 3 }, '!') },
+    ]);
+
+    // The older connection leaving takes nothing from the newer one.
+    alice.participant.leave();
+    await bob.participant.submit(text(2, 5, { replica: 1, counter: 4 }, '?'));
+    await settled();
+    assert.deepEqual(again.messages.at(-1), { type: 'relayed', seq: 4, operation: text(2, 5, { replica: 1, counter: 4 }, '?') });
+  });
+
+  test('a rejoin with a number given to another user, or with a seq past the log, is answered as a first join', async () => {
+    const { sessions, entries } = memoryPorts();
+    entries.push({ seq: 1, operation: block(1, 1) });
+    const session = sessions();
+    await joined(session, ALICE);
+
+    const bob = await joined(session, BOB, { replica: 1, seq: 0 });
+    const ahead = await joined(session, ALICE, { replica: 1, seq: 2 });
+
+    assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(1, 1)] }]);
+    assert.deepEqual(ahead.messages, [{ type: 'joined', replica: 3, seq: 1, snapshot: [block(1, 1)] }]);
+  });
+});
+
+describe('Submit edit', () => {
+  test('appends an operation, acknowledges it to its author and relays it to the others, in the order of the log', async () => {
+    const { sessions, entries } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    const viewer = await joined(session, VIEWER);
+
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'ciao'));
+    await bob.participant.submit(text(2, 6, { replica: 1, counter: 5 }, '!'));
+    await settled();
+
+    const log = [block(1, 1), text(1, 2, { replica: 1, counter: 1 }, 'ciao'), text(2, 6, { replica: 1, counter: 5 }, '!')];
+    assert.deepEqual(entries.map((entry) => entry.operation), log);
+    assert.deepEqual(alice.messages.slice(1), [
+      { type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 },
+      { type: 'ack', id: { replica: 1, counter: 2 }, seq: 2 },
+      { type: 'relayed', seq: 3, operation: log[2] },
+    ]);
+    assert.deepEqual(bob.messages.slice(1), [
+      { type: 'relayed', seq: 1, operation: log[0] },
+      { type: 'relayed', seq: 2, operation: log[1] },
+      { type: 'ack', id: { replica: 2, counter: 6 }, seq: 3 },
+    ]);
+    assert.deepEqual(viewer.of('relayed').map((m) => m.seq), [1, 2, 3]);
+  });
+
+  test('refuses the operations of a Viewer as forbidden, and of an author whose role cannot be told as unavailable, without appending them', async () => {
+    const { sessions, accesses, entries } = memoryPorts();
+    const session = sessions();
+    const viewer = await joined(session, VIEWER);
+    const bob = await joined(session, BOB);
+
+    await viewer.participant.submit(block(1, 1));
+    accesses.set(BOB, 'unavailable');
+    await bob.participant.submit(block(2, 1));
+    await settled();
+
+    assert.deepEqual(viewer.messages.slice(1), [{ type: 'refused', ids: [{ replica: 1, counter: 1 }], reason: 'forbidden' }]);
+    assert.deepEqual(bob.messages.slice(1), [{ type: 'refused', ids: [{ replica: 2, counter: 1 }], reason: 'unavailable' }]);
+    assert.deepEqual(entries, []);
+  });
+
+  test('refuses as invalid an operation that breaks a rule of the tree, and the next one of its author that builds on it', async () => {
+    const { sessions, entries } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+
+    await alice.participant.submit({ ...block(1, 1), place: { parent: { replica: 7, counter: 1 }, key: 'a0' } });
+    await alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'x'));
+    await settled();
+
+    assert.deepEqual(alice.messages.slice(1), [
+      { type: 'refused', ids: [{ replica: 1, counter: 1 }], reason: 'invalid' },
+      { type: 'refused', ids: [{ replica: 1, counter: 2 }], reason: 'invalid' },
+    ]);
+    assert.deepEqual(bob.messages.slice(1), [], 'no other replica sees a refused operation');
+    assert.deepEqual(entries, []);
+  });
+
+  test('refuses a page block whose sub-page exists', async () => {
+    const { sessions, entries } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+
+    await alice.participant.submit(pageBlock(1, 1, PAGE));
+    await settled();
+
+    assert.deepEqual(alice.messages.slice(1), [{ type: 'refused', ids: [{ replica: 1, counter: 1 }], reason: 'invalid' }]);
+    assert.deepEqual(entries, []);
+  });
+
+  test('refuses as invalid an operation with another number or a counter that does not grow, unless the log has it: then it acknowledges it again with its seq, whatever the role now', async () => {
+    const { sessions, entries, accesses } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'abc'));
+    await settled();
+    accesses.set(ALICE, 'read');
+
+    await alice.participant.submit(text(2, 9, { replica: 1, counter: 1 }, 'x'));
+    await alice.participant.submit(text(1, 4, { replica: 1, counter: 1 }, 'x'));
+    await alice.participant.submit(block(1, 1));
+    await settled();
+
+    assert.deepEqual(alice.messages.slice(3), [
+      { type: 'refused', ids: [{ replica: 2, counter: 9 }], reason: 'invalid' },
+      { type: 'refused', ids: [{ replica: 1, counter: 4 }], reason: 'invalid' },
+      { type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 },
+    ]);
+    assert.equal(entries.length, 2, 'nothing is appended twice');
+  });
+
+  test('closes as malformed a connection that submits an id of the log with another operation', async () => {
+    const { sessions } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(block(1, 1));
+    await settled();
+
+    await alice.participant.submit({ ...block(1, 1), content: { type: 'heading', level: 2 } });
+    await settled();
+
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'malformed' });
+  });
+
+  test('hands the events of an operation on only once it is in the log', async () => {
+    const { sessions, control, events } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.hold = true;
+
+    await alice.participant.submit(pageBlock(1, 1, '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85'));
+    await settled();
+    assert.deepEqual(events, []);
+
+    control.release();
+    await settled();
+    assert.deepEqual(events, [{ type: 'BlockInserted', pageId: PAGE, blockId: { replica: 1, counter: 1 }, subPage: '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85' }]);
+  });
+
+  test('closes every connection of the page as unavailable, with no ack nor relay, when another instance has extended the log; a new join replays the log', async () => {
+    const { sessions, entries, failures } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    entries.push({ seq: 1, operation: block(9, 1) });
+
+    await alice.participant.submit(block(1, 1));
+    await settled();
+
+    assert.deepEqual(alice.messages.slice(1), [{ type: 'closed', reason: 'unavailable' }]);
+    assert.deepEqual(bob.messages.slice(1), [{ type: 'closed', reason: 'unavailable' }]);
+    assert.equal(failures.length, 1);
+
+    const again = await joined(session, ALICE, { replica: 1, seq: 0 });
+    assert.deepEqual(again.messages, [
+      { type: 'joined', replica: 1, seq: 1, snapshot: undefined },
+      { type: 'relayed', seq: 1, operation: block(9, 1) },
+    ]);
+    await again.participant.submit(text(1, 2, { replica: 9, counter: 1 }, 'x'));
+    await settled();
+    assert.deepEqual(again.messages.at(-1), { type: 'ack', id: { replica: 1, counter: 2 }, seq: 2 }, 'the tree holds the operation of the other instance');
+  });
+
+  test('refuses as invalid a page block whose sub-page another page block took meanwhile, and goes on with the tree of the log', async () => {
+    const { sessions, claimed, entries } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    const subPage = '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85';
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    claimed.add(subPage);
+
+    await alice.participant.submit(pageBlock(1, 2, subPage));
+    // A tree that still held the refused page block would accept text typed after it.
+    await bob.participant.submit(text(2, 3, { replica: 1, counter: 2 }, 'x'));
+    await bob.participant.submit(text(2, 4, { replica: 1, counter: 1 }, 'y'));
+    await settled();
+
+    assert.deepEqual(alice.messages.slice(2), [
+      { type: 'refused', ids: [{ replica: 1, counter: 2 }], reason: 'invalid' },
+      { type: 'relayed', seq: 2, operation: text(2, 4, { replica: 1, counter: 1 }, 'y') },
+    ]);
+    assert.deepEqual(bob.messages.slice(2), [
+      { type: 'refused', ids: [{ replica: 2, counter: 3 }], reason: 'invalid' },
+      { type: 'ack', id: { replica: 2, counter: 4 }, seq: 2 },
+    ]);
+    assert.equal(entries.length, 2);
+  });
+
+  test('closes as unavailable the connection of an operation that finds the queue of its page full', async () => {
+    const { ports, control } = memoryPorts();
+    ports.maxWaiting = 1;
+    const { EditingSessions } = await import('./session.ts');
+    const session = new EditingSessions(ports);
+    const alice = await joined(session, ALICE);
+    control.hold = true;
+
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    await alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'a'));
+    await alice.participant.submit(text(1, 3, { replica: 1, counter: 2 }, 'b'));
+
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+    control.hold = false;
+    control.release();
+  });
+});
+
+test('Leave session: a replica that left gets no more operations, and its own queued ones still reach the log', async () => {
+  const { sessions, entries } = memoryPorts();
+  const session = sessions();
+  const alice = await joined(session, ALICE);
+  const bob = await joined(session, BOB);
+
+  await bob.participant.submit(block(2, 1));
+  bob.participant.leave();
+  await alice.participant.submit(text(1, 2, { replica: 2, counter: 1 }, 'x'));
+  await settled();
+
+  assert.equal(entries.length, 2);
+  assert.deepEqual(bob.messages.slice(1), [{ type: 'ack', id: { replica: 2, counter: 1 }, seq: 1 }]);
+});

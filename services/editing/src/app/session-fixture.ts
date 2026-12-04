@@ -1,0 +1,114 @@
+// For the tests of the session: its ports in memory, and the operations a client makes.
+import type { Id, Operation, PageId, Seq } from '../domain/document.ts';
+import { RootPage } from '../domain/page.ts';
+import type { BlockEvent } from '../domain/page-block-tree.ts';
+import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
+import type { PageRepository } from './page-repository.ts';
+import { LogExtendedError, SubPageTakenError, type LoggedOperation, type SessionLog } from './session-log.ts';
+import { EditingSessions, type ReplicaRegistry, type SessionPorts } from './session.ts';
+
+export const WORKSPACE = '6f1c2b7e-0d4a-4c8e-9b3f-2a5d7e9c1b40';
+export const PAGE = '1e7a3c5b-9d2f-4a6e-8c1b-3f5d7a9e2c41';
+export const ALICE = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+export const BOB = '1b2c3d4e-5f6a-4b7c-9d8e-0f1a2b3c4d5e';
+export const VIEWER = '2c3d4e5f-6a7b-4c8d-ae9f-1a2b3c4d5e6f';
+export const STRANGER = '3d4e5f6a-7b8c-4d9e-bf0a-2b3c4d5e6f7a';
+
+/** A block of text at the top of the page, inserted by `replica` with `counter`. */
+export const block = (replica: number, counter: number): Operation & { type: 'insertBlock' } => ({
+  type: 'insertBlock',
+  version: 2,
+  id: { replica, counter },
+  at: { parent: null, side: 'right' },
+  place: { parent: null, key: 'a0' },
+  content: { type: 'text' },
+});
+
+/** A page block at the top of the page, holding `subPage`. */
+export const pageBlock = (replica: number, counter: number, subPage: PageId): Operation => ({
+  type: 'insertBlock',
+  version: 2,
+  id: { replica, counter },
+  at: { parent: null, side: 'right' },
+  place: { parent: null, key: 'a0' },
+  content: { type: 'pageBlock', subPage },
+});
+
+/** Text typed right after the element `after`, by `replica` from `counter`. */
+export const text = (replica: number, counter: number, after: Id, typed: string): Operation => ({
+  type: 'insertText',
+  version: 2,
+  id: { replica, counter },
+  at: { parent: after, side: 'right' },
+  text: typed,
+});
+
+/**
+ * The ports of the session in memory: one root page, the accesses of Alice and Bob (change) and of
+ * the Viewer (read), a session log that can hold its appends back or refuse them, the numbers of
+ * the replicas, and the events and failures the session reported.
+ */
+export function memoryPorts() {
+  const page = new RootPage(PAGE, WORKSPACE);
+  const pageList = [page];
+  const accesses = new Map<UserId, Access | 'unavailable'>([
+    [ALICE, 'change'],
+    [BOB, 'change'],
+    [VIEWER, 'read'],
+  ]);
+  const role = async (user: UserId, workspace: string) => {
+    const access = workspace === WORKSPACE ? accesses.get(user) : undefined;
+    if (access === 'unavailable') throw new RolesUnavailableError(user, workspace);
+    return access;
+  };
+  const access: AccessLookupService = {
+    access: role,
+    canRead: async (user, workspace) => (await role(user, workspace)) !== undefined,
+    canChange: async (user, workspace) => (await role(user, workspace)) === 'change',
+  };
+  const pages: PageRepository = {
+    get: async (id) => pageList.find((stored) => stored.id === id),
+    getRoot: async () => undefined,
+    add: async (added) => void pageList.push(added),
+    save: async () => true,
+    remove: async () => {},
+  };
+
+  const entries: LoggedOperation[] = [];
+  const claimed = new Set<PageId>();
+  const held: (() => void)[] = [];
+  const control = {
+    /** Holds every append back until `release`. */
+    hold: false,
+    /** Makes the next append fail as if another instance had extended the log. */
+    extended: false,
+    release() {
+      for (const commit of held.splice(0)) commit();
+    },
+  };
+  const log: SessionLog = {
+    lastSeq: async () => entries.length,
+    async append(_page, seq, operation) {
+      if (control.hold) await new Promise<void>((resolve) => held.push(resolve));
+      if (control.extended || seq !== entries.length + 1) throw new LogExtendedError(PAGE, seq);
+      if (operation.type === 'insertBlock' && operation.content.type === 'pageBlock') {
+        if (claimed.has(operation.content.subPage)) throw new SubPageTakenError(PAGE, operation.content.subPage);
+        claimed.add(operation.content.subPage);
+      }
+      entries.push({ seq, operation });
+    },
+    after: async (_page, seq: Seq) => entries.filter((entry) => entry.seq > seq),
+    find: async (_page, id) => entries.find((entry) => entry.operation.id.replica === id.replica && entry.operation.id.counter === id.counter),
+  };
+
+  const numbers: UserId[] = [];
+  const replicas: ReplicaRegistry = {
+    add: async (_page, user) => numbers.push(user),
+    userOf: async (_page, replica) => numbers[replica - 1],
+  };
+
+  const events: BlockEvent[] = [];
+  const failures: unknown[] = [];
+  const ports: SessionPorts = { pages, access, log, replicas, events: (event) => void events.push(event), failed: (err) => void failures.push(err), maxWaiting: 1000 };
+  return { ports, sessions: () => new EditingSessions(ports), accesses, pageList, entries, claimed, control, events, failures };
+}
