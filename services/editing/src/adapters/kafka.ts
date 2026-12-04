@@ -108,8 +108,8 @@ export function idsOf<F extends string>(event: EventEnvelope, ...fields: F[]): R
 
 // The consumers of Editing, in its consumer group: each event is applied once, its identifier recorded in the transaction of its change (Contracts).
 export function createConsumer(brokers: string[], groupId: string, pool: Pool, log: FastifyBaseLogger) {
-  // A new consumer group starts from the oldest event, so Editing also reads the events published before its first start.
-  const consumer = client(brokers, log).consumer({ kafkaJS: { groupId, fromBeginning: true } });
+  // A new consumer group starts from the oldest event, so Editing also reads the events published before its first start. A consumer that finds no topic of its own when it subscribes, such as one started before the topics are created, looks for it again only at the next refresh of the metadata, every 5 minutes by default: every 10 s, it reads the topic soon after it appears.
+  const consumer = client(brokers, log).consumer({ kafkaJS: { groupId, fromBeginning: true, metadataMaxAge: 10_000 } });
   const handlers = new Map<string, Map<string, Handler>>();
   let closing = false;
   let connecting: Promise<unknown> | undefined;

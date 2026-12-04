@@ -72,6 +72,19 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     assert.deepEqual(await effects(), [twice.eventId, last.eventId].sort());
   });
 
+  test('a consumer started before its topic exists reads the topic once it is created', async () => {
+    const topic = `editing-test-${crypto.randomUUID()}`;
+    const consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool!, log);
+    consumer.handle(topic, 'ThingHappened', 1, async () => {});
+    await consumer.run();
+    after(() => consumer.disconnect());
+
+    await createTopic(topic);
+    const event = envelope(crypto.randomUUID());
+    await send(topic, event.aggregateId, [JSON.stringify(event)]);
+    await eventually('the event is applied', () => applied(event));
+  });
+
   test('an event whose handler fails is delivered again, and its change is kept once', async () => {
     const topic = await createTopic();
     const consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool!, log);
