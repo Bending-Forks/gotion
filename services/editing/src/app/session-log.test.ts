@@ -14,6 +14,8 @@ function fakes(lastSeq: Seq) {
     lastSeq: async () => lastSeq,
     append: (_page, seq) =>
       new Promise((resolve, reject) => commits.push({ seq, commit: resolve, refuse: () => reject(new LogExtendedError(page, seq)) })),
+    after: async () => [],
+    find: async () => undefined,
   };
   const acks: { page: PageId; id: Id; seq: Seq }[] = [];
   const collaborators: Collaborators = { ack: (page, id, seq) => void acks.push({ page, id, seq }) };

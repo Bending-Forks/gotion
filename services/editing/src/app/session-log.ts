@@ -9,10 +9,19 @@ export interface SessionLog {
   lastSeq(page: PageId): Promise<Seq>;
   /**
    * Appends `operation` to the log of `page` at `seq`, and resolves only once the append is
-   * committed. Rejects with {@link LogExtendedError} if the log already has `seq`.
+   * committed. The append of a page block also claims its sub-page, in the same commit. Rejects
+   * with {@link LogExtendedError} if the log already has `seq`, and with {@link SubPageTakenError}
+   * if a page block of any page already claimed the sub-page; either way nothing is appended.
    */
   append(page: PageId, seq: Seq, operation: Operation): Promise<void>;
+  /** The operations of `page` after `seq`, in the order of the log. */
+  after(page: PageId, seq: Seq): Promise<LoggedOperation[]>;
+  /** The operation of `page` with the id `id`, if the log has it. */
+  find(page: PageId, id: Id): Promise<LoggedOperation | undefined>;
 }
+
+/** An operation of the session log, at its `seq`. */
+export type LoggedOperation = { readonly seq: Seq; readonly operation: Operation };
 
 /**
  * The log of a page already has the `seq` of an append: another instance of Editing extended it,
@@ -23,6 +32,18 @@ export class LogExtendedError extends Error {
   constructor(page: PageId, seq: Seq) {
     super(`the session log of page ${page} already has seq ${seq}`);
     this.name = 'LogExtendedError';
+  }
+}
+
+/**
+ * A page block of the append holds a sub-page that a page block of a session log, of this page or
+ * another, already holds: two pages, perhaps on two instances of Editing, inserted one with the
+ * same sub-page at the same time. The operation is refused; the session goes on.
+ */
+export class SubPageTakenError extends Error {
+  constructor(page: PageId, subPage: PageId) {
+    super(`a page block of page ${page} holds sub-page ${subPage}, which another page block already holds`);
+    this.name = 'SubPageTakenError';
   }
 }
 
@@ -64,7 +85,8 @@ export class PageLog {
    * The caller appends the operations of a page one at a time.
    *
    * If another instance extended the log, it rejects with {@link LogExtendedError} and sends no
-   * ack. The `seq` stays where it was, so every later append is refused the same way.
+   * ack. The `seq` stays where it was, so every later append is refused the same way. A sub-page
+   * already taken rejects with {@link SubPageTakenError}, with no ack either.
    */
   async append(operation: Operation): Promise<Seq> {
     const seq = this.#seq + 1;
