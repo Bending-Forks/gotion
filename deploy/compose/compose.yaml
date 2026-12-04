@@ -9,7 +9,6 @@ x-go: &go
   build: &go-build
     context: ../..
     dockerfile: services/go.Dockerfile
-  # Not always: the Go services whose main is still empty exit with 0 as soon as they start
   restart: on-failure
 
 services:
