@@ -37,9 +37,10 @@ type Character = { readonly id: Id; readonly character: string }
 
 /**
  * Where a cursor is anchored in the CRDT: right before or right after the element `element`, a character, or at the
- * start of the block when it is the block itself; or at the end of the text of the block that shows that element.
+ * start of the block when it is the block itself; or at the end of the text of the block that shows that element, or
+ * at the join point of the block with the key `next` if that block is joined to it.
  */
-type Anchor = { readonly element: Id; readonly side: 'before' | 'after' | 'end' }
+type Anchor = { readonly element: Id; readonly side: 'before' | 'after' | 'end'; readonly next?: string | undefined }
 
 /** Where an element a cursor can be anchored to shows: in the block with the key `block`, after `offset` characters of its text. */
 type Place = { readonly block: string; readonly offset: number; readonly character: boolean }
@@ -266,6 +267,11 @@ export class Adapter {
       if (divided === undefined || dividedId === undefined || now === undefined || container === undefined || divided.text.slice(division.index).some((character) => kept.has(idKey(character.id)))) {
         continue
       }
+      // Undo takes back a whole run the user typed, and across a division it would join the two parts back: a division
+      // between two characters of the user is a removal and an insertion, which leave the second part out of the run
+      if ([divided.text[division.index - 1], divided.text[division.index]].every((character) => character?.id.replica === this.#number)) {
+        continue
+      }
       const id = fresh(division.key)
       tr.split(positionIn(tr.doc, dividedId, division.index), 2, [{ type: container.node.type, attrs: { ...container.node.attrs, id } }])
       showing.set(division.block, { text: divided.text.slice(0, division.index), content: divided.content })
@@ -365,8 +371,10 @@ export class Adapter {
     if (start && offset < text.length) {
       return { element: (text[offset] as Character).id, side: 'before' }
     }
-    // A selection that starts at the end of a block starts at the end of its text, whatever is typed there
-    return { element: offset === 0 ? shown.block : (text[offset - 1] as Character).id, side: start ? 'end' : 'after' }
+    // A selection that starts at the end of a block starts at the end of its text, whatever is typed there, or where the
+    // block it goes on into is joined to it
+    const next = view.order[view.order.indexOf(shown) + 1]
+    return { element: offset === 0 ? shown.block : (text[offset - 1] as Character).id, side: start ? 'end' : 'after', next: next === undefined ? undefined : idKey(next.block) }
   }
 
 
@@ -864,7 +872,11 @@ function locate(anchor: Anchor, places: Places, order: readonly string[], end: A
   if (place === undefined) {
     return null
   }
-  return { block: place.block, offset: side === 'end' ? (places.lengths.get(place.block) ?? 0) : place.offset + (place.character && side === 'after' ? 1 : 0) }
+  if (side === 'end') {
+    const joined = anchor.next === undefined ? undefined : places.at.get(anchor.next)
+    return { block: place.block, offset: joined?.block === place.block && !joined.character ? joined.offset : (places.lengths.get(place.block) ?? 0) }
+  }
+  return { block: place.block, offset: place.offset + (place.character && side === 'after' ? 1 : 0) }
 }
 
 /** Pushes `elements` on `stack` from the last to the first, one at a time, since a joined text may be longer than the arguments a call takes. */
