@@ -38,7 +38,8 @@ export function createPageRepository(db: Pool | PoolClient): PageRepository {
 
     async save(page) {
       const { title, icon, cover } = page.metadata;
-      await db.query('UPDATE pages SET title = $2, icon = $3, cover = $4 WHERE id = $1', [page.id, title, icon ?? null, cover ?? null]);
+      const { rowCount } = await db.query('UPDATE pages SET title = $2, icon = $3, cover = $4 WHERE id = $1', [page.id, title, icon ?? null, cover ?? null]);
+      return rowCount === 1;
     },
 
     async remove(id) {

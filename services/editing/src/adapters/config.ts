@@ -16,8 +16,8 @@ export function readConfig(env: NodeJS.ProcessEnv): Config {
   // As the Go services read the URL of another service: http or https, with a host.
   const serviceUrl = (name: string): string => {
     const value = env[name] ?? '';
-    const url = URL.parse(value);
-    if (!url || !['http:', 'https:'].includes(url.protocol) || !url.hostname) throw new Error(`${name} must be an http or https URL, such as http://membership:8080`);
+    // The pattern asks for the // of an authority, which URL.parse would add to http:membership.
+    if (!/^https?:\/\/[^/?#]/i.test(value) || !URL.parse(value)?.hostname) throw new Error(`${name} must be an http or https URL, such as http://membership:8080`);
     return value;
   };
   return {

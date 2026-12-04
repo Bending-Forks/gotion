@@ -12,8 +12,8 @@ export interface PageRepository {
    * page, if its workspace already has one, as when Workspace Created is delivered again.
    */
   add(page: Page): Promise<void>;
-  /** Stores the metadata of a page already stored. */
-  save(page: Page): Promise<void>;
+  /** Stores the metadata of a page already stored; resolves with false, storing nothing, when the page is no longer stored. */
+  save(page: Page): Promise<boolean>;
   /** Removes a page, if it is still stored. */
   remove(id: PageId): Promise<void>;
 }

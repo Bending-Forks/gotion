@@ -18,7 +18,7 @@ function fakes() {
       if (stored.has(page.id) || (page instanceof RootPage && roots().some((p) => p.workspace === page.workspace))) throw new PageExistsError(page);
       stored.set(page.id, page);
     },
-    save: async () => {},
+    save: async () => true,
     remove: async (id) => void stored.delete(id),
   };
   const published: PageDeleted[] = [];

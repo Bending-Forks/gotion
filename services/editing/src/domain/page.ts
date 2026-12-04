@@ -29,8 +29,8 @@ export class PageError extends Error {
 // The same characters the contract of Set title, icon, cover refuses: C0, DEL, C1 and the line and paragraph separators.
 const CONTROL = /[\p{Cc}\u2028\u2029]/u;
 const ICON = /^[A-Z][A-Za-z0-9]{0,63}$/;
-// The characters RFC 3986 allows in a URI, with a % only before a percent-encoded byte: no space, no backslash, and no NUL, which PostgreSQL could not store either.
-const COVER = /^https?:\/\/(?:[\w\-.~:/?#[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+$/;
+// The characters RFC 3986 allows in a URI, with brackets only around an IPv6 host and a % only before a percent-encoded byte: no space, no backslash, and no NUL, which PostgreSQL could not store either.
+const COVER = /^https?:\/\/(?:[\w\-.~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2}|\[[0-9A-Fa-f:.]+\])+(?:[/?#](?:[\w\-.~:/?#@!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)?$/;
 // The form crypto.randomUUID and PostgreSQL write, so that an id has one spelling only.
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

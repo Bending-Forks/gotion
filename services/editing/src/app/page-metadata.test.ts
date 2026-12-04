@@ -27,23 +27,25 @@ function fakePages(...pages: Page[]) {
     },
     getRoot: async () => undefined,
     add: async (page) => keep(page),
-    save: async (page) => keep(page),
+    save: async (page) => rows.has(page.id) && (keep(page), true),
     remove: async (id) => void rows.delete(id),
   };
   return { repository, metadataOf: (id: PageId) => rows.get(id)?.metadata };
 }
 
-// Alice is an Editor, Bob a Viewer, Carol no member; the role of Dave is not known, as when Membership does not answer.
+// Alice is an Editor, Bob a Viewer, Carol no member; the role of Dave is not known, as when Membership does not answer. Each lookup is counted.
+let lookups = 0;
 const access: AccessLookupService = (() => {
   const roles = new Map<string, Access>([
     [alice, 'change'],
     [bob, 'read'],
   ]);
   const of = async (user: string, w: string) => {
+    lookups++;
     if (user === dave) throw new RolesUnavailableError(user, w);
     return w === workspace ? roles.get(user) : undefined;
   };
-  return { canRead: async (u, w) => (await of(u, w)) !== undefined, canChange: async (u, w) => (await of(u, w)) === 'change' };
+  return { access: of, canRead: async (u, w) => (await of(u, w)) !== undefined, canChange: async (u, w) => (await of(u, w)) === 'change' };
 })();
 
 describe('setting the title, icon and cover of a page', () => {
@@ -67,10 +69,12 @@ describe('setting the title, icon and cover of a page', () => {
     assert.deepEqual(metadataOf(page.id), { title: 'Lab notebook' });
   });
 
-  test('a Viewer is refused as read-only, and the page does not change', async () => {
+  test('a Viewer is refused as read-only after one lookup of the role, and the page does not change', async () => {
     const { repository, metadataOf } = fakePages(experiments);
 
+    lookups = 0;
     await assert.rejects(setPageMetadata(repository, access, bob, experiments.id, { title: 'Mine' }), ReadOnlyError);
+    assert.equal(lookups, 1);
 
     assert.deepEqual(metadataOf(experiments.id), { title: '' });
   });
@@ -82,6 +86,12 @@ describe('setting the title, icon and cover of a page', () => {
     await assert.rejects(setPageMetadata(repository, access, alice, '4e6a8c0d-3f5b-4d7e-9a2c-2b4d6f8a0c74', { title: 'Mine' }), PageNotFoundError);
 
     assert.deepEqual(metadataOf(experiments.id), { title: '' });
+  });
+
+  test('a page deleted after it was loaded is told as one that does not exist', async () => {
+    const { repository } = fakePages(experiments);
+
+    await assert.rejects(setPageMetadata({ ...repository, save: async () => false }, access, alice, experiments.id, { title: 'Mine' }), PageNotFoundError);
   });
 
   test('when the role cannot be told, the command is refused as such, and the page does not change', async () => {

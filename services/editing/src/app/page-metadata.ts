@@ -27,12 +27,11 @@ export class ReadOnlyError extends Error {
  */
 export async function setPageMetadata(pages: PageRepository, access: AccessLookupService, user: UserId, id: PageId, metadata: PageMetadata): Promise<PageMetadataChanged> {
   const page = await pages.get(id);
-  if (!page) throw new PageNotFoundError(id);
-  if (!(await access.canChange(user, page.workspace))) {
-    if (await access.canRead(user, page.workspace)) throw new ReadOnlyError(user, id);
-    throw new PageNotFoundError(id);
-  }
+  const granted = page && (await access.access(user, page.workspace));
+  if (!page || !granted) throw new PageNotFoundError(id);
+  if (granted === 'read') throw new ReadOnlyError(user, id);
   const changed = page.setMetadata(metadata);
-  await pages.save(page);
+  // A page deleted since it was loaded gets no metadata, and the command is answered as for a page that does not exist.
+  if (!(await pages.save(page))) throw new PageNotFoundError(id);
   return changed;
 }

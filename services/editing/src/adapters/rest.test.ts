@@ -21,7 +21,11 @@ const cover = 'https://example.com/cover.png';
 
 // A stub of Membership that answers every query with `answer`.
 let answer: (req: IncomingMessage, res: ServerResponse) => void;
-const membership = createServer((req, res) => answer(req, res));
+let asked = 0;
+const membership = createServer((req, res) => {
+  asked++;
+  answer(req, res);
+});
 const denies = (_req: IncomingMessage, res: ServerResponse) => void res.writeHead(404, { 'content-type': 'application/problem+json' }).end(JSON.stringify({ title: 'Not Found', status: 404 }));
 let membershipUrl: string;
 before(async () => {
@@ -40,14 +44,14 @@ async function serve(url = membershipUrl) {
     get: async (id) => (stored.has(id) ? new SubPage(id, workspace, root, stored.get(id)) : undefined),
     getRoot: async () => undefined,
     add: async () => {},
-    save: async (p) => void stored.set(p.id, p.metadata),
+    save: async (p) => stored.has(p.id) && (stored.set(p.id, p.metadata), true),
     remove: async (id) => void stored.delete(id),
   };
   const copy = new Map<string, Access>([
     [alice, 'change'],
     [bob, 'read'],
   ]);
-  const access = createAccessLookup({ get: async (user, w) => (w === workspace ? copy.get(user) : undefined) }, createMembershipClient(url, Fastify().log, { timeout: 200 }));
+  const access = createAccessLookup({ get: async (user, w) => (w === workspace ? copy.get(user) : undefined) }, createMembershipClient(url, Fastify().log, { timeout: 500 }));
   const app = Fastify({ logger: false });
   registerRestApi(app, { pages, access });
   const put = (user: string | undefined, body: unknown, id = page) =>
@@ -106,8 +110,18 @@ describe('PUT /v1/pages/{pageId}/metadata', () => {
     await api.close();
   });
 
+  test('with no row in the copy of the roles, a Viewer Membership knows gets 403 after one query, and the page does not change', async () => {
+    answer = (_req, res) => void res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ role: 'Viewer' }));
+    asked = 0;
+    const api = await serve();
+    assertProblem(await api.put(carol, { title: 'Mine' }), 403);
+    assert.equal(asked, 1);
+    assert.deepEqual(api.metadata(), { title: 'Experiments', icon: 'FlaskConical', cover });
+    await api.close();
+  });
+
   test('with no row in the copy of the roles, a Membership that is slow gives 503, and the page does not change', async () => {
-    answer = (req, res) => void setTimeout(() => denies(req, res), 1000);
+    answer = (req, res) => void setTimeout(() => denies(req, res), 2000);
     const api = await serve();
     assertProblem(await api.put(carol, { title: 'Mine' }), 503);
     assert.deepEqual(api.metadata(), { title: 'Experiments', icon: 'FlaskConical', cover });

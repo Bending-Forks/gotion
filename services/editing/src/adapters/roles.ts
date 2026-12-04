@@ -48,6 +48,7 @@ export function createAccessCopy(db: Pool | PoolClient): AccessCopy & { get(user
 export function createAccessLookup(copy: Pick<ReturnType<typeof createAccessCopy>, 'get'>, membership: AccessSource): AccessLookupService {
   const access = async (user: UserId, workspace: WorkspaceId) => (await copy.get(user, workspace)) ?? (await membership.access(user, workspace));
   return {
+    access,
     canRead: async (user, workspace) => (await access(user, workspace)) !== undefined,
     canChange: async (user, workspace) => (await access(user, workspace)) === 'change',
   };

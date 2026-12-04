@@ -74,8 +74,17 @@ describe('the pages on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not
     await pages.add(root);
 
     root.setMetadata({ title: 'Notes' });
-    await pages.save(root);
+    assert.equal(await pages.save(root), true);
     assert.deepEqual((await pages.get(root.id))?.metadata, { title: 'Notes' });
+  });
+
+  test('saving a page that is no longer stored stores nothing and says so', async () => {
+    const root = new RootPage(crypto.randomUUID(), crypto.randomUUID());
+    await pages.add(root);
+    await pages.remove(root.id);
+
+    assert.equal(await pages.save(root), false);
+    assert.equal(await pages.get(root.id), undefined);
   });
 
   test('a removed page is gone, and removing it again does nothing', async () => {

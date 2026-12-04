@@ -16,6 +16,8 @@ export type Access = 'read' | 'change';
  * non-member.
  */
 export interface AccessLookupService {
+  /** The access of `user` to `workspace`, or undefined when they are no member: one lookup for a command that tells a reader from a non-member. */
+  access(user: UserId, workspace: WorkspaceId): Promise<Access | undefined>;
   canRead(user: UserId, workspace: WorkspaceId): Promise<boolean>;
   canChange(user: UserId, workspace: WorkspaceId): Promise<boolean>;
 }

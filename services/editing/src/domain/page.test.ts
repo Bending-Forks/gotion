@@ -72,6 +72,7 @@ describe('a page', () => {
     'a cover with a space': { title: '', cover: 'https://example.com/my cover.png' },
     'a cover with a backslash': { title: '', cover: 'https://example.com/a\\b.png' },
     'a cover with a character a URI does not allow': { title: '', cover: 'https://example.com/<cover>.png' },
+    'a cover with brackets outside the host': { title: '', cover: 'https://example.com/a[b].png' },
     'a cover with a malformed percent-encoding': { title: '', cover: 'https://example.com/cover%zz.png' },
     'a cover with a NUL': { title: '', cover: 'https://example.com/cover\u0000.png' },
     'a cover of 2049 characters': { title: '', cover: `https://example.com/${'a'.repeat(2029)}` },
@@ -85,6 +86,12 @@ describe('a page', () => {
       assert.deepEqual(page.metadata, { title: 'Lab notes', icon: 'FlaskConical' });
     });
   }
+
+  test('takes a cover whose host is an IPv6 address in brackets', () => {
+    const page = new RootPage(rootId, workspace);
+    page.setMetadata({ title: '', cover: 'http://[2001:db8::1]:8080/cover.png?size=large#top' });
+    assert.equal(page.metadata.cover, 'http://[2001:db8::1]:8080/cover.png?size=large#top');
+  });
 
   test('refuses stored metadata that breaks the rules', () => {
     assert.throws(() => new SubPage(subId, workspace, rootId, { title: 'one\ntwo' }), PageError);
