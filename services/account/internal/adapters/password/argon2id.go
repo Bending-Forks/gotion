@@ -25,6 +25,21 @@ const (
 	keyBytes  = 32
 )
 
+// derivations bounds the keys derived at once, each taking memoryKiB, so that registrations and sign-ins arriving together stay within the memory of the instance.
+// shortcut: two at a time fit the 128 MiB limit of Account in deploy/kubernetes, until the service is measured on the reference deployment.
+var derivations = make(chan struct{}, 2)
+
+// deriveKey waits for a free slot of derivations as long as ctx lasts.
+func deriveKey(ctx context.Context, password string, salt []byte, passes, memory uint32, parallelism uint8, length uint32) ([]byte, error) {
+	select {
+	case derivations <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-derivations }()
+	return argon2.IDKey([]byte(password), salt, passes, memory, parallelism, length), nil
+}
+
 // Argon2id hashes each password with a random salt of its own.
 type Argon2id struct{}
 
@@ -33,17 +48,20 @@ var (
 	_ app.PasswordVerifier = Argon2id{}
 )
 
-func (Argon2id) Hash(_ context.Context, password string) (domain.PasswordHash, error) {
+func (Argon2id) Hash(ctx context.Context, password string) (domain.PasswordHash, error) {
 	salt := make([]byte, saltBytes)
 	rand.Read(salt)
-	key := argon2.IDKey([]byte(password), salt, passes, memoryKiB, lanes, keyBytes)
+	key, err := deriveKey(ctx, password, salt, passes, memoryKiB, lanes, keyBytes)
+	if err != nil {
+		return domain.PasswordHash{}, err
+	}
 	b64 := base64.RawStdEncoding
 	return domain.NewPasswordHash(fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 		argon2.Version, memoryKiB, passes, lanes, b64.EncodeToString(salt), b64.EncodeToString(key)))
 }
 
 // Verify hashes password again with the salt and parameters stored in hash, so a hash made with older parameters still verifies.
-func (Argon2id) Verify(_ context.Context, hash domain.PasswordHash, password string) (bool, error) {
+func (Argon2id) Verify(ctx context.Context, hash domain.PasswordHash, password string) (bool, error) {
 	fields := strings.Split(hash.String(), "$")
 	var version int
 	var memory, passes uint32
@@ -73,6 +91,9 @@ func (Argon2id) Verify(_ context.Context, hash domain.PasswordHash, password str
 	if len(key) == 0 {
 		return false, errors.New("the password hash has no key")
 	}
-	again := argon2.IDKey([]byte(password), salt, passes, memory, parallelism, uint32(len(key)))
+	again, err := deriveKey(ctx, password, salt, passes, memory, parallelism, uint32(len(key)))
+	if err != nil {
+		return false, err
+	}
 	return subtle.ConstantTimeCompare(again, key) == 1, nil
 }
