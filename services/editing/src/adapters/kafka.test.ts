@@ -74,11 +74,15 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
 
   test('a consumer started before its topic exists reads the topic once it is created', async () => {
     const topic = `editing-test-${crypto.randomUUID()}`;
-    const consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool!, log);
+    // The client logs that the broker has no such topic once the consumer has asked for it, which happens some time after run.
+    let missing = false;
+    const watched = Fastify({ logger: { stream: { write: (line: string) => void (missing ||= line.includes('Unknown topic or partition')) } } }).log;
+    const consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool!, watched);
     consumer.handle(topic, 'ThingHappened', 1, async () => {});
     await consumer.run();
     after(() => consumer.disconnect());
 
+    await eventually('the consumer finds no topic', async () => missing);
     await createTopic(topic);
     const event = envelope(crypto.randomUUID());
     await send(topic, event.aggregateId, [JSON.stringify(event)]);
