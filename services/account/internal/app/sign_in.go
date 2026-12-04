@@ -69,7 +69,8 @@ func (s *SignIn) Handle(ctx context.Context, address, password string) (domain.U
 	if !ok {
 		return "", domain.ErrWrongCredentials
 	}
-	if err := s.attempts.Succeed(ctx, attempt); err != nil {
+	// The password is right, so a client that goes away now must not leave the attempt counted as failed.
+	if err := s.attempts.Succeed(context.WithoutCancel(ctx), attempt); err != nil {
 		return "", fmt.Errorf("record the sign-in of %s: %w", user.ID(), err)
 	}
 	return user.ID(), nil

@@ -69,6 +69,19 @@ func TestSignIn(t *testing.T) {
 		}
 	})
 
+	t.Run("a client that goes away during the check of the right password leaves no failure", func(t *testing.T) {
+		t.Parallel()
+		users, attempts, _ := aliceRegistered(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		leaving := &passwordVerifier{onVerify: cancel}
+		if _, err := app.NewSignIn(users, attempts, leaving).Handle(ctx, "alice@example.com", "Alice's password"); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(attempts.failures("alice")); n != 0 {
+			t.Errorf("%d failed sign-ins recorded, want none", n)
+		}
+	})
+
 	t.Run("after five failed sign-ins the sixth is throttled even with the correct password", func(t *testing.T) {
 		t.Parallel()
 		users, attempts, verifier := aliceRegistered(t)
@@ -113,10 +126,15 @@ func (s userStore) FindByEmail(_ context.Context, email domain.Email) (*domain.U
 
 type passwordVerifier struct {
 	calls int
+	// onVerify, if set, runs during each check.
+	onVerify func()
 }
 
 func (v *passwordVerifier) Verify(_ context.Context, hash domain.PasswordHash, password string) (bool, error) {
 	v.calls++
+	if v.onVerify != nil {
+		v.onVerify()
+	}
 	return hash.String() == "hash of "+password, nil
 }
 
@@ -149,7 +167,10 @@ func (a *signInAttempts) Start(_ context.Context, user domain.UserID, now time.T
 	return int64(len(a.started) - 1), nil
 }
 
-func (a *signInAttempts) Succeed(_ context.Context, attempt int64) error {
+func (a *signInAttempts) Succeed(ctx context.Context, attempt int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	a.started[attempt].succeeded = true
 	return nil
 }
