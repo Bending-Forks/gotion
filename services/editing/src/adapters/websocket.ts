@@ -1,0 +1,98 @@
+import websocket from '@fastify/websocket';
+import { CLOSE_CODES, decodeClientMessage, encodeServerMessage, UnsupportedVersionError, type ClientMessage, type ServerMessage } from '@gotion/crdt';
+import type { FastifyInstance } from 'fastify';
+import type { WebSocket } from 'ws';
+import type { Connection, EditingSessions, Participant } from '../app/session.ts';
+import { problem } from './http.ts';
+
+// Any case: the ids are then read in lower case, the one spelling the pages are stored with.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The bounds of a connection, in bytes: the largest message Editing reads, and what may wait to be sent to a client before Editing closes its connection. */
+export type SessionLimits = { maxPayload: number; maxBuffered: number };
+
+export const SESSION_LIMITS: SessionLimits = { maxPayload: 1024 * 1024, maxBuffered: 1024 * 1024 };
+
+/** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. */
+function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void } {
+  const close = (reason: keyof typeof CLOSE_CODES) => socket.close(CLOSE_CODES[reason]);
+  const send = (message: ServerMessage) => {
+    if (socket.readyState !== socket.OPEN) return;
+    // A client that reads too slowly would make Editing hold ever more of its messages: it joins again later instead.
+    if (socket.bufferedAmount > maxBuffered) return close('unavailable');
+    socket.send(encodeServerMessage(message));
+  };
+  return {
+    joined: (replica, seq, snapshot) => send({ type: 'sessionJoined', replica, seq, ...(snapshot && { snapshot: { operations: snapshot } }) }),
+    ack: (id, seq) => send({ type: 'ack', id, seq }),
+    relayed: (seq, operation) => send({ type: 'relayed', seq, operation }),
+    refused: (ids, reason) => send({ type: 'refused', ids, reason }),
+    close,
+  };
+}
+
+/**
+ * The WebSocket of the session of a page, `/v1/pages/{pageId}/session`, which the API gateway
+ * forwards with the signed-in user in `X-User-Id`: one per client and open page. The first message
+ * is Join session, and only the first; then Submit edit and Leave session, each handled once the
+ * one before it has been, in the order they arrive.
+ */
+export function registerSessions(app: FastifyInstance, sessions: EditingSessions, limits: SessionLimits = SESSION_LIMITS): void {
+  void app.register(websocket, { options: { maxPayload: limits.maxPayload } });
+  void app.register(async (api) => {
+    api.get<{ Params: { pageId: string } }>(
+      '/v1/pages/:pageId/session',
+      {
+        websocket: true,
+        // Before the upgrade, so a request off the contract gets a Problem and no WebSocket.
+        preValidation: async (request, reply) => {
+          const user = request.headers['x-user-id'];
+          if (typeof user !== 'string' || !UUID.test(user)) return problem(reply, 400, 'X-User-Id must be a UUID');
+          if (!UUID.test(request.params.pageId)) return problem(reply, 400, 'the page id must be a UUID');
+        },
+      },
+      (socket, request) => {
+        const user = String(request.headers['x-user-id']).toLowerCase();
+        const page = request.params.pageId.toLowerCase();
+        const connection = connectionOf(socket, limits.maxBuffered);
+        let joined = false;
+        let participant: Participant | undefined;
+        let steps: Promise<unknown> = Promise.resolve();
+        const then = (step: () => unknown) => {
+          steps = steps.then(step).catch((err: unknown) => {
+            request.log.error({ err, page }, 'the session of a connection failed');
+            connection.close('unavailable');
+          });
+        };
+
+        // Attached at once, so no message is lost while an earlier one is handled.
+        socket.on('message', (data, isBinary) =>
+          then(async () => {
+            if (socket.readyState !== socket.OPEN) return;
+            let message: ClientMessage;
+            try {
+              if (isBinary) throw new TypeError('a message of the session is text');
+              message = decodeClientMessage(String(data));
+            } catch (err) {
+              return connection.close(err instanceof UnsupportedVersionError ? 'unsupportedVersion' : 'malformed');
+            }
+            if (!joined) {
+              if (message.type !== 'joinSession') return connection.close('malformed');
+              joined = true;
+              participant = await sessions.join(connection, user, page, message.rejoin);
+            } else if (message.type === 'joinSession' || !participant) {
+              connection.close('malformed');
+            } else if (message.type === 'submitEdit') {
+              await participant.submit(message.operation);
+            } else {
+              participant.leave();
+              participant = undefined;
+              socket.close(1000);
+            }
+          }),
+        );
+        socket.on('close', () => then(() => participant?.leave()));
+      },
+    );
+  });
+}

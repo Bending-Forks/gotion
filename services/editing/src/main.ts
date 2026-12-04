@@ -3,13 +3,17 @@ import { fileURLToPath } from 'node:url';
 import { handleAccountEvents } from './adapters/account-events/consumer.ts';
 import { readConfig } from './adapters/config.ts';
 import { buildServer } from './adapters/http.ts';
-import { createConsumer, createProducer } from './adapters/kafka.ts';
+import { createConsumer, createProducer, publishBlockEvents } from './adapters/kafka.ts';
+import { createSessionLog } from './adapters/log-store.ts';
 import { createMembershipClient } from './adapters/membership.ts';
 import { handleMembershipEvents } from './adapters/membership-events/consumer.ts';
 import { createPageRepository } from './adapters/page-store.ts';
 import { createPool, migrate } from './adapters/postgres.ts';
+import { createReplicaRegistry } from './adapters/replica-store.ts';
 import { registerRestApi } from './adapters/rest.ts';
 import { createAccessCopy, createAccessLookup } from './adapters/roles.ts';
+import { registerSessions } from './adapters/websocket.ts';
+import { EditingSessions } from './app/session.ts';
 
 const config = readConfig(process.env);
 const ready = { database: () => pool.query('SELECT 1'), kafka: () => kafka.reachable() };
@@ -22,7 +26,19 @@ const accountEvents = createConsumer(config.kafkaBrokers, 'editing-account', poo
 const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log);
 handleAccountEvents(accountEvents, 'account', kafka.publish);
 handleMembershipEvents(membershipEvents, 'membership');
-registerRestApi(app, { pages: createPageRepository(pool), access: createAccessLookup(createAccessCopy(pool), createMembershipClient(config.membershipUrl, app.log)) });
+const pages = createPageRepository(pool);
+const access = createAccessLookup(createAccessCopy(pool), createMembershipClient(config.membershipUrl, app.log));
+registerRestApi(app, { pages, access });
+const sessions = new EditingSessions({
+  pages,
+  access,
+  log: createSessionLog(pool),
+  replicas: createReplicaRegistry(pool),
+  events: publishBlockEvents(kafka.publish, app.log),
+  failed: (err) => app.log.error({ err }, 'a session of a page failed'),
+  maxWaiting: 1000,
+});
+registerSessions(app, sessions);
 app.addHook('onClose', async () => {
   // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
   await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect()]);

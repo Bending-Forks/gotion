@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import confluent from '@confluentinc/kafka-javascript';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Pool, PoolClient } from 'pg';
+import type { BlockEvent } from '../domain/page-block-tree.ts';
 import type { BlockDeletedV1 } from './events/block-deleted.v1.ts';
 import type { EventEnvelope } from './events/envelope.ts';
 import type { PageDeletedV1 } from './events/page-deleted.v1.ts';
@@ -85,6 +86,16 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
       void queued.then(() => queues.get(page) === queued && queues.delete(page));
       return sent;
     },
+  };
+}
+
+// The events of an operation that a session accepted, published once the operation is in the session log: Block Deleted on Kafka, for Discussion. The producer tries a send again until Kafka acknowledges it, so the session does not wait for it.
+export function publishBlockEvents(publish: (event: EditingEvent) => Promise<void>, log: FastifyBaseLogger): (event: BlockEvent) => void {
+  return (event) => {
+    // ponytail: Block Inserted and Block Moved reach no policy yet; the policies of the page blocks will take them.
+    if (event.type !== 'BlockDeleted') return;
+    const { pageId, blockId, pageBlocks } = event;
+    publish({ type: 'BlockDeleted', data: { pageId, blockId, pageBlocks: [...pageBlocks] } }).catch((err: unknown) => log.error({ err, pageId }, 'Block Deleted was not published'));
   };
 }
 
