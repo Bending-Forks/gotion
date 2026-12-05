@@ -805,6 +805,22 @@ describe('Replica, joins with no effect', () => {
     assert.deepEqual(replica.apply(b), [b.id]);
     assert.deepEqual(replica.apply(c), []);
   });
+
+  test('a join reports every join it deprives of their effect: one of the same block, and one that then closes a loop', () => {
+    const p = page('red', 'green', 'blue', 'pink');
+    const moved = p.bob.move(p.block('blue'), { parent: null, key: keyBetween(p.place('red').key, p.place('green').key) });
+    const a = p.bob.join(p.block('green'), p.end('blue'));
+    const typed = p.carol.type(p.end('pink'), '!');
+    const b = p.carol.join(p.block('green'), p.end('red'));
+    p.alice.receive(typed, b);
+    const c = p.alice.join(p.block('blue'), p.end('green'));
+    assert.ok(compare(a.id, b.id) < 0 && compare(b.id, c.id) < 0);
+
+    const replica = replicaOf(...p.base, moved, typed, b, c);
+    assert.deepEqual(texts(replica.blocks()), ['redgreenblue', 'pink!']);
+    assert.deepEqual(replica.apply(a), [b.id, c.id]);
+    assert.deepEqual(texts(replica.blocks()), ['red', 'bluegreen', 'pink!']);
+  });
 });
 
 describe('Replica, withdrawing operations', () => {
