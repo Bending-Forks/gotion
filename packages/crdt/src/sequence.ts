@@ -138,6 +138,8 @@ export class Sequence {
   #joinPoints: Element[] = [];
   /** The join point that shows the text of each joined block, by the key of the block, until an operation may change it. */
   #shownAt: Map<string, Element> | null = null;
+  /** The marks that cover the place right after each marker of a block that holds text, until an operation may change them. */
+  #coveringAt: Map<Element, ReadonlySet<SetMark>> | null = null;
 
   /**
    * Inserts the characters of `text` at `at`: the first one has the id `id`, and each next one is
@@ -305,6 +307,7 @@ export class Sequence {
     this.#markers = this.#markers.filter((marker) => !gone.has(marker));
     this.#joinPoints = this.#joinPoints.filter((point) => !gone.has(point));
     this.#shownAt = null;
+    this.#coveringAt = null;
     const restored: Element[] = [];
     for (const key of keys) {
       const mark = this.#marks.get(key);
@@ -406,6 +409,7 @@ export class Sequence {
     for (const element of this.#anchorsOf(mark)) {
       this.#anchored.set(element, [...(this.#anchored.get(element) ?? []), mark]);
     }
+    this.#coveringAt = null;
   }
 
   /** The elements `mark` is anchored to that the sequence holds, each once. */
@@ -556,36 +560,51 @@ export class Sequence {
    * at each of its anchors.
    */
   #styler(after: Element): (element: Element) => Styled {
-    const at = 4 * after.label + 3;
-    const covering = new Set<SetMark>();
-    // ponytail: checks every mark at the start of each text it reads, a list of the marks in the order of their anchors replaces it for pages with many styles
-    for (const mark of this.#marks.values()) {
-      if (this.#point(mark.start) <= at && at < this.#point(mark.end)) {
-        covering.add(mark);
-      }
-    }
+    const covering = new Set(this.#covering().get(after));
     let styled = stylesOf(covering);
-    const cross = (element: Element, side: AnchorSide, marks: readonly SetMark[]): void => {
-      for (const mark of marks) {
-        // A mark whose end comes before its start covers nothing
-        if (isAt(mark.start, element, side) && this.#point(mark.start) < this.#point(mark.end)) {
-          covering.add(mark);
-        } else if (isAt(mark.end, element, side)) {
-          covering.delete(mark);
-        }
-      }
-      styled = stylesOf(covering);
-    };
     return (element) => {
       const marks = this.#anchored.get(element);
       if (marks === undefined || marks.length === 0) {
         return styled;
       }
-      cross(element, 'before', marks);
-      const own = styled;
-      cross(element, 'after', marks);
+      this.#cross(covering, element, 'before', marks);
+      const own = stylesOf(covering);
+      this.#cross(covering, element, 'after', marks);
+      styled = stylesOf(covering);
       return own;
     };
+  }
+
+  /**
+   * The marks that cover the place right after each marker of a block that holds text, from one
+   * sweep along the whole sequence that takes or drops a mark at each of its anchors.
+   */
+  #covering(): Map<Element, ReadonlySet<SetMark>> {
+    if (this.#coveringAt === null) {
+      this.#coveringAt = new Map();
+      const covering = new Set<SetMark>();
+      for (let element: Element | null = this.#root; element !== null; element = element.next) {
+        const marks = this.#anchored.get(element) ?? [];
+        this.#cross(covering, element, 'before', marks);
+        this.#cross(covering, element, 'after', marks);
+        if (isTextMarker(element)) {
+          this.#coveringAt.set(element, new Set(covering));
+        }
+      }
+    }
+    return this.#coveringAt;
+  }
+
+  /** Takes into `covering` the marks of `marks` that start at the side `side` of `element`, and drops those that end there. */
+  #cross(covering: Set<SetMark>, element: Element, side: AnchorSide, marks: readonly SetMark[]): void {
+    for (const mark of marks) {
+      // A mark whose end comes before its start covers nothing
+      if (isAt(mark.start, element, side) && this.#point(mark.start) < this.#point(mark.end)) {
+        covering.add(mark);
+      } else if (isAt(mark.end, element, side)) {
+        covering.delete(mark);
+      }
+    }
   }
 
   /**
@@ -640,6 +659,7 @@ export class Sequence {
         next.owner = element;
       }
       this.#shownAt = null;
+      this.#coveringAt = null;
     }
     if (isMarker(element)) {
       this.#markers.splice(this.#markers.findLastIndex((marker) => marker.label < element.label) + 1, 0, element);
