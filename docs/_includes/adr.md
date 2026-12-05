@@ -77,7 +77,7 @@ On the bad side, each to be settled before or while Editing is built:
 - **More to build:** the styles as marks, the markers of the blocks in the sequence of the page, the tree of blocks with its move, a snapshot for a collaborator who joins late, reconnection and the resending of unacknowledged operations.
 - **Presence (US-08)** is part of our own protocol, with no Yjs awareness to rely on.
 - **Joining two blocks that are not neighbours in the sequence is still to be settled.** Once a block has been moved or nested, the block before it in the tree may not own the marker before its own, and removing its marker would give its characters to that other block: such a join needs an operation of its own. What a join does to the blocks nested in the joined one, and to the comment threads anchored to it, is still to be settled too.
-- **One sequence holds the text of the whole page**, so finding a character and the block it belongs to needs an index over the sequence, as a long page already does ([Editing client](implementation.html#editing-client)).
+- **One sequence holds the text of the whole page**, so finding a character and the block it belongs to needs an index over the sequence, as a long page already does ([CRDT package](implementation.html#crdt-package)).
 - **QA-09 holds only while the operations stay generic:** insert a block of any type with its
   properties, set a property, edit text. A block type that needs an operation of its own breaks
   it.
@@ -616,7 +616,7 @@ shown:     A "aaa", C "cccbbb"
 
 On the bad side:
 
-- The sequence gets a third kind of element, and reading the text of a block follows its join points: the index over the sequence that long pages need ([Editing client](implementation.html#editing-client)) has to follow them too.
+- The sequence gets a third kind of element, and reading the text of a block follows its join points: the index over the sequence that long pages need ([CRDT package](implementation.html#crdt-package)) has to follow them too.
 - The blocks that took the place of a joined block still have it as their parent, with keys among its children, so the place of a block inserted next to them may be under the joined block: the tree has to give that place to the client.
 - The join carries the position of its join point, so its form in the protocol changes, and with it the operations in the session log (ADR-02).
 - The text of a joined block follows the block that shows it, while the blocks nested in it follow its place in the tree: a deletion reaches the two in different ways.

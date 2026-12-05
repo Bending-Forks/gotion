@@ -15,6 +15,7 @@ import {
   type ShownBlock,
   type ShownElement,
   type TreeChild,
+  type TreeNode,
   type TreePlace,
 } from '@gotion/crdt'
 import { TextSelection, type Transaction } from 'prosemirror-state'
@@ -48,6 +49,9 @@ type Place = { readonly block: string; readonly offset: number; readonly charact
 /** Where each element a cursor can be anchored to shows, by its key, and the length of the text of each block. */
 type Places = { readonly at: ReadonlyMap<string, Place>; readonly lengths: ReadonlyMap<string, number> }
 
+/** The content of a block and the text it shows, as the replica gives them. */
+type BlockRead = Pick<ShownBlock, 'content' | 'text' | 'elements'>
+
 /** The shown blocks of the replica, from the top down, and each one by the key of its id with its parent. */
 type View = {
   readonly roots: readonly ShownBlock[]
@@ -75,6 +79,11 @@ export class Adapter {
   #view: View | null = null
   /** Whether it is applying remote operations to the editor, whose changes then are no edit of the user. */
   #receiving = false
+  /**
+   * During a change, the content and the text of each block read from the replica, by its key, until an operation of
+   * the change may have changed them: the page is read once, then only the blocks the operations touch.
+   */
+  #read: Map<string, BlockRead> | null = null
 
   /** `number` is the number of the replica in the session of the page. */
   constructor(replica: Replica, number: ReplicaId) {
@@ -99,6 +108,15 @@ export class Adapter {
     }
     this.#operations = []
     this.#view = null
+    this.#read = new Map()
+    try {
+      return this.#edit(document, cursor, before, moved)
+    } finally {
+      this.#read = null
+    }
+  }
+
+  #edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null, moved: ReadonlySet<string>): Operation[] {
     // BlockNote shows an empty page as one empty paragraph of its own, also when the last block was just removed: the
     // page gets that paragraph only once something is written in it
     if (document.length === 1 && blank(document[0] as EditorBlock) && this.#shownOf(document[0]) === undefined) {
@@ -666,15 +684,67 @@ export class Adapter {
 
   #make<T extends Operation>(build: (id: Id) => T): T {
     const operation = build({ replica: this.#number, counter: this.#replica.counter + 1 })
+    const hosts = this.#read !== null && operation.type === 'insertBlock' ? this.#replica.hosts() : null
     this.#replica.apply(operation)
     this.#operations.push(operation)
+    for (const block of this.#touched(operation)) {
+      this.#read?.delete(idKey(block))
+    }
+    // A new block takes from the block it divides the join points that follow its marker, and that can change which of
+    // the join points of a block shows its text: the text then moves from a block to another, both read again
+    for (const key of hosts === null ? [] : moved(hosts, this.#replica.hosts())) {
+      this.#read?.delete(key)
+    }
     this.#view = null
     return operation
   }
 
+  /**
+   * The blocks whose content or text `operation`, just applied, may have changed: the block it names and the block that
+   * shows the text it changes, a block the text of another block is joined to included. An operation of the adapter
+   * has a greater id than any other the replica holds, so a join it makes leaves the others as they were; a block it
+   * inserts may not, which `#make` checks.
+   */
+  #touched(operation: Operation): BlockId[] {
+    const shownIn = (element: Id): BlockId[] => {
+      const block = this.#replica.blockOf(element)
+      return block === null ? [] : [block]
+    }
+    switch (operation.type) {
+      case 'insertText':
+        return shownIn(operation.id)
+      case 'deleteText':
+        return operation.ranges.flatMap(({ replica, counter, length }) => Array.from({ length }, (_, offset) => shownIn({ replica, counter: counter + offset })).flat())
+      case 'setMark':
+        return shownIn(operation.start.element)
+      case 'insertBlock': {
+        const divided = this.#replica.divides(operation.id)
+        return [operation.id, ...(divided === null ? [] : shownIn(divided))]
+      }
+      case 'joinBlock':
+        return [operation.block, ...shownIn(operation.id)]
+      case 'updateBlock':
+        return [operation.block]
+      case 'deleteBlock':
+        return [operation.block, ...shownIn(operation.block)]
+      case 'moveBlock':
+        return []
+    }
+  }
+
+  /**
+   * The blocks the replica shows, read from it: the tree each time an operation may have changed it, and the content
+   * and the text of a block only the first time during a change, and again after an operation touches it.
+   */
   #shown(): View {
     if (this.#view === null) {
-      const roots = this.#replica.blocks()
+      const show = (node: TreeNode): ShownBlock => {
+        const key = idKey(node.block)
+        const read = this.#read?.get(key) ?? this.#replica.block(node.block)
+        this.#read?.set(key, read)
+        return { block: node.block, place: node.place, ...read, children: node.children.map(show) }
+      }
+      const roots = this.#replica.outline().map(show)
       const order: ShownBlock[] = []
       const byKey = new Map<string, { block: ShownBlock; parent: ShownBlock | null }>()
       const visit = (blocks: readonly ShownBlock[], parent: ShownBlock | null): void => {
@@ -1124,4 +1194,17 @@ function rangesOf(ids: readonly Id[]): IdRange[] {
 
 function equal(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((character, index) => character === b[index])
+}
+
+/**
+ * The keys of the blocks that show a different text when the blocks joined to another go from the hosts `before` to
+ * the hosts `after` (see `Replica.hosts`): for a block whose host changed, the old host and the new one, the block
+ * itself when it was or is no longer joined.
+ */
+function moved(before: ReadonlyMap<string, BlockId>, after: ReadonlyMap<string, BlockId>): string[] {
+  return [...new Set([...before.keys(), ...after.keys()])].flatMap((key) => {
+    const was = before.get(key)
+    const is = after.get(key)
+    return was !== undefined && is !== undefined && idKey(was) === idKey(is) ? [] : [was === undefined ? key : idKey(was), is === undefined ? key : idKey(is)]
+  })
 }

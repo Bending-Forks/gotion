@@ -17,7 +17,7 @@ import {
   type ShownBlock,
   type TreePlace,
 } from '@gotion/crdt'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { Adapter, cursorOf, editorBlocks, selectionOf, track, type Editor } from './adapter'
 import { schema } from './schema'
 
@@ -246,6 +246,36 @@ test('Enter inside a block divides it: the new block takes the rest of its text,
   expect(texts(e.replica.blocks())).toEqual(['Hello ', 'world', ['child']])
 })
 
+test('Enter in a block with nested blocks reads the text of each block once, and again only that of the block it divides', () => {
+  const p = page('Hello world', 'one', 'two', 'three')
+  let key: string | null = null
+  for (const name of ['one', 'two', 'three']) {
+    key = keyBetween(key, null)
+    p.writer.move(p.block(name), { parent: p.block('Hello world'), key })
+  }
+  const e = open(p.writer)
+  const read = vi.spyOn(e.replica, 'block')
+  const whole = vi.spyOn(e.replica, 'blocks')
+  e.cursor(p.block('Hello world'), 6)
+  e.press('Enter')
+  const [divided, ...moved] = e.sent() as [InsertBlock, ...MoveBlock[]]
+
+  expect(moved.map((move) => move.block)).toEqual([p.block('one'), p.block('two'), p.block('three')])
+  expect(whole).not.toHaveBeenCalled()
+  const reads = Map.groupBy(read.mock.calls, ([block]) => idKey(block))
+  expect(new Map([...reads].map(([block, calls]) => [block, calls.length]))).toEqual(
+    new Map([
+      [idKey(p.block('Hello world')), 2],
+      [idKey(p.block('one')), 1],
+      [idKey(p.block('two')), 1],
+      [idKey(p.block('three')), 1],
+      [idKey(divided.id), 1],
+    ]),
+  )
+  expect(e.made()).toEqual([])
+  expect(texts(e.replica.blocks())).toEqual(['Hello ', 'world', ['one', 'two', 'three']])
+})
+
 test('Enter over a selection divides the block after it and deletes what it covered, so the rest keeps its characters', () => {
   const p = page('Hello big world')
   const e = open(p.writer)
@@ -356,6 +386,24 @@ test('Enter in nested joined texts takes one more block for what follows each jo
 
   expect(e.made().map((operation) => operation.type)).toEqual(['insertBlock', 'insertBlock', 'joinBlock', 'insertBlock', 'joinBlock'])
   expect(texts(e.replica.blocks())).toEqual(['abcde', 'f!?'])
+})
+
+test('Enter that gives a join point to the new block, so that another join of the same block takes effect, leaves the replica showing what the editor shows', () => {
+  const p = page('gh', 'ef', 'abcd')
+  const w = p.writer
+  // "abcd" joined at the end of "ef"; then "ef" after "b", which shows nothing since it would show "ef" inside itself;
+  // then "ef" at the end of "gh", which shows it there
+  w.join(p.block('abcd'), p.char('ef', 1))
+  w.join(p.block('ef'), p.char('abcd', 1))
+  w.join(p.block('ef'), p.char('gh', 1))
+  const e = open(w)
+  expect(texts(e.replica.blocks())).toEqual(['ghefabcd'])
+  e.cursor(p.block('gh'), 6)
+  e.press('Enter')
+
+  // The new block takes the join point after "b", so "ef" would show there; the adapter joins the text again as the editor shows it
+  e.made()
+  expect(texts(e.replica.blocks())).toEqual(['ghefab', 'cd'])
 })
 
 test('a block placed next to a block nested in a joined one goes under that block, where it shows', () => {
