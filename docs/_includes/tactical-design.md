@@ -103,7 +103,7 @@ The identity that signs in (US-01), and the owner of the user's main workspace (
 | Command | Issued by | Event |
 |---|---|---|
 | Register | Visitor | User Registered |
-| Sign in | User | User Signed In |
+| Sign in | User | None |
 | Set main workspace | User, on opening a workspace; policy *when the user loses their main workspace, clear it* | Main Workspace Changed |
 
 The main workspace belongs to User, since login must remember it across sessions. Opening a workspace updates that one aggregate. The active workspace stays a navigation choice of each client, which takes the workspaces it can open from the *Workspace directory*, composed by the API gateway from Membership and Account ([API Composition](#api-composition)).

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"unicode/utf8"
 
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
 )
@@ -39,8 +38,8 @@ func (r *Register) Handle(ctx context.Context, address, password string) (domain
 	if err != nil {
 		return domain.UserRegistered{}, err
 	}
-	if length := utf8.RuneCountInString(password); !utf8.ValidString(password) || length < 8 || length > 128 {
-		return domain.UserRegistered{}, domain.ErrInvalidPassword
+	if err := domain.CheckPassword(password); err != nil {
+		return domain.UserRegistered{}, err
 	}
 	available, err := r.emails.IsAvailable(ctx, email)
 	if err != nil {

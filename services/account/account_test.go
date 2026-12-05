@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
@@ -67,7 +68,8 @@ func newAccount(t *testing.T) *account {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.DiscardHandler)
-	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, logger), http.NewServeMux(), logger)
+	// Queries and workspace commands never sign tokens.
+	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, nil, prometheus.NewRegistry(), logger), http.NewServeMux(), logger)
 	return &account{pool: pool, api: api, membership: stub}
 }
 

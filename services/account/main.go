@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
@@ -24,6 +25,7 @@ import (
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres"
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/packages/chassis/server"
+	"github.com/Bending-Forks/gotion/packages/chassis/token"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/membership"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/password"
 	pg "github.com/Bending-Forks/gotion/services/account/internal/adapters/postgres"
@@ -63,6 +65,14 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("client of Membership: %w", err)
 	}
+	key, err := config.TokenPrivateKey()
+	if err != nil {
+		return err
+	}
+	signer, err := token.NewSigner(key)
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -80,7 +90,7 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, logger), http.NewServeMux(), logger)
+	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, signer, m.Registerer(), logger), http.NewServeMux(), logger)
 	mux.Handle("/v1/", m.Instrument("rest", api))
 	mux.Handle("/internal/v1/", m.Instrument("query", api))
 
@@ -130,19 +140,24 @@ func newFirstWorkspace(pool *pgxpool.Pool) func(ctx context.Context, e domain.Us
 	}
 }
 
-// newAPI builds the client API and the queries on the database of pool, hashing the passwords with hasher and asking members for the roles.
+// newAPI builds the client API and the queries on the database of pool, hashing the passwords with hasher, asking members for the roles and signing the sign-in tokens with signer; its metrics go to registerer.
 // Once a user is committed, firstWorkspace runs in a transaction of its own. A failure there is logged with logger and leaves the user with no workspace, the empty directory from which a user creates one by hand.
-func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error, members app.MembershipLookupService, logger *slog.Logger) *rest.Server {
+func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error, members app.MembershipLookupService, signer *token.Signer, registerer prometheus.Registerer, logger *slog.Logger) *rest.Server {
 	users, workspaces := pg.NewUsers(pool), pg.NewWorkspaces(pool)
-	return rest.NewServer(app.NewRegister(users, users, hasher), func(ctx context.Context, e domain.UserRegistered) {
+	registered := func(ctx context.Context, e domain.UserRegistered) {
 		// The user is already committed, so a client that goes away does not stop its first workspace.
 		ctx = context.WithoutCancel(ctx)
 		if err := firstWorkspace(ctx, e); err != nil {
 			logger.ErrorContext(ctx, "first workspace not created", "user", e.UserID, "error", err)
 		}
-	},
+	}
+	signIn := app.NewSignIn(users, pg.NewSignInAttempts(pool), password.Argon2id{})
+	return rest.NewServer(
+		app.NewRegister(users, users, hasher), registered, signIn,
 		app.NewCreateWorkspace(users, workspaces, workspaces, workspaces),
 		app.NewRenameWorkspace(workspaces, members, workspaces),
 		app.NewDeleteWorkspace(workspaces, workspaces, members, workspaces),
-		app.NewFindUserByEmail(users), app.NewWorkspaceNamesOf(workspaces), app.NewMainWorkspaceOf(users))
+		app.NewFindUserByEmail(users), app.NewWorkspaceNamesOf(workspaces), app.NewMainWorkspaceOf(users),
+		signer, registerer,
+	)
 }

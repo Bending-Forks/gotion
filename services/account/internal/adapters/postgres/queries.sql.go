@@ -7,7 +7,34 @@ package postgres
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const deleteFailedSignIn = `-- name: DeleteFailedSignIn :exec
+DELETE FROM failed_sign_ins
+WHERE attempt_id = $1
+`
+
+func (q *Queries) DeleteFailedSignIn(ctx context.Context, attemptID int64) error {
+	_, err := q.db.Exec(ctx, deleteFailedSignIn, attemptID)
+	return err
+}
+
+const deleteFailedSignInsUntil = `-- name: DeleteFailedSignInsUntil :exec
+DELETE FROM failed_sign_ins
+WHERE user_id = $1 AND failed_at <= $2
+`
+
+type DeleteFailedSignInsUntilParams struct {
+	UserID   string
+	FailedAt pgtype.Timestamptz
+}
+
+func (q *Queries) DeleteFailedSignInsUntil(ctx context.Context, arg DeleteFailedSignInsUntilParams) error {
+	_, err := q.db.Exec(ctx, deleteFailedSignInsUntil, arg.UserID, arg.FailedAt)
+	return err
+}
 
 const findUserIDByEmail = `-- name: FindUserIDByEmail :one
 SELECT user_id FROM users WHERE email = $1
@@ -50,6 +77,25 @@ func (q *Queries) GetUser(ctx context.Context, userID string) (GetUserRow, error
 	return i, err
 }
 
+const getUserByEmail = `-- name: GetUserByEmail :one
+SELECT user_id, email, password_hash
+FROM users
+WHERE email = $1
+`
+
+type GetUserByEmailRow struct {
+	UserID       string
+	Email        string
+	PasswordHash string
+}
+
+func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
+	row := q.db.QueryRow(ctx, getUserByEmail, email)
+	var i GetUserByEmailRow
+	err := row.Scan(&i.UserID, &i.Email, &i.PasswordHash)
+	return i, err
+}
+
 const getWorkspace = `-- name: GetWorkspace :one
 SELECT workspace_id, name, deleted
 FROM workspaces
@@ -61,6 +107,24 @@ func (q *Queries) GetWorkspace(ctx context.Context, workspaceID string) (Workspa
 	var i Workspace
 	err := row.Scan(&i.WorkspaceID, &i.Name, &i.Deleted)
 	return i, err
+}
+
+const insertFailedSignIn = `-- name: InsertFailedSignIn :one
+INSERT INTO failed_sign_ins (user_id, failed_at)
+VALUES ($1, $2)
+RETURNING attempt_id
+`
+
+type InsertFailedSignInParams struct {
+	UserID   string
+	FailedAt pgtype.Timestamptz
+}
+
+func (q *Queries) InsertFailedSignIn(ctx context.Context, arg InsertFailedSignInParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertFailedSignIn, arg.UserID, arg.FailedAt)
+	var attempt_id int64
+	err := row.Scan(&attempt_id)
+	return attempt_id, err
 }
 
 const insertUser = `-- name: InsertUser :exec
@@ -88,6 +152,32 @@ func (q *Queries) IsEmailAvailable(ctx context.Context, email string) (bool, err
 	var not_exists bool
 	err := row.Scan(&not_exists)
 	return not_exists, err
+}
+
+const listFailedSignIns = `-- name: ListFailedSignIns :many
+SELECT failed_at
+FROM failed_sign_ins
+WHERE user_id = $1
+`
+
+func (q *Queries) ListFailedSignIns(ctx context.Context, userID string) ([]pgtype.Timestamptz, error) {
+	rows, err := q.db.Query(ctx, listFailedSignIns, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Timestamptz
+	for rows.Next() {
+		var failed_at pgtype.Timestamptz
+		if err := rows.Scan(&failed_at); err != nil {
+			return nil, err
+		}
+		items = append(items, failed_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listWorkspaceNames = `-- name: ListWorkspaceNames :many
@@ -120,6 +210,15 @@ func (q *Queries) ListWorkspaceNames(ctx context.Context, ids []string) ([]ListW
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockSignIns = `-- name: LockSignIns :exec
+SELECT pg_advisory_xact_lock(hashtextextended('sign-in ' || $1::text, 0))
+`
+
+func (q *Queries) LockSignIns(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, lockSignIns, userID)
+	return err
 }
 
 const lockWorkspace = `-- name: LockWorkspace :exec
