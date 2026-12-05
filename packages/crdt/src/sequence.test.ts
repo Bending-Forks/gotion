@@ -404,6 +404,21 @@ describe('Sequence', () => {
     );
   });
 
+  test('withdrawing markers one right after the other gives the text after them back to the block before', () => {
+    const alice = new Replica(1);
+    const first = alice.block(null);
+    const text = alice.type(first.id, 'abcd');
+    const one = alice.block(char(text, 1));
+    const two = alice.block(one.id);
+    const shown = () => alice.sequence.blocks().map((block) => block.text.map((span) => span.text).join(''));
+    assert.deepEqual(shown(), ['ab', '', 'cd']);
+
+    alice.sequence.withdraw([one.id, two.id]);
+
+    assert.deepEqual(shown(), ['abcd']);
+    assert.deepEqual(alice.sequence.blockOf(char(text, 3)), first.id);
+  });
+
   test('a character before the marker of any block that holds text belongs to no block', () => {
     const alice = new Replica(1);
     const page = alice.block(null, false);

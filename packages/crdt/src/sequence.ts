@@ -140,7 +140,7 @@ export class Sequence {
   #shownAt: Map<string, Element> | null = null;
   /**
    * The marks that cover the place right after markers of blocks that hold text, for those a read
-   * reached: a new mark joins those it covers, and a withdrawal drops them all.
+   * reached: a new mark joins those it covers, and a withdrawal drops the marks it takes back.
    */
   readonly #coveringAt = new Map<Element, Covering>();
 
@@ -283,14 +283,22 @@ export class Sequence {
         throw new Error(`the deletion ${key} deleted an element that is taken back without it`);
       }
     }
-    // What the text of a marker taken back holds goes back to the text before it, from the first element after it that stays
-    const resumed = [...gone].flatMap((element) => {
-      let next = isMarker(element) && element.holdsText ? element.next : null;
-      while (next !== null && gone.has(next)) {
-        next = next.next;
+    // What the text of a marker taken back holds goes back to the text before it, from the first element after it that
+    // stays: each run of elements taken back is walked once, from its first element
+    const resumed: Element[] = [];
+    for (const element of gone) {
+      if (gone.has(element.previous as Element)) {
+        continue;
       }
-      return next === null ? [] : [next];
-    });
+      let next: Element | null = element;
+      let held = false;
+      for (; next !== null && gone.has(next); next = next.next) {
+        held ||= isTextMarker(next);
+      }
+      if (held && next !== null) {
+        resumed.push(next);
+      }
+    }
     for (const element of gone) {
       const parent = element.parent as Element;
       const siblings = parent.left.includes(element) ? parent.left : parent.right;
@@ -302,20 +310,30 @@ export class Sequence {
       }
       this.#anchored.delete(element);
     }
+    // A text that a walk from an earlier start already reached is not walked again
+    let reached = Number.NEGATIVE_INFINITY;
     for (const start of resumed.toSorted((a, b) => a.label - b.label)) {
-      for (let element: Element | null = start; element !== null && !isTextMarker(element); element = element.next) {
+      for (let element: Element | null = start; element !== null && element.label > reached && !isTextMarker(element); element = element.next) {
         element.owner = (element.previous as Element).owner;
+        reached = element.label;
       }
     }
     this.#markers = this.#markers.filter((marker) => !gone.has(marker));
     this.#joinPoints = this.#joinPoints.filter((point) => !gone.has(point));
     this.#shownAt = null;
-    this.#coveringAt.clear();
+    // The marks known to cover the place after the other markers stay, but for those taken back: an element taken back
+    // is the anchor only of marks taken back with it
+    for (const element of gone) {
+      this.#coveringAt.delete(element);
+    }
     const restored: Element[] = [];
     for (const key of keys) {
       const mark = this.#marks.get(key);
       for (const element of mark === undefined ? [] : this.#anchorsOf(mark)) {
         this.#anchored.set(element, (this.#anchored.get(element) ?? []).filter((other) => other !== mark));
+      }
+      for (const covering of mark === undefined ? [] : this.#coveringAt.values()) {
+        covering.delete(mark as SetMark);
       }
       this.#marks.delete(key);
       for (const element of this.#deletions.get(key) ?? []) {
@@ -410,7 +428,12 @@ export class Sequence {
     }
     this.#marks.set(idKey(mark.id), mark);
     for (const element of this.#anchorsOf(mark)) {
-      this.#anchored.set(element, [...(this.#anchored.get(element) ?? []), mark]);
+      const marks = this.#anchored.get(element);
+      if (marks === undefined) {
+        this.#anchored.set(element, [mark]);
+      } else {
+        marks.push(mark);
+      }
     }
     const [start, end] = [this.#point(mark.start), this.#point(mark.end)];
     for (const [marker, covering] of this.#coveringAt) {
