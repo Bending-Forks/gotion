@@ -389,6 +389,21 @@ describe('Sequence', () => {
     );
   });
 
+  test('a block that holds no text, joined to another, shows nothing in its text, not the text after its marker', () => {
+    const alice = new Replica(1);
+    const first = alice.block(null);
+    const ab = alice.type(first.id, 'ab');
+    // "c" comes after the marker of the page block, in the text of the first block
+    const page = alice.block(char(ab, 1), false);
+    alice.type(page.id, 'c');
+    alice.sequence.insertJoinPoint({ replica: 1, counter: 100 }, alice.sequence.positionAfter(first.id), page.id);
+
+    assert.deepEqual(
+      alice.sequence.blocks().map(({ text }) => text.map((span) => span.text).join('')),
+      ['abc', ''],
+    );
+  });
+
   test('a character before the marker of any block that holds text belongs to no block', () => {
     const alice = new Replica(1);
     const page = alice.block(null, false);
