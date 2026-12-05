@@ -2,7 +2,7 @@
 # The image of Editing, from the root of the repository:
 #   docker build -f services/editing/Dockerfile .
 # The official Node.js image, since the Kafka client is a native binding; Node.js runs the TypeScript sources with type stripping, as in development
-FROM node:24.22.3-slim
+FROM node:24.23.0-slim
 ENV NODE_ENV=production
 WORKDIR /app
 # The manifests of every workspace, which npm ci checks against the lockfile, then the dependencies of Editing alone. The root
