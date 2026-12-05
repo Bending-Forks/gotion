@@ -24,11 +24,16 @@
  *
  * Deleted characters stay in the tree, since later insertions may name them as their parent.
  *
+ * An index follows the tree: its elements in the order of the sequence, as a list, each with a
+ * label that grows along it and the marker of the block whose text it is in. So which of two
+ * elements comes first, where a text ends and which block a character belongs to take no walk of
+ * the sequence, and reading the text of a block visits only that text.
+ *
  * @module
  */
 
 import { compareIds, idKey, type BlockId, type Id, type IdRange } from './ids.ts';
-import type { Anchor, SequencePosition, SetMark, Side } from './protocol.ts';
+import type { Anchor, AnchorSide, SequencePosition, SetMark, Side } from './protocol.ts';
 import { GROWING_MARKS, MARKS, type Mark } from './schema.ts';
 
 type Element = {
@@ -45,7 +50,24 @@ type Element = {
   readonly right: Element[];
   /** A deleted character, or the marker of a deleted block. */
   deleted: boolean;
+  /** The element right before it in the order of the sequence, the root for the first one. */
+  previous: Element | null;
+  /** The element right after it in the order of the sequence, `null` for the last one. */
+  next: Element | null;
+  /** A number that grows along the order of the sequence (see `#label`). */
+  label: number;
+  /**
+   * The marker of the block whose text it is in: the nearest marker of a block that holds text at
+   * it or before it, `null` before the first one.
+   */
+  owner: Element | null;
 };
+
+/** The labels are integers up to this, so that the points of the anchors (`#point`) stay safe integers. */
+const LIMIT = 2 ** 50;
+
+/** The room an element appended at the end of the sequence leaves after its label, for the next ones. */
+const GAP = 2 ** 20;
 
 /** The styles of a run of characters, those Markdown can express; a link carries its URL. */
 export type Styles = {
@@ -79,8 +101,8 @@ export type BlockText = {
   readonly elements: readonly ShownElement[];
 };
 
-/** A marker, with the characters and join points after it up to the next marker that holds text. */
-type Owned = { readonly marker: Element; readonly elements: Element[] };
+/** The styles of a character, with a key that equal styles share. */
+type Styled = { readonly styles: Styles; readonly key: string };
 
 /**
  * The sequence of a page on one replica. It applies each operation once and in an order that
@@ -88,13 +110,34 @@ type Owned = { readonly marker: Element; readonly elements: Element[] };
  * whose id it already holds has no effect.
  */
 export class Sequence {
-  /** The root of the tree, which has only right children. */
-  readonly #root: Element = { id: { replica: 0, counter: 0 }, character: null, holdsText: false, joins: null, parent: null, left: [], right: [], deleted: false };
+  /** The root of the tree, which has only right children, and the head of the list of the elements. */
+  readonly #root: Element = {
+    id: { replica: 0, counter: 0 },
+    character: null,
+    holdsText: false,
+    joins: null,
+    parent: null,
+    left: [],
+    right: [],
+    deleted: false,
+    previous: null,
+    next: null,
+    label: 0,
+    owner: null,
+  };
   readonly #elements = new Map<string, Element>();
   /** The marks of the styles, by their key. They stay, like the deleted characters they may cover. */
   readonly #marks = new Map<string, SetMark>();
+  /** The marks anchored to each element, at their start or at their end. */
+  readonly #anchored = new Map<Element, SetMark[]>();
   /** The elements each deletion deleted, by its id, so that withdrawing it can tell what stays deleted. */
   readonly #deletions = new Map<string, readonly Element[]>();
+  /** The markers of the blocks, deleted or not, in the order of the sequence. */
+  #markers: Element[] = [];
+  /** The join points, with effect or not. */
+  #joinPoints: Element[] = [];
+  /** The join point that shows the text of each joined block, by the key of the block, until an operation may change it. */
+  #shownAt: Map<string, Element> | null = null;
 
   /**
    * Inserts the characters of `text` at `at`: the first one has the id `id`, and each next one is
@@ -143,20 +186,19 @@ export class Sequence {
     if (!isMarker(this.#get(block))) {
       throw new Error(`${idKey(block)} is not the marker of a block`);
     }
-    const before = this.#shownJoinPoints();
+    const before = new Set(this.#joined().values());
     this.#attach(id, this.#parent(at), at.side, { character: null, holdsText: false, joins: block });
-    const after = this.#shownJoinPoints();
+    const after = new Set(this.#joined().values());
     return [this.#get(id), ...before]
       .filter((point) => !after.has(point))
       .map((point) => point.id)
       .sort(compareIds);
   }
 
-  /** The join points that have an effect. */
-  #shownJoinPoints(): Set<Element> {
-    // ponytail: walks the whole sequence, twice for each join; the index over the sequence replaces it for long pages
-    const { joinPoints, owners } = this.#scan();
-    return new Set(takeJoinPoints(joinPoints, owners).values());
+  /** The join point that shows the text of each joined block, by the key of the block. */
+  #joined(): Map<string, Element> {
+    this.#shownAt ??= takeJoinPoints(this.#joinPoints);
+    return this.#shownAt;
   }
 
   /**
@@ -226,7 +268,7 @@ export class Sequence {
       }
     }
     const markers = new Set([...gone].filter(isMarker).map((marker) => idKey(marker.id)));
-    for (const element of this.#elements.values()) {
+    for (const element of this.#joinPoints) {
       if (element.joins !== null && !gone.has(element) && markers.has(idKey(element.joins))) {
         throw new Error(`the join point ${idKey(element.id)} joins ${idKey(element.joins)}, which is taken back without it`);
       }
@@ -236,14 +278,39 @@ export class Sequence {
         throw new Error(`the deletion ${key} deleted an element that is taken back without it`);
       }
     }
+    // What the text of a marker taken back holds goes back to the text before it, from the first element after it that stays
+    const resumed = [...gone].flatMap((element) => {
+      let next = isMarker(element) && element.holdsText ? element.next : null;
+      while (next !== null && gone.has(next)) {
+        next = next.next;
+      }
+      return next === null ? [] : [next];
+    });
     for (const element of gone) {
       const parent = element.parent as Element;
       const siblings = parent.left.includes(element) ? parent.left : parent.right;
       siblings.splice(siblings.indexOf(element), 1);
       this.#elements.delete(idKey(element.id));
+      (element.previous as Element).next = element.next;
+      if (element.next !== null) {
+        element.next.previous = element.previous;
+      }
+      this.#anchored.delete(element);
     }
+    for (const start of resumed.toSorted((a, b) => a.label - b.label)) {
+      for (let element: Element | null = start; element !== null && !isTextMarker(element); element = element.next) {
+        element.owner = (element.previous as Element).owner;
+      }
+    }
+    this.#markers = this.#markers.filter((marker) => !gone.has(marker));
+    this.#joinPoints = this.#joinPoints.filter((point) => !gone.has(point));
+    this.#shownAt = null;
     const restored: Element[] = [];
     for (const key of keys) {
+      const mark = this.#marks.get(key);
+      for (const element of mark === undefined ? [] : this.#anchorsOf(mark)) {
+        this.#anchored.set(element, (this.#anchored.get(element) ?? []).filter((other) => other !== mark));
+      }
       this.#marks.delete(key);
       for (const element of this.#deletions.get(key) ?? []) {
         restored.push(element);
@@ -298,15 +365,7 @@ export class Sequence {
    * @throws {Error} if `a` or `b` is not in the sequence.
    */
   precedes(a: Id, b: Id): boolean {
-    const first = this.#get(a);
-    const second = this.#get(b);
-    // ponytail: walks the sequence up to the first of the two, the index over the sequence replaces it for long pages
-    for (const element of this.#walk()) {
-      if (element === first || element === second) {
-        return element === first && first !== second;
-      }
-    }
-    return false;
+    return this.#get(a).label < this.#get(b).label;
   }
 
   /**
@@ -319,18 +378,9 @@ export class Sequence {
    * @throws {Error} if `after` is not in the sequence.
    */
   textEnd(after: Id): Id {
-    const start = this.#get(after);
-    let end = start;
-    let seen = false;
-    // ponytail: walks the sequence up to the end of that text, the index over the sequence replaces it for long pages
-    for (const element of this.#walk()) {
-      if (seen && isMarker(element) && element.holdsText) {
-        break;
-      }
-      if (seen) {
-        end = element;
-      }
-      seen ||= element === start;
+    let end = this.#get(after);
+    while (end.next !== null && !isTextMarker(end.next)) {
+      end = end.next;
     }
     return end.id;
   }
@@ -353,6 +403,14 @@ export class Sequence {
       throw new Error(`${idKey(mark.end.element)} is not a character, after which a mark of ${mark.mark} ends`);
     }
     this.#marks.set(idKey(mark.id), mark);
+    for (const element of this.#anchorsOf(mark)) {
+      this.#anchored.set(element, [...(this.#anchored.get(element) ?? []), mark]);
+    }
+  }
+
+  /** The elements `mark` is anchored to that the sequence holds, each once. */
+  #anchorsOf(mark: SetMark): Set<Element> {
+    return new Set([mark.start, mark.end].flatMap((anchor) => (anchor === null ? [] : (this.#elements.get(idKey(anchor.element)) ?? []))));
   }
 
   /**
@@ -368,29 +426,15 @@ export class Sequence {
    * @throws {Error} if `first` or `last` is not in the sequence, or `last` comes before `first`.
    */
   anchors(mark: Mark, first: Id, last: Id): { readonly start: Anchor; readonly end: Anchor | null } {
-    const from = this.#get(first);
     const to = this.#get(last);
-    let started = false;
-    let ended = false;
-    let next: Element | undefined;
-    for (const element of this.#walk()) {
-      if (ended) {
-        next = element;
-        break;
-      }
-      started ||= element === from;
-      if (element === to) {
-        if (!started) {
-          throw new Error(`${idKey(last)} comes before ${idKey(first)} in the sequence`);
-        }
-        ended = true;
-      }
+    if (to.label < this.#get(first).label) {
+      throw new Error(`${idKey(last)} comes before ${idKey(first)} in the sequence`);
     }
     const start: Anchor = { element: first, side: 'before' };
     if (!GROWING_MARKS.includes(mark)) {
       return { start, end: { element: last, side: 'after' } };
     }
-    return { start, end: next === undefined ? null : { element: next.id, side: 'before' } };
+    return { start, end: to.next === null ? null : { element: to.next.id, side: 'before' } };
   }
 
   /**
@@ -399,14 +443,10 @@ export class Sequence {
    * to, whose text shows its text.
    */
   markers(): { readonly block: BlockId; readonly joinedTo: BlockId | null }[] {
-    const { markers, joinPoints, owners } = this.#scan();
-    const shownAt = takeJoinPoints(joinPoints, owners);
-    return markers
-      .filter((marker) => !marker.marker.deleted)
-      .map((marker) => {
-        const point = shownAt.get(idKey(marker.marker.id));
-        return { block: marker.marker.id, joinedTo: point === undefined ? null : ((owners.get(point) as Owned).marker.id) };
-      });
+    const shownAt = this.#joined();
+    return this.#markers
+      .filter((marker) => !marker.deleted)
+      .map((marker) => ({ block: marker.id, joinedTo: shownAt.get(idKey(marker.id))?.owner?.id ?? null }));
   }
 
   /**
@@ -420,159 +460,144 @@ export class Sequence {
    */
   divides(block: BlockId): BlockId | null {
     const marker = this.#get(block);
-    if (!isMarker(marker) || !marker.holdsText) {
+    if (!isTextMarker(marker)) {
       return null;
     }
-    let owner: Element | null = null;
-    let seen = false;
-    // ponytail: walks the sequence up to the end of the text of the marker, the index over the sequence replaces it for long pages
-    for (const element of this.#walk()) {
-      if (element === marker) {
-        seen = true;
-      } else if (isMarker(element)) {
-        if (element.holdsText) {
-          if (seen) {
-            break;
-          }
-          owner = element;
-        }
-      } else if (seen) {
-        return owner?.id ?? null;
+    for (let element = marker.next; element !== null && !isTextMarker(element); element = element.next) {
+      if (!isMarker(element)) {
+        return (marker.previous as Element).owner?.id ?? null;
       }
     }
     return null;
   }
 
+  /**
+   * The block whose text shows the element `element`: the block whose text it is in, or, when that
+   * block is joined to another, the block whose text shows its text, through any number of joins.
+   * `null` when no marker of a block that holds text comes before it.
+   *
+   * @throws {Error} if `element` is not in the sequence.
+   */
+  blockOf(element: Id): BlockId | null {
+    const shownAt = this.#joined();
+    let owner = this.#get(element).owner;
+    // A join point with effect has a block that holds text before it, and the joins with effect make no cycle
+    for (let point = owner === null ? undefined : shownAt.get(idKey(owner.id)); point !== undefined; point = owner === null ? undefined : shownAt.get(idKey(owner.id))) {
+      owner = point.owner;
+    }
+    return owner?.id ?? null;
+  }
+
   /** The blocks that are not deleted, in the order of their markers, each with the text it shows. */
   blocks(): BlockText[] {
-    const { markers, joinPoints, owners, places } = this.#scan();
-    const byBlock = new Map(markers.map((marker) => [idKey(marker.marker.id), marker]));
-    const shownAt = takeJoinPoints(joinPoints, owners);
-    /** The characters a block shows, in their order, and its elements, each join point with what it shows. */
-    const show = (marker: Owned): { characters: Element[]; elements: ShownElement[] } => {
-      const characters: Element[] = [];
-      const elements: ShownElement[] = [];
-      // Without recursion, since a block joined to one that is joined in turn makes a chain as long as the joins.
-      const stack = marker.elements.toReversed().map((element) => ({ element, into: elements }));
-      for (let entry = stack.pop(); entry !== undefined; entry = stack.pop()) {
-        const { element, into } = entry;
-        if (element.joins === null) {
-          if (!element.deleted) {
-            characters.push(element);
-            into.push({ id: element.id, character: element.character as string });
-          }
-          continue;
-        }
-        const joined = byBlock.get(idKey(element.joins));
-        if (joined !== undefined && !joined.marker.deleted && shownAt.get(idKey(element.joins)) === element) {
-          const shown: ShownElement[] = [];
-          into.push({ id: element.id, joins: element.joins, elements: shown });
-          for (let index = joined.elements.length - 1; index >= 0; index--) {
-            stack.push({ element: joined.elements[index] as Element, into: shown });
-          }
-        }
-      }
-      return { characters, elements };
-    };
-    const styles = this.#styles(places);
-    return markers
-      .filter((marker) => !marker.marker.deleted)
+    const shownAt = this.#joined();
+    return this.#markers
+      .filter((marker) => !marker.deleted)
       .map((marker) => {
-        const joined = shownAt.has(idKey(marker.marker.id));
-        if (joined) {
-          return { block: marker.marker.id, joined, text: [], elements: [] };
-        }
-        const { characters, elements } = show(marker);
-        return { block: marker.marker.id, joined, text: spans(characters, styles), elements };
+        const joined = shownAt.has(idKey(marker.id));
+        return { block: marker.id, joined, ...(joined ? { text: [], elements: [] } : this.#show(marker)) };
       });
   }
 
   /**
-   * The styles of a character, from its place in the walk: each element at place `i` is at `4i + 2`,
-   * the points before and after it at `4i + 1` and `4i + 3`, and a mark covers what is strictly
-   * between its anchors. Of the marks of a style that cover a character, the one with the greatest
-   * id says whether the character has that style.
+   * The text the block `block` shows, as `blocks` gives it: none when it is joined to another
+   * block, whose text shows it, or when it holds no text.
+   *
+   * @throws {Error} if `block` is not in the sequence.
    */
-  #styles(places: ReadonlyMap<Element, number>): (character: Element) => Styles {
-    // Every element is in the walk, so it has a place.
-    const point = (anchor: Anchor | null): number =>
-      anchor === null ? Number.POSITIVE_INFINITY : 4 * (places.get(this.#get(anchor.element)) as number) + (anchor.side === 'before' ? 1 : 3);
-    const marks = [...this.#marks.values()].map((mark) => ({ mark, from: point(mark.start), to: point(mark.end) }));
-    return (character) => {
-      const at = 4 * (places.get(character) as number) + 2;
-      const winners = new Map<Mark, SetMark>();
-      // ponytail: checks every mark for every character, a sweep over the anchors in their order replaces it for pages with many styles
-      for (const { mark, from, to } of marks) {
-        const winner = winners.get(mark.mark);
-        if (from < at && at < to && (winner === undefined || compareIds(mark.id, winner.id) > 0)) {
-          winners.set(mark.mark, mark);
+  text(block: BlockId): { readonly text: readonly Span[]; readonly elements: readonly ShownElement[] } {
+    const marker = this.#get(block);
+    return this.#joined().has(idKey(block)) ? { text: [], elements: [] } : this.#show(marker);
+  }
+
+  /**
+   * The text `marker` shows: its characters that are not deleted, as runs of styled characters and
+   * as elements, and at each join point with effect the text of the joined block, unless that block
+   * is deleted. A marker of a block that holds no text shows none.
+   */
+  #show(marker: Element): { text: Span[]; elements: ShownElement[] } {
+    const shownAt = this.#joined();
+    const characters: { readonly character: string; readonly styled: Styled }[] = [];
+    const elements: ShownElement[] = [];
+    // One frame for the text of the block and one for each joined block shown inside it, the innermost last: without
+    // recursion, since a block joined to one that is joined in turn makes a chain as long as the joins.
+    const frames = isTextMarker(marker) ? [{ next: marker.next, into: elements, styleOf: this.#styler(marker) }] : [];
+    for (let frame = frames.at(-1); frame !== undefined; frame = frames.at(-1)) {
+      const element = frame.next;
+      if (element === null || isTextMarker(element)) {
+        frames.pop();
+        continue;
+      }
+      frame.next = element.next;
+      const styled = frame.styleOf(element);
+      if (element.joins === null) {
+        if (element.character !== null && !element.deleted) {
+          characters.push({ character: element.character, styled });
+          frame.into.push({ id: element.id, character: element.character });
+        }
+        continue;
+      }
+      const joined = this.#get(element.joins);
+      if (!joined.deleted && shownAt.get(idKey(joined.id)) === element) {
+        const shown: ShownElement[] = [];
+        frame.into.push({ id: element.id, joins: joined.id, elements: shown });
+        frames.push({ next: joined.next, into: shown, styleOf: this.#styler(joined) });
+      }
+    }
+    return { text: spans(characters), elements };
+  }
+
+  /**
+   * The styles of the elements that follow `after`, asked one at a time in their order: a sweep
+   * that starts with the marks that cover the place right after `after`, then takes or drops a mark
+   * at each of its anchors.
+   */
+  #styler(after: Element): (element: Element) => Styled {
+    const at = 4 * after.label + 3;
+    const covering = new Set<SetMark>();
+    // ponytail: checks every mark at the start of each text it reads, a list of the marks in the order of their anchors replaces it for pages with many styles
+    for (const mark of this.#marks.values()) {
+      if (this.#point(mark.start) <= at && at < this.#point(mark.end)) {
+        covering.add(mark);
+      }
+    }
+    let styled = stylesOf(covering);
+    const cross = (element: Element, side: AnchorSide, marks: readonly SetMark[]): void => {
+      for (const mark of marks) {
+        // A mark whose end comes before its start covers nothing
+        if (isAt(mark.start, element, side) && this.#point(mark.start) < this.#point(mark.end)) {
+          covering.add(mark);
+        } else if (isAt(mark.end, element, side)) {
+          covering.delete(mark);
         }
       }
-      const styles: { -readonly [K in keyof Styles]: Styles[K] } = {};
-      for (const name of MARKS) {
-        const winner = winners.get(name);
-        if (winner?.applied !== true) {
-          continue;
-        }
-        if (name !== 'link') {
-          styles[name] = true;
-        } else if (winner.url !== undefined) {
-          styles.link = winner.url;
-        }
+      styled = stylesOf(covering);
+    };
+    return (element) => {
+      const marks = this.#anchored.get(element);
+      if (marks === undefined || marks.length === 0) {
+        return styled;
       }
-      return styles;
+      cross(element, 'before', marks);
+      const own = styled;
+      cross(element, 'after', marks);
+      return own;
     };
   }
 
   /**
-   * Walks the sequence once: the markers in their order, each with the characters and join points
-   * after it up to the next marker that holds text, the join points with the marker each one belongs
-   * to, and the place of each element in the walk.
+   * Where an anchor is in the order of the sequence: an element with the label `l` is at `4l + 2`,
+   * the points right before and right after it at `4l + 1` and `4l + 3`, and the end of the
+   * sequence after them all, so that a mark covers what is strictly between its anchors.
    */
-  #scan(): { markers: Owned[]; joinPoints: Element[]; owners: Map<Element, Owned>; places: Map<Element, number> } {
-    const markers: Owned[] = [];
-    const joinPoints: Element[] = [];
-    const owners = new Map<Element, Owned>();
-    const places = new Map<Element, number>();
-    let owner: Owned | undefined;
-    // ponytail: walks the whole tree on every read, an index over the sequence replaces it for long pages
-    for (const element of this.#walk()) {
-      places.set(element, places.size);
-      if (isMarker(element)) {
-        const marker = { marker: element, elements: [] };
-        markers.push(marker);
-        if (element.holdsText) {
-          owner = marker;
-        }
-        continue;
-      }
-      owner?.elements.push(element);
-      if (element.joins !== null) {
-        joinPoints.push(element);
-        if (owner !== undefined) {
-          owners.set(element, owner);
-        }
-      }
-    }
-    return { markers, joinPoints, owners, places };
-  }
-
-  /** The elements in the order of the sequence, without recursion, since a run of text is a chain as deep as it is long. */
-  *#walk(): Generator<Element> {
-    const stack = this.#root.right.toReversed().map((element) => ({ element, expand: true }));
-    for (let entry = stack.pop(); entry !== undefined; entry = stack.pop()) {
-      const { element, expand } = entry;
-      if (!expand) {
-        yield element;
-        continue;
-      }
-      stack.push(...element.right.toReversed().map((child) => ({ element: child, expand: true })));
-      stack.push({ element, expand: false });
-      stack.push(...element.left.toReversed().map((child) => ({ element: child, expand: true })));
-    }
+  #point(anchor: Anchor | null): number {
+    return anchor === null ? Number.POSITIVE_INFINITY : 4 * this.#get(anchor.element).label + (anchor.side === 'before' ? 1 : 3);
   }
 
   #parent(at: SequencePosition): Element {
+    if (at.parent === null && at.side !== 'right') {
+      throw new Error('the root of the sequence has only right children');
+    }
     return at.parent === null ? this.#root : this.#get(at.parent);
   }
 
@@ -584,18 +609,154 @@ export class Sequence {
     return element;
   }
 
+  /**
+   * Adds an element to the tree, among the children of `parent` on `side` in the order of their ids,
+   * and to the list of the index, right after the element that comes before it in the order of the
+   * sequence.
+   */
   #attach(id: Id, parent: Element, side: Side, kind: Pick<Element, 'character' | 'holdsText' | 'joins'>): Element {
-    const element: Element = { id, ...kind, parent, left: [], right: [], deleted: false };
     const siblings = side === 'left' ? parent.left : parent.right;
-    const index = siblings.findIndex((sibling) => compareIds(sibling.id, id) > 0);
-    siblings.splice(index === -1 ? siblings.length : index, 0, element);
+    const found = siblings.findIndex((sibling) => compareIds(sibling.id, id) > 0);
+    const index = found === -1 ? siblings.length : found;
+    // After the subtree of the sibling before it; or else right after its parent, on the right; or, as the first left
+    // child, right before the first element of the subtree of its parent
+    const sibling = siblings[index - 1];
+    const previous = sibling !== undefined ? last(sibling) : side === 'right' ? parent : (first(parent).previous as Element);
+    const element: Element = { id, ...kind, parent, left: [], right: [], deleted: false, previous, next: previous.next, label: 0, owner: previous.owner };
+    siblings.splice(index, 0, element);
+    previous.next = element;
+    if (element.next !== null) {
+      element.next.previous = element;
+    }
     this.#elements.set(idKey(id), element);
+    this.#label(element);
+    if (isTextMarker(element)) {
+      // It takes the rest of the text it is inserted in
+      element.owner = element;
+      for (let next = element.next; next !== null && !isTextMarker(next); next = next.next) {
+        next.owner = element;
+      }
+      this.#shownAt = null;
+    }
+    if (isMarker(element)) {
+      this.#markers.splice(this.#markers.findLastIndex((marker) => marker.label < element.label) + 1, 0, element);
+    } else if (element.joins !== null) {
+      this.#joinPoints.push(element);
+      this.#shownAt = null;
+    }
     return element;
+  }
+
+  /**
+   * Gives `element`, just linked into the list, a label between those of the elements around it: in
+   * the middle, or, at the end of the sequence, a fixed gap after the last one, so that typing at the
+   * end uses little room. When no integer is left between them, the labels of a run of elements
+   * around it are first spread out (see `#spread`).
+   */
+  #label(element: Element): void {
+    const previous = element.previous as Element;
+    let room = (element.next?.label ?? LIMIT) - previous.label;
+    if (room < 2) {
+      this.#spread(element);
+      room = (element.next?.label ?? LIMIT) - previous.label;
+    }
+    element.label = previous.label + (element.next === null ? Math.min(GAP, Math.floor(room / 2)) : Math.floor(room / 2));
+  }
+
+  /**
+   * Spreads evenly the labels of a run of elements around `element`, which has none yet: the
+   * shortest run, doubling its length, whose elements can each take as much room as there are
+   * elements in it, so that the longer the run, the longer it takes to fill again (an order
+   * maintenance in the manner of Dietz and Sleator).
+   *
+   * @throws {Error} if the labels up to `LIMIT` do not leave room between every two elements.
+   */
+  #spread(element: Element): void {
+    let first = element;
+    let last = element;
+    for (let count = 1, length = 2; ; length *= 2) {
+      while (count < length && first.previous !== this.#root) {
+        first = first.previous as Element;
+        count++;
+      }
+      while (count < length && last.next !== null) {
+        last = last.next;
+        count++;
+      }
+      const low = (first.previous as Element).label;
+      const step = Math.floor(((last.next?.label ?? LIMIT) - low) / (count + 1));
+      if (step >= count || (first.previous === this.#root && last.next === null)) {
+        if (step < 2) {
+          throw new Error('the sequence has no room left in its labels');
+        }
+        let label = low;
+        for (let next = first; ; next = next.next as Element) {
+          label += step;
+          next.label = label;
+          if (next === last) {
+            return;
+          }
+        }
+      }
+    }
   }
 }
 
 function isMarker(element: Element): boolean {
   return element.character === null && element.joins === null;
+}
+
+/** Whether `element` is the marker of a block that holds text, whose text is the elements after it up to the next such marker. */
+function isTextMarker(element: Element): boolean {
+  return isMarker(element) && element.holdsText;
+}
+
+/** The first element of the subtree of `element` in the order of the sequence. */
+function first(element: Element): Element {
+  let first = element;
+  while (first.left[0] !== undefined) {
+    first = first.left[0];
+  }
+  return first;
+}
+
+/** The last element of the subtree of `element` in the order of the sequence. */
+function last(element: Element): Element {
+  let last = element;
+  while (last.right.at(-1) !== undefined) {
+    last = last.right.at(-1) as Element;
+  }
+  return last;
+}
+
+/** Whether `anchor` is on the side `side` of `element`. */
+function isAt(anchor: Anchor | null, element: Element, side: AnchorSide): boolean {
+  return anchor !== null && anchor.side === side && compareIds(anchor.element, element.id) === 0;
+}
+
+/** The styles of a character that `marks` cover: of the marks of a style, the one with the greatest id decides. */
+function stylesOf(marks: Iterable<SetMark>): Styled {
+  const winners = new Map<Mark, SetMark>();
+  for (const mark of marks) {
+    const winner = winners.get(mark.mark);
+    if (winner === undefined || compareIds(mark.id, winner.id) > 0) {
+      winners.set(mark.mark, mark);
+    }
+  }
+  const styles: { -readonly [K in keyof Styles]: Styles[K] } = {};
+  for (const name of MARKS) {
+    const winner = winners.get(name);
+    if (winner?.applied !== true) {
+      continue;
+    }
+    if (name !== 'link') {
+      styles[name] = true;
+    } else if (winner.url !== undefined) {
+      styles.link = winner.url;
+    }
+  }
+  // The styles are written in the order of MARKS, so equal styles give the same key.
+  return { styles, key: JSON.stringify(styles) };
 }
 
 /**
@@ -604,23 +765,22 @@ function isMarker(element: Element): boolean {
  * block it belongs to is that block, or shows at a join point that belongs to that block, and so on
  * through the join points taken before it.
  */
-function takeJoinPoints(joinPoints: readonly Element[], owners: ReadonlyMap<Element, Owned>): Map<string, Element> {
+function takeJoinPoints(joinPoints: readonly Element[]): Map<string, Element> {
   const shownAt = new Map<string, Element>();
   for (const point of joinPoints.toSorted((a, b) => compareIds(a.id, b.id))) {
     const joined = idKey(point.joins as BlockId);
     if (shownAt.has(joined)) {
       continue;
     }
-    let owner = owners.get(point);
-    if (owner === undefined) {
+    let owner = point.owner;
+    if (owner === null) {
       // No text comes before it, so it would show the text nowhere.
       continue;
     }
-    while (owner !== undefined && idKey(owner.marker.id) !== joined) {
-      const next = shownAt.get(idKey(owner.marker.id));
-      owner = next === undefined ? undefined : owners.get(next);
+    while (owner !== null && idKey(owner.id) !== joined) {
+      owner = shownAt.get(idKey(owner.id))?.owner ?? null;
     }
-    if (owner === undefined) {
+    if (owner === null) {
       shownAt.set(joined, point);
     }
   }
@@ -628,18 +788,15 @@ function takeJoinPoints(joinPoints: readonly Element[], owners: ReadonlyMap<Elem
 }
 
 /** The characters as runs with the same styles. */
-function spans(characters: readonly Element[], styleOf: (character: Element) => Styles): Span[] {
-  const runs: { text: string; readonly styles: Styles; readonly key: string }[] = [];
-  for (const character of characters) {
-    const styles = styleOf(character);
-    // The styles are written in the order of MARKS, so equal styles give the same key.
-    const key = JSON.stringify(styles);
+function spans(characters: readonly { readonly character: string; readonly styled: Styled }[]): Span[] {
+  const runs: { text: string; readonly styled: Styled }[] = [];
+  for (const { character, styled } of characters) {
     const last = runs.at(-1);
-    if (last?.key === key) {
-      last.text += character.character;
+    if (last?.styled.key === styled.key) {
+      last.text += character;
     } else {
-      runs.push({ text: character.character ?? '', styles, key });
+      runs.push({ text: character, styled });
     }
   }
-  return runs.map(({ text, styles }) => ({ text, styles }));
+  return runs.map(({ text, styled }) => ({ text, styles: styled.styles }));
 }

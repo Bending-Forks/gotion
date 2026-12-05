@@ -236,7 +236,18 @@ export class Replica {
    * a block placed among them shows where it should.
    */
   children(parent: BlockId | null): TreeChild[] {
-    return this.#tree.children(parent, this.#sequence.blocks().map((text) => text.block));
+    return this.#tree.children(parent, this.#sequence.markers().map((marker) => marker.block));
+  }
+
+  /**
+   * The block whose text shows the element `element`: the block whose text it is in, or the block
+   * that shows the text of that one when it is joined, through any number of joins (see
+   * `Sequence.blockOf`).
+   *
+   * @throws {Error} if `element` is not in the page.
+   */
+  blockOf(element: Id): BlockId | null {
+    return this.#sequence.blockOf(element);
   }
 
   /**
@@ -253,28 +264,37 @@ export class Replica {
    * block it is joined to.
    */
   blocks(): ShownBlock[] {
-    const texts = this.#sequence.blocks();
-    const byBlock = new Map(texts.map((text) => [idKey(text.block), text]));
-    const show = (node: TreeNode): ShownBlock => {
-      const content = this.#contents.get(idKey(node.block))?.at(-1);
-      if (content === undefined) {
-        throw new Error(`${idKey(node.block)} has no content`);
-      }
-      const shown = byBlock.get(idKey(node.block));
-      const text = shown?.text ?? [];
-      return {
-        block: node.block,
-        place: node.place,
-        content: content.content,
-        // A code block shows its text plain, whatever styles concurrent marks left on it.
-        text: content.content.type === 'code' && text.length > 0 ? [{ text: text.map((span) => span.text).join(''), styles: {} }] : text,
-        elements: shown?.elements ?? [],
-        children: node.children.map(show),
-      };
-    };
-    const markers = texts.map((text) => text.block);
-    const joined = texts.filter((text) => text.joined).map((text) => text.block);
-    return this.#tree.blocks(markers, joined).map(show);
+    const show = (node: TreeNode): ShownBlock => ({ block: node.block, place: node.place, ...this.block(node.block), children: node.children.map(show) });
+    return this.outline().map(show);
+  }
+
+  /**
+   * The blocks shown in the page, as `blocks` gives them, each with its place and the blocks under
+   * it but without its content and its text, so that the tree can be read again without reading the
+   * text of the page.
+   */
+  outline(): TreeNode[] {
+    const markers = this.#sequence.markers();
+    return this.#tree.blocks(
+      markers.map((marker) => marker.block),
+      markers.filter((marker) => marker.joinedTo !== null).map((marker) => marker.block),
+    );
+  }
+
+  /**
+   * The content of the block `block` and the text it shows, as `blocks` gives them: only its own,
+   * not that of the blocks under it, and none when it is joined to another block.
+   *
+   * @throws {Error} if `block` is not a block of the page.
+   */
+  block(block: BlockId): Pick<ShownBlock, 'content' | 'text' | 'elements'> {
+    const content = this.#contents.get(idKey(block))?.at(-1)?.content;
+    if (content === undefined) {
+      throw new Error(`${idKey(block)} is not a block of the page`);
+    }
+    const { text, elements } = this.#sequence.text(block);
+    // A code block shows its text plain, whatever styles concurrent marks left on it.
+    return { content, text: content.type === 'code' && text.length > 0 ? [{ text: text.map((span) => span.text).join(''), styles: {} }] : text, elements };
   }
 
   #require(block: BlockId | null): void {
