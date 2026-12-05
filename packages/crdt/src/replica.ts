@@ -251,6 +251,25 @@ export class Replica {
   }
 
   /**
+   * The blocks joined to another, by their key, each with the block whose text shows their text:
+   * the block it is joined to, or the one that shows the text of that one, through any number of
+   * joins.
+   */
+  hosts(): Map<string, BlockId> {
+    const joinedTo = new Map(this.#sequence.markers().flatMap((marker) => (marker.joinedTo === null ? [] : [[idKey(marker.block), marker.joinedTo] as const])));
+    return new Map(
+      [...joinedTo].map(([key, block]) => {
+        let host = block;
+        // The joins with effect make no cycle
+        for (let next = joinedTo.get(idKey(host)); next !== undefined; next = joinedTo.get(idKey(host))) {
+          host = next;
+        }
+        return [key, host];
+      }),
+    );
+  }
+
+  /**
    * The anchors of a mark of the style `mark` over the characters from `first` to `last` (see
    * `SetMark`), the start and the end of a run of text that no join point breaks.
    */

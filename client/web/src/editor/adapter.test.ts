@@ -346,6 +346,24 @@ test('Enter in nested joined texts takes one more block for what follows each jo
   expect(texts(e.replica.blocks())).toEqual(['abcde', 'f!?'])
 })
 
+test('Enter that gives a join point to the new block, so that another join of the same block takes effect, leaves the replica showing what the editor shows', () => {
+  const p = page('gh', 'ef', 'abcd')
+  const w = p.writer
+  // "abcd" joined at the end of "ef"; then "ef" after "b", which shows nothing since it would show "ef" inside itself;
+  // then "ef" at the end of "gh", which shows it there
+  w.join(p.block('abcd'), p.char('ef', 1))
+  w.join(p.block('ef'), p.char('abcd', 1))
+  w.join(p.block('ef'), p.char('gh', 1))
+  const e = open(w)
+  expect(texts(e.replica.blocks())).toEqual(['ghefabcd'])
+  e.cursor(p.block('gh'), 6)
+  e.press('Enter')
+
+  // The new block takes the join point after "b", so "ef" would show there; the adapter joins the text again as the editor shows it
+  e.made()
+  expect(texts(e.replica.blocks())).toEqual(['ghefab', 'cd'])
+})
+
 test('a block placed next to a block nested in a joined one goes under that block, where it shows', () => {
   const p = page('red', 'green', 'blue', 'pink')
   p.writer.move(p.block('blue'), { parent: p.block('green'), key: 'a0' })
