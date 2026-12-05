@@ -541,7 +541,10 @@ export class Sequence {
       if (!joined.deleted && shownAt.get(idKey(joined.id)) === element) {
         const shown: ShownElement[] = [];
         frame.into.push({ id: element.id, joins: joined.id, elements: shown });
-        frames.push({ next: joined.next, into: shown, styleOf: this.#styler(joined) });
+        // A block that holds no text shows none where it is joined
+        if (isTextMarker(joined)) {
+          frames.push({ next: joined.next, into: shown, styleOf: this.#styler(joined) });
+        }
       }
     }
     return { text: spans(characters), elements };
