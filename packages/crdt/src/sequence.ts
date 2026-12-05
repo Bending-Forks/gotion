@@ -138,8 +138,11 @@ export class Sequence {
   #joinPoints: Element[] = [];
   /** The join point that shows the text of each joined block, by the key of the block, until an operation may change it. */
   #shownAt: Map<string, Element> | null = null;
-  /** The marks that cover the place right after each marker of a block that holds text, until an operation may change them. */
-  #coveringAt: Map<Element, ReadonlySet<SetMark>> | null = null;
+  /**
+   * The marks that cover the place right after markers of blocks that hold text, for those a read
+   * reached: a new mark joins those it covers, and a withdrawal drops them all.
+   */
+  readonly #coveringAt = new Map<Element, Covering>();
 
   /**
    * Inserts the characters of `text` at `at`: the first one has the id `id`, and each next one is
@@ -307,7 +310,7 @@ export class Sequence {
     this.#markers = this.#markers.filter((marker) => !gone.has(marker));
     this.#joinPoints = this.#joinPoints.filter((point) => !gone.has(point));
     this.#shownAt = null;
-    this.#coveringAt = null;
+    this.#coveringAt.clear();
     const restored: Element[] = [];
     for (const key of keys) {
       const mark = this.#marks.get(key);
@@ -409,7 +412,12 @@ export class Sequence {
     for (const element of this.#anchorsOf(mark)) {
       this.#anchored.set(element, [...(this.#anchored.get(element) ?? []), mark]);
     }
-    this.#coveringAt = null;
+    const [start, end] = [this.#point(mark.start), this.#point(mark.end)];
+    for (const [marker, covering] of this.#coveringAt) {
+      if (start <= 4 * marker.label + 3 && 4 * marker.label + 3 < end) {
+        covering.add(mark);
+      }
+    }
   }
 
   /** The elements `mark` is anchored to that the sequence holds, each once. */
@@ -560,43 +568,52 @@ export class Sequence {
    * at each of its anchors.
    */
   #styler(after: Element): (element: Element) => Styled {
-    const covering = new Set(this.#covering().get(after));
-    let styled = stylesOf(covering);
+    const covering = new Covering(this.#covering(after));
     return (element) => {
       const marks = this.#anchored.get(element);
       if (marks === undefined || marks.length === 0) {
-        return styled;
+        return covering.styled;
       }
       this.#cross(covering, element, 'before', marks);
-      const own = stylesOf(covering);
+      const own = covering.styled;
       this.#cross(covering, element, 'after', marks);
-      styled = stylesOf(covering);
       return own;
     };
   }
 
   /**
-   * The marks that cover the place right after each marker of a block that holds text, from one
-   * sweep along the whole sequence that takes or drops a mark at each of its anchors.
+   * The marks that cover the place right after `marker`, a marker of a block that holds text: those
+   * a read before found, or else a sweep that takes or drops a mark at each anchor from the nearest
+   * marker before it whose marks are known, or from the start of the sequence, keeping those of each
+   * marker it passes.
    */
-  #covering(): Map<Element, ReadonlySet<SetMark>> {
-    if (this.#coveringAt === null) {
-      this.#coveringAt = new Map();
-      const covering = new Set<SetMark>();
-      for (let element: Element | null = this.#root; element !== null; element = element.next) {
-        const marks = this.#anchored.get(element) ?? [];
-        this.#cross(covering, element, 'before', marks);
-        this.#cross(covering, element, 'after', marks);
-        if (isTextMarker(element)) {
-          this.#coveringAt.set(element, new Set(covering));
+  #covering(marker: Element): Covering {
+    const known = this.#coveringAt.get(marker);
+    if (known !== undefined || this.#marks.size === 0) {
+      return known ?? new Covering();
+    }
+    let from = marker;
+    while (from.previous !== null && !this.#coveringAt.has(from)) {
+      from = from.previous;
+    }
+    const before = this.#coveringAt.get(from);
+    const covering = new Covering(before);
+    for (let element: Element | null = before === undefined ? from : from.next; element !== null; element = element.next) {
+      const marks = this.#anchored.get(element) ?? [];
+      this.#cross(covering, element, 'before', marks);
+      this.#cross(covering, element, 'after', marks);
+      if (isTextMarker(element)) {
+        this.#coveringAt.set(element, new Covering(covering));
+        if (element === marker) {
+          break;
         }
       }
     }
-    return this.#coveringAt;
+    return covering;
   }
 
   /** Takes into `covering` the marks of `marks` that start at the side `side` of `element`, and drops those that end there. */
-  #cross(covering: Set<SetMark>, element: Element, side: AnchorSide, marks: readonly SetMark[]): void {
+  #cross(covering: Covering, element: Element, side: AnchorSide, marks: readonly SetMark[]): void {
     for (const mark of marks) {
       // A mark whose end comes before its start covers nothing
       if (isAt(mark.start, element, side) && this.#point(mark.start) < this.#point(mark.end)) {
@@ -659,7 +676,6 @@ export class Sequence {
         next.owner = element;
       }
       this.#shownAt = null;
-      this.#coveringAt = null;
     }
     if (isMarker(element)) {
       this.#markers.splice(this.#markers.findLastIndex((marker) => marker.label < element.label) + 1, 0, element);
@@ -755,6 +771,64 @@ function last(element: Element): Element {
 /** Whether `anchor` is on the side `side` of `element`. */
 function isAt(anchor: Anchor | null, element: Element, side: AnchorSide): boolean {
   return anchor !== null && anchor.side === side && compareIds(anchor.element, element.id) === 0;
+}
+
+/**
+ * The marks that cover a place, those of each style in the order of their ids, so that taking or
+ * dropping one, and finding the one that decides each style, does not look at all of them.
+ */
+class Covering {
+  readonly #marks = new Map<Mark, SetMark[]>();
+  #styled: Styled | null = null;
+
+  constructor(from?: Covering) {
+    if (from !== undefined) {
+      for (const [style, marks] of from.#marks) {
+        this.#marks.set(style, [...marks]);
+      }
+      this.#styled = from.#styled;
+    }
+  }
+
+  add(mark: SetMark): void {
+    const marks = this.#marks.get(mark.mark) ?? [];
+    const index = byId(marks, mark);
+    if (marks[index] !== mark) {
+      marks.splice(index, 0, mark);
+      this.#marks.set(mark.mark, marks);
+      this.#styled = null;
+    }
+  }
+
+  delete(mark: SetMark): void {
+    const marks = this.#marks.get(mark.mark) ?? [];
+    const index = byId(marks, mark);
+    if (marks[index] === mark) {
+      marks.splice(index, 1);
+      this.#styled = null;
+    }
+  }
+
+  /** The styles of a character these marks cover: of the marks of a style, the one with the greatest id decides. */
+  get styled(): Styled {
+    this.#styled ??= stylesOf([...this.#marks.values()].flatMap((marks) => marks.slice(-1)));
+    return this.#styled;
+  }
+}
+
+/** Where `mark` is, or goes, among `marks` in the order of their ids. */
+function byId(marks: readonly SetMark[], mark: SetMark): number {
+  let low = 0;
+  let high = marks.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    if (compareIds((marks[middle] as SetMark).id, mark.id) < 0) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
 }
 
 /** The styles of a character that `marks` cover: of the marks of a style, the one with the greatest id decides. */
