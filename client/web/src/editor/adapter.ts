@@ -15,6 +15,7 @@ import {
   type ShownBlock,
   type ShownElement,
   type TreeChild,
+  type TreeNode,
   type TreePlace,
 } from '@gotion/crdt'
 import { languages, type schema } from './schema'
@@ -33,6 +34,9 @@ export type Selection = { readonly from: Cursor; readonly to: Cursor }
 type ResolvedPos = Editor['prosemirrorState']['selection']['$head']
 
 type Character = { readonly id: Id; readonly character: string }
+
+/** The content of a block and the text it shows, as the replica gives them. */
+type BlockRead = Pick<ShownBlock, 'content' | 'text' | 'elements'>
 
 /** The shown blocks of the replica, from the top down, and each one by the key of its id with its parent. */
 type View = {
@@ -58,6 +62,11 @@ export class Adapter {
   readonly #made = new Map<string, string>()
   #operations: Operation[] = []
   #view: View | null = null
+  /**
+   * During a change, the content and the text of each block read from the replica, by its key, until an operation of
+   * the change may have changed them: the page is read once, then only the blocks the operations touch.
+   */
+  #read: Map<string, BlockRead> | null = null
 
   /** `number` is the number of the replica in the session of the page. */
   constructor(replica: Replica, number: ReplicaId) {
@@ -79,6 +88,15 @@ export class Adapter {
   edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null = null, moved: ReadonlySet<string> = new Set()): Operation[] {
     this.#operations = []
     this.#view = null
+    this.#read = new Map()
+    try {
+      return this.#edit(document, cursor, before, moved)
+    } finally {
+      this.#read = null
+    }
+  }
+
+  #edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null, moved: ReadonlySet<string>): Operation[] {
     // BlockNote shows an empty page as one empty paragraph of its own, also when the last block was just removed: the
     // page gets that paragraph only once something is written in it
     if (document.length === 1 && blank(document[0] as EditorBlock) && this.#shownOf(document[0]) === undefined) {
@@ -389,13 +407,58 @@ export class Adapter {
     const operation = build({ replica: this.#number, counter: this.#replica.counter + 1 })
     this.#replica.apply(operation)
     this.#operations.push(operation)
+    for (const block of this.#touched(operation)) {
+      this.#read?.delete(idKey(block))
+    }
     this.#view = null
     return operation
   }
 
+  /**
+   * The blocks whose content or text `operation`, just applied, may have changed: the block it names and the block that
+   * shows the text it changes, a block the text of another block is joined to included. An operation of the adapter
+   * has a greater id than any other the replica holds, so a join it makes leaves the others as they were.
+   */
+  #touched(operation: Operation): BlockId[] {
+    const shownIn = (element: Id): BlockId[] => {
+      const block = this.#replica.blockOf(element)
+      return block === null ? [] : [block]
+    }
+    switch (operation.type) {
+      case 'insertText':
+        return shownIn(operation.id)
+      case 'deleteText':
+        return operation.ranges.flatMap(({ replica, counter, length }) => Array.from({ length }, (_, offset) => shownIn({ replica, counter: counter + offset })).flat())
+      case 'setMark':
+        return shownIn(operation.start.element)
+      case 'insertBlock': {
+        const divided = this.#replica.divides(operation.id)
+        return [operation.id, ...(divided === null ? [] : shownIn(divided))]
+      }
+      case 'joinBlock':
+        return [operation.block, ...shownIn(operation.id)]
+      case 'updateBlock':
+        return [operation.block]
+      case 'deleteBlock':
+        return [operation.block, ...shownIn(operation.block)]
+      case 'moveBlock':
+        return []
+    }
+  }
+
+  /**
+   * The blocks the replica shows, read from it: the tree each time an operation may have changed it, and the content
+   * and the text of a block only the first time during a change, and again after an operation touches it.
+   */
   #shown(): View {
     if (this.#view === null) {
-      const roots = this.#replica.blocks()
+      const show = (node: TreeNode): ShownBlock => {
+        const key = idKey(node.block)
+        const read = this.#read?.get(key) ?? this.#replica.block(node.block)
+        this.#read?.set(key, read)
+        return { block: node.block, place: node.place, ...read, children: node.children.map(show) }
+      }
+      const roots = this.#replica.outline().map(show)
       const order: ShownBlock[] = []
       const byKey = new Map<string, { block: ShownBlock; parent: ShownBlock | null }>()
       const visit = (blocks: readonly ShownBlock[], parent: ShownBlock | null): void => {

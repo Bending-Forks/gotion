@@ -17,7 +17,7 @@ import {
   type ShownBlock,
   type TreePlace,
 } from '@gotion/crdt'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { Adapter, cursorOf, editorBlocks, track, type Editor } from './adapter'
 import { schema } from './schema'
 
@@ -202,6 +202,36 @@ test('Enter inside a block divides it: the new block takes the rest of its text,
   expect(divided).toEqual({ type: 'insertBlock', version, id: divided.id, at, place: p.place('Hello world'), content: { type: 'text' } })
   expect(moved).toEqual({ type: 'moveBlock', version, id: moved.id, block: p.block('child'), place: { parent: divided.id, key: 'a0' } })
   expect(texts(e.replica.blocks())).toEqual(['Hello ', 'world', ['child']])
+})
+
+test('Enter in a block with nested blocks reads the text of each block once, and again only that of the block it divides', () => {
+  const p = page('Hello world', 'one', 'two', 'three')
+  let key: string | null = null
+  for (const name of ['one', 'two', 'three']) {
+    key = keyBetween(key, null)
+    p.writer.move(p.block(name), { parent: p.block('Hello world'), key })
+  }
+  const e = open(p.writer)
+  const read = vi.spyOn(e.replica, 'block')
+  const whole = vi.spyOn(e.replica, 'blocks')
+  e.cursor(p.block('Hello world'), 6)
+  e.press('Enter')
+  const [divided, ...moved] = e.sent() as [InsertBlock, ...MoveBlock[]]
+
+  expect(moved.map((move) => move.block)).toEqual([p.block('one'), p.block('two'), p.block('three')])
+  expect(whole).not.toHaveBeenCalled()
+  const reads = Map.groupBy(read.mock.calls, ([block]) => idKey(block))
+  expect(new Map([...reads].map(([block, calls]) => [block, calls.length]))).toEqual(
+    new Map([
+      [idKey(p.block('Hello world')), 2],
+      [idKey(p.block('one')), 1],
+      [idKey(p.block('two')), 1],
+      [idKey(p.block('three')), 1],
+      [idKey(divided.id), 1],
+    ]),
+  )
+  expect(e.made()).toEqual([])
+  expect(texts(e.replica.blocks())).toEqual(['Hello ', 'world', ['one', 'two', 'three']])
 })
 
 test('Enter over a selection divides the block after it and deletes what it covered, so the rest keeps its characters', () => {
