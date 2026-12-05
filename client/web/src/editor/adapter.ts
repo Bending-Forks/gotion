@@ -684,10 +684,16 @@ export class Adapter {
 
   #make<T extends Operation>(build: (id: Id) => T): T {
     const operation = build({ replica: this.#number, counter: this.#replica.counter + 1 })
+    const hosts = this.#read !== null && operation.type === 'insertBlock' ? this.#replica.hosts() : null
     this.#replica.apply(operation)
     this.#operations.push(operation)
     for (const block of this.#touched(operation)) {
       this.#read?.delete(idKey(block))
+    }
+    // A new block takes from the block it divides the join points that follow its marker, and that can change which of
+    // the join points of a block shows its text: the text then moves from a block to another, both read again
+    for (const key of hosts === null ? [] : moved(hosts, this.#replica.hosts())) {
+      this.#read?.delete(key)
     }
     this.#view = null
     return operation
@@ -696,7 +702,8 @@ export class Adapter {
   /**
    * The blocks whose content or text `operation`, just applied, may have changed: the block it names and the block that
    * shows the text it changes, a block the text of another block is joined to included. An operation of the adapter
-   * has a greater id than any other the replica holds, so a join it makes leaves the others as they were.
+   * has a greater id than any other the replica holds, so a join it makes leaves the others as they were; a block it
+   * inserts may not, which `#make` checks.
    */
   #touched(operation: Operation): BlockId[] {
     const shownIn = (element: Id): BlockId[] => {
@@ -1187,4 +1194,17 @@ function rangesOf(ids: readonly Id[]): IdRange[] {
 
 function equal(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((character, index) => character === b[index])
+}
+
+/**
+ * The keys of the blocks that show a different text when the blocks joined to another go from the hosts `before` to
+ * the hosts `after` (see `Replica.hosts`): for a block whose host changed, the old host and the new one, the block
+ * itself when it was or is no longer joined.
+ */
+function moved(before: ReadonlyMap<string, BlockId>, after: ReadonlyMap<string, BlockId>): string[] {
+  return [...new Set([...before.keys(), ...after.keys()])].flatMap((key) => {
+    const was = before.get(key)
+    const is = after.get(key)
+    return was !== undefined && is !== undefined && idKey(was) === idKey(is) ? [] : [was === undefined ? key : idKey(was), is === undefined ? key : idKey(is)]
+  })
 }
