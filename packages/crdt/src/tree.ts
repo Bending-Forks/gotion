@@ -205,6 +205,7 @@ export class Tree {
 
   /** The moves that placed the blocks that are not marked deleted, by the key of their parent, each list in the order of the tree. */
   #children(markers: readonly BlockId[]): Map<string, Move[]> {
+    // ponytail: builds the children of every block again at each call, so a change of the editor that inserts or moves k blocks reads the whole tree k times; children kept for each block as moves are applied, undone and redone remove that
     const order = new Map(markers.map((block, index) => [idKey(block), index]));
     const position = (block: BlockId): number => {
       const index = order.get(idKey(block));
