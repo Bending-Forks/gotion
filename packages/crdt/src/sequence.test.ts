@@ -327,4 +327,74 @@ describe('Sequence', () => {
       ['ab'],
     );
   });
+
+  test('characters typed and deleted at random places, many at the same place, keep the order they were typed in', () => {
+    // A text that a replica alone edits reads as the same edits made to a string: the index must follow it however
+    // crowded its labels get
+    let seed = 7;
+    const random = (below: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed % below;
+    };
+    const alice = new Replica(1);
+    const block = alice.block(null);
+    const text: { readonly id: Id; readonly character: string }[] = [];
+    for (let step = 0; step < 4000; step++) {
+      // Often right after the last place, to fill the room between two labels
+      const at = step % 3 === 0 ? random(text.length + 1) : Math.min(text.length, (step % 50) + 1);
+      if (text.length > 0 && step % 7 === 0) {
+        const [gone] = text.splice(random(text.length), 1);
+        assert.ok(gone);
+        alice.receive(alice.erase(gone.id));
+        continue;
+      }
+      const character = String.fromCodePoint(97 + random(26));
+      const op = alice.type(text[at - 1]?.id ?? block.id, character);
+      text.splice(at, 0, { id: op.id, character });
+    }
+    // Then typed backwards at one place, each character before the one typed just before it
+    const before = text[0]?.id ?? block.id;
+    for (let step = 0; step < 500; step++) {
+      const op = alice.type(before, 'z');
+      text.splice(1, 0, { id: op.id, character: 'z' });
+    }
+
+    assert.deepEqual(alice.sequence.blocks().map((shown) => shown.text.map((span) => span.text).join('')), [text.map(({ character }) => character).join('')]);
+    for (const [index, { id }] of text.entries()) {
+      const next = text[index + 1];
+      assert.equal(next === undefined || alice.sequence.precedes(id, next.id), true);
+      assert.equal(next !== undefined && alice.sequence.precedes(next.id, id), false);
+    }
+  });
+
+  test('the block of a character is the block whose text shows it, through the joins', () => {
+    const { alice, blocks, typed } = page('ab', 'cd', 'ef');
+    const [first, second, third] = blocks;
+    const [, cd, ef] = typed;
+    assert.ok(first && second && third && cd && ef);
+    const free = { replica: 1, counter: 100 };
+
+    assert.equal(alice.sequence.blockOf(char(ef, 1)), third.id);
+    alice.sequence.insertJoinPoint(free, alice.sequence.positionAfter(char(cd, 1)), third.id);
+    alice.sequence.insertJoinPoint({ replica: 1, counter: 101 }, alice.sequence.positionAfter(first.id), second.id);
+
+    assert.deepEqual(alice.sequence.blockOf(char(ef, 1)), first.id);
+    assert.deepEqual(alice.sequence.blockOf(char(cd, 0)), first.id);
+    assert.deepEqual(alice.sequence.blockOf(third.id), first.id);
+    assert.deepEqual(alice.sequence.text(first.id).elements.length, 3);
+    assert.deepEqual(alice.sequence.text(second.id), { text: [], elements: [] });
+    assert.deepEqual(
+      alice.sequence.blocks().map(({ text }) => text.map((span) => span.text).join('')),
+      ['cdefab', '', ''],
+    );
+  });
+
+  test('a character before the marker of any block that holds text belongs to no block', () => {
+    const alice = new Replica(1);
+    const page = alice.block(null, false);
+    const typed = alice.type(page.id, 'a');
+
+    assert.equal(alice.sequence.blockOf(typed.id), null);
+    assert.deepEqual(alice.sequence.blocks(), [{ block: page.id, joined: false, text: [], elements: [] }]);
+  });
 });
