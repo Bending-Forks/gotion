@@ -645,6 +645,19 @@ describe('Replica, styles as marks over the characters', () => {
     assert.deepEqual(styled(merge(p.base, [a], [b])), [[{ text: 'hello', styles: { link: URL } }, plain('! world')]]);
   });
 
+  test('a page read again after each edit shows a mark across two blocks, then over a block that divides it, then nowhere once it is withdrawn', () => {
+    const p = page('hello', 'world');
+    p.alice.replica.blocks();
+    const a = p.alice.mark('bold', p.char('hello', 3), p.char('world', 1));
+    assert.deepEqual(styled(p.alice.replica.blocks()), [[plain('hel'), bold('lo')], [bold('wo'), plain('rld')]]);
+
+    p.alice.insertBlock(p.char('hello', 3), p.place('hello'));
+    assert.deepEqual(styled(p.alice.replica.blocks()), [[plain('hel'), bold('l')], [bold('o')], [bold('wo'), plain('rld')]]);
+
+    p.alice.replica.withdraw([a]);
+    assert.deepEqual(styled(p.alice.replica.blocks()), [[plain('hell')], [plain('o')], [plain('world')]]);
+  });
+
   test('a character typed right before a bold text at the same time is not bold', () => {
     const p = page('hello world');
     const a = p.alice.mark('bold', p.char('hello world', 0), p.char('hello world', 4));
