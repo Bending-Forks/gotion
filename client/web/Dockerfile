@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # The image of the web client, from the root of the repository:
 #   docker build -f client/web/Dockerfile .
-FROM node:24.22.3-slim AS build
+FROM node:24.23.0-slim AS build
 WORKDIR /app
 # The manifests of every workspace, which npm ci checks against the lockfile, then the dependencies of the client alone. The root
 # runs no script, since its prepare installs the Git hooks
