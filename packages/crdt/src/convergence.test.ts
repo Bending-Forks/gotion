@@ -222,7 +222,7 @@ class Client {
    * The new block takes the key of the divided one, unless its marker would then not come between
    * the markers of the blocks it goes between, as when `after` is in a text joined from earlier in
    * the sequence; then it takes a key of its own, which may first move some siblings. For each join
-   * point `after` is in that has more text after it, from the innermost out, one more block,
+   * point `after` is in that has characters or join points after it, from the innermost out, one more block,
    * inserted right after that join point, takes that text and is joined at the end of the text of
    * the new block before it.
    */
