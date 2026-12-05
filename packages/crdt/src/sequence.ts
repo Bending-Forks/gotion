@@ -611,6 +611,7 @@ export class Sequence {
    * marker it passes.
    */
   #covering(marker: Element): Covering {
+    // ponytail: a text read before the texts in front of it sweeps back to the nearest one whose marks are known, the start of the page at worst, even when no mark reaches it; an index of the marks by their anchors finds them without the sweep
     const known = this.#coveringAt.get(marker);
     if (known !== undefined || this.#marks.size === 0) {
       return known ?? new Covering();
