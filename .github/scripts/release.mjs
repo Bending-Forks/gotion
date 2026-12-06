@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { modules } from './changes.mjs';
+import { IMAGES, modules } from './changes.mjs';
 
 const TITLE = /^(\w+)(?:\(([^)]*)\))?(!)?: (.+)$/;
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -17,10 +17,10 @@ function parse({ sha, title, body }) {
   return { sha, type, scope, description, breaking };
 }
 
-// The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, the Dockerfile the Go services share, the .dockerignore Docker reads, the one next to that Dockerfile if there is one, otherwise the one at the root, and the action of the CI that builds them
+// The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, and the files its images share, as changes.mjs lists them: the Dockerfile the Go services share, the .dockerignore Docker reads and the action of the CI that builds them
 const SHARED = {
-  go: ['go.work', 'go.work.sum', ':(glob)packages/*/go.*', ':(glob)services/*/go.*', 'services/go.Dockerfile', 'services/go.Dockerfile.dockerignore', '.dockerignore', '.github/actions/image/'],
-  node: ['package.json', 'package-lock.json', ':(glob)*/*/package.json', 'tsconfig.base.json', '.dockerignore', '.github/actions/image/'],
+  go: ['go.work', 'go.work.sum', ':(glob)packages/*/go.*', ':(glob)services/*/go.*', ...IMAGES.go],
+  node: ['package.json', 'package-lock.json', ':(glob)*/*/package.json', 'tsconfig.base.json', ...IMAGES.node],
 };
 
 // What the image of DIR is built from: its folder, the packages of its language and the files its language shares

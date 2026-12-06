@@ -18,8 +18,8 @@ const SHARED = {
   node: ['package.json', 'package-lock.json', '.nvmrc', 'tsconfig.base.json', 'eslint.config.mjs', '.dependency-cruiser.mjs', 'compose.yaml'],
 };
 // The files outside the modules that every image of a language is built with; Docker reads the .dockerignore next to a
-// Dockerfile, if there is one, instead of the one at the root
-const IMAGES = {
+// Dockerfile, if there is one, instead of the one at the root. release.mjs takes them too, for the commits that count for an image
+export const IMAGES = {
   go: ['services/go.Dockerfile', 'services/go.Dockerfile.dockerignore', '.dockerignore', '.github/actions/image/'],
   node: ['.dockerignore', '.github/actions/image/'],
 };
