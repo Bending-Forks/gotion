@@ -37,7 +37,6 @@ jobs:
     outputs:
       go: ${{ steps.changes.outputs.go }}
       node: ${{ steps.changes.outputs.node }}
-      images: ${{ steps.changes.outputs.images }}
       site: ${{ steps.changes.outputs.site }}
       compose: ${{ steps.changes.outputs.compose }}
       system: ${{ steps.changes.outputs.system }}
@@ -265,21 +264,6 @@ jobs:
             exit 1
           fi
 
-  # The image of every service and client the pull request changes, built without publishing it, so a broken Dockerfile fails before the merge
-  images:
-    needs: changes
-    if: needs.changes.outputs.images != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        dir: ${{ fromJSON(needs.changes.outputs.images) }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: ./.github/actions/image
-        with:
-          dir: ${{ matrix.dir }}
-
   compose:
     needs: changes
     if: needs.changes.outputs.compose == 'true'
@@ -296,7 +280,7 @@ jobs:
       - if: failure()
         run: docker compose logs
 
-  # The whole system of deploy/compose, built from the Dockerfiles and started with the commands of the README, from its folder
+  # The whole system of deploy/compose, built from the Dockerfiles and started with the commands of the README, from its folder: a broken Dockerfile fails before the merge
   system:
     needs: changes
     if: needs.changes.outputs.system == 'true'
@@ -347,7 +331,7 @@ jobs:
           done
       # An empty single-node cluster
       - uses: helm/kind-action@v1.15.2
-      # The images of the pull request, since the cluster cannot pull from GHCR: built with the action of images, then loaded into kind under the tag that kustomization.yaml names
+      # The images of the pull request, since the cluster cannot pull from GHCR: built with the action of publish, then loaded into kind under the tag that kustomization.yaml names
       - uses: ./.github/actions/image
         with: { dir: services/account, load: "true" }
       - uses: ./.github/actions/image
@@ -434,7 +418,7 @@ jobs:
           done
 
   success:
-    needs: [changes, test, go, go-lint, node, lint, generated, licenses, images, compose, system, kubernetes, site, commits]
+    needs: [changes, test, go, go-lint, node, lint, generated, licenses, compose, system, kubernetes, site, commits]
     if: always()
     runs-on: ubuntu-latest
     steps:
