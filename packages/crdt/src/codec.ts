@@ -46,11 +46,12 @@ import { decodeBlockContent, GROWING_MARKS, MARKS } from './schema.ts';
  * emoji made of several code points, such as a flag, is several characters.
  */
 export function characterCount(text: string): number {
-  let count = 0;
-  for (const _ of text) {
-    count++;
-  }
-  return count;
+  return [...text].length;
+}
+
+/** The last counter an operation takes: an insertion of text takes one per character. */
+export function lastCounter(operation: Operation): number {
+  return operation.id.counter + (operation.type === 'insertText' ? characterCount(operation.text) - 1 : 0);
 }
 
 /**

@@ -5,7 +5,7 @@
  * @module
  */
 
-import { characterCount } from './codec.ts';
+import { lastCounter } from './codec.ts';
 import { compareIds, idKey, type BlockId, type Id } from './ids.ts';
 import type { Anchor, Operation, SequencePosition, TreePlace } from './protocol.ts';
 import type { BlockContent, Mark } from './schema.ts';
@@ -64,8 +64,7 @@ export class Replica {
    */
   apply(operation: Operation): Id[] {
     const skipped = this.#apply(operation);
-    const last = operation.id.counter + (operation.type === 'insertText' ? characterCount(operation.text) - 1 : 0);
-    this.#counter = Math.max(this.#counter, last);
+    this.#counter = Math.max(this.#counter, lastCounter(operation));
     return skipped;
   }
 

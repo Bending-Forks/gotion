@@ -149,12 +149,7 @@ export class Tree {
   isDeleted(block: BlockId): boolean {
     // ponytail: gathers the marks on every call, a count of the marks of each block replaces it for pages with many deletions
     const marked = new Set(this.#deletions.values());
-    for (let at: BlockId | null = block; at !== null; at = this.#places.get(idKey(at))?.place.parent ?? null) {
-      if (marked.has(idKey(at))) {
-        return true;
-      }
-    }
-    return false;
+    return [...this.#ancestors(block)].some((at) => marked.has(idKey(at)));
   }
 
   /** The place of `block`, where the last insertion or move of it that took effect put it, if the tree holds it. */
@@ -164,12 +159,7 @@ export class Tree {
 
   /** Whether `block` is `ancestor` or nested in it: then a move of `ancestor` under `block` would close a cycle. */
   isWithin(block: BlockId, ancestor: BlockId): boolean {
-    for (let at: BlockId | null = block; at !== null; at = this.#places.get(idKey(at))?.place.parent ?? null) {
-      if (compareIds(at, ancestor) === 0) {
-        return true;
-      }
-    }
-    return false;
+    return [...this.#ancestors(block)].some((at) => compareIds(at, ancestor) === 0);
   }
 
   /**
@@ -231,6 +221,13 @@ export class Tree {
       siblings.sort((a, b) => (a.place.key < b.place.key ? -1 : a.place.key > b.place.key ? 1 : position(a.block) - position(b.block)));
     }
     return children;
+  }
+
+  /** `block`, then each block it is nested in, up to the top of the page. */
+  *#ancestors(block: BlockId): Generator<BlockId> {
+    for (let at: BlockId | null = block; at !== null; at = this.#places.get(idKey(at))?.place.parent ?? null) {
+      yield at;
+    }
   }
 
   #require(block: BlockId | null): void {
