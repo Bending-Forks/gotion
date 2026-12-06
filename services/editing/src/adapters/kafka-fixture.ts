@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
 import confluent from '@confluentinc/kafka-javascript';
+import type { Pool } from 'pg';
+import type { EventEnvelope } from './events/envelope.ts';
 
 const { ErrorCodes } = confluent.KafkaJS;
 
@@ -49,3 +51,16 @@ export async function eventually(what: string, check: () => Promise<boolean>): P
   for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(100)) if (await check()) return;
   assert.fail(`timed out waiting until ${what}`);
 }
+
+// An event as its producer publishes it, keyed by aggregateId.
+export const testEvent = (type: string, aggregateId: string, data: object): EventEnvelope => ({
+  eventId: crypto.randomUUID(),
+  type,
+  version: 1,
+  aggregateId,
+  occurredAt: new Date().toISOString(),
+  data,
+});
+
+// Whether the consumer has applied event, on the database of pool.
+export const applied = async (pool: Pool, event: EventEnvelope) => (await pool.query('SELECT FROM applied_events WHERE event_id = $1', [event.eventId])).rowCount === 1;
