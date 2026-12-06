@@ -23,7 +23,7 @@ An event is a fact of the producer's domain that other contexts react to. Betwee
 
 ## Consuming
 
-- One handler per event, calling one application service: the policy changes one aggregate of the consumer. A Go handler checks the body with `event.Read` against the type generated from the producer's schema, then reads the fields it needs by their exact names, the UUIDs with `event.ParseUUID`.
+- One handler per event, calling one application service: the policy changes one aggregate of the consumer. A Go handler checks the body with `event.Read` against the type generated from the producer's schema, then reads the fields it needs by their exact names.
 - Kafka delivers at least once, so every consumer is idempotent: it records the identifier of the event in the same transaction as the change and skips one it has already applied, and it commits the offset only once the change is stored. The router of the Go chassis does this; Editing's consumer must do the same. A change that is idempotent by nature, such as deleting what is already gone, is still welcome.
 - When the consumer's model differs from the producer's, an anticorruption layer in the adapter translates the event into the consumer's terms, as Editing turns a role of Membership into "may read" or "may also change". The domain never sees the producer's types: the generated ones stay in the adapter.
 - Between the event and the reaction the rule doesn't hold yet: read models and commands must allow for it.
