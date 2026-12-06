@@ -150,3 +150,48 @@ func assertUnchanged(t *testing.T, a *account) {
 		t.Errorf("Research is %q, %d workspaces of which %d deleted, %d events; want everything as seeded", name, workspaces, deleted, len(a.events(t)))
 	}
 }
+
+func TestUpdateTheMainWorkspaceWhenSwitching(t *testing.T) {
+	t.Parallel()
+	a := newAccount(t)
+	if r := a.do(t, http.MethodPost, "/v1/workspaces/"+teaching+"/open", alice, ""); r.status != http.StatusNoContent {
+		t.Fatalf("status %d with %v, want 204", r.status, r.body)
+	}
+	if main := a.mainWorkspace(t, alice); main != teaching {
+		t.Errorf("Alice's main workspace is %q, want Teaching", main)
+	}
+	// No other context follows the main workspace, so Account publishes nothing.
+	assertUnchanged(t, a)
+}
+
+func TestRefuseOpeningAWorkspaceTheUserDoesNotBelongTo(t *testing.T) {
+	t.Parallel()
+	a := newAccount(t)
+	for _, tc := range []struct{ name, user, workspace string }{
+		{"not a member", bob, teaching},
+		{"a workspace Account does not know", alice, missing},
+		{"a deleted workspace", alice, archive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if r := a.do(t, http.MethodPost, "/v1/workspaces/"+tc.workspace+"/open", tc.user, ""); r.status != http.StatusNotFound {
+				t.Errorf("status %d with %v, want 404", r.status, r.body)
+			}
+		})
+	}
+	if alice, bob := a.mainWorkspace(t, alice), a.mainWorkspace(t, bob); alice != research || bob != "" {
+		t.Errorf("main workspaces of Alice %q and Bob %q, want Research and none", alice, bob)
+	}
+	assertUnchanged(t, a)
+}
+
+func TestOpeningAWorkspaceWhenMembershipDoesNotAnswerKeepsTheMainWorkspace(t *testing.T) {
+	t.Parallel()
+	a := newAccount(t)
+	a.membership.fail()
+	if r := a.do(t, http.MethodPost, "/v1/workspaces/"+teaching+"/open", alice, ""); r.status != http.StatusServiceUnavailable {
+		t.Errorf("status %d with %v, want 503", r.status, r.body)
+	}
+	if main := a.mainWorkspace(t, alice); main != research {
+		t.Errorf("Alice's main workspace is %q, want Research", main)
+	}
+}

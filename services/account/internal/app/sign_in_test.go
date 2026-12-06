@@ -124,7 +124,7 @@ func aliceRegistered(t *testing.T) (userStore, *signInAttempts, *passwordVerifie
 	if err != nil {
 		t.Fatal(err)
 	}
-	return userStore{"alice": domain.RestoreUser("alice", email, hash)}, &signInAttempts{}, &passwordVerifier{}
+	return userStore{"alice": domain.RestoreUser("alice", email, hash, "")}, &signInAttempts{}, &passwordVerifier{}
 }
 
 func (s userStore) FindByEmail(_ context.Context, email domain.Email) (*domain.User, error) {

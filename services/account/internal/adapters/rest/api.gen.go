@@ -103,6 +103,12 @@ type RenameWorkspaceParams struct {
 	XUserId XUserId `json:"X-User-Id"`
 }
 
+// OpenWorkspaceParams defines parameters for OpenWorkspace.
+type OpenWorkspaceParams struct {
+	// XUserId The signed-in user, set by the API gateway from the sign-in token
+	XUserId XUserId `json:"X-User-Id"`
+}
+
 // SignInJSONRequestBody defines body for SignIn for application/json ContentType.
 type SignInJSONRequestBody = Credentials
 
@@ -141,6 +147,9 @@ type ServerInterface interface {
 	// RenameWorkspace Rename workspace
 	// (PATCH /v1/workspaces/{workspaceId})
 	RenameWorkspace(w http.ResponseWriter, r *http.Request, workspaceId WorkspaceId, params RenameWorkspaceParams)
+	// OpenWorkspace Open workspace
+	// (POST /v1/workspaces/{workspaceId}/open)
+	OpenWorkspace(w http.ResponseWriter, r *http.Request, workspaceId WorkspaceId, params OpenWorkspaceParams)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -425,6 +434,60 @@ func (siw *ServerInterfaceWrapper) RenameWorkspace(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// OpenWorkspace operation middleware
+func (siw *ServerInterfaceWrapper) OpenWorkspace(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "workspaceId" -------------
+	var workspaceId WorkspaceId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "workspaceId", r.PathValue("workspaceId"), &workspaceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "workspaceId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params OpenWorkspaceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-User-Id" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-User-Id")]; found {
+		var XUserId XUserId
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-User-Id", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-User-Id", valueList[0], &XUserId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-User-Id", Err: err})
+			return
+		}
+
+		params.XUserId = XUserId
+
+	} else {
+		err := fmt.Errorf("Header parameter X-User-Id is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-User-Id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OpenWorkspace(w, r, workspaceId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -550,6 +613,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/workspaces", wrapper.CreateWorkspace)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/workspaces/{workspaceId}", wrapper.DeleteWorkspace)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/workspaces/{workspaceId}", wrapper.RenameWorkspace)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/workspaces/{workspaceId}/open", wrapper.OpenWorkspace)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/users", wrapper.FindUserByEmail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/workspaces", wrapper.GetWorkspaceNames)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/users/{userId}/main-workspace", wrapper.GetMainWorkspace)
@@ -1007,6 +1071,55 @@ func (response RenameWorkspace503ApplicationProblemPlusJSONResponse) VisitRename
 	return err
 }
 
+type OpenWorkspaceRequestObject struct {
+	WorkspaceId WorkspaceId `json:"workspaceId"`
+	Params      OpenWorkspaceParams
+}
+
+type OpenWorkspaceResponseObject interface {
+	VisitOpenWorkspaceResponse(w http.ResponseWriter) error
+}
+
+type OpenWorkspace204Response struct {
+}
+
+func (response OpenWorkspace204Response) VisitOpenWorkspaceResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type OpenWorkspace404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response OpenWorkspace404ApplicationProblemPlusJSONResponse) VisitOpenWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenWorkspace503ApplicationProblemPlusJSONResponse struct {
+	UnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response OpenWorkspace503ApplicationProblemPlusJSONResponse) VisitOpenWorkspaceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.UnavailableApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// FindUserByEmail The UserId registered with an email address, for Membership
@@ -1033,6 +1146,9 @@ type StrictServerInterface interface {
 	// RenameWorkspace Rename workspace
 	// (PATCH /v1/workspaces/{workspaceId})
 	RenameWorkspace(ctx context.Context, request RenameWorkspaceRequestObject) (RenameWorkspaceResponseObject, error)
+	// OpenWorkspace Open workspace
+	// (POST /v1/workspaces/{workspaceId}/open)
+	OpenWorkspace(ctx context.Context, request OpenWorkspaceRequestObject) (OpenWorkspaceResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -1304,6 +1420,33 @@ func (sh *strictHandler) RenameWorkspace(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RenameWorkspaceResponseObject); ok {
 		if err := validResponse.VisitRenameWorkspaceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OpenWorkspace operation middleware
+func (sh *strictHandler) OpenWorkspace(w http.ResponseWriter, r *http.Request, workspaceId WorkspaceId, params OpenWorkspaceParams) {
+	var request OpenWorkspaceRequestObject
+
+	request.WorkspaceId = workspaceId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OpenWorkspace(ctx, request.(OpenWorkspaceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OpenWorkspace")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OpenWorkspaceResponseObject); ok {
+		if err := validResponse.VisitOpenWorkspaceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

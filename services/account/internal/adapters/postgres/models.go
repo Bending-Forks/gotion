@@ -8,6 +8,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AppliedEvent struct {
+	EventID   string
+	AppliedAt pgtype.Timestamptz
+}
+
 type FailedSignIn struct {
 	AttemptID int64
 	UserID    string
