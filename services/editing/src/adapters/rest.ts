@@ -3,18 +3,15 @@ import { RolesUnavailableError, type AccessLookupService } from '../app/access.t
 import { PageNotFoundError, ReadOnlyError, setPageMetadata } from '../app/page-metadata.ts';
 import type { PageRepository } from '../app/page-repository.ts';
 import { PageError, type PageMetadata } from '../domain/page.ts';
-import { problem } from './http.ts';
+import { problem, UUID } from './http.ts';
 import { CLIENT_MEASURES, type ClientMeasure } from './metrics.ts';
-
-// Any case: the ids are then read in lower case, the one spelling the pages are stored with.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // The metadata of a body whose fields have the types of the contract; the rules of their values are those of the page.
 function metadataOf(body: unknown): PageMetadata | undefined {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined;
   const { title, icon, cover } = body as Record<string, unknown>;
   if (typeof title !== 'string' || (icon !== undefined && typeof icon !== 'string') || (cover !== undefined && typeof cover !== 'string')) return undefined;
-  return { title, ...(icon === undefined ? {} : { icon }), ...(cover === undefined ? {} : { cover }) };
+  return { title, icon, cover };
 }
 
 type Measure = { measure: ClientMeasure; seconds: number };

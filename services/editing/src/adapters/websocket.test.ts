@@ -311,7 +311,7 @@ test('a client whose messages pile up past the bound while the role of an operat
   registerSessions(app, fakes.sessions(), { ...SESSION_LIMITS, maxWaiting: 2 });
   base = (await app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http/, 'ws');
   const alice = await joined(ALICE);
-  fakes.ports.access.canChange = () => new Promise(() => {});
+  fakes.ports.access.access = () => new Promise(() => {});
 
   for (let counter = 1; counter <= 4; counter++) alice.submit(block(1, counter));
   await alice.until(() => alice.closed() !== undefined);
@@ -321,7 +321,7 @@ test('a client whose messages pile up past the bound while the role of an operat
 
 test('a ping gets its pong at once, even while an operation before it waits for the role; as the first message it closes as malformed', async () => {
   const alice = await joined(ALICE);
-  fakes.ports.access.canChange = () => new Promise(() => {});
+  fakes.ports.access.access = () => new Promise(() => {});
   alice.submit(block(1, 1));
   alice.send({ type: 'ping' });
   await alice.until(() => alice.messages.length > 1);
@@ -343,7 +343,7 @@ test('Editing pings every connection, and closes one that does not answer before
     const alice = await joined(ALICE);
     const bob = await joined(BOB, undefined, partition.url.replace(/\/$/, ''));
     await alice.until(() => alice.presences.length === 2);
-    fakes.ports.access.canChange = () => new Promise(() => {});
+    fakes.ports.access.access = () => new Promise(() => {});
     bob.submit(block(2, 1));
     await sleep(20);
 

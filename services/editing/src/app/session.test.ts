@@ -490,8 +490,8 @@ test('a check of the users closes as unavailable a user whose role does not come
   const session = sessions();
   const alice = await joined(session, ALICE);
   const bob = await joined(session, BOB);
-  const canRead = ports.access.canRead;
-  ports.access.canRead = (user, workspace) => (user === BOB ? new Promise(() => {}) : canRead(user, workspace));
+  const lookup = ports.access.access;
+  ports.access.access = (user, workspace) => (user === BOB ? new Promise(() => {}) : lookup(user, workspace));
 
   await session.recheck(20);
 
@@ -504,10 +504,10 @@ test('a check of the users applies what it read only to the connections open whe
   const session = sessions();
   const bob = await joined(session, BOB);
   // The role of Bob is read as it is, then the answer waits until the test lets it go.
-  const canRead = ports.access.canRead;
+  const lookup = ports.access.access;
   let answer: (() => void) | undefined;
-  ports.access.canRead = async (user, workspace) => {
-    const read = await canRead(user, workspace);
+  ports.access.access = async (user, workspace) => {
+    const read = await lookup(user, workspace);
     if (answer === undefined) await new Promise<void>((resolve) => (answer = resolve));
     return read;
   };
@@ -693,11 +693,11 @@ describe('A member who loses the access', () => {
     const alice = await joined(session, ALICE);
     const bob = await joined(session, BOB);
     const viewer = await joined(session, VIEWER);
-    const canRead = ports.access.canRead;
+    const lookup = ports.access.access;
     let reading: (() => void) | undefined;
-    ports.access.canRead = async (user, workspace) => {
+    ports.access.access = async (user, workspace) => {
       if (user === STRANGER) await new Promise<void>((resolve) => (reading = resolve));
-      return canRead(user, workspace);
+      return lookup(user, workspace);
     };
     accesses.set(STRANGER, 'read');
     const late = connection();

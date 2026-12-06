@@ -3,10 +3,7 @@ import { CLOSE_CODES, decodeClientMessage, encodeServerMessage, idKey, MAX_MESSA
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { Connection, EditingSessions, Participant } from '../app/session.ts';
-import { problem } from './http.ts';
-
-// Any case: the ids are then read in lower case, the one spelling the pages are stored with.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { problem, UUID } from './http.ts';
 
 /**
  * The bounds of a session: the largest message Editing reads and what may wait to be sent to a

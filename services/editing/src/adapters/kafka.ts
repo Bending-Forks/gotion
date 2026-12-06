@@ -6,6 +6,7 @@ import type { BlockEvent } from '../domain/page-block-tree.ts';
 import type { BlockDeletedV1 } from './events/block-deleted.v1.ts';
 import type { EventEnvelope } from './events/envelope.ts';
 import type { PageDeletedV1 } from './events/page-deleted.v1.ts';
+import { UUID } from './http.ts';
 
 // The events Editing publishes, all at version 1. Both belong to a page, whose PageId is the identity of their aggregate.
 export type EditingEvent = { type: 'PageDeleted'; data: PageDeletedV1 } | { type: 'BlockDeleted'; data: BlockDeletedV1 };
@@ -216,7 +217,6 @@ async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promis
   }
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // The date-time of RFC 3339 that the envelope requires: Date.parse alone also reads a date with no time, or a bare number.
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
 

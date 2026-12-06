@@ -61,11 +61,7 @@ export function memoryPorts() {
     if (access === 'unavailable') throw new RolesUnavailableError(user, workspace);
     return access;
   };
-  const access: AccessLookupService = {
-    access: role,
-    canRead: async (user, workspace) => (await role(user, workspace)) !== undefined,
-    canChange: async (user, workspace) => (await role(user, workspace)) === 'change',
-  };
+  const access: AccessLookupService = { access: role };
   const pages: PageRepository = {
     get: async (id) => pageList.find((stored) => stored.id === id),
     getRoot: async () => undefined,

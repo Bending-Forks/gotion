@@ -2,7 +2,7 @@ import type { Id, Operation, PageId, ReplicaId, Seq } from '../domain/document.t
 import type { Page, WorkspaceId } from '../domain/page.ts';
 import { PageBlockTree, PageBlockTreeError, type BlockEvent } from '../domain/page-block-tree.ts';
 import { buildsOn, sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
-import { RolesUnavailableError, type AccessLookupService, type UserId } from './access.ts';
+import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
 import type { PageRepository } from './page-repository.ts';
 import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog } from './session-log.ts';
 import { checkNewSubPage } from './submit-edit.ts';
@@ -114,10 +114,11 @@ function within<T>(ms: number, promise: Promise<T>): Promise<T> {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
-/** Says whether a lookup of the roles allows, or `unavailable` when the role could not be told. */
-async function allows(lookup: Promise<boolean>): Promise<boolean | 'unavailable'> {
+/** Says whether the access a lookup of the roles gives is at least `needed`, or `unavailable` when the role could not be told. */
+async function allows(lookup: Promise<Access | undefined>, needed: Access): Promise<boolean | 'unavailable'> {
   try {
-    return await lookup;
+    const access = await lookup;
+    return access === needed || access === 'change';
   } catch (err) {
     if (err instanceof RolesUnavailableError) return 'unavailable';
     throw err;
@@ -163,7 +164,7 @@ export class EditingSessions {
     const joining: Joining = { user, workspace: page.workspace, stale: false };
     this.#joining.add(joining);
     try {
-      const readable = await allows(this.#ports.access.canRead(user, page.workspace));
+      const readable = await allows(this.#ports.access.access(user, page.workspace), 'read');
       if (readable !== true) {
         connection.close(readable === 'unavailable' ? 'unavailable' : 'forbidden');
         return undefined;
@@ -217,7 +218,7 @@ export class EditingSessions {
     }
     await Promise.all(
       [...asked.values()].map(async ({ workspace, user, connections }) => {
-        const readable = await within(deadline, allows(this.#ports.access.canRead(user, workspace))).catch((err: unknown) => {
+        const readable = await within(deadline, allows(this.#ports.access.access(user, workspace), 'read')).catch((err: unknown) => {
           this.#ports.failed(err);
           return 'unavailable' as const;
         });
@@ -331,7 +332,7 @@ export class EditingSessions {
     return {
       submit: async (operation) => {
         // The role is asked outside the queue of the page, so a slow Membership holds up only this replica; its answer counts once the operation is known to be a new one.
-        const allowed = await allows(this.#ports.access.canChange(user, open.session.workspace));
+        const allowed = await allows(this.#ports.access.access(user, open.session.workspace), 'change');
         if (open.waiting >= this.#ports.maxWaiting) return connection.close('unavailable');
         open.waiting++;
         queued.push(operation);

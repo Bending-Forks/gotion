@@ -5,6 +5,9 @@ import metrics from 'fastify-metrics';
 // A check of readiness resolves when its dependency is usable and rejects otherwise.
 export type Check = () => Promise<unknown>;
 
+// A UUID in any case: the adapters then read the ids in lower case, the one spelling Editing stores them with.
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // An error as in RFC 9457, the Problem of the contracts, titled by its status.
 export function problem(reply: FastifyReply, status: number, detail?: string) {
   return reply

@@ -304,8 +304,6 @@ classDiagram
   class AccessLookupService {
     <<Domain Service>>
     access(user, workspace) Access
-    canRead(user, workspace) Boolean
-    canChange(user, workspace) Boolean
   }
   Page --> PageMetadata
   PageBlockTree "1" *-- "*" Block
