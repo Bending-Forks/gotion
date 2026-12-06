@@ -31,16 +31,25 @@ test('a measure the client sends is on /metrics', async () => {
   assert.match(text, /^editing_client_seconds_count\{measure="interactive"\} 1$/m);
 });
 
-test('/metrics has the time to ack, to replay a page, to apply a change of the roles, and from the start to readiness', async () => {
+test('/metrics has the time to ack, to replay a page, and from the start to readiness', async () => {
   metrics.acked(0.01);
   metrics.replayed(0.2);
-  metrics.rolesApplied(1.5);
   assert.equal((await app.inject('/health/ready')).statusCode, 200);
   const text = await series();
   assert.match(text, /^editing_ack_seconds_count 1$/m);
   assert.match(text, /^editing_replay_seconds_count 1$/m);
-  assert.match(text, /^editing_roles_lag_seconds_count 1$/m);
   assert.match(text, /^editing_startup_seconds \d+(\.\d+)?(e[-+]\d+)?$/m);
+});
+
+test('the lag of a change of the roles runs from when it occurred, and a time ahead of the clock of Editing gives none', async () => {
+  metrics.rolesApplied(new Date(Date.now() - 1500).toISOString());
+  metrics.rolesApplied(new Date(Date.now() + 60_000).toISOString());
+  const text = await series();
+  assert.match(text, /^editing_roles_lag_seconds_count 2$/m);
+  // The change ahead of the clock is the one sample within 0.1 s.
+  assert.match(text, /^editing_roles_lag_seconds_bucket\{le="0.1"\} 1$/m);
+  const sum = Number(/^editing_roles_lag_seconds_sum (\S+)$/m.exec(text)?.[1]);
+  assert.ok(sum >= 1.5 && sum < 3, `${sum}`);
 });
 
 test('measures off the contract are refused with a Problem, and none of them is recorded', async () => {
