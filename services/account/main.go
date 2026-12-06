@@ -92,7 +92,7 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, signer, m.Registerer(), logger), http.NewServeMux(), logger)
+	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, signer, m.Registerer(), logger), logger)
 	mux.Handle("/v1/", m.Instrument("rest", api))
 	mux.Handle("/internal/v1/", m.Instrument("query", api))
 

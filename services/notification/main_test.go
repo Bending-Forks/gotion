@@ -181,7 +181,7 @@ func envelope(eventType, aggregate string, data map[string]any) event.EventEnvel
 func TestReadTheNotifications(t *testing.T) {
 	pool := postgrestest.Open(t, migrations.FS)
 	store := pg.NewStore(pool)
-	api := rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
+	api := rest.NewHandler(newAPI(pool), slog.New(slog.DiscardHandler))
 	alice, bob := uuid.NewString(), uuid.NewString()
 	research, page, thread, comment := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	raise := func(t *testing.T, recipient string, subject domain.Subject) string {
