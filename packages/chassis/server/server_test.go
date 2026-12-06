@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"testing"
@@ -98,5 +99,60 @@ func waitFor(t *testing.T, ctx context.Context, done <-chan struct{}, event stri
 	case <-done:
 	case <-ctx.Done():
 		t.Fatalf("waiting for %s: %v", event, ctx.Err())
+	}
+}
+
+func TestRunStopsEverythingWhenATaskFails(t *testing.T) {
+	t.Parallel()
+	failure := errors.New("broker unreachable")
+	stopped := make(chan struct{})
+	err := server.Run(t.Context(), "127.0.0.1:0", http.NotFoundHandler(), slog.New(slog.DiscardHandler), map[string]func(context.Context) error{
+		"forwarder": func(context.Context) error { return failure },
+		"consumers": func(ctx context.Context) error {
+			<-ctx.Done()
+			close(stopped)
+			return nil
+		},
+	})
+	if !errors.Is(err, failure) || err.Error() != "forwarder: broker unreachable" {
+		t.Fatalf("Run = %v; want the failure of the task, named", err)
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("Run returned before the other task stopped")
+	}
+}
+
+func TestRunStopsWithoutErrorWhenItsContextEnds(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	started := make(chan struct{})
+	ran := make(chan error, 1)
+	go func() {
+		ran <- server.Run(ctx, "127.0.0.1:0", http.NotFoundHandler(), slog.New(slog.DiscardHandler), map[string]func(context.Context) error{
+			"consumers": func(ctx context.Context) error {
+				close(started)
+				<-ctx.Done()
+				return ctx.Err()
+			},
+		})
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatalf("Run = %v; want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}
+
+func TestRunReturnsAnAddressItCannotListenOn(t *testing.T) {
+	t.Parallel()
+	if err := server.Run(t.Context(), "127.0.0.1:-1", http.NotFoundHandler(), slog.New(slog.DiscardHandler), nil); err == nil {
+		t.Fatal("Run = nil; want the failure to listen")
 	}
 }

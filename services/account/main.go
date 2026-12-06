@@ -2,14 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -99,37 +96,7 @@ func run(logger *slog.Logger) error {
 	mux.Handle("/v1/", m.Instrument("rest", api))
 	mux.Handle("/internal/v1/", m.Instrument("query", api))
 
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen for HTTP: %w", err)
-	}
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
-
-	// The Forwarder and the consumers run beside the server; the failure of any of them stops all.
-	ctx, cancel := context.WithCancelCause(ctx)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := forwarder.Run(ctx); err != nil && ctx.Err() == nil {
-			cancel(fmt.Errorf("outbox forwarder: %w", err))
-		}
-	})
-	wg.Go(func() {
-		if err := consumers.Run(ctx); err != nil && ctx.Err() == nil {
-			cancel(fmt.Errorf("consumers: %w", err))
-		}
-	})
-	logger.Info("HTTP server listening", "addr", listener.Addr().String())
-	err = server.Serve(ctx, srv, listener)
-	cancel(err)
-	wg.Wait()
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
-	}
-	return nil
+	return server.Run(ctx, addr, mux, logger, map[string]func(context.Context) error{"outbox forwarder": forwarder.Run, "consumers": consumers.Run})
 }
 
 // shortcut: one timeout for every query, until the services are measured on the reference deployment.

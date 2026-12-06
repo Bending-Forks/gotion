@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -99,17 +97,7 @@ func run(logger *slog.Logger) error {
 	api.Handle("GET /v1/directory", dir)
 	mux := routes(verifier, origin, api, m)
 
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen for HTTP: %w", err)
-	}
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
-	logger.Info("HTTP server listening", "addr", listener.Addr().String())
-	return server.Serve(ctx, srv, listener)
+	return server.Run(ctx, addr, mux, logger, nil)
 }
 
 // routes serves the probes and the metrics, and the client API behind the check of the sign-in token.
