@@ -18,8 +18,7 @@ test('every fitness function of the TypeScript packages fails on its violation',
   assert.deepEqual([...failed].sort(), config.forbidden.map((r) => r.name).sort());
 });
 
-// ESLint forbids the types of block to the CRDT, the session log and the repositories of Editing: an import of one
-// in each of them, however written, must fail, or the rule no longer matches the paths or the names it governs.
+// ESLint forbids the types of block to the CRDT, the session log and the repositories of Editing: an import of one in each of them, however written, must fail, or the rule no longer matches the paths or the names it governs.
 test('the CRDT, the session log and the repositories of Editing fail on an import of a type of block', async () => {
   const eslint = new ESLint({ cwd: fileURLToPath(new URL('..', import.meta.url)) });
   const imports = {
@@ -28,9 +27,13 @@ test('the CRDT, the session log and the repositories of Editing fail on an impor
     'services/editing/src/app/page-repository.ts': "export type { HeadingContent } from '@gotion/crdt';",
     'services/editing/src/adapters/log-store.ts': "import { type PageBlockContent } from '@gotion/crdt';",
     'services/editing/src/adapters/page-store.ts': "import * as crdt from '@gotion/crdt';",
+    'services/editing/src/adapters/postgres.ts': "import type { ToDoContent } from '@gotion/crdt';",
   };
   for (const [filePath, code] of Object.entries(imports)) {
     const [result] = await eslint.lintText(`${code}\n`, { filePath });
     assert.ok(result.messages.some((m) => m.ruleId === 'no-restricted-imports'), `${filePath}: ${code}`);
   }
+  // A module that holds no type of block may still be imported whole
+  const [library] = await eslint.lintText("import * as pg from 'pg';\n", { filePath: 'services/editing/src/adapters/page-store.ts' });
+  assert.ok(!library.messages.some((m) => m.ruleId === 'no-restricted-imports'), library.messages.map((m) => m.message).join('\n'));
 });
