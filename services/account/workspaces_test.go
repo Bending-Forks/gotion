@@ -157,7 +157,7 @@ func TestUpdateTheMainWorkspaceWhenSwitching(t *testing.T) {
 	if r := a.do(t, http.MethodPost, "/v1/workspaces/"+teaching+"/open", alice, ""); r.status != http.StatusNoContent {
 		t.Fatalf("status %d with %v, want 204", r.status, r.body)
 	}
-	if main := a.mainWorkspace(t, alice); main != teaching {
+	if main := mainWorkspace(t, a.pool, alice); main != teaching {
 		t.Errorf("Alice's main workspace is %q, want Teaching", main)
 	}
 	// No other context follows the main workspace, so Account publishes nothing.
@@ -178,7 +178,7 @@ func TestRefuseOpeningAWorkspaceTheUserDoesNotBelongTo(t *testing.T) {
 			}
 		})
 	}
-	if alice, bob := a.mainWorkspace(t, alice), a.mainWorkspace(t, bob); alice != research || bob != "" {
+	if alice, bob := mainWorkspace(t, a.pool, alice), mainWorkspace(t, a.pool, bob); alice != research || bob != "" {
 		t.Errorf("main workspaces of Alice %q and Bob %q, want Research and none", alice, bob)
 	}
 	assertUnchanged(t, a)
@@ -191,7 +191,7 @@ func TestOpeningAWorkspaceWhenMembershipDoesNotAnswerKeepsTheMainWorkspace(t *te
 	if r := a.do(t, http.MethodPost, "/v1/workspaces/"+teaching+"/open", alice, ""); r.status != http.StatusServiceUnavailable {
 		t.Errorf("status %d with %v, want 503", r.status, r.body)
 	}
-	if main := a.mainWorkspace(t, alice); main != research {
+	if main := mainWorkspace(t, a.pool, alice); main != research {
 		t.Errorf("Alice's main workspace is %q, want Research", main)
 	}
 }

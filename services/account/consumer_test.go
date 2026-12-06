@@ -55,7 +55,7 @@ func TestClearTheMainWorkspaceAfterLosingIt(t *testing.T) {
 	)
 	// The last event is read after all the others: the events of a user Account does not know, and those outside the schema of Membership, are skipped without holding it up.
 	deadline := time.Now().Add(60 * time.Second)
-	for s.main(last) != "" {
+	for mainWorkspace(t, pool, last) != "" {
 		if time.Now().After(deadline) {
 			t.Fatal("the main workspace of the last user was not cleared within 60s")
 		}
@@ -73,7 +73,7 @@ func TestClearTheMainWorkspaceAfterLosingIt(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, user := range tc.users {
-				if got := s.main(user); got != tc.want {
+				if got := mainWorkspace(t, pool, user); got != tc.want {
 					t.Errorf("main workspace of %s %q, want %q", user, got, tc.want)
 				}
 			}
@@ -98,19 +98,6 @@ func (s system) seed(mains map[string]string) {
 			s.t.Fatal(err)
 		}
 	}
-}
-
-// main returns the main workspace of the user, empty when unset.
-func (s system) main(user string) string {
-	s.t.Helper()
-	var main *string
-	if err := s.pool.QueryRow(s.t.Context(), "SELECT main_workspace_id FROM users WHERE user_id = $1", user).Scan(&main); err != nil {
-		s.t.Fatal(err)
-	}
-	if main == nil {
-		return ""
-	}
-	return *main
 }
 
 // topic creates a topic with one partition and deletes it at the end of the test.

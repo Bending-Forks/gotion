@@ -143,10 +143,10 @@ func (a *account) workspace(t *testing.T, id string) (name string, deleted bool)
 }
 
 // mainWorkspace returns the main workspace of the user, empty when unset.
-func (a *account) mainWorkspace(t *testing.T, user string) string {
+func mainWorkspace(t *testing.T, pool *pgxpool.Pool, user string) string {
 	t.Helper()
 	var main *string
-	if err := a.pool.QueryRow(t.Context(), "SELECT main_workspace_id FROM users WHERE user_id = $1", user).Scan(&main); err != nil {
+	if err := pool.QueryRow(t.Context(), "SELECT main_workspace_id FROM users WHERE user_id = $1", user).Scan(&main); err != nil {
 		t.Fatal(err)
 	}
 	if main == nil {
