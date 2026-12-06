@@ -327,7 +327,8 @@ jobs:
         with: { dir: client/web, load: "true" }
       # The tag the manifests name must be in the registry, where a cluster pulls it from, though this job loads the images it builds
       - uses: docker/login-action@v4
-        with:
+        # The same login in publish and release
+        with: &ghcr
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
@@ -459,7 +460,7 @@ jobs:
       fail-fast: false
       matrix:
         # Every service and the client: tests/changes.test.mjs fails if the list differs from the images changes.mjs can pick
-        dir: [services/account, services/discussion, services/editing, services/gateway, services/membership, services/notification, client/web]
+        dir: &images [services/account, services/discussion, services/editing, services/gateway, services/membership, services/notification, client/web]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -467,10 +468,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+        with: *ghcr
       - uses: ./.github/actions/image
         with:
           dir: ${{ matrix.dir }}
@@ -483,8 +481,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The same list as publish: tests/changes.test.mjs fails if they differ
-        dir: [services/account, services/discussion, services/editing, services/gateway, services/membership, services/notification, client/web]
+        # The list of publish
+        dir: *images
     # One release of a service at a time, so two pushes in a row cannot compute the same version
     concurrency:
       group: release-${{ matrix.dir }}
@@ -514,10 +512,7 @@ jobs:
         run: gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --target "$GITHUB_SHA" --title "$NAME $VERSION" --notes-file notes.md
       - if: steps.next.outputs.version
         uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+        with: *ghcr
       # A version names one image for good: a rerun leaves an existing tag as it is, and fails if the commit now names another image
       - if: steps.next.outputs.version
         shell: bash
