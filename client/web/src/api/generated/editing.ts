@@ -46,6 +46,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/pages/{pageId}/measures": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path: {
+                pageId: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the measures of the client
+         * @description The times the client measured on the page, which Editing exposes on /metrics. They go off the WebSocket of the session, so they never delay the operations they measure. Any signed-in user may send them: they change no page and tell nothing of one, so the role is not asked.
+         */
+        post: operations["sendMeasures"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -65,6 +90,16 @@ export interface components {
              * @description A link to an image; no user story uploads files
              */
             cover?: string;
+        };
+        Measures: {
+            measures: {
+                /**
+                 * @description render, from a keystroke to its render; ack, from a keystroke to the arrival of its ack; remoteRender, from the arrival of the operation of another collaborator to its render, plus the last round trip the client timed; interactive, from opening the page to the page accepting input
+                 * @enum {string}
+                 */
+                measure: "render" | "ack" | "remoteRender" | "interactive";
+                seconds: number;
+            }[];
         };
         /** @description An error, as in RFC 9457 */
         Problem: {
@@ -187,6 +222,34 @@ export interface operations {
             403: components["responses"]["ReadOnly"];
             404: components["responses"]["NotFound"];
             503: components["responses"]["Unavailable"];
+        };
+    };
+    sendMeasures: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path: {
+                pageId: components["parameters"]["PageId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Measures"];
+            };
+        };
+        responses: {
+            /** @description The measures are recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
         };
     };
 }

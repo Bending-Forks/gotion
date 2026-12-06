@@ -1,5 +1,5 @@
 import websocket from '@fastify/websocket';
-import { CLOSE_CODES, decodeClientMessage, encodeServerMessage, UnsupportedVersionError, type ClientMessage, type ServerMessage } from '@gotion/crdt';
+import { CLOSE_CODES, decodeClientMessage, encodeServerMessage, idKey, UnsupportedVersionError, type ClientMessage, type Id, type ServerMessage } from '@gotion/crdt';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { Connection, EditingSessions, Participant } from '../app/session.ts';
@@ -17,8 +17,16 @@ export type SessionLimits = { maxPayload: number; maxBuffered: number; maxWaitin
 
 export const SESSION_LIMITS: SessionLimits = { maxPayload: 1024 * 1024, maxBuffered: 1024 * 1024, maxWaiting: 1000 };
 
-/** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. */
-export function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void } {
+/**
+ * The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes
+ * with its codes. `received` tells when a Submit edit was read, and `acked` takes the seconds from
+ * then to sending its ack.
+ */
+export function connectionOf(
+  socket: WebSocket,
+  maxBuffered: number,
+  acked: (seconds: number) => void = () => {},
+): Connection & { close(reason: keyof typeof CLOSE_CODES): void; received(id: Id, at: number): void } {
   const close = (reason: keyof typeof CLOSE_CODES) => socket.close(CLOSE_CODES[reason]);
   // The bytes of the answer to Join session not written yet: they do not count against maxBuffered.
   let answer = 0;
@@ -36,17 +44,28 @@ export function connectionOf(socket: WebSocket, maxBuffered: number): Connection
     if (waiting > 0 && waiting + bytes > maxBuffered) return close('unavailable');
     socket.send(text);
   };
+  // When each operation of the replica that has neither its ack nor its refusal yet was read, by the key of its id.
+  const reading = new Map<string, number>();
   return {
     get open() {
       return socket.readyState === socket.OPEN;
     },
+    received: (id, at) => void reading.set(idKey(id), at),
     joined: (replica, seq, snapshot, missed) => {
       send({ type: 'sessionJoined', replica, seq, ...(snapshot && { snapshot: { operations: snapshot } }) }, true);
       for (const entry of missed) send({ type: 'relayed', seq: entry.seq, operation: entry.operation }, true);
     },
-    ack: (id, seq) => send({ type: 'ack', id, seq }),
+    ack: (id, seq) => {
+      const at = reading.get(idKey(id));
+      reading.delete(idKey(id));
+      if (at !== undefined && socket.readyState === socket.OPEN) acked((performance.now() - at) / 1000);
+      send({ type: 'ack', id, seq });
+    },
     relayed: (seq, operation) => send({ type: 'relayed', seq, operation }),
-    refused: (ids, reason) => send({ type: 'refused', ids, reason }),
+    refused: (ids, reason) => {
+      for (const id of ids) reading.delete(idKey(id));
+      send({ type: 'refused', ids, reason });
+    },
     close,
   };
 }
@@ -57,7 +76,7 @@ export function connectionOf(socket: WebSocket, maxBuffered: number): Connection
  * is Join session, and only the first; then Submit edit and Leave session, each handled once the
  * one before it has been, in the order they arrive.
  */
-export function registerSessions(app: FastifyInstance, sessions: EditingSessions, limits: SessionLimits = SESSION_LIMITS): void {
+export function registerSessions(app: FastifyInstance, sessions: EditingSessions, limits: SessionLimits = SESSION_LIMITS, acked: (seconds: number) => void = () => {}): void {
   void app.register(websocket, { options: { maxPayload: limits.maxPayload } });
   void app.register(async (api) => {
     api.get<{ Params: { pageId: string } }>(
@@ -74,7 +93,7 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
       (socket, request) => {
         const user = String(request.headers['x-user-id']).toLowerCase();
         const page = request.params.pageId.toLowerCase();
-        const connection = connectionOf(socket, limits.maxBuffered);
+        const connection = connectionOf(socket, limits.maxBuffered, acked);
         let joined = false;
         let participant: Participant | undefined;
         let steps: Promise<unknown> = Promise.resolve();
@@ -88,6 +107,7 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
 
         // Attached at once, so no message is lost while an earlier one is handled.
         socket.on('message', (data, isBinary) => {
+          const read = performance.now();
           // The messages wait here while Join session or the role of an earlier operation is asked.
           if (++waiting > limits.maxWaiting) return connection.close('unavailable');
           then(async () => {
@@ -107,6 +127,7 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
             } else if (message.type === 'joinSession' || !participant) {
               connection.close('malformed');
             } else if (message.type === 'submitEdit') {
+              connection.received(message.operation.id, read);
               await participant.submit(message.operation);
             } else {
               const leaving = participant;

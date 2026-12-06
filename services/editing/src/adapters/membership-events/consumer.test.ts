@@ -31,6 +31,8 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
   let drop: (() => Promise<void>) | undefined;
   let topic: string;
   let consumer: ReturnType<typeof createConsumer> | undefined;
+  // The events the consumer told of once their change was committed.
+  const reported: string[] = [];
 
   before(async () => {
     await testKafka.connect();
@@ -39,7 +41,7 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     await migrate(url, fileURLToPath(new URL('../../../migrations', import.meta.url)), { debug() {}, info() {}, warn() {}, error() {} });
     pool = new Pool({ connectionString: url });
     topic = await testKafka.createTopic();
-    consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool, Fastify().log);
+    consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool, Fastify().log, (e) => void reported.push(e.eventId));
     handleMembershipEvents(consumer, topic);
     await consumer.run();
   });
@@ -104,5 +106,15 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     const [workspace, user] = [crypto.randomUUID(), crypto.randomUUID()];
     await publish(event('MemberJoined', { workspaceId: workspace, userId: user, role: 'Editor' }), event('MemberRoleChanged', { workspaceId: workspace, userId: user, role: 'Owner' }));
     assert.equal(await access(user, workspace), undefined);
+  });
+
+  test('tells of an event once its change is committed, once even when it is delivered twice', async () => {
+    const workspace = crypto.randomUUID();
+    const joined = event('MemberJoined', { workspaceId: workspace, userId: crypto.randomUUID(), role: 'Editor' });
+    // The last event is read after both copies of the first.
+    const last = event('MemberJoined', { workspaceId: workspace, userId: crypto.randomUUID(), role: 'Viewer' });
+    await publish(joined, joined, last);
+    await eventually('the last event is told of', async () => reported.includes(last.eventId));
+    assert.equal(reported.filter((id) => id === joined.eventId).length, 1);
   });
 });
