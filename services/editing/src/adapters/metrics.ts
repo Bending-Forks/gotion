@@ -1,11 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 
-/**
- * The times the client measures and sends to Editing: from a keystroke to its render (`render`)
- * and to the arrival of its ack (`ack`), from the arrival of the operation of another collaborator
- * to its render plus the last round trip (`remoteRender`), and from opening a page to the page
- * accepting input (`interactive`).
- */
+/** The times the client measures and sends to Editing: from a keystroke to its render (`render`) and to the arrival of its ack (`ack`), from the arrival of the operation of another collaborator to its render plus the last round trip (`remoteRender`), and from opening a page to the page accepting input (`interactive`). */
 export const CLIENT_MEASURES = ['render', 'ack', 'remoteRender', 'interactive'] as const;
 export type ClientMeasure = (typeof CLIENT_MEASURES)[number];
 

@@ -19,11 +19,7 @@ export type SessionLimits = { maxPayload: number; maxBuffered: number; maxWaitin
 
 export const SESSION_LIMITS: SessionLimits = { maxPayload: MAX_MESSAGE_BYTES, maxBuffered: 1024 * 1024, maxWaiting: 1000, ping: 15_000 };
 
-/**
- * The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes
- * with its codes. `received` tells when a Submit edit was read, and `acked` takes the seconds from
- * then to sending its ack.
- */
+/** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. `received` tells when a Submit edit was read, and `acked` takes the seconds from then to sending its ack. */
 export function connectionOf(
   socket: WebSocket,
   maxBuffered: number,

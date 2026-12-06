@@ -30,11 +30,7 @@ function measuresOf(body: unknown): Measure[] | undefined {
   return measures.every(valid) ? (measures as Measure[]) : undefined;
 }
 
-/**
- * The REST API of Editing for the client, which the API gateway forwards with the signed-in user
- * in `X-User-Id`: Set title, icon, cover, and the measures of the client, which go to `measured`,
- * as `services/editing/api/openapi.yaml` describes it.
- */
+/** The REST API of Editing for the client, which the API gateway forwards with the signed-in user in `X-User-Id`: Set title, icon, cover, and the measures of the client, which go to `measured`, as `services/editing/api/openapi.yaml` describes it. */
 export function registerRestApi(
   app: FastifyInstance,
   { pages, access, measured }: { pages: PageRepository; access: AccessLookupService; measured: (measure: ClientMeasure, seconds: number) => void },
