@@ -1,7 +1,7 @@
 <!--
-Feature or bug fix? Use the matching template instead:
-- on GitHub, add ?template=feature_template.md or ?template=bug_fix_template.md to the compare URL
-- with the CLI, gh pr create --template feature_template.md (or bug_fix_template.md)
+Bug fix? Use its template instead:
+- on GitHub, add ?template=bug_fix_template.md to the compare URL
+- with the CLI, gh pr create --template bug_fix_template.md
 -->
 
 <!-- What this PR changes and why. -->
