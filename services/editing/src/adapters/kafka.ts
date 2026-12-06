@@ -118,7 +118,8 @@ export function idsOf<F extends string>(event: EventEnvelope, ...fields: F[]): R
 }
 
 // The consumers of Editing, in its consumer group: each event is applied once, its identifier recorded in the transaction of its change (Contracts).
-export function createConsumer(brokers: string[], groupId: string, pool: Pool, log: FastifyBaseLogger) {
+// `applied` learns of each event once its change is committed, and of none it skips or has already applied.
+export function createConsumer(brokers: string[], groupId: string, pool: Pool, log: FastifyBaseLogger, applied: (event: EventEnvelope) => void = () => {}) {
   // A new consumer group starts from the oldest event, so Editing also reads the events published before its first start. A consumer that finds no topic of its own when it subscribes, such as one started before the topics are created, looks for it again only at the next refresh of the metadata, every 5 minutes by default: every 10 s, it reads the topic soon after it appears.
   const consumer = client(brokers, log).consumer({ kafkaJS: { groupId, fromBeginning: true, metadataMaxAge: 10_000 } });
   const handlers = new Map<string, Map<string, Handler>>();
@@ -154,7 +155,7 @@ export function createConsumer(brokers: string[], groupId: string, pool: Pool, l
             const handler = handlers.get(topic)?.get(`${event.type} ${event.version}`);
             if (!handler) return;
             try {
-              await apply(pool, event, handler);
+              if (await apply(pool, event, handler)) applied(event);
             } catch (err) {
               // The same: its transaction has rolled back, so the event changed nothing.
               if (err instanceof MalformedEventError) {
@@ -189,22 +190,22 @@ async function stopWhile(connecting: () => Promise<unknown> | undefined, disconn
   await disconnect();
 }
 
-async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promise<void> {
+// Resolves with whether this delivery applied the event.
+async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promise<boolean> {
   const tx = await pool.connect();
   let failed = false;
   try {
     await tx.query('BEGIN');
     const { rowCount } = await tx.query('SELECT FROM applied_events WHERE event_id = $1', [event.eventId]);
-    if (rowCount === 0) {
-      await handler(tx, event);
-      // A concurrent delivery of the same event waits here for the other transaction, and gives up if that one committed.
-      const recorded = await tx.query('INSERT INTO applied_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING', [event.eventId]);
-      if (recorded.rowCount === 0) {
-        await tx.query('ROLLBACK');
-        return;
-      }
+    if (rowCount !== 0) {
+      await tx.query('COMMIT');
+      return false;
     }
-    await tx.query('COMMIT');
+    await handler(tx, event);
+    // A concurrent delivery of the same event waits here for the other transaction, and gives up if that one committed.
+    const recorded = await tx.query('INSERT INTO applied_events (event_id) VALUES ($1) ON CONFLICT DO NOTHING', [event.eventId]);
+    await tx.query(recorded.rowCount === 0 ? 'ROLLBACK' : 'COMMIT');
+    return recorded.rowCount !== 0;
   } catch (err) {
     failed = true;
     await tx.query('ROLLBACK').catch(() => {});

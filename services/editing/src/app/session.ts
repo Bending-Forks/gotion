@@ -69,6 +69,8 @@ export type SessionPorts = {
   events: (event: BlockEvent) => void;
   /** Learns of a failure that discarded a session or failed a join. */
   failed: (error: unknown) => void;
+  /** Takes the seconds the replay of the log of a page took when its session opened. */
+  replayed: (seconds: number) => void;
   /** The operations that may wait in the queue of a page: the next one closes its connection as unavailable. */
   maxWaiting: number;
 };
@@ -251,8 +253,10 @@ export class EditingSessions {
       const opened = new OpenPage(page.openSession());
       this.#open.set(page.id, opened);
       void this.#enqueue(opened, async () => {
+        const start = performance.now();
         opened.log = await PageLog.open(page.id, this.#ports.log, opened);
         await this.#replay(opened);
+        this.#ports.replayed((performance.now() - start) / 1000);
       });
       open = opened;
     }

@@ -56,6 +56,18 @@ describe('Join session', () => {
     assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(9, 1)] }]);
   });
 
+  test('replays the log once, when the first join opens the page, and tells how long it took', async () => {
+    const { sessions, entries, replays } = memoryPorts();
+    entries.push({ seq: 1, operation: block(9, 1) });
+    const session = sessions();
+
+    await joined(session, ALICE);
+    await joined(session, BOB);
+
+    assert.equal(replays.length, 1);
+    assert.ok(replays[0]! >= 0);
+  });
+
   test('closes the connection as forbidden for a non-member and for a page that does not exist, as unavailable when the role cannot be told', async () => {
     const { sessions, accesses } = memoryPorts();
     accesses.set(BOB, 'unavailable');

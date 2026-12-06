@@ -109,6 +109,16 @@ export function memoryPorts() {
 
   const events: BlockEvent[] = [];
   const failures: unknown[] = [];
-  const ports: SessionPorts = { pages, access, log, replicas, events: (event) => void events.push(event), failed: (err) => void failures.push(err), maxWaiting: 1000 };
-  return { ports, sessions: () => new EditingSessions(ports), accesses, pageList, entries, claimed, control, events, failures };
+  const replays: number[] = [];
+  const ports: SessionPorts = {
+    pages,
+    access,
+    log,
+    replicas,
+    events: (event) => void events.push(event),
+    failed: (err) => void failures.push(err),
+    replayed: (seconds) => void replays.push(seconds),
+    maxWaiting: 1000,
+  };
+  return { ports, sessions: () => new EditingSessions(ports), accesses, pageList, entries, claimed, control, events, failures, replays };
 }

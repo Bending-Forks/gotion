@@ -72,6 +72,29 @@ paths:
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /v1/pages/{pageId}/measures:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+      - $ref: '#/components/parameters/PageId'
+    post:
+      tags: [client]
+      operationId: sendMeasures
+      summary: Send the measures of the client
+      description: >-
+        The times the client measured on the page, which Editing exposes on /metrics. They go off the
+        WebSocket of the session, so they never delay the operations they measure. Any signed-in user
+        may send them: they change no page and tell nothing of one, so the role is not asked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Measures'
+      responses:
+        '204':
+          description: The measures are recorded
+        '400':
+          $ref: '#/components/responses/BadRequest'
 components:
   parameters:
     XUserId:
@@ -142,6 +165,30 @@ components:
           format: uri
           maxLength: 2048
           pattern: '^https?://'
+    Measures:
+      type: object
+      required: [measures]
+      properties:
+        measures:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            type: object
+            required: [measure, seconds]
+            properties:
+              measure:
+                description: >-
+                  render, from a keystroke to its render; ack, from a keystroke to the arrival of its
+                  ack; remoteRender, from the arrival of the operation of another collaborator to its
+                  render, plus the last round trip the client timed; interactive, from opening the page
+                  to the page accepting input
+                type: string
+                enum: [render, ack, remoteRender, interactive]
+              seconds:
+                type: number
+                minimum: 0
+                maximum: 60
     Problem:
       description: An error, as in RFC 9457
       type: object

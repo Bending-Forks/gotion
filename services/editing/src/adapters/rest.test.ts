@@ -53,7 +53,7 @@ async function serve(url = membershipUrl) {
   ]);
   const access = createAccessLookup({ get: async (user, w) => (w === workspace ? copy.get(user) : undefined) }, createMembershipClient(url, Fastify().log, { timeout: 500 }));
   const app = Fastify({ logger: false });
-  registerRestApi(app, { pages, access });
+  registerRestApi(app, { pages, access, measured: () => {} });
   const put = (user: string | undefined, body: unknown, id = page) =>
     app.inject({ method: 'PUT', url: `/v1/pages/${id}/metadata`, headers: user === undefined ? {} : { 'x-user-id': user }, payload: body as object });
   const malformed = () => app.inject({ method: 'PUT', url: `/v1/pages/${page}/metadata`, headers: { 'x-user-id': alice, 'content-type': 'application/json' }, payload: '{"title": ' });
@@ -143,7 +143,7 @@ describe('PUT /v1/pages/{pageId}/metadata', () => {
   test('a failure of the store gets a 500 Problem that tells nothing of it', async () => {
     const app = Fastify({ logger: false });
     const failing = { get: async () => Promise.reject(new Error('connection to 10.0.0.7 refused')) } as unknown as PageRepository;
-    registerRestApi(app, { pages: failing, access: createAccessLookup({ get: async () => 'change' }, { access: async () => undefined }) });
+    registerRestApi(app, { pages: failing, access: createAccessLookup({ get: async () => 'change' }, { access: async () => undefined }), measured: () => {} });
     const response = await app.inject({ method: 'PUT', url: `/v1/pages/${page}/metadata`, headers: { 'x-user-id': alice }, payload: { title: 'Lab' } });
 
     assertProblem(response, 500);

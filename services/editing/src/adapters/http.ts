@@ -25,11 +25,18 @@ export async function buildServer(options: { logLevel: string; ready: Record<str
   // Liveness checks no dependency: restarting Editing does not bring its database back.
   app.get('/health/live', quiet, async () => ({ status: 'up' }));
 
+  // Created at the first ready answer, so it tells no time before then. A restart starts a new process, so the time from a crash to readiness is this plus the wait for the restart.
+  let startup: InstanceType<typeof app.metrics.client.Gauge> | undefined;
   app.get('/health/ready', quiet, async (_request, reply) => {
     const names = Object.keys(options.ready);
     const results = await Promise.allSettled(Object.values(options.ready).map((check) => check()));
     const status = Object.fromEntries(names.map((name, i) => [name, results[i]?.status === 'fulfilled' ? 'up' : 'down']));
-    return reply.code(Object.values(status).includes('down') ? 503 : 200).send(status);
+    const ready = !Object.values(status).includes('down');
+    if (ready && !startup) {
+      startup = new app.metrics.client.Gauge({ name: 'editing_startup_seconds', help: 'Time from the start of the process to its first ready answer' });
+      startup.set(process.uptime());
+    }
+    return reply.code(ready ? 200 : 503).send(status);
   });
 
   return app;
