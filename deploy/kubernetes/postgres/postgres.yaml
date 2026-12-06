@@ -17,7 +17,6 @@ metadata:
   name: db
 spec:
   serviceName: db
-  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: postgres

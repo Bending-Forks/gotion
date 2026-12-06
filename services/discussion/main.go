@@ -2,19 +2,15 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
@@ -90,48 +86,18 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(api, http.NewServeMux(), logger)))
+	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(api, logger)))
 
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen for HTTP: %w", err)
-	}
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
-
-	// The Forwarder and the consumers run beside the server; the failure of any of them stops all.
-	ctx, cancel := context.WithCancelCause(ctx)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := forwarder.Run(ctx); err != nil && ctx.Err() == nil {
-			cancel(fmt.Errorf("outbox forwarder: %w", err))
-		}
-	})
-	wg.Go(func() {
-		if err := consumers.Run(ctx); err != nil && ctx.Err() == nil {
-			cancel(fmt.Errorf("consumers: %w", err))
-		}
-	})
-	logger.Info("HTTP server listening", "addr", listener.Addr().String())
-	err = server.Serve(ctx, srv, listener)
-	cancel(err)
-	wg.Wait()
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
-	}
-	return nil
+	return server.Run(ctx, addr, mux, logger, map[string]func(context.Context) error{"outbox forwarder": forwarder.Run, "consumers": consumers.Run})
 }
 
 // newAPI builds the client API on the database of pool, asking the Membership and the Editing at their URLs.
 func newAPI(pool *pgxpool.Pool, membershipURL, editingURL string) (*rest.Server, error) {
-	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, gobreaker.Settings{Name: "membership"}))
+	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, "membership"))
 	if err != nil {
 		return nil, fmt.Errorf("client of Membership: %w", err)
 	}
-	pages, err := editing.NewLookup(editingURL, queryclient.New(queryTimeout, gobreaker.Settings{Name: "editing"}))
+	pages, err := editing.NewLookup(editingURL, queryclient.New(queryTimeout, "editing"))
 	if err != nil {
 		return nil, fmt.Errorf("client of Editing: %w", err)
 	}

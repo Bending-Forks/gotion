@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sony/gobreaker/v2"
-
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/membership"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
@@ -26,7 +24,7 @@ const (
 // members asks the Membership at server through the query client that main gives the adapter, with a short timeout.
 func members(t *testing.T, server string) ([]domain.UserID, error) {
 	t.Helper()
-	lookup, err := membership.NewLookup(server, queryclient.New(100*time.Millisecond, gobreaker.Settings{Name: "membership"}))
+	lookup, err := membership.NewLookup(server, queryclient.New(100*time.Millisecond, "membership"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,12 +2,9 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -195,33 +192,12 @@ func publish(ctx context.Context, eventType string, workspace domain.WorkspaceID
 	if !ok {
 		return fmt.Errorf("publish %s outside a transaction", eventType)
 	}
-	data, err := toData(body)
+	envelope, err := event.NewEnvelope(eventType, string(workspace), body)
 	if err != nil {
 		return err
-	}
-	envelope := event.EventEnvelope{
-		EventId:     uuid.NewString(),
-		Type:        eventType,
-		Version:     1,
-		AggregateId: string(workspace),
-		OccurredAt:  time.Now().UTC(),
-		Data:        data,
 	}
 	if err := outbox.Publish(ctx, tx, Topic, envelope); err != nil {
 		return fmt.Errorf("write %s of %s into the outbox: %w", eventType, workspace, err)
 	}
 	return nil
-}
-
-// toData turns the generated body of an event into the data of the envelope.
-func toData(body any) (event.EventEnvelopeData, error) {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	var data event.EventEnvelopeData
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, err
-	}
-	return data, nil
 }

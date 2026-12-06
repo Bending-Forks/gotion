@@ -2,9 +2,8 @@
 // - the Go modules of go.work and the npm workspaces to test: a module whose folder changed, every module
 //   of a language when a package of that language or a file they all build with changed, and the consumers of a service
 //   whose api/ changed, those with a folder in its api/contracts/;
-// - the images to build, those of the services and clients among those modules, and every image of a language when a file
-//   its images share changed;
-// - site for docs/, compose for compose.yaml, system for deploy/compose/, the compose.yaml whose servers it extends and any image to build,
+// - site for docs/, compose for compose.yaml, system for deploy/compose/, the compose.yaml whose servers it extends and any image that
+//   changed: those of the services and clients among those modules, and every image of a language when a file its images share changed;
 //   kubernetes for deploy/kubernetes/ and the action that builds the images it loads.
 // A change in the CI itself runs everything. It prints one output per line, as $GITHUB_OUTPUT takes them.
 import { execFileSync } from 'node:child_process';
@@ -19,8 +18,8 @@ const SHARED = {
   node: ['package.json', 'package-lock.json', '.nvmrc', 'tsconfig.base.json', 'eslint.config.mjs', '.dependency-cruiser.mjs', 'compose.yaml'],
 };
 // The files outside the modules that every image of a language is built with; Docker reads the .dockerignore next to a
-// Dockerfile, if there is one, instead of the one at the root
-const IMAGES = {
+// Dockerfile, if there is one, instead of the one at the root. release.mjs takes them too, for the commits that count for an image
+export const IMAGES = {
   go: ['services/go.Dockerfile', 'services/go.Dockerfile.dockerignore', '.dockerignore', '.github/actions/image/'],
   node: ['.dockerignore', '.github/actions/image/'],
 };
@@ -50,10 +49,9 @@ export function jobs(files, modules) {
   return {
     go: tested('go'),
     node: tested('node'),
-    images: built,
     site: all || changed('docs/'),
     compose: all || changed('compose.yaml'),
-    // An image that builds may still fail to start
+    // It builds every image and starts them, since an image that builds may still fail to start
     system: all || built.length > 0 || changed('compose.yaml', 'deploy/compose/'),
     // The only job that builds the images with load
     kubernetes: all || changed('deploy/kubernetes/', '.github/actions/image/'),

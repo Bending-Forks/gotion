@@ -3,11 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -22,7 +20,7 @@ import (
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
-	"github.com/Bending-Forks/gotion/packages/chassis/postgres"
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/notification/internal/adapters/kafka"
 	pg "github.com/Bending-Forks/gotion/services/notification/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/notification/internal/adapters/rest"
@@ -37,7 +35,7 @@ func TestNotificationsOfInvitationsAndMentions(t *testing.T) {
 	if brokers == "" {
 		t.Skip("TEST_KAFKA_BROKERS is not set")
 	}
-	pool := openDatabase(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	s := system{t: t, brokers: strings.Split(brokers, ","), pool: pool}
 	membership, discussion := s.topic(), s.topic()
 	logger := slog.New(slog.DiscardHandler)
@@ -179,48 +177,11 @@ func envelope(eventType, aggregate string, data map[string]any) event.EventEnvel
 	}
 }
 
-// openDatabase creates a database with the migrations of Notification on the server in TEST_DATABASE_URL and drops it at the end of the test; it skips the test without a server.
-func openDatabase(t *testing.T) *pgxpool.Pool {
-	t.Helper()
-	server := os.Getenv("TEST_DATABASE_URL")
-	if server == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
-	ctx := t.Context()
-	// t.Context() is cancelled before the cleanups run.
-	cleanup := context.WithoutCancel(ctx)
-	admin, err := pgx.Connect(ctx, server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Close(cleanup) })
-	name := fmt.Sprintf("notification_test_%d", time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(cleanup, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-	})
-	u, err := url.Parse(server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	pool, err := postgres.Open(ctx, u.String(), migrations.FS)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
-}
-
 // Integration test of the client API against a real PostgreSQL, in TEST_DATABASE_URL, skipped without it.
 func TestReadTheNotifications(t *testing.T) {
-	pool := openDatabase(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := pg.NewStore(pool)
-	api := rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
+	api := rest.NewHandler(newAPI(pool), slog.New(slog.DiscardHandler))
 	alice, bob := uuid.NewString(), uuid.NewString()
 	research, page, thread, comment := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
 	raise := func(t *testing.T, recipient string, subject domain.Subject) string {

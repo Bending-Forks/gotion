@@ -18,7 +18,6 @@ metadata:
   name: kafka
 spec:
   serviceName: kafka
-  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: kafka

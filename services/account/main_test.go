@@ -20,12 +20,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/packages/chassis/token"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/password"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/rest"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
-	"github.com/Bending-Forks/gotion/services/account/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/account/migrations"
 )
 
 const aliceCredentials = `{"email":"alice@example.com","password":"Alice's password"}`
@@ -41,7 +42,7 @@ type service struct {
 
 func newService(t *testing.T, hasher app.PasswordHasher) *service {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	return newServiceOn(t, pool, hasher, newFirstWorkspace(pool))
 }
 
@@ -52,7 +53,7 @@ func newServiceOn(t *testing.T, pool *pgxpool.Pool, hasher app.PasswordHasher, f
 	signer, verifier := tokenKeys(t)
 	registry := prometheus.NewRegistry()
 	api := newAPI(pool, hasher, firstWorkspace, nil, signer, registry, logger)
-	return &service{t: t, pool: pool, api: rest.NewHandler(api, http.NewServeMux(), logger), verifier: verifier, metrics: registry}
+	return &service{t: t, pool: pool, api: rest.NewHandler(api, logger), verifier: verifier, metrics: registry}
 }
 
 // tokenKeys gives a signer and a verifier of the sign-in token on a new key pair.
@@ -233,7 +234,7 @@ func TestRegistration(t *testing.T) {
 
 func TestAFailedFirstWorkspaceLeavesTheUserRegisteredWithNoWorkspace(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	down := func(context.Context, domain.UserRegistered) error { return errors.New("the database went away") }
 	s := newServiceOn(t, pool, password.Argon2id{}, down)
 	if code, _ := s.register(aliceCredentials); code != http.StatusCreated {
@@ -279,7 +280,7 @@ func TestSignIn(t *testing.T) {
 
 	t.Run("Sign in without any workspace", func(t *testing.T) {
 		t.Parallel()
-		pool := testdb.Open(t)
+		pool := postgrestest.Open(t, migrations.FS)
 		down := func(context.Context, domain.UserRegistered) error { return errors.New("the database went away") }
 		s := newServiceOn(t, pool, password.Argon2id{}, down)
 		_, alice := s.register(aliceCredentials)

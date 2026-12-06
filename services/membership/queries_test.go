@@ -13,10 +13,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	pg "github.com/Bending-Forks/gotion/services/membership/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/rest"
 	"github.com/Bending-Forks/gotion/services/membership/internal/domain"
-	"github.com/Bending-Forks/gotion/services/membership/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/membership/migrations"
 )
 
 const (
@@ -31,7 +32,7 @@ const (
 // api is the API of Membership on a database of its own, which holds memberships.
 func api(t *testing.T, memberships ...*domain.WorkspaceMembership) http.Handler {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := pg.NewStore(pool)
 	for _, membership := range memberships {
 		if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
@@ -44,7 +45,7 @@ func api(t *testing.T, memberships ...*domain.WorkspaceMembership) http.Handler 
 			t.Fatal(err)
 		}
 	}
-	return rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
+	return rest.NewHandler(newAPI(pool), slog.New(slog.DiscardHandler))
 }
 
 // call sends h a request as user, with body as JSON; an empty user or body is left out.

@@ -2,20 +2,16 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
@@ -61,7 +57,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, gobreaker.Settings{Name: "membership"}))
+	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, "membership"))
 	if err != nil {
 		return fmt.Errorf("client of Membership: %w", err)
 	}
@@ -90,36 +86,11 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, signer, m.Registerer(), logger), http.NewServeMux(), logger)
+	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, signer, m.Registerer(), logger), logger)
 	mux.Handle("/v1/", m.Instrument("rest", api))
 	mux.Handle("/internal/v1/", m.Instrument("query", api))
 
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen for HTTP: %w", err)
-	}
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
-
-	// The Forwarder runs beside the server; the failure of either stops both.
-	ctx, cancel := context.WithCancelCause(ctx)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := forwarder.Run(ctx); err != nil && ctx.Err() == nil {
-			cancel(fmt.Errorf("outbox forwarder: %w", err))
-		}
-	})
-	logger.Info("HTTP server listening", "addr", listener.Addr().String())
-	err = server.Serve(ctx, srv, listener)
-	cancel(err)
-	wg.Wait()
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
-	}
-	return nil
+	return server.Run(ctx, addr, mux, logger, map[string]func(context.Context) error{"outbox forwarder": forwarder.Run})
 }
 
 // shortcut: one timeout for every query, until the services are measured on the reference deployment.

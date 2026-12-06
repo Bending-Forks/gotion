@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { decodeOperation, PROTOCOL_VERSION, type Operation } from '@gotion/crdt';
 import { Client, Pool } from 'pg';
@@ -7,8 +6,7 @@ import { LogExtendedError, SubPageTakenError, type SessionLog } from '../app/ses
 import type { ReplicaRegistry } from '../app/session.ts';
 import { createSessionLog } from './log-store.ts';
 import { createReplicaRegistry } from './replica-store.ts';
-import { migrate } from './postgres.ts';
-import { createTestDatabase } from './database-fixture.ts';
+import { createMigratedDatabase } from './database-fixture.ts';
 
 // Integration test against a real PostgreSQL, with the migrations of Editing: TEST_DATABASE_URL names a server where the test may create and drop a database.
 const server = process.env.TEST_DATABASE_URL;
@@ -28,20 +26,14 @@ describe('the session log on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL 
   let pool: Pool;
   let log: SessionLog;
   let replicas: ReplicaRegistry;
-  let drop: () => Promise<void>;
+  let close: () => Promise<void>;
 
   before(async () => {
-    ({ url, drop } = await createTestDatabase(server!));
-    const silent = { debug() {}, info() {}, warn() {}, error() {} };
-    await migrate(url, fileURLToPath(new URL('../../migrations', import.meta.url)), silent);
-    pool = new Pool({ connectionString: url });
+    ({ url, pool, close } = await createMigratedDatabase(server!));
     log = createSessionLog(pool);
     replicas = createReplicaRegistry(pool);
   });
-  after(async () => {
-    await pool.end();
-    await drop();
-  });
+  after(() => close());
 
   test('a second operation with the same seq of a page is refused', async () => {
     const page = crypto.randomUUID();

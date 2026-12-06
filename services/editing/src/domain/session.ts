@@ -1,10 +1,5 @@
-import { characterCount, encodeOperation, type Id, type IdRange, type Operation, type PageId, type ReplicaId, type UserId } from '@gotion/crdt';
+import { encodeOperation, lastCounter, type Id, type IdRange, type Operation, type PageId, type ReplicaId, type UserId } from '@gotion/crdt';
 import type { WorkspaceId } from './page.ts';
-
-/** The last counter an operation takes: an insertion of text takes one per character. */
-function lastCounter(operation: Operation): number {
-  return operation.id.counter + (operation.type === 'insertText' ? characterCount(operation.text) - 1 : 0);
-}
 
 /** The ids an operation refers to, as ranges of the counters of one replica. */
 function references(operation: Operation): IdRange[] {

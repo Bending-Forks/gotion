@@ -2,7 +2,6 @@ package rest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,13 +12,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/server"
 	"github.com/Bending-Forks/gotion/packages/chassis/token"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
 )
-
-// TokenCookie carries the sign-in token. The prefix __Host- makes the browser keep it only from a secure origin, for this host and every path.
-const TokenCookie = "__Host-gotion-token"
 
 // Server answers the client API and the queries of the other services with the application services; it turns their refusals into the status codes of the specification.
 type Server struct {
@@ -70,18 +67,9 @@ func NewServer(register *app.Register, registered func(ctx context.Context, e do
 const maxBody = 4 << 10
 
 // NewHandler routes the client API to s. A request that does not match the specification, whose body is not JSON or whose JSON runs past maxBody, gets 400, and an unexpected failure 500, logged with logger.
-func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler {
-	badRequest := func(w http.ResponseWriter, _ *http.Request, err error) {
-		writeProblem(w, problem(http.StatusBadRequest, err.Error()))
-	}
-	strict := NewStrictHandlerWithOptions(s, nil, StrictHTTPServerOptions{
-		RequestErrorHandlerFunc: badRequest,
-		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
-			writeProblem(w, problem(http.StatusInternalServerError, "the request failed"))
-		},
-	})
-	return http.MaxBytesHandler(jsonOnly(HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest})), maxBody)
+func NewHandler(s *Server, logger *slog.Logger) http.Handler {
+	strict := NewStrictHandlerWithOptions(s, nil, StrictHTTPServerOptions{RequestErrorHandlerFunc: server.BadRequest, ResponseErrorHandlerFunc: server.Failed(logger)})
+	return http.MaxBytesHandler(jsonOnly(HandlerWithOptions(strict, StdHTTPServerOptions{ErrorHandlerFunc: server.BadRequest})), maxBody)
 }
 
 // jsonOnly answers 400 to a body that is not application/json. A form that another site posts goes out as text/plain without the browser asking, and could otherwise sign the user in as someone else.
@@ -89,7 +77,7 @@ func jsonOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.ContentLength != 0 {
 			if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
-				writeProblem(w, problem(http.StatusBadRequest, "the body must be application/json"))
+				server.WriteProblem(w, http.StatusBadRequest, "the body must be application/json")
 				return
 			}
 		}
@@ -112,7 +100,7 @@ func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (Regis
 	return Register201JSONResponse{UserId: uuid.MustParse(string(registered.UserID))}, nil
 }
 
-// SignIn sets the token of the user in TokenCookie, which lasts as long as the token.
+// SignIn sets the token of the user in token.Cookie, which lasts as long as the token.
 func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInResponseObject, error) {
 	user, err := s.signIn.Handle(ctx, req.Body.Email, req.Body.Password)
 	if throttled, ok := errors.AsType[*domain.SignInThrottledError](err); ok {
@@ -134,7 +122,7 @@ func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInRes
 		return nil, fmt.Errorf("sign the token of %s: %w", user, err)
 	}
 	cookie := (&http.Cookie{
-		Name:     TokenCookie,
+		Name:     token.Cookie,
 		Value:    signed,
 		Path:     "/",
 		MaxAge:   int(token.TTL / time.Second),
@@ -250,10 +238,4 @@ func (s *Server) GetMainWorkspace(ctx context.Context, req GetMainWorkspaceReque
 
 func problem(status int, detail string) Problem {
 	return Problem{Title: http.StatusText(status), Status: status, Detail: &detail}
-}
-
-func writeProblem(w http.ResponseWriter, p Problem) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(p.Status)
-	_ = json.NewEncoder(w).Encode(p)
 }

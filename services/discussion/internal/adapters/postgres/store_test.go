@@ -14,9 +14,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/domain"
-	"github.com/Bending-Forks/gotion/services/discussion/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/discussion/migrations"
 )
 
 const (
@@ -45,7 +46,7 @@ func comment(t *testing.T, id domain.CommentID, author domain.UserID, mentions .
 
 func TestStore(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	// A counter past the range of a 32-bit integer, which the CRDT reaches on a long-lived page.
@@ -192,7 +193,7 @@ func TestStore(t *testing.T) {
 
 func TestStoreKeepsNothingOfAFailedTransaction(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	thread, posted := domain.OpenThread(threadID, domain.PageAnchor(page), research, comment(t, firstID, bob))
@@ -220,7 +221,7 @@ func TestStoreKeepsNothingOfAFailedTransaction(t *testing.T) {
 
 func TestPublishOutsideATransactionIsRefused(t *testing.T) {
 	t.Parallel()
-	store := postgres.NewStore(testdb.Open(t))
+	store := postgres.NewStore(postgrestest.Open(t, migrations.FS))
 	_, posted := domain.OpenThread(threadID, domain.PageAnchor(page), research, comment(t, firstID, bob))
 	if err := store.PublishCommentPosted(t.Context(), posted); err == nil {
 		t.Error("published outside a transaction")
@@ -255,7 +256,7 @@ func TestDeleteByAnchor(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			pool := testdb.Open(t)
+			pool := postgrestest.Open(t, migrations.FS)
 			store := postgres.NewStore(pool)
 			ctx := t.Context()
 			names := map[domain.ThreadID]string{}
@@ -310,7 +311,7 @@ func TestDeleteByAnchor(t *testing.T) {
 // Post comment reads the thread and saves it in one transaction: deleting the thread in between must not let the save bring it back.
 func TestDeleteByAnchorWaitsForACommentPostedMeanwhile(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	thread, _ := domain.OpenThread(threadID, domain.PageAnchor(page), research, comment(t, firstID, bob))

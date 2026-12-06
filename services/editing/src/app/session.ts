@@ -129,7 +129,7 @@ export class EditingSessions {
    */
   async join(connection: Connection, user: UserId, pageId: PageId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
     const page = await this.#ports.pages.get(pageId);
-    const readable = page && (await allows(this.#ports.access.canRead(user, page.workspace)));
+    const readable = page && (await allows(this.#ports.access.access(user, page.workspace).then((access) => access !== undefined)));
     if (readable !== true) {
       connection.close(readable === 'unavailable' ? 'unavailable' : 'forbidden');
       return undefined;
@@ -223,7 +223,7 @@ export class EditingSessions {
     return {
       submit: async (operation) => {
         // The role is asked outside the queue of the page, so a slow Membership holds up only this replica; its answer counts once the operation is known to be a new one.
-        const allowed = await allows(this.#ports.access.canChange(user, open.session.workspace));
+        const allowed = await allows(this.#ports.access.access(user, open.session.workspace).then((access) => access === 'change'));
         if (open.waiting >= this.#ports.maxWaiting) return connection.close('unavailable');
         open.waiting++;
         queued.push(operation);

@@ -65,4 +65,5 @@ export {
   encodeClientMessage,
   encodeOperation,
   encodeServerMessage,
+  lastCounter,
 } from './codec.ts';

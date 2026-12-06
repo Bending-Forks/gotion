@@ -1,8 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
-// The font comes from the bundle, never from a CDN: Gotion calls no external service at run time (BR-01)
-import '@fontsource-variable/inter'
 import './style.css'
 import { SignIn, signIn } from './routes/SignIn'
 import { SignUp, signUp } from './routes/SignUp'

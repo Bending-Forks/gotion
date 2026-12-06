@@ -12,6 +12,9 @@ import (
 // TTL is how long a sign-in token lasts.
 const TTL = 8 * time.Hour
 
+// Cookie carries the sign-in token, which Account sets and the gateway reads. The prefix __Host- makes the browser keep it only from a secure origin, for this host and every path.
+const Cookie = "__Host-gotion-token"
+
 // Signer signs sign-in tokens with the private key of Account.
 type Signer struct {
 	key ed25519.PrivateKey

@@ -2,16 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -66,34 +62,9 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(newAPI(pool), http.NewServeMux(), logger)))
+	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(newAPI(pool), logger)))
 
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen for HTTP: %w", err)
-	}
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
-
-	// The consumers run beside the server; the failure of either stops both.
-	ctx, cancel := context.WithCancelCause(ctx)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		if err := consumers.Run(ctx); err != nil && ctx.Err() == nil {
-			cancel(fmt.Errorf("consumers: %w", err))
-		}
-	})
-	logger.Info("HTTP server listening", "addr", listener.Addr().String())
-	err = server.Serve(ctx, srv, listener)
-	cancel(err)
-	wg.Wait()
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
-	}
-	return nil
+	return server.Run(ctx, addr, mux, logger, map[string]func(context.Context) error{"consumers": consumers.Run})
 }
 
 // newAPI builds the client API on the database of pool.

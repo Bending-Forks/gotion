@@ -7,6 +7,5 @@ const gateway = process.env.GOTION_GATEWAY ?? 'http://localhost:8080'
 export default defineConfig({
   plugins: [react()],
   server: { proxy: { '/v1': gateway } },
-  preview: { proxy: { '/v1': gateway } },
   test: { unstubGlobals: true },
 })

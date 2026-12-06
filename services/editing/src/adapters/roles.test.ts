@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { Pool } from 'pg';
 import type { Access } from '../app/access.ts';
-import { createTestDatabase } from './database-fixture.ts';
-import { migrate } from './postgres.ts';
+import { createMigratedDatabase } from './database-fixture.ts';
 import { accessOf, createAccessCopy, createAccessLookup } from './roles.ts';
 
 const workspace = crypto.randomUUID();
@@ -41,22 +39,20 @@ describe('the lookup of the accesses', () => {
 
   test('answers from the copy without asking Membership when the copy has a row', async () => {
     const { service, asked } = lookup('read', 'change');
-    assert.equal(await service.canRead(user, workspace), true);
-    assert.equal(await service.canChange(user, workspace), false);
+    assert.equal(await service.access(user, workspace), 'read');
     assert.deepEqual(asked, []);
   });
 
   test('asks Membership once for each check when the copy has no row', async () => {
     const { service, asked } = lookup(undefined, 'change');
-    assert.equal(await service.canChange(user, workspace), true);
-    assert.equal(await service.canRead(user, workspace), true);
+    assert.equal(await service.access(user, workspace), 'change');
+    assert.equal(await service.access(user, workspace), 'change');
     assert.deepEqual(asked, [`${workspace} ${user}`, `${workspace} ${user}`]);
   });
 
   test('denies when neither the copy nor Membership gives an access', async () => {
     const { service } = lookup(undefined, undefined);
-    assert.equal(await service.canRead(user, workspace), false);
-    assert.equal(await service.canChange(user, workspace), false);
+    assert.equal(await service.access(user, workspace), undefined);
   });
 });
 
@@ -65,21 +61,12 @@ const server = process.env.TEST_DATABASE_URL;
 
 describe('the copy of the accesses on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not set' }, () => {
   let pool: Pool | undefined;
-  let drop: (() => Promise<void>) | undefined;
+  let close: (() => Promise<void>) | undefined;
 
   before(async () => {
-    let url: string;
-    ({ url, drop } = await createTestDatabase(server!));
-    await migrate(url, fileURLToPath(new URL('../../migrations', import.meta.url)), { debug() {}, info() {}, warn() {}, error() {} });
-    pool = new Pool({ connectionString: url });
+    ({ pool, close } = await createMigratedDatabase(server!));
   });
-  after(async () => {
-    try {
-      await pool?.end();
-    } finally {
-      await drop?.();
-    }
-  });
+  after(() => close?.());
 
   test('keeps the last access granted to a member, whatever the case of the identifiers', async () => {
     const copy = createAccessCopy(pool!);

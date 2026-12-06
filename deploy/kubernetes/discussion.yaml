@@ -16,7 +16,6 @@ kind: Deployment
 metadata:
   name: discussion
 spec:
-  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: discussion
@@ -25,11 +24,6 @@ spec:
       labels:
         app.kubernetes.io/name: discussion
     spec:
-      securityContext:
-        # The nonroot user of the distroless image, by its number, since the kubelet cannot check that a user given by name is not root
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
       containers:
         - name: discussion
           image: ghcr.io/bending-forks/gotion/discussion
@@ -44,17 +38,3 @@ spec:
                 secretKeyRef: { name: discussion-db, key: POSTGRES_PASSWORD }
             - name: DATABASE_URL
               value: postgres://discussion:$(DATABASE_PASSWORD)@discussion-db:5432/discussion
-          ports:
-            - name: http
-              containerPort: 8080
-          livenessProbe:
-            httpGet: { path: /health/live, port: http }
-          readinessProbe:
-            httpGet: { path: /health/ready, port: http }
-            periodSeconds: 5
-          resources:
-            requests: { cpu: 50m, memory: 64Mi }
-            limits: { cpu: 500m, memory: 128Mi }
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities: { drop: [ALL] }

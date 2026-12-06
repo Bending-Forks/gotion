@@ -13,13 +13,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker/v2"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/membership"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/password"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/rest"
-	"github.com/Bending-Forks/gotion/services/account/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/account/migrations"
 )
 
 const (
@@ -43,7 +43,7 @@ type account struct {
 // In Membership Alice is an Admin of every workspace, also of Missing, which Account does not know; Bob is an Editor and Carol a Viewer of Research.
 func newAccount(t *testing.T) *account {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	for _, seed := range []struct {
 		sql  string
 		args []any
@@ -63,13 +63,13 @@ func newAccount(t *testing.T) *account {
 	mux.HandleFunc("GET /internal/v1/workspaces/{workspaceId}/members/{memberId}/role", stub.role)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	members, err := membership.NewLookup(server.URL, queryclient.New(time.Second, gobreaker.Settings{Name: "membership"}))
+	members, err := membership.NewLookup(server.URL, queryclient.New(time.Second, "membership"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	logger := slog.New(slog.DiscardHandler)
 	// Queries and workspace commands never sign tokens.
-	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, nil, prometheus.NewRegistry(), logger), http.NewServeMux(), logger)
+	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, nil, prometheus.NewRegistry(), logger), logger)
 	return &account{pool: pool, api: api, membership: stub}
 }
 

@@ -2,17 +2,13 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-
-	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
@@ -89,8 +85,8 @@ func run(logger *slog.Logger) error {
 	m := metrics.New()
 	api := proxy.New(services, forwardTimeout, logger)
 	dir, err := directory.New(
-		services.Membership.String(), queryclient.New(queryTimeout, gobreaker.Settings{Name: "membership"}),
-		services.Account.String(), queryclient.New(queryTimeout, gobreaker.Settings{Name: "account"}),
+		services.Membership.String(), queryclient.New(queryTimeout, "membership"),
+		services.Account.String(), queryclient.New(queryTimeout, "account"),
 		logger,
 	)
 	if err != nil {
@@ -99,17 +95,7 @@ func run(logger *slog.Logger) error {
 	api.Handle("GET /v1/directory", dir)
 	mux := routes(verifier, origin, api, m)
 
-	listener, err := net.Listen("tcp", addr)
-	if err != nil {
-		return fmt.Errorf("listen for HTTP: %w", err)
-	}
-	srv := &http.Server{
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
-	}
-	logger.Info("HTTP server listening", "addr", listener.Addr().String())
-	return server.Serve(ctx, srv, listener)
+	return server.Run(ctx, addr, mux, logger, nil)
 }
 
 // routes serves the probes and the metrics, and the client API behind the check of the sign-in token.

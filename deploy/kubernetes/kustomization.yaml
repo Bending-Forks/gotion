@@ -61,3 +61,29 @@ images:
     newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
   - name: ghcr.io/bending-forks/gotion/web
     newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+
+# What the Deployments of the five Go services share: the user of their distroless image, the port of the chassis with its health checks, and their resources
+patches:
+  - target:
+      kind: Deployment
+      name: account|membership|discussion|notification|gateway
+    patch: |-
+      # The nonroot user of the distroless image, by its number, since the kubelet cannot check that a user given by name is not root
+      - op: add
+        path: /spec/template/spec/securityContext
+        value: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532 }
+      - op: add
+        path: /spec/template/spec/containers/0/ports
+        value: [{ name: http, containerPort: 8080 }]
+      - op: add
+        path: /spec/template/spec/containers/0/livenessProbe
+        value: { httpGet: { path: /health/live, port: http } }
+      - op: add
+        path: /spec/template/spec/containers/0/readinessProbe
+        value: { httpGet: { path: /health/ready, port: http }, periodSeconds: 5 }
+      - op: add
+        path: /spec/template/spec/containers/0/resources
+        value: { requests: { cpu: 50m, memory: 64Mi }, limits: { cpu: 500m, memory: 128Mi } }
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext
+        value: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }

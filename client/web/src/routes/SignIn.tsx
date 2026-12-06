@@ -1,5 +1,4 @@
-import { Link, redirect } from 'react-router'
-import { LogIn } from 'lucide-react'
+import { redirect } from 'react-router'
 import { call, formAction } from '../api/client'
 import { CredentialsForm, credentials } from '../components/CredentialsForm'
 
@@ -10,16 +9,5 @@ export const signIn = formAction(async ({ request }: { request: Request }) => {
 })
 
 export function SignIn() {
-  return (
-    <CredentialsForm
-      title="Sign in to Gotion"
-      submit={
-        <>
-          <LogIn aria-hidden size={16} /> Sign in
-        </>
-      }
-    >
-      No account yet? <Link to="/sign-up">Sign up</Link>
-    </CredentialsForm>
-  )
+  return <CredentialsForm />
 }

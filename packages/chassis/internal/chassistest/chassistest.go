@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -14,6 +13,8 @@ import (
 
 	"github.com/IBM/sarama"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 )
 
 // Brokers returns the Kafka brokers in TEST_KAFKA_BROKERS, comma separated, and skips the test without them.
@@ -233,39 +234,14 @@ func Read(t *testing.T, brokers []string, topic string, timeout time.Duration, d
 // Database creates a database on the server in TEST_DATABASE_URL, runs schema in it and drops it at the end of the test; it skips the test without a server.
 func Database(t *testing.T, schema string) string {
 	t.Helper()
-	server := os.Getenv("TEST_DATABASE_URL")
-	if server == "" {
-		t.Skip("TEST_DATABASE_URL is not set")
-	}
-	ctx := t.Context()
-	admin, err := pgx.Connect(ctx, server)
+	dbURL := postgrestest.URL(t)
+	conn, err := pgx.Connect(t.Context(), dbURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("chassis_test_%d", time.Now().UnixNano())
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := conn.Exec(t.Context(), schema); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		// t.Context() is cancelled before the cleanup runs.
-		ctx := context.WithoutCancel(ctx)
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
-			t.Error(err)
-		}
-		_ = admin.Close(ctx)
-	})
-	u, err := url.Parse(server)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	conn, err := pgx.Connect(ctx, u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close(ctx) }()
-	if _, err := conn.Exec(ctx, schema); err != nil {
-		t.Fatal(err)
-	}
-	return u.String()
+	return dbURL
 }
