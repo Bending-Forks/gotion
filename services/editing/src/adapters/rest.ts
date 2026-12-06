@@ -4,6 +4,7 @@ import { PageNotFoundError, ReadOnlyError, setPageMetadata } from '../app/page-m
 import type { PageRepository } from '../app/page-repository.ts';
 import { PageError, type PageMetadata } from '../domain/page.ts';
 import { problem } from './http.ts';
+import { CLIENT_MEASURES, type ClientMeasure } from './metrics.ts';
 
 // Any case: the ids are then read in lower case, the one spelling the pages are stored with.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,11 +17,28 @@ function metadataOf(body: unknown): PageMetadata | undefined {
   return { title, ...(icon === undefined ? {} : { icon }), ...(cover === undefined ? {} : { cover }) };
 }
 
+type Measure = { measure: ClientMeasure; seconds: number };
+
+// The measures of a body that matches the contract: 1 to 100 of them, each a measure of the client and a time from 0 to 60 seconds.
+function measuresOf(body: unknown): Measure[] | undefined {
+  const measures = (body as { measures?: unknown } | null)?.measures;
+  if (!Array.isArray(measures) || measures.length < 1 || measures.length > 100) return undefined;
+  const valid = (m: unknown) => {
+    const { measure, seconds } = (m ?? {}) as Record<string, unknown>;
+    return CLIENT_MEASURES.includes(measure as ClientMeasure) && typeof seconds === 'number' && seconds >= 0 && seconds <= 60;
+  };
+  return measures.every(valid) ? (measures as Measure[]) : undefined;
+}
+
 /**
  * The REST API of Editing for the client, which the API gateway forwards with the signed-in user
- * in `X-User-Id`: Set title, icon, cover, as `services/editing/api/openapi.yaml` describes it.
+ * in `X-User-Id`: Set title, icon, cover, and the measures of the client, which go to `measured`,
+ * as `services/editing/api/openapi.yaml` describes it.
  */
-export function registerRestApi(app: FastifyInstance, { pages, access }: { pages: PageRepository; access: AccessLookupService }) {
+export function registerRestApi(
+  app: FastifyInstance,
+  { pages, access, measured }: { pages: PageRepository; access: AccessLookupService; measured: (measure: ClientMeasure, seconds: number) => void },
+) {
   void app.register(async (api) => {
     // A body Fastify refuses, such as malformed JSON, is answered as a Problem too; any other error is logged, and the client is told nothing of it.
     api.setErrorHandler((err: FastifyError, request, reply) => {
@@ -46,6 +64,17 @@ export function registerRestApi(app: FastifyInstance, { pages, access }: { pages
         if (err instanceof RolesUnavailableError) return problem(reply, 503, 'the role of the user could not be told; try again later');
         throw err;
       }
+    });
+
+    // Any signed-in user may send measures: they change no page and tell nothing of one, so the role is not asked.
+    api.post<{ Params: { pageId: string } }>('/v1/pages/:pageId/measures', async (request, reply) => {
+      const user = request.headers['x-user-id'];
+      const measures = measuresOf(request.body);
+      if (typeof user !== 'string' || !UUID.test(user)) return problem(reply, 400, 'X-User-Id must be a UUID');
+      if (!UUID.test(request.params.pageId)) return problem(reply, 400, 'the page id must be a UUID');
+      if (!measures) return problem(reply, 400, 'the body must have 1 to 100 measures, each a measure of the client and a time from 0 to 60 seconds');
+      for (const { measure, seconds } of measures) measured(measure, seconds);
+      return reply.code(204).send();
     });
   });
 }

@@ -7,6 +7,7 @@ import { createConsumer, createProducer, publishBlockEvents } from './adapters/k
 import { createSessionLog } from './adapters/log-store.ts';
 import { createMembershipClient } from './adapters/membership.ts';
 import { handleMembershipEvents } from './adapters/membership-events/consumer.ts';
+import { createMetrics } from './adapters/metrics.ts';
 import { createPageRepository } from './adapters/page-store.ts';
 import { createPool, migrate } from './adapters/postgres.ts';
 import { createReplicaRegistry } from './adapters/replica-store.ts';
@@ -19,16 +20,20 @@ const config = readConfig(process.env);
 const ready = { database: () => pool.query('SELECT 1'), kafka: () => kafka.reachable() };
 
 const app = await buildServer({ logLevel: config.logLevel, ready });
+const metrics = createMetrics(app);
 const pool = createPool(config.databaseUrl, app.log);
 const kafka = createProducer(config.kafkaBrokers, 'editing', app.log);
 // One consumer per topic, each in a group of its own, so that a handler of Account that waits to publish Page Deleted holds up neither the revocations of Membership nor a rebalance of their group.
 const accountEvents = createConsumer(config.kafkaBrokers, 'editing-account', pool, app.log);
-const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log);
+// Every event of Membership it applies changes the copy of the roles: the lag runs from the change in Membership, so it includes the wait in its outbox, and a clock behind that of Membership gives none.
+const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log, (event) =>
+  metrics.rolesApplied(Math.max(0, Date.now() - Date.parse(event.occurredAt)) / 1000),
+);
 handleAccountEvents(accountEvents, 'account', kafka.publish);
 handleMembershipEvents(membershipEvents, 'membership');
 const pages = createPageRepository(pool);
 const access = createAccessLookup(createAccessCopy(pool), createMembershipClient(config.membershipUrl, app.log));
-registerRestApi(app, { pages, access });
+registerRestApi(app, { pages, access, measured: metrics.measured });
 const sessions = new EditingSessions({
   pages,
   access,
@@ -36,9 +41,10 @@ const sessions = new EditingSessions({
   replicas: createReplicaRegistry(pool),
   events: publishBlockEvents(kafka.publish, app.log),
   failed: (err) => app.log.error({ err }, 'a session of a page failed'),
+  replayed: metrics.replayed,
   maxWaiting: SESSION_LIMITS.maxWaiting,
 });
-registerSessions(app, sessions);
+registerSessions(app, sessions, SESSION_LIMITS, metrics.acked);
 app.addHook('onClose', async () => {
   // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
   await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect()]);

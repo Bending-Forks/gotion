@@ -9,12 +9,15 @@ import { connectionOf, registerSessions, SESSION_LIMITS } from './websocket.ts';
 let app: FastifyInstance;
 let base: string;
 let fakes: ReturnType<typeof memoryPorts>;
+// The times from reading a Submit edit to sending its ack, in seconds.
+let acked: number[];
 
 // The WebSocket of the session over the ports in memory, reached over TCP as the gateway reaches it, with the user in X-User-Id.
 beforeEach(async () => {
   fakes = memoryPorts();
+  acked = [];
   app = Fastify();
-  registerSessions(app, fakes.sessions());
+  registerSessions(app, fakes.sessions(), SESSION_LIMITS, (seconds) => void acked.push(seconds));
   base = (await app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http/, 'ws');
 });
 afterEach(() => app.close());
@@ -90,6 +93,19 @@ test('a Viewer joins and follows the edits, but its operations are refused', asy
     { type: 'relayed', seq: 1, operation: block(1, 1) },
   ]);
   assert.equal(fakes.entries.length, 1);
+});
+
+test('the time from reading a Submit edit to sending its ack is measured once for each acknowledged operation, and for no refused one', async () => {
+  const alice = await joined(ALICE);
+  const viewer = await joined(VIEWER);
+  viewer.submit(block(2, 1));
+  alice.submit(block(1, 1));
+  alice.submit(text(1, 2, { replica: 1, counter: 1 }, 'ciao'));
+  await alice.until(() => alice.messages.length === 3);
+  await viewer.until(() => viewer.messages.length === 4);
+
+  assert.equal(acked.length, 2);
+  assert.ok(acked.every((seconds) => seconds >= 0 && seconds < 2), `${acked}`);
 });
 
 test('a client that submits before Join session, or joins twice, is closed as malformed', async () => {
