@@ -2,13 +2,11 @@ package kafka
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
@@ -46,7 +44,7 @@ func handler(logger *slog.Logger, translate translation) consumer.Handler {
 }
 
 func invitation(data event.EventEnvelopeData) ([]domain.UserID, domain.Subject, error) {
-	if err := check(data, &MemberInvitedV1{}); err != nil {
+	if err := event.Read(data, &MemberInvitedV1{}); err != nil {
 		return nil, domain.Subject{}, err
 	}
 	ids, err := uuids(data, "workspaceId", "inviteeId", "invitedBy")
@@ -57,7 +55,7 @@ func invitation(data event.EventEnvelopeData) ([]domain.UserID, domain.Subject, 
 }
 
 func mention(data event.EventEnvelopeData) ([]domain.UserID, domain.Subject, error) {
-	if err := check(data, &CommentPostedV1{}); err != nil {
+	if err := event.Read(data, &CommentPostedV1{}); err != nil {
 		return nil, domain.Subject{}, err
 	}
 	ids, err := uuids(data, "workspaceId", "pageId", "threadId", "commentId", "authorId")
@@ -70,7 +68,7 @@ func mention(data event.EventEnvelopeData) ([]domain.UserID, domain.Subject, err
 	}
 	var recipients []domain.UserID
 	for _, m := range mentions {
-		id, err := parse(m)
+		id, err := event.ParseUUID(m)
 		if err != nil {
 			return nil, domain.Subject{}, fmt.Errorf("mentions: %w", err)
 		}
@@ -83,39 +81,15 @@ func mention(data event.EventEnvelopeData) ([]domain.UserID, domain.Subject, err
 	return recipients, subject, nil
 }
 
-// check refuses data that its type, generated from the schema of the producer, refuses. The values are then read by their exact names, as the chassis reads the envelope: encoding/json matches a field whatever its case, so an inviteeid could stand in for the inviteeId.
-func check(data event.EventEnvelopeData, body any) error {
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, body)
-}
-
 // uuids reads the UUIDs at keys, in lower case, so one UUID written in two cases names one user.
 func uuids(data event.EventEnvelopeData, keys ...string) ([]string, error) {
 	ids := make([]string, len(keys))
 	for i, key := range keys {
-		id, err := parse(data[key])
+		id, err := event.ParseUUID(data[key])
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
 		ids[i] = id
 	}
 	return ids, nil
-}
-
-var errNotUUID = errors.New("not a UUID")
-
-// parse takes only the form of a UUID the schemas mean, with its hyphens, which uuid.Parse does not require.
-func parse(value any) (string, error) {
-	s, ok := value.(string)
-	if !ok || len(s) != 36 {
-		return "", errNotUUID
-	}
-	u, err := uuid.Parse(s)
-	if err != nil {
-		return "", errNotUUID
-	}
-	return u.String(), nil
 }

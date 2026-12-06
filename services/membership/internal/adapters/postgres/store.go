@@ -2,11 +2,8 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -155,21 +152,9 @@ func (s *Store) publish(ctx context.Context, eventType string, workspace domain.
 	if err != nil {
 		return err
 	}
-	raw, err := json.Marshal(body)
+	envelope, err := event.NewEnvelope(eventType, string(workspace), body)
 	if err != nil {
 		return err
-	}
-	var data event.EventEnvelopeData
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return err
-	}
-	envelope := event.EventEnvelope{
-		EventId:     uuid.NewString(),
-		Type:        eventType,
-		Version:     1,
-		AggregateId: string(workspace),
-		OccurredAt:  time.Now().UTC(),
-		Data:        data,
 	}
 	if err := outbox.Publish(ctx, tx, Topic, envelope); err != nil {
 		return fmt.Errorf("write %s of workspace %s into the outbox: %w", eventType, workspace, err)

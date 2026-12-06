@@ -2,11 +2,9 @@ package kafka
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
@@ -29,7 +27,7 @@ func Register(router *consumer.Router, topic string, create *app.CreateWorkspace
 func WorkspaceCreated(create *app.CreateWorkspaceMembership, logger *slog.Logger) consumer.Handler {
 	return func(ctx context.Context, tx pgx.Tx, e event.EventEnvelope) error {
 		var workspace, creator string
-		err := check(e.Data, &WorkspaceCreatedV1{})
+		err := event.Read(e.Data, &WorkspaceCreatedV1{})
 		if err == nil {
 			workspace, err = id(e.Data, "workspaceId")
 		}
@@ -50,7 +48,7 @@ func WorkspaceCreated(create *app.CreateWorkspaceMembership, logger *slog.Logger
 // WorkspaceDeleted deletes the membership of the workspace, in the transaction of the router.
 func WorkspaceDeleted(remove *app.DeleteWorkspaceMembership, logger *slog.Logger) consumer.Handler {
 	return func(ctx context.Context, tx pgx.Tx, e event.EventEnvelope) error {
-		err := check(e.Data, &WorkspaceDeletedV1{})
+		err := event.Read(e.Data, &WorkspaceDeletedV1{})
 		var workspace string
 		if err == nil {
 			workspace, err = id(e.Data, "workspaceId")
@@ -72,21 +70,11 @@ func skip(ctx context.Context, logger *slog.Logger, e event.EventEnvelope, err e
 	return nil
 }
 
-// check refuses data that its type, generated from the schema of Account, refuses. The values are then read by their exact names, as the chassis reads the envelope: encoding/json matches a field whatever its case, so a workspaceid could stand in for the workspaceId.
-func check(data event.EventEnvelopeData, body any) error {
-	raw, err := json.Marshal(data)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(raw, body)
-}
-
 // id takes a UUID in the form of the schema, with its hyphens, and returns it in the one spelling PostgreSQL writes.
 func id(data event.EventEnvelopeData, field string) (string, error) {
-	s, _ := data[field].(string)
-	if len(s) != 36 {
-		return "", fmt.Errorf("%s is not a UUID with its hyphens", field)
+	s, err := event.ParseUUID(data[field])
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", field, err)
 	}
-	u, err := uuid.Parse(s)
-	return u.String(), err
+	return s, nil
 }
