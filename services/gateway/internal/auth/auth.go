@@ -8,9 +8,6 @@ import (
 	"github.com/Bending-Forks/gotion/services/gateway/internal/problem"
 )
 
-// Cookie carries the sign-in token that Account sets after Sign in.
-const Cookie = "__Host-gotion-token"
-
 // Require lets a request through to next only as the user of a valid sign-in token, in X-User-Id, except Register and Sign in, which get no X-User-Id at all. The upgrade of a WebSocket also needs the Origin of Gotion, origin.
 func Require(verifier *token.Verifier, origin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +18,7 @@ func Require(verifier *token.Verifier, origin string, next http.Handler) http.Ha
 			next.ServeHTTP(w, r)
 			return
 		}
-		cookie, err := r.Cookie(Cookie)
+		cookie, err := r.Cookie(token.Cookie)
 		if err != nil {
 			problem.Write(w, http.StatusUnauthorized, "Sign in first")
 			return

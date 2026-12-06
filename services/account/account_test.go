@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
@@ -64,7 +63,7 @@ func newAccount(t *testing.T) *account {
 	mux.HandleFunc("GET /internal/v1/workspaces/{workspaceId}/members/{memberId}/role", stub.role)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	members, err := membership.NewLookup(server.URL, queryclient.New(time.Second, gobreaker.Settings{Name: "membership"}))
+	members, err := membership.NewLookup(server.URL, queryclient.New(time.Second, "membership"))
 	if err != nil {
 		t.Fatal(err)
 	}

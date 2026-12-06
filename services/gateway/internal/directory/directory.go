@@ -18,11 +18,6 @@ import (
 // batch is the most workspaces whose names Account gives in one query.
 const batch = 100
 
-// Doer sends a query to a service, as the queryclient.Client of the chassis does.
-type Doer interface {
-	Do(*http.Request) (*http.Response, error)
-}
-
 // Composer answers the Workspace directory of the user in X-User-Id, which the gateway sets from the sign-in token.
 type Composer struct {
 	membership *membership.ClientWithResponses
@@ -30,8 +25,8 @@ type Composer struct {
 	logger     *slog.Logger
 }
 
-// New asks Membership at membershipURL and Account at accountURL, each through its own Doer, and logs on logger why a directory failed.
-func New(membershipURL string, toMembership Doer, accountURL string, toAccount Doer, logger *slog.Logger) (*Composer, error) {
+// New asks Membership at membershipURL and Account at accountURL, each through its own client, such as the queryclient.Client of the chassis, and logs on logger why a directory failed.
+func New(membershipURL string, toMembership membership.HttpRequestDoer, accountURL string, toAccount account.HttpRequestDoer, logger *slog.Logger) (*Composer, error) {
 	m, err := membership.NewClientWithResponses(membershipURL, membership.WithHTTPClient(toMembership))
 	if err != nil {
 		return nil, fmt.Errorf("client of Membership: %w", err)

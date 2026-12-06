@@ -10,8 +10,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sony/gobreaker/v2"
-
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
 	"github.com/Bending-Forks/gotion/packages/chassis/logging"
@@ -87,8 +85,8 @@ func run(logger *slog.Logger) error {
 	m := metrics.New()
 	api := proxy.New(services, forwardTimeout, logger)
 	dir, err := directory.New(
-		services.Membership.String(), queryclient.New(queryTimeout, gobreaker.Settings{Name: "membership"}),
-		services.Account.String(), queryclient.New(queryTimeout, gobreaker.Settings{Name: "account"}),
+		services.Membership.String(), queryclient.New(queryTimeout, "membership"),
+		services.Account.String(), queryclient.New(queryTimeout, "account"),
 		logger,
 	)
 	if err != nil {

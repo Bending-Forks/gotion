@@ -18,9 +18,6 @@ import (
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
 )
 
-// TokenCookie carries the sign-in token. The prefix __Host- makes the browser keep it only from a secure origin, for this host and every path.
-const TokenCookie = "__Host-gotion-token"
-
 // Server answers the client API and the queries of the other services with the application services; it turns their refusals into the status codes of the specification.
 type Server struct {
 	register *app.Register
@@ -105,7 +102,7 @@ func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (Regis
 	return Register201JSONResponse{UserId: uuid.MustParse(string(registered.UserID))}, nil
 }
 
-// SignIn sets the token of the user in TokenCookie, which lasts as long as the token.
+// SignIn sets the token of the user in token.Cookie, which lasts as long as the token.
 func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInResponseObject, error) {
 	user, err := s.signIn.Handle(ctx, req.Body.Email, req.Body.Password)
 	if throttled, ok := errors.AsType[*domain.SignInThrottledError](err); ok {
@@ -127,7 +124,7 @@ func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInRes
 		return nil, fmt.Errorf("sign the token of %s: %w", user, err)
 	}
 	cookie := (&http.Cookie{
-		Name:     TokenCookie,
+		Name:     token.Cookie,
 		Value:    signed,
 		Path:     "/",
 		MaxAge:   int(token.TTL / time.Second),
