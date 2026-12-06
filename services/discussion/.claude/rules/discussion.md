@@ -1,6 +1,6 @@
 # Discussion
 
-- Check and test from the root of the repository: `go vet ./services/discussion/... && go test ./services/discussion/...`. The tests of `internal/adapters/postgres` and of `main_test.go` need a PostgreSQL in `TEST_DATABASE_URL` (README) and are skipped without it; `internal/testdb` gives each one its own database.
+- Check and test from the root of the repository: `go vet ./services/discussion/... && go test ./services/discussion/...`. The tests of `internal/adapters/postgres` and of `main_test.go` need a PostgreSQL in `TEST_DATABASE_URL` (README) and are skipped without it; `postgrestest` of the chassis gives each one its own database.
 - Comment threads on pages and blocks (US-09).
 - Comment Posted goes through the transactional outbox of the chassis, never straight to Kafka (ADR-05).
 - Membership is asked with one query per command whether the users involved are members; Discussion consumes no event of Membership (ADR-03), and `fitness_test.go` fails if a Go file of Discussion names one, by the file of its schema or by its type.

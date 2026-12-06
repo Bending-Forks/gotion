@@ -1,23 +1,23 @@
-// Package testdb gives each integration test of Membership a database of its own, with the migrations applied, on the PostgreSQL server that TEST_DATABASE_URL names.
-package testdb
+// Package postgrestest gives each integration test a PostgreSQL database of its own, on the server that TEST_DATABASE_URL names, dropped at the end of the test.
+package postgrestest
 
 import (
 	"context"
-	"fmt"
+	"crypto/rand"
+	"io/fs"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres"
-	"github.com/Bending-Forks/gotion/services/membership/migrations"
 )
 
-// Open creates the database, opens a pool on it and drops it at the end of the test; it skips the test without TEST_DATABASE_URL.
-func Open(t *testing.T) *pgxpool.Pool {
+// URL creates an empty database, drops it at the end of the test and returns its URL; it skips the test without TEST_DATABASE_URL.
+func URL(t *testing.T) string {
 	t.Helper()
 	server := os.Getenv("TEST_DATABASE_URL")
 	if server == "" {
@@ -31,7 +31,7 @@ func Open(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = admin.Close(cleanup) })
-	name := fmt.Sprintf("membership_test_%d", time.Now().UnixNano())
+	name := "test_" + strings.ToLower(rand.Text())
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,13 @@ func Open(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	u.Path = "/" + name
-	pool, err := postgres.Open(ctx, u.String(), migrations.FS)
+	return u.String()
+}
+
+// Open creates a database with migrations applied, as postgres.Open applies them, and returns a pool on it, closed at the end of the test.
+func Open(t *testing.T, migrations fs.FS) *pgxpool.Pool {
+	t.Helper()
+	pool, err := postgres.Open(t.Context(), URL(t), migrations)
 	if err != nil {
 		t.Fatal(err)
 	}

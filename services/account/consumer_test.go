@@ -14,10 +14,11 @@ import (
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	chassisevent "github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/kafka"
 	pg "github.com/Bending-Forks/gotion/services/account/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
-	"github.com/Bending-Forks/gotion/services/account/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/account/migrations"
 )
 
 // Integration test against a real Kafka and PostgreSQL, in TEST_KAFKA_BROKERS and TEST_DATABASE_URL, skipped without them.
@@ -27,7 +28,7 @@ func TestClearTheMainWorkspaceAfterLosingIt(t *testing.T) {
 	if brokers == "" {
 		t.Skip("TEST_KAFKA_BROKERS is not set")
 	}
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	s := system{t: t, brokers: strings.Split(brokers, ","), pool: pool}
 	// Bob's main workspace is Research, Carol has opened Teaching since she left Research, Dave and Erin work in Archive, and Last in Research.
 	bob, carol, dave, erin, last, stranger := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()

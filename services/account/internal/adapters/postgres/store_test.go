@@ -8,10 +8,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
-	"github.com/Bending-Forks/gotion/services/account/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/account/migrations"
 )
 
 const alice = "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
@@ -84,7 +85,7 @@ func TestFirstWorkspace(t *testing.T) {
 
 func registerAlice(t *testing.T) (*pgxpool.Pool, *postgres.Users, *postgres.Workspaces, domain.UserRegistered) {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	users := postgres.NewUsers(pool)
 	email, err := domain.NewEmail("alice@example.com")
 	if err != nil {

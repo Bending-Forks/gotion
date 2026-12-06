@@ -12,10 +12,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/membership/internal/app"
 	"github.com/Bending-Forks/gotion/services/membership/internal/domain"
-	"github.com/Bending-Forks/gotion/services/membership/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/membership/migrations"
 )
 
 const (
@@ -29,7 +30,7 @@ const (
 
 func TestStore(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	// inTransaction runs fn as the router of the consumers runs a handler: in a transaction of its own, with the lock of the workspace.
@@ -129,7 +130,7 @@ func TestStore(t *testing.T) {
 
 func TestStoreFindsTheWorkspacesOfAUser(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	for _, membership := range []*domain.WorkspaceMembership{
@@ -165,7 +166,7 @@ func TestStoreFindsTheWorkspacesOfAUser(t *testing.T) {
 
 func TestStoreKeepsNothingOfAFailedTransaction(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	membership, joined, err := domain.CreateWorkspaceMembership(research, alice)
@@ -199,7 +200,7 @@ func TestStoreKeepsNothingOfAFailedTransaction(t *testing.T) {
 
 func TestACommandLoadsTheMembershipOnlyOnceItHoldsTheLock(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	twoAdmins := domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}, {User: carol, Role: domain.Admin}})
@@ -306,7 +307,7 @@ func outbox(t *testing.T, pool interface {
 
 func TestStoreRunsACommandInATransactionOfItsOwn(t *testing.T) {
 	t.Parallel()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	store := postgres.NewStore(pool)
 	ctx := t.Context()
 	membership := domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}})
