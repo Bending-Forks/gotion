@@ -249,7 +249,7 @@ test('a client whose messages pile up past the bound while the role of an operat
   registerSessions(app, fakes.sessions(), { ...SESSION_LIMITS, maxWaiting: 2 });
   base = (await app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http/, 'ws');
   const alice = await joined(ALICE);
-  fakes.ports.access.canChange = () => new Promise(() => {});
+  fakes.ports.access.access = () => new Promise(() => {});
 
   for (let counter = 1; counter <= 4; counter++) alice.submit(block(1, counter));
   await alice.until(() => alice.closed() !== undefined);

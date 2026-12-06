@@ -41,29 +41,27 @@ describe('the query to Membership', () => {
 
   test('asks the role of the user in the workspace, and lets an Editor change and a Viewer only read', async () => {
     answers = [role('Editor')];
-    assert.equal(await lookup().canChange(user, workspace), true);
+    assert.equal(await lookup().access(user, workspace), 'change');
     assert.deepEqual(asked, [`/internal/v1/workspaces/${workspace}/members/${user}/role`]);
 
     answers = [role('Viewer')];
-    const viewer = lookup();
-    assert.equal(await viewer.canRead(user, workspace), true);
-    assert.equal(await viewer.canChange(user, workspace), false);
+    assert.equal(await lookup().access(user, workspace), 'read');
   });
 
   test('denies a Membership that denies, and does not ask it again for that user and workspace for a while', async () => {
     answers = [status(404)];
     const client = createMembershipClient(url, log, { timeout: 200, negativeTtl: 100 });
-    assert.equal(await lookup(client).canRead(user, workspace), false);
-    assert.equal(await lookup(client).canRead(user, workspace), false);
+    assert.equal(await lookup(client).access(user, workspace), undefined);
+    assert.equal(await lookup(client).access(user, workspace), undefined);
     assert.equal(asked.length, 1);
     // Another user of the workspace is a question of its own.
-    assert.equal(await lookup(client).canRead(crypto.randomUUID(), workspace), false);
+    assert.equal(await lookup(client).access(crypto.randomUUID(), workspace), undefined);
     assert.equal(asked.length, 2);
 
     await sleep(150);
     answers = [role('Editor')];
     asked = [];
-    assert.equal(await lookup(client).canChange(user, workspace), true);
+    assert.equal(await lookup(client).access(user, workspace), 'change');
     assert.equal(asked.length, 1);
   });
 
@@ -72,30 +70,30 @@ describe('the query to Membership', () => {
     await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
     const port = (closed.address() as AddressInfo).port;
     await new Promise((resolve) => closed.close(resolve));
-    await assert.rejects(lookup(createMembershipClient(`http://127.0.0.1:${port}`, log)).canRead(user, workspace), RolesUnavailableError);
+    await assert.rejects(lookup(createMembershipClient(`http://127.0.0.1:${port}`, log)).access(user, workspace), RolesUnavailableError);
   });
 
   test('refuses the check, as unavailable, when Membership is slower than the timeout, without waiting for its answer', async () => {
     answers = [(req, res) => void setTimeout(() => role('Admin')(req, res), 1000)];
     const started = Date.now();
-    await assert.rejects(lookup().canRead(user, workspace), RolesUnavailableError);
+    await assert.rejects(lookup().access(user, workspace), RolesUnavailableError);
     assert.ok(Date.now() - started < 900, `the check took ${Date.now() - started} ms`);
   });
 
   test('tries once more after a 5xx, and refuses the check after two', async () => {
     answers = [status(503), role('Editor')];
-    assert.equal(await lookup().canChange(user, workspace), true);
+    assert.equal(await lookup().access(user, workspace), 'change');
     assert.equal(asked.length, 2);
 
     asked = [];
     answers = [status(500)];
-    await assert.rejects(lookup().canRead(user, workspace), RolesUnavailableError);
+    await assert.rejects(lookup().access(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 2);
 
     // A 5xx whose body does not come: the retry does not wait for it.
     asked = [];
     answers = [(_req, res) => void res.writeHead(503, { 'content-type': 'application/problem+json' }).write('{'), role('Editor')];
-    assert.equal(await lookup().canChange(user, workspace), true);
+    assert.equal(await lookup().access(user, workspace), 'change');
     assert.equal(asked.length, 2);
   });
 
@@ -110,26 +108,26 @@ describe('the query to Membership', () => {
     for (const answer of [role('Owner'), status(400), (_req: IncomingMessage, res: ServerResponse) => void res.end('not json'), plain, moved, html, bare]) {
       answers = [answer];
       const client = createMembershipClient(url, log, { timeout: 200 });
-      await assert.rejects(lookup(client).canRead(user, workspace), RolesUnavailableError);
+      await assert.rejects(lookup(client).access(user, workspace), RolesUnavailableError);
       answers = [role('Viewer')];
-      assert.equal(await lookup(client).canRead(user, workspace), true);
+      assert.equal(await lookup(client).access(user, workspace), 'read');
     }
   });
 
   test('stops asking after 6 failed calls, and refuses the check at once', async () => {
     answers = [status(500)];
     const client = createMembershipClient(url, log, { timeout: 200 });
-    for (let i = 0; i < 6; i++) await assert.rejects(lookup(client).canRead(user, workspace), RolesUnavailableError);
+    for (let i = 0; i < 6; i++) await assert.rejects(lookup(client).access(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 12);
     answers = [role('Editor')];
-    await assert.rejects(lookup(client).canRead(user, workspace), RolesUnavailableError);
+    await assert.rejects(lookup(client).access(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 12);
 
     // Answers outside the contract are failures too.
     asked = [];
     answers = [status(400)];
     const another = createMembershipClient(url, log, { timeout: 200 });
-    for (let i = 0; i < 7; i++) await assert.rejects(lookup(another).canRead(user, workspace), RolesUnavailableError);
+    for (let i = 0; i < 7; i++) await assert.rejects(lookup(another).access(user, workspace), RolesUnavailableError);
     assert.equal(asked.length, 6);
   });
 });

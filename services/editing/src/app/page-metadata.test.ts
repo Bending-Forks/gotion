@@ -45,7 +45,7 @@ const access: AccessLookupService = (() => {
     if (user === dave) throw new RolesUnavailableError(user, w);
     return w === workspace ? roles.get(user) : undefined;
   };
-  return { access: of, canRead: async (u, w) => (await of(u, w)) !== undefined, canChange: async (u, w) => (await of(u, w)) === 'change' };
+  return { access: of };
 })();
 
 describe('setting the title, icon and cover of a page', () => {
