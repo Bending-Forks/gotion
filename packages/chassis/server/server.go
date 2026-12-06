@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Run serves handler on addr until ctx is canceled, with each task of background running beside it under its name: the failure of the server or of a task stops all of them, and Run returns it once every task has returned.
+// Run serves handler on addr until ctx is canceled, with each task of background running beside it under its name: the failure of the server or of a task stops all of them, and Run returns it once every task has returned, as it returns a shutdown that cut off requests still running.
 func Run(ctx context.Context, addr string, handler http.Handler, logger *slog.Logger, background map[string]func(context.Context) error) error {
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -38,7 +38,7 @@ func Run(ctx context.Context, addr string, handler http.Handler, logger *slog.Lo
 	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
 		return cause
 	}
-	return nil
+	return err
 }
 
 // Serve runs srv and gives in-flight requests up to ten seconds to finish when ctx is canceled.
