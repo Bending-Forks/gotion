@@ -17,10 +17,11 @@ import (
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/kafka"
 	pg "github.com/Bending-Forks/gotion/services/membership/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/membership/internal/app"
-	"github.com/Bending-Forks/gotion/services/membership/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/membership/migrations"
 )
 
 // Integration test against a real Kafka and PostgreSQL, in TEST_KAFKA_BROKERS and TEST_DATABASE_URL, skipped without them.
@@ -30,7 +31,7 @@ func TestMembershipFollowsTheWorkspacesOfAccount(t *testing.T) {
 	if brokers == "" {
 		t.Skip("TEST_KAFKA_BROKERS is not set")
 	}
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	s := system{t: t, brokers: strings.Split(brokers, ","), pool: pool}
 	account := s.topic()
 	logger := slog.New(slog.DiscardHandler)

@@ -15,11 +15,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sony/gobreaker/v2"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/membership"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/password"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/rest"
-	"github.com/Bending-Forks/gotion/services/account/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/account/migrations"
 )
 
 const (
@@ -43,7 +44,7 @@ type account struct {
 // In Membership Alice is an Admin of every workspace, also of Missing, which Account does not know; Bob is an Editor and Carol a Viewer of Research.
 func newAccount(t *testing.T) *account {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	for _, seed := range []struct {
 		sql  string
 		args []any

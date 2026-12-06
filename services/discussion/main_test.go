@@ -19,11 +19,12 @@ import (
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
+	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/kafka"
 	pg "github.com/Bending-Forks/gotion/services/discussion/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/rest"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
-	"github.com/Bending-Forks/gotion/services/discussion/internal/testdb"
+	"github.com/Bending-Forks/gotion/services/discussion/migrations"
 )
 
 const (
@@ -47,7 +48,7 @@ type service struct {
 
 func newService(t *testing.T) *service {
 	t.Helper()
-	pool := testdb.Open(t)
+	pool := postgrestest.Open(t, migrations.FS)
 	s := &service{t: t}
 	roles := map[string]string{alice: "Editor", bob: "Viewer"}
 	membershipStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
