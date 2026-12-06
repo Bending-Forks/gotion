@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { Pool } from 'pg';
 import { PageExistsError, type PageRepository } from '../app/page-repository.ts';
 import { RootPage, SubPage } from '../domain/page.ts';
 import { createPageRepository } from './page-store.ts';
-import { migrate } from './postgres.ts';
-import { createTestDatabase } from './database-fixture.ts';
+import { createMigratedDatabase } from './database-fixture.ts';
 
 // Integration test against a real PostgreSQL, with the migrations of Editing: TEST_DATABASE_URL names a server where the test may create and drop a database.
 const server = process.env.TEST_DATABASE_URL;
@@ -15,23 +13,13 @@ describe('the pages on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not
   // Undefined when before failed halfway, so after still drops what it created.
   let pool: Pool | undefined;
   let pages: PageRepository;
-  let drop: (() => Promise<void>) | undefined;
+  let close: (() => Promise<void>) | undefined;
 
   before(async () => {
-    let url: string;
-    ({ url, drop } = await createTestDatabase(server!));
-    const silent = { debug() {}, info() {}, warn() {}, error() {} };
-    await migrate(url, fileURLToPath(new URL('../../migrations', import.meta.url)), silent);
-    pool = new Pool({ connectionString: url });
+    ({ pool, close } = await createMigratedDatabase(server!));
     pages = createPageRepository(pool);
   });
-  after(async () => {
-    try {
-      await pool?.end();
-    } finally {
-      await drop?.();
-    }
-  });
+  after(() => close?.());
 
   test('a root page and its sub-page load in the form they were stored in, with their metadata', async () => {
     const root = new RootPage(crypto.randomUUID(), crypto.randomUUID());

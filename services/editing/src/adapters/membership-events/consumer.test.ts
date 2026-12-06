@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import Fastify from 'fastify';
 import { Pool } from 'pg';
-import { createTestDatabase } from '../database-fixture.ts';
+import { createMigratedDatabase } from '../database-fixture.ts';
 import type { EventEnvelope } from '../events/envelope.ts';
-import { createTestKafka, eventually } from '../kafka-fixture.ts';
+import { applied, createTestKafka, eventually, testEvent } from '../kafka-fixture.ts';
 import { createConsumer } from '../kafka.ts';
-import { migrate } from '../postgres.ts';
 import { createAccessCopy } from '../roles.ts';
 import { listenSessionExits } from '../session-exits.ts';
 import { handleMembershipEvents } from './consumer.ts';
@@ -18,18 +16,11 @@ const server = process.env.TEST_DATABASE_URL;
 const testKafka = createTestKafka(brokers ?? []);
 
 // An event of Membership as it publishes it, keyed by the workspace.
-const event = (type: string, data: { workspaceId: string; userId?: string; role?: string }): EventEnvelope => ({
-  eventId: crypto.randomUUID(),
-  type,
-  version: 1,
-  aggregateId: data.workspaceId,
-  occurredAt: new Date().toISOString(),
-  data,
-});
+const event = (type: string, data: { workspaceId: string; userId?: string; role?: string }) => testEvent(type, data.workspaceId, data);
 
 describe('the consumer of the events of Membership', { skip: (!brokers || !server) && 'TEST_KAFKA_BROKERS or TEST_DATABASE_URL is not set' }, () => {
   let pool: Pool | undefined;
-  let drop: (() => Promise<void>) | undefined;
+  let close: (() => Promise<void>) | undefined;
   let topic: string;
   let consumer: ReturnType<typeof createConsumer> | undefined;
   let listener: ReturnType<typeof listenSessionExits> | undefined;
@@ -41,9 +32,7 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
   before(async () => {
     await testKafka.connect();
     let url: string;
-    ({ url, drop } = await createTestDatabase(server!));
-    await migrate(url, fileURLToPath(new URL('../../../migrations', import.meta.url)), { debug() {}, info() {}, warn() {}, error() {} });
-    pool = new Pool({ connectionString: url });
+    ({ url, pool, close } = await createMigratedDatabase(server!));
     topic = await testKafka.createTopic();
     consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool, Fastify().log, (e) => void reported.push(e.eventId));
     handleMembershipEvents(consumer, topic);
@@ -56,17 +45,15 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     try {
       await listener?.close();
       await consumer?.disconnect();
-      await pool?.end();
       await testKafka.close();
     } finally {
-      await drop?.();
+      await close?.();
     }
   });
 
-  const applied = async (e: EventEnvelope) => (await pool!.query('SELECT FROM applied_events WHERE event_id = $1', [e.eventId])).rowCount === 1;
   const publish = async (...events: EventEnvelope[]) => {
     await testKafka.send(topic, events[0]!.aggregateId, events.map((e) => JSON.stringify(e)));
-    await eventually(`${events.at(-1)!.type} is applied`, () => applied(events.at(-1)!));
+    await eventually(`${events.at(-1)!.type} is applied`, () => applied(pool!, events.at(-1)!));
   };
   const access = (user: string, workspace: string) => createAccessCopy(pool!).get(user, workspace);
 
@@ -112,7 +99,7 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     const [workspace, user] = [crypto.randomUUID(), crypto.randomUUID()];
     const broken = event('MemberRemoved', { workspaceId: workspace });
     await publish(event('MemberJoined', { workspaceId: workspace, userId: user, role: 'Editor' }), broken, event('MemberRoleChanged', { workspaceId: workspace, userId: user, role: 'Viewer' }));
-    assert.equal(await applied(broken), false);
+    assert.equal(await applied(pool!, broken), false);
     assert.equal(await access(user, workspace), 'read');
   });
 

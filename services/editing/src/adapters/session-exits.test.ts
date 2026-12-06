@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import Fastify from 'fastify';
@@ -7,9 +6,8 @@ import { Pool } from 'pg';
 import { KeepAccesses } from '../app/access.ts';
 import { ALICE, BOB, memoryPorts, PAGE, WORKSPACE } from '../app/session-fixture.ts';
 import { EditingSessions, type CloseReason, type Connection } from '../app/session.ts';
-import { createTestDatabase } from './database-fixture.ts';
+import { createMigratedDatabase } from './database-fixture.ts';
 import { eventually } from './kafka-fixture.ts';
-import { migrate } from './postgres.ts';
 import { proxy } from './proxy-fixture.ts';
 import { createAccessCopy, createAccessLookup } from './roles.ts';
 import { createSessionExits, LISTENER_TIMING, listenSessionExits, type ListenerTiming } from './session-exits.ts';
@@ -36,20 +34,17 @@ function connection(): Connection & { closed?: CloseReason } {
 describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not set' }, () => {
   let url: string;
   let pool: Pool | undefined;
-  let drop: (() => Promise<void>) | undefined;
+  let close: (() => Promise<void>) | undefined;
   const listeners: ReturnType<typeof listenSessionExits>[] = [];
 
   before(async () => {
-    ({ url, drop } = await createTestDatabase(server!));
-    await migrate(url, fileURLToPath(new URL('../../migrations', import.meta.url)), { debug() {}, info() {}, warn() {}, error() {} });
-    pool = new Pool({ connectionString: url });
+    ({ url, pool, close } = await createMigratedDatabase(server!));
   });
   after(async () => {
     try {
       await Promise.all(listeners.map((listener) => listener.close()));
-      await pool?.end();
     } finally {
-      await drop?.();
+      await close?.();
     }
   });
 

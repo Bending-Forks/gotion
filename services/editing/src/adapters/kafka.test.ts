@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import Fastify from 'fastify';
 import { Pool } from 'pg';
 import type { EventEnvelope } from './events/envelope.ts';
 import { createConsumer, createProducer } from './kafka.ts';
-import { createTestKafka, eventually } from './kafka-fixture.ts';
-import { migrate } from './postgres.ts';
-import { createTestDatabase } from './database-fixture.ts';
+import { applied, createTestKafka, eventually, testEvent } from './kafka-fixture.ts';
+import { createMigratedDatabase } from './database-fixture.ts';
 
 // Integration test against a real Kafka and PostgreSQL: TEST_KAFKA_BROKERS names the brokers, where the test creates and deletes its own topics, and TEST_DATABASE_URL a server where it may create and drop a database.
 const brokers = process.env.TEST_KAFKA_BROKERS?.split(',');
@@ -16,39 +14,27 @@ const server = process.env.TEST_DATABASE_URL;
 const log = Fastify().log;
 const { kafka, admin, createTopic, send, ...testKafka } = createTestKafka(brokers ?? []);
 
-const envelope = (aggregateId: string): EventEnvelope => ({
-  eventId: crypto.randomUUID(),
-  type: 'ThingHappened',
-  version: 1,
-  aggregateId,
-  occurredAt: new Date().toISOString(),
-  data: { thingId: aggregateId },
-});
+const envelope = (aggregateId: string) => testEvent('ThingHappened', aggregateId, { thingId: aggregateId });
 
 describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROKERS or TEST_DATABASE_URL is not set' }, () => {
   let pool: Pool | undefined;
-  let drop: (() => Promise<void>) | undefined;
+  let close: (() => Promise<void>) | undefined;
 
   before(async () => {
     await testKafka.connect();
-    let url: string;
-    ({ url, drop } = await createTestDatabase(server!));
-    await migrate(url, fileURLToPath(new URL('../../migrations', import.meta.url)), { debug() {}, info() {}, warn() {}, error() {} });
-    pool = new Pool({ connectionString: url });
+    ({ pool, close } = await createMigratedDatabase(server!));
     // What the handlers of the tests change, in the transaction of the consumer.
     await pool.query('CREATE TABLE effects (event_id text NOT NULL)');
   });
   after(async () => {
     try {
-      await pool?.end();
       await testKafka.close();
     } finally {
-      await drop?.();
+      await close?.();
     }
   });
 
   const effects = async () => (await pool!.query<{ event_id: string }>('SELECT event_id FROM effects')).rows.map((r) => r.event_id).sort();
-  const applied = async (event: EventEnvelope) => (await pool!.query('SELECT FROM applied_events WHERE event_id = $1', [event.eventId])).rowCount === 1;
 
   test('an event delivered twice changes the state once, its id in either case, and a record that is not an envelope is skipped', async () => {
     const topic = await createTopic();
@@ -68,7 +54,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     const values = [twice, 'not an envelope', notUuid, noTime, noTimeOfDay, noBody, { ...twice, eventId: twice.eventId.toUpperCase() }, last];
     await send(topic, aggregate, values.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))));
 
-    await eventually('the last event is applied', () => applied(last));
+    await eventually('the last event is applied', () => applied(pool!, last));
     assert.deepEqual(await effects(), [twice.eventId, last.eventId].sort());
   });
 
@@ -86,7 +72,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     await createTopic(topic);
     const event = envelope(crypto.randomUUID());
     await send(topic, event.aggregateId, [JSON.stringify(event)]);
-    await eventually('the event is applied', () => applied(event));
+    await eventually('the event is applied', () => applied(pool!, event));
   });
 
   test('an event whose handler fails is delivered again, and its change is kept once', async () => {
@@ -104,7 +90,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     const event = envelope(crypto.randomUUID());
     await send(topic, event.aggregateId, [JSON.stringify(event)]);
 
-    await eventually('the event is applied', () => applied(event));
+    await eventually('the event is applied', () => applied(pool!, event));
     assert.equal(calls, 2);
     assert.deepEqual((await effects()).filter((id) => id === event.eventId), [event.eventId]);
   });
@@ -124,8 +110,8 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     const [held, passing] = [envelope(crypto.randomUUID()), envelope(crypto.randomUUID())];
     await send(stuck, held.aggregateId, [JSON.stringify(held)]);
     await send(free, passing.aggregateId, [JSON.stringify(passing)]);
-    await eventually('the event of the other topic is applied', () => applied(passing));
-    assert.equal(await applied(held), false);
+    await eventually('the event of the other topic is applied', () => applied(pool!, passing));
+    assert.equal(await applied(pool!, held), false);
   });
 
   test('the offset of an event is committed only after its transaction', async () => {
@@ -156,7 +142,7 @@ describe('the Kafka adapters', { skip: (!brokers || !server) && 'TEST_KAFKA_BROK
     assert.equal(await committed(), 0, 'an offset was committed while the transaction of the event was open');
     release();
     await eventually('the offset is committed after the transaction', async () => (await committed()) === 1);
-    assert.ok(await applied(event));
+    assert.ok(await applied(pool!, event));
   });
 
   test('every published event has the identity of its aggregate as its key', async () => {
