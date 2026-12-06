@@ -23,8 +23,8 @@ export default defineConfig(
   },
   { files: ['client/web/**/*.{ts,tsx}'], extends: [reactHooks.configs.flat.recommended] },
   {
-    // Real-time synchronization and persistence are the same for every type of block, so a new type leaves them as they are.
-    // ponytail: an import type of the form import('...').X is not checked; move this to a test on the types if one appears
+    // Real-time synchronization and persistence import no type of block, so a new type is added without changing them.
+    // ponytail: an import type of the form import('...').X is not checked, nor a comparison with the tag of a type (content.type === 'code'), which the CRDT and the session log make for code and pageBlock as the rules of the Page Block Tree ask; move this to a test on the types, with a no-restricted-syntax on the tags, if a third one appears
     files: ['packages/crdt/src/**/*.ts', 'services/editing/src/app/{session-log,page-repository}.ts', 'services/editing/src/adapters/{*-store,postgres}.ts'],
     ignores: ['packages/crdt/src/{schema,index}.ts', '**/*.test.ts'],
     rules: {
@@ -33,7 +33,7 @@ export default defineConfig(
           // The package and the relative paths, through which the schema or a module that re-exports it is reached. ESLint cannot see what a relative module re-exports, so it refuses any import * as from a relative path
           regex: '^(@gotion/crdt$|\\.)',
           importNames: blockTypes,
-          message: 'QA-09: the CRDT, the session log and the repositories of Editing work the same for every type of block, so they import none.',
+          message: 'QA-09: the CRDT, the session log and the repositories of Editing import no type of block, so a new type is added without changing them.',
         }],
       }],
     },
