@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
@@ -94,11 +93,11 @@ func run(logger *slog.Logger) error {
 
 // newAPI builds the client API on the database of pool, asking the Membership and the Editing at their URLs.
 func newAPI(pool *pgxpool.Pool, membershipURL, editingURL string) (*rest.Server, error) {
-	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, gobreaker.Settings{Name: "membership"}))
+	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, "membership"))
 	if err != nil {
 		return nil, fmt.Errorf("client of Membership: %w", err)
 	}
-	pages, err := editing.NewLookup(editingURL, queryclient.New(queryTimeout, gobreaker.Settings{Name: "editing"}))
+	pages, err := editing.NewLookup(editingURL, queryclient.New(queryTimeout, "editing"))
 	if err != nil {
 		return nil, fmt.Errorf("client of Editing: %w", err)
 	}

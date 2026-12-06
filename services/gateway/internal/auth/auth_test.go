@@ -71,7 +71,7 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func send(t *testing.T, verifier *token.Verifier, req *http.Request, signed string) (*httptest.ResponseRecorder, *service) {
 	t.Helper()
 	if signed != "" {
-		req.AddCookie(&http.Cookie{Name: auth.Cookie, Value: signed})
+		req.AddCookie(&http.Cookie{Name: token.Cookie, Value: signed})
 	}
 	svc := &service{}
 	rec := httptest.NewRecorder()

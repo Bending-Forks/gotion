@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 )
@@ -16,4 +17,13 @@ func HTTPAddr() (string, error) {
 		return "", errors.New("PORT must be a decimal number between 0 and 65535")
 	}
 	return ":" + port, nil
+}
+
+// required reads the variable name, which has no default.
+func required(name string) (string, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return "", fmt.Errorf("%s is not set", name)
+	}
+	return value, nil
 }

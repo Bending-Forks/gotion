@@ -70,7 +70,7 @@ func (b stalledBody) Read([]byte) (int, error) {
 }
 
 func newClient(c *callee) *Client {
-	client := New(timeout, gobreaker.Settings{Name: "membership"})
+	client := New(timeout, "membership")
 	client.http.Transport = c
 	return client
 }
@@ -354,7 +354,7 @@ func TestRealServer(t *testing.T) {
 	// The interface of the clients oapi-codegen generates, which take the Client with WithHTTPClient.
 	var doer interface {
 		Do(*http.Request) (*http.Response, error)
-	} = New(timeout, gobreaker.Settings{Name: "membership"})
+	} = New(timeout, "membership")
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL, nil)
 	if err != nil {

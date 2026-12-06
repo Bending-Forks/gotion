@@ -2,10 +2,7 @@ module github.com/Bending-Forks/gotion/services/discussion
 
 go 1.26.0
 
-require (
-	github.com/oapi-codegen/runtime v1.9.1
-	github.com/sony/gobreaker/v2 v2.4.0
-)
+require github.com/oapi-codegen/runtime v1.9.1
 
 require (
 	github.com/IBM/sarama v1.50.1 // indirect
@@ -46,6 +43,7 @@ require (
 	github.com/rcrowley/go-metrics v0.0.0-20250401214520-65e299d6c5c9 // indirect
 	github.com/sethvargo/go-retry v0.3.0 // indirect
 	github.com/sony/gobreaker v1.0.0 // indirect
+	github.com/sony/gobreaker/v2 v2.4.0 // indirect
 	github.com/sqlc-dev/doubleclick v1.0.0 // indirect
 	github.com/theory/jsonpath v0.12.3 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect

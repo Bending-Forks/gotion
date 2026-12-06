@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
@@ -58,7 +57,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, gobreaker.Settings{Name: "membership"}))
+	members, err := membership.NewLookup(membershipURL, queryclient.New(queryTimeout, "membership"))
 	if err != nil {
 		return fmt.Errorf("client of Membership: %w", err)
 	}

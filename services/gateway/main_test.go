@@ -14,7 +14,6 @@ import (
 
 	"github.com/Bending-Forks/gotion/packages/chassis/metrics"
 	"github.com/Bending-Forks/gotion/packages/chassis/token"
-	"github.com/Bending-Forks/gotion/services/gateway/internal/auth"
 	"github.com/Bending-Forks/gotion/services/gateway/internal/proxy"
 )
 
@@ -97,7 +96,7 @@ func TestServiceGetsOnlyTheUserOfTheToken(t *testing.T) {
 	base, signed, got := gateway(t)
 	req := httptest.NewRequest(http.MethodGet, base+"/v1/workspaces/0b4f3c1e-0000-4000-8000-000000000001/members", nil)
 	req.RequestURI = ""
-	req.AddCookie(&http.Cookie{Name: auth.Cookie, Value: signed})
+	req.AddCookie(&http.Cookie{Name: token.Cookie, Value: signed})
 	req.Header.Add("X-User-Id", mallet)
 	req.Header.Set("Connection", "X-User-Id")
 
@@ -123,7 +122,7 @@ func TestBareAPIPathIsNotFound(t *testing.T) {
 	base, signed, got := gateway(t)
 	req := httptest.NewRequest(http.MethodGet, base+"/v1", nil)
 	req.RequestURI = ""
-	req.AddCookie(&http.Cookie{Name: auth.Cookie, Value: signed})
+	req.AddCookie(&http.Cookie{Name: token.Cookie, Value: signed})
 
 	if resp := send(t, req); resp.StatusCode != http.StatusNotFound || len(got.all()) != 0 {
 		t.Fatalf("status %d, the service got %q", resp.StatusCode, got.all())
