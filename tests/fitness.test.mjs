@@ -33,7 +33,7 @@ test('the CRDT, the session log and the repositories of Editing fail on an impor
     const [result] = await eslint.lintText(`${code}\n`, { filePath });
     assert.ok(result.messages.some((m) => m.ruleId === 'no-restricted-imports'), `${filePath}: ${code}`);
   }
-  // A module that holds no type of block may still be imported whole
+  // A package that holds no type of block may still be imported whole
   const [library] = await eslint.lintText("import * as pg from 'pg';\n", { filePath: 'services/editing/src/adapters/page-store.ts' });
   assert.ok(!library.messages.some((m) => m.ruleId === 'no-restricted-imports'), library.messages.map((m) => m.message).join('\n'));
 });

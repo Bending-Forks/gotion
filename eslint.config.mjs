@@ -30,10 +30,10 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [{
-          // The package and the relative paths, through which the schema or a module that re-exports it is reached
+          // The package and the relative paths, through which the schema or a module that re-exports it is reached. ESLint cannot see what a relative module re-exports, so it refuses any import * as from a relative path
           regex: '^(@gotion/crdt$|\\.)',
           importNames: blockTypes,
-          message: 'The CRDT, the session log and the repositories of Editing work the same for every type of block, so they import none.',
+          message: 'QA-09: the CRDT, the session log and the repositories of Editing work the same for every type of block, so they import none.',
         }],
       }],
     },
