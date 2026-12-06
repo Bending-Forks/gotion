@@ -30,7 +30,8 @@ export default defineConfig(
     rules: {
       'no-restricted-imports': ['error', {
         patterns: [{
-          regex: '.',
+          // The package and the relative paths, through which the schema or a module that re-exports it is reached
+          regex: '^(@gotion/crdt$|\\.)',
           importNames: blockTypes,
           message: 'The CRDT, the session log and the repositories of Editing work the same for every type of block, so they import none.',
         }],
