@@ -12,7 +12,7 @@ export type ClientMeasure = (typeof CLIENT_MEASURES)[number];
 // In seconds. The targets of the latencies are bounds of buckets, so the share of requests within a target is read without interpolation.
 const LATENCY = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.3, 0.5, 1, 1.5, 2.5, 5, 10];
 
-/** The metrics of the sessions and of the client, on the registry `/metrics` serves; each function records one sample, in seconds. */
+/** The metrics of the sessions, of the copy of the roles and of the client, on the registry `/metrics` serves; each function records one sample, in seconds. */
 export function createMetrics(app: FastifyInstance) {
   const { Histogram } = app.metrics.client;
   const ack = new Histogram({ name: 'editing_ack_seconds', help: 'Time from reading a Submit edit to sending its ack', buckets: LATENCY });
@@ -26,7 +26,8 @@ export function createMetrics(app: FastifyInstance) {
   return {
     acked: (seconds: number) => ack.observe(seconds),
     replayed: (seconds: number) => replay.observe(seconds),
-    rolesApplied: (seconds: number) => roles.observe(seconds),
+    // From the time the change occurred in Membership, so the wait in its outbox counts; a clock of Editing behind that of Membership gives 0.
+    rolesApplied: (occurredAt: string) => roles.observe(Math.max(0, Date.now() - Date.parse(occurredAt)) / 1000),
     measured: (measure: ClientMeasure, seconds: number) => client.observe({ measure }, seconds),
   };
 }

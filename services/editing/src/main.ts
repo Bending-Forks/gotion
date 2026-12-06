@@ -26,10 +26,8 @@ const pool = createPool(config.databaseUrl, app.log);
 const kafka = createProducer(config.kafkaBrokers, 'editing', app.log);
 // One consumer per topic, each in a group of its own, so that a handler of Account that waits to publish Page Deleted holds up neither the revocations of Membership nor a rebalance of their group.
 const accountEvents = createConsumer(config.kafkaBrokers, 'editing-account', pool, app.log);
-// Every event of Membership it applies changes the copy of the roles: the lag runs from the change in Membership, so it includes the wait in its outbox, and a clock behind that of Membership gives none.
-const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log, (event) =>
-  metrics.rolesApplied(Math.max(0, Date.now() - Date.parse(event.occurredAt)) / 1000),
-);
+// Every event of Membership it applies changes the copy of the roles.
+const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log, (event) => metrics.rolesApplied(event.occurredAt));
 handleAccountEvents(accountEvents, 'account', kafka.publish);
 handleMembershipEvents(membershipEvents, 'membership');
 const pages = createPageRepository(pool);
