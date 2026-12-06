@@ -17,6 +17,7 @@ type PasswordHasher interface {
 }
 
 type UserRepository interface {
+	// FindByID returns domain.ErrUserNotFound when Account does not know the user.
 	FindByID(ctx context.Context, id domain.UserID) (*domain.User, error)
 	// Save returns domain.ErrEmailInUse when the store rejects a duplicate email.
 	Save(ctx context.Context, user *domain.User) error

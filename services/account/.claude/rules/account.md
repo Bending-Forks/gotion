@@ -1,6 +1,6 @@
 # Account
 
-- Check and test from the root of the repository: `go vet ./services/account/... && go test ./services/account/...`; the integration tests need `TEST_DATABASE_URL` (README) and are skipped without it.
+- Check and test from the root of the repository: `go vet ./services/account/... && go test ./services/account/...`; the integration tests need a PostgreSQL in `TEST_DATABASE_URL`, and `consumer_test.go` also a Kafka in `TEST_KAFKA_BROKERS` (README); each is skipped without what it needs.
 - Users and workspaces (US-01, US-02). Sign in signs the JWT with Ed25519 through the `token/` package of the chassis and sets it in the `HttpOnly` cookie; the token carries only the identity of the user (ADR-09). Only Account and the gateway import `token/`.
 - Events go through the transactional outbox of the chassis, in the transaction of the command, never straight to Kafka (ADR-05).
 - `Email` lowercases the whole address: Gotion sends no email, so the address is only the name a user signs in with, and `Alice@Example.com` and `alice@example.com` are one account.
