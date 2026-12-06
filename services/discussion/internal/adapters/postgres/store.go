@@ -2,13 +2,10 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -263,33 +260,12 @@ func (s *Store) PublishCommentPosted(ctx context.Context, e domain.CommentPosted
 	for _, m := range e.Mentions {
 		body.Mentions = append(body.Mentions, string(m))
 	}
-	data, err := toData(body)
+	envelope, err := event.NewEnvelope("CommentPosted", string(e.Thread), body)
 	if err != nil {
 		return err
-	}
-	envelope := event.EventEnvelope{
-		EventId:     uuid.NewString(),
-		Type:        "CommentPosted",
-		Version:     1,
-		AggregateId: string(e.Thread),
-		OccurredAt:  time.Now().UTC(),
-		Data:        data,
 	}
 	if err := outbox.Publish(ctx, tx, Topic, envelope); err != nil {
 		return fmt.Errorf("write Comment Posted of thread %s into the outbox: %w", e.Thread, err)
 	}
 	return nil
-}
-
-// toData turns the generated body of an event into the data of the envelope.
-func toData(body any) (event.EventEnvelopeData, error) {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	var data event.EventEnvelopeData
-	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil, err
-	}
-	return data, nil
 }
