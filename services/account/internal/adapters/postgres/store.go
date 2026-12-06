@@ -36,9 +36,11 @@ type Users struct {
 }
 
 var (
-	_ app.UserRepository    = (*Users)(nil)
-	_ app.EmailAvailability = (*Users)(nil)
-	_ app.UserQueries       = (*Users)(nil)
+	_ app.UserRepository       = (*Users)(nil)
+	_ app.EmailAvailability    = (*Users)(nil)
+	_ app.UserQueries          = (*Users)(nil)
+	_ app.UserTransactor       = (*Users)(nil)
+	_ app.UsersByMainWorkspace = (*Users)(nil)
 )
 
 func NewUsers(pool *pgxpool.Pool) *Users { return &Users{pool: pool} }
@@ -49,6 +51,9 @@ func (u *Users) IsAvailable(ctx context.Context, email domain.Email) (bool, erro
 
 func (u *Users) FindByID(ctx context.Context, id domain.UserID) (*domain.User, error) {
 	row, err := queries(ctx, u.pool).GetUser(ctx, string(id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrUserNotFound
+	}
 	if err != nil {
 		return nil, fmt.Errorf("load user %s: %w", id, err)
 	}
@@ -60,7 +65,15 @@ func (u *Users) FindByID(ctx context.Context, id domain.UserID) (*domain.User, e
 	if err != nil {
 		return nil, fmt.Errorf("user %s: %w", id, err)
 	}
-	return domain.RestoreUser(domain.UserID(row.UserID), email, hash), nil
+	return domain.RestoreUser(domain.UserID(row.UserID), email, hash, mainWorkspace(row.MainWorkspaceID)), nil
+}
+
+// mainWorkspace turns the nullable column into the main workspace of a user, empty when unset.
+func mainWorkspace(column *string) domain.WorkspaceID {
+	if column == nil {
+		return ""
+	}
+	return domain.WorkspaceID(*column)
 }
 
 func (u *Users) FindIDByEmail(ctx context.Context, email domain.Email) (domain.UserID, error) {
@@ -82,17 +95,56 @@ func (u *Users) MainWorkspaceOf(ctx context.Context, user domain.UserID) (domain
 	return domain.WorkspaceID(*main), nil
 }
 
-// Save inserts a new user; the unique email constraint turns the second of two concurrent registrations into domain.ErrEmailInUse.
+// Save inserts a new user, or saves the main workspace of one that exists; the unique email constraint turns the second of two concurrent registrations into domain.ErrEmailInUse.
 func (u *Users) Save(ctx context.Context, user *domain.User) error {
-	err := queries(ctx, u.pool).InsertUser(ctx, InsertUserParams{
-		UserID:       string(user.ID()),
-		Email:        user.Email().String(),
-		PasswordHash: user.PasswordHash().String(),
+	var main *string
+	if id := string(user.MainWorkspace()); id != "" {
+		main = &id
+	}
+	err := queries(ctx, u.pool).SaveUser(ctx, SaveUserParams{
+		UserID:          string(user.ID()),
+		Email:           user.Email().String(),
+		PasswordHash:    user.PasswordHash().String(),
+		MainWorkspaceID: main,
 	})
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.ConstraintName == "users_email_key" {
 		return domain.ErrEmailInUse
 	}
 	return err
+}
+
+// WithTransaction gives ctx the transaction tx, as the router of the events opens it: the repositories called with the context returned take part in it.
+func WithTransaction(ctx context.Context, tx pgx.Tx) context.Context {
+	return context.WithValue(ctx, txKey{}, tx)
+}
+
+// WithUser runs fn holding the lock of the user, in the transaction of ctx when it has one, else in one of its own.
+func (u *Users) WithUser(ctx context.Context, user domain.UserID, fn func(ctx context.Context) error) error {
+	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+		return withUserLock(ctx, tx, user, fn)
+	}
+	return pgx.BeginFunc(ctx, u.pool, func(tx pgx.Tx) error {
+		return withUserLock(WithTransaction(ctx, tx), tx, user, fn)
+	})
+}
+
+func withUserLock(ctx context.Context, tx pgx.Tx, user domain.UserID, fn func(ctx context.Context) error) error {
+	if err := New(tx).LockUser(ctx, string(user)); err != nil {
+		return fmt.Errorf("lock user %s: %w", user, err)
+	}
+	return fn(ctx)
+}
+
+func (u *Users) WithMainWorkspace(ctx context.Context, workspace domain.WorkspaceID) ([]domain.UserID, error) {
+	ids, err := queries(ctx, u.pool).ListUsersWithMainWorkspace(ctx, string(workspace))
+	if err != nil {
+		return nil, fmt.Errorf("list the users whose main workspace is %s: %w", workspace, err)
+	}
+	users := make([]domain.UserID, len(ids))
+	for i, id := range ids {
+		users[i] = domain.UserID(id)
+	}
+	return users, nil
 }
 
 // Workspaces keeps the workspaces and writes their events into the outbox, in the transaction of ApplyOnce or InTransaction.

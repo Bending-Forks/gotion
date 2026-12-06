@@ -59,40 +59,38 @@ func (q *Queries) GetMainWorkspace(ctx context.Context, userID string) (*string,
 }
 
 const getUser = `-- name: GetUser :one
-SELECT user_id, email, password_hash
+SELECT user_id, email, password_hash, main_workspace_id
 FROM users
 WHERE user_id = $1
 `
 
-type GetUserRow struct {
-	UserID       string
-	Email        string
-	PasswordHash string
-}
-
-func (q *Queries) GetUser(ctx context.Context, userID string) (GetUserRow, error) {
+func (q *Queries) GetUser(ctx context.Context, userID string) (User, error) {
 	row := q.db.QueryRow(ctx, getUser, userID)
-	var i GetUserRow
-	err := row.Scan(&i.UserID, &i.Email, &i.PasswordHash)
+	var i User
+	err := row.Scan(
+		&i.UserID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.MainWorkspaceID,
+	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT user_id, email, password_hash
+SELECT user_id, email, password_hash, main_workspace_id
 FROM users
 WHERE email = $1
 `
 
-type GetUserByEmailRow struct {
-	UserID       string
-	Email        string
-	PasswordHash string
-}
-
-func (q *Queries) GetUserByEmail(ctx context.Context, email string) (GetUserByEmailRow, error) {
+func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error) {
 	row := q.db.QueryRow(ctx, getUserByEmail, email)
-	var i GetUserByEmailRow
-	err := row.Scan(&i.UserID, &i.Email, &i.PasswordHash)
+	var i User
+	err := row.Scan(
+		&i.UserID,
+		&i.Email,
+		&i.PasswordHash,
+		&i.MainWorkspaceID,
+	)
 	return i, err
 }
 
@@ -127,22 +125,6 @@ func (q *Queries) InsertFailedSignIn(ctx context.Context, arg InsertFailedSignIn
 	return attempt_id, err
 }
 
-const insertUser = `-- name: InsertUser :exec
-INSERT INTO users (user_id, email, password_hash)
-VALUES ($1, $2, $3)
-`
-
-type InsertUserParams struct {
-	UserID       string
-	Email        string
-	PasswordHash string
-}
-
-func (q *Queries) InsertUser(ctx context.Context, arg InsertUserParams) error {
-	_, err := q.db.Exec(ctx, insertUser, arg.UserID, arg.Email, arg.PasswordHash)
-	return err
-}
-
 const isEmailAvailable = `-- name: IsEmailAvailable :one
 SELECT NOT EXISTS (SELECT 1 FROM users WHERE email = $1)
 `
@@ -173,6 +155,30 @@ func (q *Queries) ListFailedSignIns(ctx context.Context, userID string) ([]pgtyp
 			return nil, err
 		}
 		items = append(items, failed_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsersWithMainWorkspace = `-- name: ListUsersWithMainWorkspace :many
+SELECT user_id FROM users WHERE main_workspace_id = $1::uuid ORDER BY user_id
+`
+
+func (q *Queries) ListUsersWithMainWorkspace(ctx context.Context, workspaceID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listUsersWithMainWorkspace, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var user_id string
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -221,6 +227,15 @@ func (q *Queries) LockSignIns(ctx context.Context, userID string) error {
 	return err
 }
 
+const lockUser = `-- name: LockUser :exec
+SELECT pg_advisory_xact_lock(hashtextextended('user ' || $1::text, 0))
+`
+
+func (q *Queries) LockUser(ctx context.Context, userID string) error {
+	_, err := q.db.Exec(ctx, lockUser, userID)
+	return err
+}
+
 const lockWorkspace = `-- name: LockWorkspace :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `
@@ -242,6 +257,30 @@ func (q *Queries) MarkUserRegisteredApplied(ctx context.Context, userID string) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const saveUser = `-- name: SaveUser :exec
+INSERT INTO users (user_id, email, password_hash, main_workspace_id)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id) DO UPDATE SET main_workspace_id = EXCLUDED.main_workspace_id
+`
+
+type SaveUserParams struct {
+	UserID          string
+	Email           string
+	PasswordHash    string
+	MainWorkspaceID *string
+}
+
+// The address and the password of a user never change, so saving a user that exists writes only its main workspace.
+func (q *Queries) SaveUser(ctx context.Context, arg SaveUserParams) error {
+	_, err := q.db.Exec(ctx, saveUser,
+		arg.UserID,
+		arg.Email,
+		arg.PasswordHash,
+		arg.MainWorkspaceID,
+	)
+	return err
 }
 
 const saveWorkspace = `-- name: SaveWorkspace :exec

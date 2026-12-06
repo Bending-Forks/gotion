@@ -142,6 +142,19 @@ func (a *account) workspace(t *testing.T, id string) (name string, deleted bool)
 	return name, deleted
 }
 
+// mainWorkspace returns the main workspace of the user, empty when unset.
+func (a *account) mainWorkspace(t *testing.T, user string) string {
+	t.Helper()
+	var main *string
+	if err := a.pool.QueryRow(t.Context(), "SELECT main_workspace_id FROM users WHERE user_id = $1", user).Scan(&main); err != nil {
+		t.Fatal(err)
+	}
+	if main == nil {
+		return ""
+	}
+	return *main
+}
+
 // membershipStub answers the role query of Membership from roles, keyed by workspace and user, and 404 for anyone else; once down, it fails every call.
 type membershipStub struct {
 	mu    sync.Mutex
