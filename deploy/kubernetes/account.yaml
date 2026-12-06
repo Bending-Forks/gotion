@@ -25,11 +25,6 @@ spec:
       labels:
         app.kubernetes.io/name: account
     spec:
-      securityContext:
-        # The nonroot user of the distroless image, by its number, since the kubelet cannot check that a user given by name is not root
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
       containers:
         - name: account
           image: ghcr.io/bending-forks/gotion/account
@@ -48,17 +43,3 @@ spec:
             - name: TOKEN_PRIVATE_KEY
               valueFrom:
                 secretKeyRef: { name: token, key: TOKEN_PRIVATE_KEY }
-          ports:
-            - name: http
-              containerPort: 8080
-          livenessProbe:
-            httpGet: { path: /health/live, port: http }
-          readinessProbe:
-            httpGet: { path: /health/ready, port: http }
-            periodSeconds: 5
-          resources:
-            requests: { cpu: 50m, memory: 64Mi }
-            limits: { cpu: 500m, memory: 128Mi }
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities: { drop: [ALL] }
