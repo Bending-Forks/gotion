@@ -65,7 +65,7 @@ What each service offers and needs. The *client API* goes through the API gatewa
 | Aspect | Description |
 |---|---|
 | Responsibility | Pages and their content (`Page`, `Page Block Tree`, `Real-time Editing Session`), US-04 to US-08; the one relay of the operations of a page (ADR-01) |
-| Client API | One WebSocket per open page: Join and Leave session, Submit edit, then the snapshot of the page in the answer to Join session, the ack or the refusal of each operation, the operations of the others, the presence and Session Closed. Over REST: Set title, icon, cover; the page tree of a workspace, every page with its parent, title, icon and cover |
+| Client API | One WebSocket per open page: Join and Leave session, Submit edit, then the snapshot of the page in the answer to Join session, the ack or the refusal of each operation, the operations of the others, the presence and Session Closed. Over REST: Set title, icon, cover; the page tree of a workspace, every page with its parent, title, icon and cover; the measures of the client, which Editing exposes on `/metrics` ([Observability](#observability)) |
 | Answers | Discussion: the workspace of a page, which a `PageId` does not tell |
 | Asks | Membership: the role of a user, only when the local copy of the roles has no row (ADR-03) |
 | Publishes | Page Deleted, Block Deleted, for Discussion |
