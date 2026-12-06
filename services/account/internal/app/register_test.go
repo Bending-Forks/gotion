@@ -83,7 +83,7 @@ func (s userStore) IsAvailable(_ context.Context, email domain.Email) (bool, err
 func (s userStore) FindByID(_ context.Context, id domain.UserID) (*domain.User, error) {
 	user, ok := s[id]
 	if !ok {
-		return nil, errors.New("user not found")
+		return nil, domain.ErrUserNotFound
 	}
 	return user, nil
 }

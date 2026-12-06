@@ -12,6 +12,7 @@ output-options:
     - createWorkspace
     - renameWorkspace
     - deleteWorkspace
+    - openWorkspace
     - findUserByEmail
     - getWorkspaceNames
     - getMainWorkspace

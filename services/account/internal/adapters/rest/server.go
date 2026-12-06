@@ -30,6 +30,7 @@ type Server struct {
 	createWorkspace *app.CreateWorkspace
 	renameWorkspace *app.RenameWorkspace
 	deleteWorkspace *app.DeleteWorkspace
+	openWorkspace   *app.OpenWorkspace
 	findUser        *app.FindUserByEmail
 	workspaceNames  *app.WorkspaceNamesOf
 	mainWorkspace   *app.MainWorkspaceOf
@@ -41,7 +42,7 @@ type Server struct {
 var _ StrictServerInterface = (*Server)(nil)
 
 // NewServer registers on registerer the counters of the failed and the throttled sign-ins.
-func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), signIn *app.SignIn, createWorkspace *app.CreateWorkspace, renameWorkspace *app.RenameWorkspace, deleteWorkspace *app.DeleteWorkspace, findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf, signer *token.Signer, registerer prometheus.Registerer) *Server {
+func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), signIn *app.SignIn, createWorkspace *app.CreateWorkspace, renameWorkspace *app.RenameWorkspace, deleteWorkspace *app.DeleteWorkspace, openWorkspace *app.OpenWorkspace, findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf, signer *token.Signer, registerer prometheus.Registerer) *Server {
 	s := &Server{
 		register:        register,
 		registered:      registered,
@@ -49,6 +50,7 @@ func NewServer(register *app.Register, registered func(ctx context.Context, e do
 		createWorkspace: createWorkspace,
 		renameWorkspace: renameWorkspace,
 		deleteWorkspace: deleteWorkspace,
+		openWorkspace:   openWorkspace,
 		findUser:        findUser,
 		workspaceNames:  workspaceNames,
 		mainWorkspace:   mainWorkspace,
@@ -185,6 +187,19 @@ func (s *Server) DeleteWorkspace(ctx context.Context, req DeleteWorkspaceRequest
 		return DeleteWorkspace404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(notFound)}, nil
 	case errors.Is(err, app.ErrUnavailable):
 		return DeleteWorkspace503ApplicationProblemPlusJSONResponse{UnavailableApplicationProblemPlusJSONResponse(unavailable)}, nil
+	}
+	return nil, err
+}
+
+func (s *Server) OpenWorkspace(ctx context.Context, req OpenWorkspaceRequestObject) (OpenWorkspaceResponseObject, error) {
+	err := s.openWorkspace.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()))
+	switch {
+	case err == nil:
+		return OpenWorkspace204Response{}, nil
+	case isNotFound(err):
+		return OpenWorkspace404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(notFound)}, nil
+	case errors.Is(err, app.ErrUnavailable):
+		return OpenWorkspace503ApplicationProblemPlusJSONResponse{UnavailableApplicationProblemPlusJSONResponse(unavailable)}, nil
 	}
 	return nil, err
 }

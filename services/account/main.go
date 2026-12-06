@@ -18,6 +18,7 @@ import (
 	"github.com/sony/gobreaker/v2"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/config"
+	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/health"
 	"github.com/Bending-Forks/gotion/packages/chassis/logging"
 	"github.com/Bending-Forks/gotion/packages/chassis/metrics"
@@ -26,6 +27,7 @@ import (
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/packages/chassis/server"
 	"github.com/Bending-Forks/gotion/packages/chassis/token"
+	"github.com/Bending-Forks/gotion/services/account/internal/adapters/kafka"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/membership"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/password"
 	pg "github.com/Bending-Forks/gotion/services/account/internal/adapters/postgres"
@@ -87,6 +89,9 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("start the outbox: %w", err)
 	}
+	users := pg.NewUsers(pool)
+	consumers := consumer.NewRouter(brokers, "account", pool, logger)
+	kafka.Register(consumers, kafka.MembershipTopic, app.NewClearLostMainWorkspace(users, users, users), logger)
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
@@ -104,12 +109,17 @@ func run(logger *slog.Logger) error {
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelError),
 	}
 
-	// The Forwarder runs beside the server; the failure of either stops both.
+	// The Forwarder and the consumers run beside the server; the failure of any of them stops all.
 	ctx, cancel := context.WithCancelCause(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		if err := forwarder.Run(ctx); err != nil && ctx.Err() == nil {
 			cancel(fmt.Errorf("outbox forwarder: %w", err))
+		}
+	})
+	wg.Go(func() {
+		if err := consumers.Run(ctx); err != nil && ctx.Err() == nil {
+			cancel(fmt.Errorf("consumers: %w", err))
 		}
 	})
 	logger.Info("HTTP server listening", "addr", listener.Addr().String())
@@ -157,6 +167,7 @@ func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(c
 		app.NewCreateWorkspace(users, workspaces, workspaces, workspaces),
 		app.NewRenameWorkspace(workspaces, members, workspaces),
 		app.NewDeleteWorkspace(workspaces, workspaces, members, workspaces),
+		app.NewOpenWorkspace(users, workspaces, members, users),
 		app.NewFindUserByEmail(users), app.NewWorkspaceNamesOf(workspaces), app.NewMainWorkspaceOf(users),
 		signer, registerer,
 	)
