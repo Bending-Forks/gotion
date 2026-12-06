@@ -167,6 +167,10 @@ func TestUpdateTheMainWorkspaceWhenSwitching(t *testing.T) {
 func TestRefuseOpeningAWorkspaceTheUserDoesNotBelongTo(t *testing.T) {
 	t.Parallel()
 	a := newAccount(t)
+	// Bob, an Editor of Research, makes it his main workspace before he tries Teaching.
+	if r := a.do(t, http.MethodPost, "/v1/workspaces/"+research+"/open", bob, ""); r.status != http.StatusNoContent {
+		t.Fatalf("Bob opening Research: status %d with %v, want 204", r.status, r.body)
+	}
 	for _, tc := range []struct{ name, user, workspace string }{
 		{"not a member", bob, teaching},
 		{"a workspace Account does not know", alice, missing},
@@ -178,8 +182,8 @@ func TestRefuseOpeningAWorkspaceTheUserDoesNotBelongTo(t *testing.T) {
 			}
 		})
 	}
-	if alice, bob := mainWorkspace(t, a.pool, alice), mainWorkspace(t, a.pool, bob); alice != research || bob != "" {
-		t.Errorf("main workspaces of Alice %q and Bob %q, want Research and none", alice, bob)
+	if alice, bob := mainWorkspace(t, a.pool, alice), mainWorkspace(t, a.pool, bob); alice != research || bob != research {
+		t.Errorf("main workspaces of Alice %q and Bob %q, want Research for both", alice, bob)
 	}
 	assertUnchanged(t, a)
 }
