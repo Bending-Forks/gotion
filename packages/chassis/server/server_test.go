@@ -156,3 +156,46 @@ func TestRunReturnsAnAddressItCannotListenOn(t *testing.T) {
 		t.Fatal("Run = nil; want the failure to listen")
 	}
 }
+
+// A request still running ten seconds after the stop is cut off, and Run says so, as Serve does.
+func TestRunReturnsAShutdownThatCutsOffARequest(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	listener := listen(t)
+	addr := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	ran := make(chan error, 1)
+	go func() {
+		ran <- server.Run(ctx, addr, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			close(started)
+			<-release
+		}), slog.New(slog.DiscardHandler), nil)
+	}()
+	go func() {
+		for {
+			if resp, err := http.Get("http://" + addr); err == nil {
+				resp.Body.Close()
+				return
+			}
+			select {
+			case <-started:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-ran:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Run = %v; want the shutdown that ran out of time", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}
