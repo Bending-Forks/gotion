@@ -1,5 +1,4 @@
-import { Link, redirect } from 'react-router'
-import { UserPlus } from 'lucide-react'
+import { redirect } from 'react-router'
 import { call, formAction } from '../api/client'
 import { CredentialsForm, credentials } from '../components/CredentialsForm'
 
@@ -12,17 +11,5 @@ export const signUp = formAction(async ({ request }: { request: Request }) => {
 })
 
 export function SignUp() {
-  return (
-    <CredentialsForm
-      title="Create your Gotion account"
-      newPassword
-      submit={
-        <>
-          <UserPlus aria-hidden size={16} /> Sign up
-        </>
-      }
-    >
-      Already registered? <Link to="/sign-in">Sign in</Link>
-    </CredentialsForm>
-  )
+  return <CredentialsForm signUp />
 }

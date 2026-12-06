@@ -8,6 +8,5 @@ const proxy = { '/v1': { target: process.env.GOTION_GATEWAY ?? 'http://localhost
 export default defineConfig({
   plugins: [react()],
   server: { proxy },
-  preview: { proxy },
   test: { unstubGlobals: true },
 })

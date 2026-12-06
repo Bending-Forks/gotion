@@ -1,15 +1,13 @@
 import '@blocknote/ariakit/style.css'
-import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu, type BlockNoteEditor } from '@blocknote/core'
+import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { BlockNoteView } from '@blocknote/ariakit'
 import { SuggestionMenuController, getDefaultReactSlashMenuItems, useCreateBlockNote, type DefaultReactSuggestionItem } from '@blocknote/react'
 import type { Replica, ReplicaId } from '@gotion/crdt'
 import { FileText } from 'lucide-react'
 import { useEffect } from 'react'
 import type { Session } from '../session'
-import { Adapter, editorBlocks, track } from './adapter'
+import { Adapter, editorBlocks, track, type Editor } from './adapter'
 import { schema } from './schema'
-
-type Editor = BlockNoteEditor<typeof schema.blockSchema, typeof schema.inlineContentSchema, typeof schema.styleSchema>
 
 // The items of the slash menu: the block types of the schema, without the emoji picker BlockNote adds, and a sub-page among the basic blocks (US-04, US-07)
 export function slashMenuItems(editor: Editor): DefaultReactSuggestionItem[] {
