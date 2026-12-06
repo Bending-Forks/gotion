@@ -2,13 +2,13 @@ package rest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 
 	"github.com/google/uuid"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/server"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/domain"
 )
@@ -28,18 +28,9 @@ func NewServer(open *app.OpenThread, post *app.PostComment, resolve *app.Resolve
 }
 
 // NewHandler routes the client API to s. A request that does not match the specification gets 400, and an unexpected failure 500, logged with logger.
-func NewHandler(s *Server, mux *http.ServeMux, logger *slog.Logger) http.Handler {
-	badRequest := func(w http.ResponseWriter, _ *http.Request, err error) {
-		writeProblem(w, problem(http.StatusBadRequest, err.Error()))
-	}
-	strict := NewStrictHandlerWithOptions(s, nil, StrictHTTPServerOptions{
-		RequestErrorHandlerFunc: badRequest,
-		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			logger.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "error", err)
-			writeProblem(w, problem(http.StatusInternalServerError, "the request failed"))
-		},
-	})
-	return HandlerWithOptions(strict, StdHTTPServerOptions{BaseRouter: mux, ErrorHandlerFunc: badRequest})
+func NewHandler(s *Server, logger *slog.Logger) http.Handler {
+	strict := NewStrictHandlerWithOptions(s, nil, StrictHTTPServerOptions{RequestErrorHandlerFunc: server.BadRequest, ResponseErrorHandlerFunc: server.Failed(logger)})
+	return HandlerWithOptions(strict, StdHTTPServerOptions{ErrorHandlerFunc: server.BadRequest})
 }
 
 func (s *Server) ListThreads(ctx context.Context, req ListThreadsRequestObject) (ListThreadsResponseObject, error) {
@@ -174,10 +165,4 @@ func notFound(err error) Problem { return problem(http.StatusNotFound, err.Error
 
 func unavailable() Problem {
 	return problem(http.StatusServiceUnavailable, "Membership or Editing did not answer, so the command is refused")
-}
-
-func writeProblem(w http.ResponseWriter, p Problem) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(p.Status)
-	_ = json.NewEncoder(w).Encode(p)
 }

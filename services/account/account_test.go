@@ -70,7 +70,7 @@ func newAccount(t *testing.T) *account {
 	}
 	logger := slog.New(slog.DiscardHandler)
 	// Queries and workspace commands never sign tokens.
-	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, nil, prometheus.NewRegistry(), logger), http.NewServeMux(), logger)
+	api := rest.NewHandler(newAPI(pool, password.Argon2id{}, newFirstWorkspace(pool), members, nil, prometheus.NewRegistry(), logger), logger)
 	return &account{pool: pool, api: api, membership: stub}
 }
 

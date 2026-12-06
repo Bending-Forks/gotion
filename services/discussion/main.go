@@ -87,7 +87,7 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(api, http.NewServeMux(), logger)))
+	mux.Handle("/v1/", m.Instrument("rest", rest.NewHandler(api, logger)))
 
 	return server.Run(ctx, addr, mux, logger, map[string]func(context.Context) error{"outbox forwarder": forwarder.Run, "consumers": consumers.Run})
 }

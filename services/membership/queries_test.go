@@ -45,7 +45,7 @@ func api(t *testing.T, memberships ...*domain.WorkspaceMembership) http.Handler 
 			t.Fatal(err)
 		}
 	}
-	return rest.NewHandler(newAPI(pool), http.NewServeMux(), slog.New(slog.DiscardHandler))
+	return rest.NewHandler(newAPI(pool), slog.New(slog.DiscardHandler))
 }
 
 // call sends h a request as user, with body as JSON; an empty user or body is left out.

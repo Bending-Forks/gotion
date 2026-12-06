@@ -85,7 +85,7 @@ func newService(t *testing.T) *service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.api = rest.NewHandler(server, http.NewServeMux(), slog.New(slog.DiscardHandler))
+	s.api = rest.NewHandler(server, slog.New(slog.DiscardHandler))
 	deletions := app.NewDeleteThreads(pg.NewStore(pool))
 	s.handlers = map[string]consumer.Handler{
 		"PageDeleted":  kafka.PageDeleted(deletions, slog.New(slog.DiscardHandler)),

@@ -53,7 +53,7 @@ func newServiceOn(t *testing.T, pool *pgxpool.Pool, hasher app.PasswordHasher, f
 	signer, verifier := tokenKeys(t)
 	registry := prometheus.NewRegistry()
 	api := newAPI(pool, hasher, firstWorkspace, nil, signer, registry, logger)
-	return &service{t: t, pool: pool, api: rest.NewHandler(api, http.NewServeMux(), logger), verifier: verifier, metrics: registry}
+	return &service{t: t, pool: pool, api: rest.NewHandler(api, logger), verifier: verifier, metrics: registry}
 }
 
 // tokenKeys gives a signer and a verifier of the sign-in token on a new key pair.
