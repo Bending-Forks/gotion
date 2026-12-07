@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { CLOSE_CODES, decodeServerMessage, encodeClientMessage, type ClientMessage, type Operation, type ServerMessage } from '@gotion/crdt';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ALICE, BOB, block, memoryPorts, PAGE, STRANGER, text, VIEWER } from '../app/session-fixture.ts';
+import { proxy } from './proxy-fixture.ts';
 import { connectionOf, registerSessions, SESSION_LIMITS } from './websocket.ts';
 
 let app: FastifyInstance;
@@ -20,8 +21,8 @@ beforeEach(async () => {
 afterEach(() => app.close());
 
 // A client that records the messages it receives, the presence apart, and the code its connection is closed with. The WebSocket of Node.js takes the header that a browser leaves to the gateway.
-async function client(user: string, page = PAGE) {
-  const socket = new WebSocket(`${base}/v1/pages/${page}/session`, { headers: { 'x-user-id': user } } as unknown as string[]);
+async function client(user: string, page = PAGE, at = base) {
+  const socket = new WebSocket(`${at}/v1/pages/${page}/session`, { headers: { 'x-user-id': user } } as unknown as string[]);
   const messages: ServerMessage[] = [];
   const presences: (readonly string[])[] = [];
   let closed: number | undefined;
@@ -52,8 +53,8 @@ async function client(user: string, page = PAGE) {
   };
 }
 
-async function joined(user: string, rejoin?: { replica: number; seq: number }) {
-  const c = await client(user);
+async function joined(user: string, rejoin?: { replica: number; seq: number }, at = base) {
+  const c = await client(user, PAGE, at);
   c.send({ type: 'joinSession', version: 2, ...(rejoin && { rejoin }) });
   await c.until(() => c.messages.length > 0 || c.closed() !== undefined);
   return c;
@@ -286,6 +287,44 @@ test('a client whose messages pile up past the bound while the role of an operat
   await alice.until(() => alice.closed() !== undefined);
 
   assert.equal(alice.closed(), CLOSE_CODES.unavailable);
+});
+
+test('a ping gets its pong at once, even while an operation before it waits for the role; as the first message it closes as malformed', async () => {
+  const alice = await joined(ALICE);
+  fakes.ports.access.canChange = () => new Promise(() => {});
+  alice.submit(block(1, 1));
+  alice.send({ type: 'ping' });
+  await alice.until(() => alice.messages.length > 1);
+  assert.deepEqual(alice.messages.slice(1), [{ type: 'pong' }]);
+
+  const early = await client(BOB);
+  early.send({ type: 'ping' });
+  await early.until(() => early.closed() !== undefined);
+  assert.equal(early.closed(), CLOSE_CODES.malformed);
+});
+
+test('Editing pings every connection, and closes one that does not answer before the next ping, whose collaborator leaves the presence', async () => {
+  await app.close();
+  app = Fastify();
+  registerSessions(app, fakes.sessions(), { ...SESSION_LIMITS, ping: 50 });
+  base = (await app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http/, 'ws');
+  const partition = await proxy(base);
+  try {
+    const alice = await joined(ALICE);
+    const bob = await joined(BOB, undefined, partition.url.replace(/\/$/, ''));
+    await alice.until(() => alice.presences.length === 2);
+
+    // Node.js answers the pings by itself, as a browser does: through a frozen proxy they get no answer.
+    partition.freeze();
+    await alice.until(() => alice.presences.length === 3);
+    assert.deepEqual(alice.presences.at(-1), [ALICE]);
+    await sleep(200);
+    assert.equal(alice.closed(), undefined, 'a client that answers stays');
+    assert.deepEqual(alice.presences.at(-1), [ALICE]);
+    bob.close();
+  } finally {
+    await partition.close();
+  }
 });
 
 test('the upgrade of a request without a user or with a page that is no UUID is refused with a Problem', async () => {

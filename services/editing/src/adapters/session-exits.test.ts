@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer, connect, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,40 +10,12 @@ import { EditingSessions, type CloseReason, type Connection } from '../app/sessi
 import { createTestDatabase } from './database-fixture.ts';
 import { eventually } from './kafka-fixture.ts';
 import { migrate } from './postgres.ts';
+import { proxy } from './proxy-fixture.ts';
 import { createAccessCopy, createAccessLookup } from './roles.ts';
 import { createSessionExits, LISTENER_TIMING, listenSessionExits, type ListenerTiming } from './session-exits.ts';
 
 // Integration test against a real PostgreSQL: TEST_DATABASE_URL names a server where it may create and drop a database.
 const server = process.env.TEST_DATABASE_URL;
-
-// A TCP proxy in front of PostgreSQL that can stop passing bytes without closing anything, as a silent network partition does: then it does not even close its side of a connection the other side closes.
-async function proxy(target: string) {
-  const { hostname, port } = new URL(target);
-  const sockets = new Set<Socket>();
-  let frozen = false;
-  const server = createServer({ allowHalfOpen: true }, (client) => {
-    const upstream = connect({ port: Number(port || 5432), host: hostname, allowHalfOpen: true });
-    for (const [from, to] of [[client, upstream], [upstream, client]] as const) {
-      sockets.add(from);
-      from.on('data', (chunk) => void (frozen || to.write(chunk)));
-      from.on('end', () => void (frozen || to.end()));
-      from.on('error', () => {});
-      from.on('close', () => to.destroy());
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const url = new URL(target);
-  url.host = `127.0.0.1:${(server.address() as { port: number }).port}`;
-  return {
-    url: url.href,
-    freeze: () => void (frozen = true),
-    thaw: () => void (frozen = false),
-    close: async () => {
-      for (const socket of sockets) socket.destroy();
-      await new Promise((resolve) => server.close(resolve));
-    },
-  };
-}
 
 // A connection that remembers why it was closed.
 function connection(): Connection & { closed?: CloseReason } {

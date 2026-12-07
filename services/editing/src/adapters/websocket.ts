@@ -1,5 +1,5 @@
 import websocket from '@fastify/websocket';
-import { CLOSE_CODES, decodeClientMessage, encodeServerMessage, UnsupportedVersionError, type ClientMessage, type ServerMessage } from '@gotion/crdt';
+import { CLOSE_CODES, decodeClientMessage, encodeServerMessage, MAX_MESSAGE_BYTES, UnsupportedVersionError, type ClientMessage, type ServerMessage } from '@gotion/crdt';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { Connection, EditingSessions, Participant } from '../app/session.ts';
@@ -11,14 +11,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * The bounds of a session: the largest message Editing reads and what may wait to be sent to a
  * client, in bytes, and the operations that may wait in the queue of a page, which also bounds the
- * messages that wait on one connection. Past any of them Editing closes the connection.
+ * messages that wait on one connection. Past any of them Editing closes the connection. Editing also
+ * sends a ping of the WebSocket protocol every `ping` milliseconds, and closes a connection that has
+ * not answered the last one when the next is due.
  */
-export type SessionLimits = { maxPayload: number; maxBuffered: number; maxWaiting: number };
+export type SessionLimits = { maxPayload: number; maxBuffered: number; maxWaiting: number; ping: number };
 
-export const SESSION_LIMITS: SessionLimits = { maxPayload: 1024 * 1024, maxBuffered: 1024 * 1024, maxWaiting: 1000 };
+export const SESSION_LIMITS: SessionLimits = { maxPayload: MAX_MESSAGE_BYTES, maxBuffered: 1024 * 1024, maxWaiting: 1000, ping: 15_000 };
 
 /** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. */
-export function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void } {
+export function connectionOf(socket: WebSocket, maxBuffered: number): Connection & { close(reason: keyof typeof CLOSE_CODES): void; pong(): void } {
   const close = (reason: keyof typeof CLOSE_CODES) => socket.close(CLOSE_CODES[reason]);
   // The bytes of the answer to Join session not written yet: they do not count against maxBuffered.
   let answer = 0;
@@ -48,6 +50,7 @@ export function connectionOf(socket: WebSocket, maxBuffered: number): Connection
     relayed: (seq, operation) => send({ type: 'relayed', seq, operation }),
     refused: (ids, reason) => send({ type: 'refused', ids, reason }),
     presence: (collaborators) => send({ type: 'presence', collaborators }),
+    pong: () => send({ type: 'pong' }),
     close,
   };
 }
@@ -56,7 +59,7 @@ export function connectionOf(socket: WebSocket, maxBuffered: number): Connection
  * The WebSocket of the session of a page, `/v1/pages/{pageId}/session`, which the API gateway
  * forwards with the signed-in user in `X-User-Id`: one per client and open page. The first message
  * is Join session, and only the first; then Submit edit and Leave session, each handled once the
- * one before it has been, in the order they arrive.
+ * one before it has been, in the order they arrive, and Ping, answered at once.
  */
 export function registerSessions(app: FastifyInstance, sessions: EditingSessions, limits: SessionLimits = SESSION_LIMITS): void {
   void app.register(websocket, { options: { maxPayload: limits.maxPayload } });
@@ -80,6 +83,7 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
         let participant: Participant | undefined;
         let steps: Promise<unknown> = Promise.resolve();
         let waiting = 0;
+        let first = true;
         const then = (step: () => unknown) => {
           steps = steps.then(step).catch((err: unknown) => {
             request.log.error({ err, page }, 'the session of a connection failed');
@@ -87,20 +91,34 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
           });
         };
 
+        // A collaborator whose connection went silent, as in a partition, leaves as when its socket
+        // closes; the browser answers these pings by itself, also in a tab in the background.
+        let answered = true;
+        socket.on('pong', () => (answered = true));
+        const pinging = setInterval(() => {
+          if (!answered) return socket.terminate();
+          answered = false;
+          socket.ping();
+        }, limits.ping);
+
         // Attached at once, so no message is lost while an earlier one is handled.
         socket.on('message', (data, isBinary) => {
+          let message: ClientMessage | Error;
+          try {
+            if (isBinary) throw new TypeError('a message of the session is text');
+            message = decodeClientMessage(String(data));
+          } catch (err) {
+            message = err instanceof Error ? err : new Error(String(err));
+          }
+          // Before the messages that wait: the client tells a silent connection by how soon its ping is answered.
+          if (!first && !(message instanceof Error) && message.type === 'ping') return connection.pong();
+          first = false;
           // The messages wait here while Join session or the role of an earlier operation is asked.
           if (++waiting > limits.maxWaiting) return connection.close('unavailable');
           then(async () => {
             waiting--;
             if (socket.readyState !== socket.OPEN) return;
-            let message: ClientMessage;
-            try {
-              if (isBinary) throw new TypeError('a message of the session is text');
-              message = decodeClientMessage(String(data));
-            } catch (err) {
-              return connection.close(err instanceof UnsupportedVersionError ? 'unsupportedVersion' : 'malformed');
-            }
+            if (message instanceof Error) return connection.close(message instanceof UnsupportedVersionError ? 'unsupportedVersion' : 'malformed');
             if (!joined) {
               if (message.type !== 'joinSession') return connection.close('malformed');
               joined = true;
@@ -109,7 +127,7 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
               connection.close('malformed');
             } else if (message.type === 'submitEdit') {
               await participant.submit(message.operation);
-            } else {
+            } else if (message.type === 'leaveSession') {
               const leaving = participant;
               participant = undefined;
               // The operations submitted before Leave session get their ack before the connection closes.
@@ -118,7 +136,10 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
             }
           });
         });
-        socket.on('close', () => then(() => participant?.leave()));
+        socket.on('close', () => {
+          clearInterval(pinging);
+          then(() => participant?.leave());
+        });
       },
     );
   });
