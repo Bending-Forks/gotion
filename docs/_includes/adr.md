@@ -136,7 +136,7 @@ keystroke, against the 500 ms (p95) of QA-01.
 
 **Decision.** We will acknowledge an operation only once it is appended to a durable log:
 
-- Editing checks the operation and applies it to the page block tree in one step, appends it to the log of the session of its page, and only then acknowledges it to its author and relays it to the other collaborators; when the append fails, Editing discards the tree in memory and rebuilds it from the log;
+- Editing checks the operation and applies it to the page block tree in one step, appends it to the log of the session of its page, and only then acknowledges it to its author and relays it to the other collaborators; when the append fails, Editing discards the tree in memory and rebuilds it from the log. An insertion of a page block also waits, after the append, for its sub-page to be stored, so that whoever learns of the page block can open its sub-page ([Page](#page));
 - the log is the Event Sourcing of Editing: after a restart Editing replays it onto the tree
   from the last snapshot;
 - the instant of the ack is when Editing sends it, once the append has committed, and the relays to the other collaborators leave at that same instant: there the interval of QA-01 ends and the one of QA-02 starts. Taking instead the instant the author receives it would start QA-02 on the client of the author, which gets the ack in no fixed order with the others getting the relays. Since the clocks of the clients and of Editing differ, each interval is timed on one clock, in a way that errs on the long side ([Observability](#observability));
@@ -144,7 +144,7 @@ keystroke, against the 500 ms (p95) of QA-01.
 
 **Consequences.** On the good side:
 
-- One append per operation is the cheapest durable write, so the ack stays within QA-01.
+- One append per operation is the cheapest durable write, so the ack stays within QA-01. An insertion of a page block adds a lookup and an insertion of its sub-page before its ack; the characters that QA-01 times never wait for them.
 - No acknowledged edit is lost in a crash (QA-04): what the tree misses is still in the log.
 - Replaying the same order of operations keeps every replica converging (QA-05).
 - The log also feeds the snapshot for a collaborator who joins late, one of the bad sides of
