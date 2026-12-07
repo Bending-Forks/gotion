@@ -209,3 +209,20 @@ test('a backlog longer than the queue of the page in Editing reaches the log aft
     await partition.close();
   }
 });
+
+test('a client that leaves with a backlog longer than the queue of the page sends it a few operations at a time before Leave session: every operation reaches the log', async () => {
+  fakes.ports.maxWaiting = 5;
+  const alice = await client(ALICE, base, 3);
+  alice.block();
+  await until('the block is in the log', () => fakes.entries.length === 1);
+
+  fakes.control.hold = true;
+  for (let typed = 0; typed < 20; typed++) alice.type(String(typed % 10));
+  alice.session.leave();
+  for (let waited = 0; fakes.entries.length < 21; waited += 5) {
+    if (waited > 5000) assert.fail(`${fakes.entries.length} operations in the log`);
+    fakes.control.release();
+    await sleep(5);
+  }
+  inTheLog(alice.made);
+});

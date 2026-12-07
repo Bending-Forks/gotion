@@ -102,6 +102,10 @@ export class Session {
   #pending: Operation[] = []
   /** How many of the first pending operations went on this connection. */
   #sent = 0
+  /** The seq of a resumed rejoin, which the relays reach before the operations without an ack go again. */
+  #catchUp = 0
+  /** Whether the user left, and the session only sends what still waits before Leave session. */
+  #leaving = false
   #view: View | null = null
   /** The operations of the user too long to send, and those that build on them, until they are taken back. */
   #unsent: Operation[] = []
@@ -151,24 +155,22 @@ export class Session {
     }
   }
 
-  /** Leaves the session: Editing closes the connection once the operations submitted before have their ack. */
+  /**
+   * Leaves the session: the operations still waiting for their turn go as the acks come, then Leave session, and Editing
+   * closes the connection once they all have their ack. The session ends at once; if the connection fails meanwhile, it
+   * is not joined again, and what has no ack is lost.
+   */
   leave(): void {
     if (this.#state.status === 'ended') {
       return
     }
-    const socket = this.#socket
-    const joined = this.#joined
-    // ponytail: what waits for its turn goes at once, so a backlog longer than the queue of the page in Editing is lost; wait for the acks before Leave session if that matters
-    const waiting = this.#pending.slice(this.#sent).filter((operation) => !this.#unsent.includes(operation))
-    this.#end('left', !joined)
-    if (socket !== null && joined) {
-      for (const operation of waiting) {
-        socket.send(encodeClientMessage({ type: 'submitEdit', operation }))
-      }
-      socket.send(encodeClientMessage({ type: 'leaveSession' }))
-      // In case Editing never answers, as when the connection went silent
-      setTimeout(() => socket.close(), this.#timing.deadline)
+    if (!this.#joined) {
+      return this.#end('left')
     }
+    this.#leaving = true
+    this.#view = null
+    this.#set({ status: 'ended', end: 'left' })
+    this.#pump()
   }
 
   #open(): void {
@@ -225,7 +227,9 @@ export class Session {
         this.#attempt = 0
         this.#joined = true
         if (message.snapshot === undefined) {
-          // Resumed: what came after the seq of the rejoin follows as relays, and Editing acknowledges again what it already holds
+          // Resumed: what came after the seq of the rejoin follows as relays, which acknowledge the operations of the replica
+          // they hold; the others go again after them, and Editing acknowledges again what it already holds
+          this.#catchUp = message.seq
           this.#set({ status: 'joined' })
           this.#pump()
           return
@@ -236,6 +240,7 @@ export class Session {
           replica.apply(operation)
         }
         this.#seq = message.seq
+        this.#catchUp = 0
         this.#pending = []
         this.#unsent = []
         this.#waiting = []
@@ -258,6 +263,7 @@ export class Session {
         } else {
           this.#view.receive([operation])
         }
+        this.#pump()
         return
       }
       case 'refused':
@@ -296,13 +302,22 @@ export class Session {
 
   /** Sends the pending operations whose turn came, up to the operations in flight, stopping at one too long to send. */
   #pump(): void {
-    while (this.#joined && this.#sent < Math.min(this.#inFlight, this.#pending.length)) {
+    if (!this.#joined || this.#seq < this.#catchUp) {
+      return
+    }
+    while (this.#sent < Math.min(this.#inFlight, this.#pending.length)) {
       const operation = this.#pending[this.#sent]!
       if (this.#unsent.includes(operation)) {
         return
       }
       this.#send({ type: 'submitEdit', operation })
       this.#sent++
+    }
+    if (this.#leaving && this.#sent === this.#pending.length) {
+      this.#send({ type: 'leaveSession' })
+      this.#leaving = false
+      // In case Editing never closes the connection
+      this.#after(this.#timing.deadline, () => this.#disconnect(true))
     }
   }
 
@@ -336,6 +351,10 @@ export class Session {
   }
 
   #closed(code: number): void {
+    if (this.#state.status === 'ended') {
+      // The user left, and Editing closed after Leave session or the connection failed meanwhile
+      return this.#disconnect(false)
+    }
     switch (code) {
       case CLOSE_CODES.unavailable:
         return this.#retry()
@@ -347,7 +366,7 @@ export class Session {
         return this.#end('unsupportedVersion')
     }
     // Any other code of Gotion, known or not, as malformed; a close without one, such as Editing stopping or the network,
-    // as unavailable, 1000 included, since Editing sends it only after Leave session, which no longer listens
+    // as unavailable, 1000 included, since Editing sends it only after Leave session
     if (code >= 4000 && code <= 4999) {
       return this.#end('malformed')
     }
@@ -356,6 +375,9 @@ export class Session {
 
   /** Gives the connection up, and joins again after the backoff: the page is read-only meanwhile. */
   #retry(): void {
+    if (this.#state.status === 'ended') {
+      return this.#disconnect(true)
+    }
     this.#disconnect(true)
     this.#set({ status: 'reconnecting', understood: false })
     this.#after(backoff(this.#attempt++, this.#timing, this.#random), () => this.#open())
@@ -363,7 +385,9 @@ export class Session {
 
   #end(end: SessionEnd, close = true): void {
     this.#disconnect(close)
-    this.#set({ status: 'ended', end })
+    if (this.#state.status !== 'ended') {
+      this.#set({ status: 'ended', end })
+    }
   }
 
   /** Stops the timers and stops listening to the socket, which is closed if `close`. */

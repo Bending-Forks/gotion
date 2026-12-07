@@ -247,20 +247,28 @@ test('at most 100 operations of the user wait for their ack at once: the others 
   last().drop()
   vi.advanceTimersByTime(500)
   last().open()
-  last().receive({ type: 'sessionJoined', replica: 2, seq: 12 })
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 10 })
   expect(submitted()).toEqual(made.slice(10, 110))
   last().receive({ type: 'refused', ids: [made[10]!.id], reason: 'invalid' })
-  last().receive({ type: 'relayed', seq: 13, operation: made[11]! })
+  last().receive({ type: 'relayed', seq: 11, operation: made[11]! })
   expect(submitted()).toEqual(made.slice(10, 112))
 })
 
-test('leaving sends what still waits for its turn before Leave session', () => {
+test('leaving sends what still waits for its turn as the acks come, and only then Leave session', () => {
   const session = joined()
   const v = view(session)
   const made = Array.from({ length: 101 }, () => v.block())
   expect(last().messages()).toHaveLength(101)
   session.leave()
+  expect(session.state).toMatchObject({ status: 'ended', end: 'left' })
+  expect(last().messages()).toHaveLength(101)
+
+  last().receive({ type: 'ack', id: made[0]!.id, seq: 1 })
   expect(last().messages().slice(-2)).toEqual([{ type: 'submitEdit', operation: made[100] }, { type: 'leaveSession' }])
+  // A connection that drops meanwhile is not joined again
+  last().drop()
+  vi.advanceTimersByTime(60_000)
+  expect(sockets).toHaveLength(1)
 })
 
 test('a connection that drops is joined again after the backoff with the number and the last seq, and the operations without an ack are submitted again', () => {
@@ -291,6 +299,24 @@ test('a connection that drops is joined again after the backoff with the number 
   last().receive({ type: 'sessionJoined', replica: 2, seq: 4 })
   expect(last().messages()).toEqual([{ type: 'joinSession', version, rejoin: { replica: 2, seq: 4 } }])
   expect(v.received).toEqual([theirs(5)])
+})
+
+test('a resumed rejoin submits again only once the relays up to the seq of Session Joined came, and not what they acknowledge', () => {
+  const session = joined()
+  const v = view(session)
+  const first = v.block()
+  const second = v.block()
+  last().drop()
+  vi.advanceTimersByTime(500)
+  last().open()
+
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 2 })
+  last().receive({ type: 'relayed', seq: 1, operation: first })
+  expect(last().messages()).toEqual([{ type: 'joinSession', version, rejoin: { replica: 2, seq: 0 } }])
+  last().receive({ type: 'relayed', seq: 2, operation: theirs(1) })
+
+  expect(last().messages().slice(1)).toEqual([{ type: 'submitEdit', operation: second }])
+  expect(v.received).toEqual([theirs(1)])
 })
 
 test('the backoff grows with each failed attempt, and starts again from the first after a join', () => {
@@ -362,14 +388,25 @@ test('a ping goes every 5 s, and a connection with no message from Editing withi
   expect(session.state.status).toBe('reconnecting')
 })
 
-test('a ping whose timer fires late, as in a tab in the background, does not count a connection that answered as dead', () => {
-  joined()
-  vi.advanceTimersByTime(5000)
-  last().receive({ type: 'pong' })
-  // The deadline of the ping fires only now, a minute later, as Chrome fires the timers of a tab in the background
-  vi.setSystemTime(Date.now() + 60_000)
-  vi.advanceTimersByTime(10_000)
-  expect(sockets).toHaveLength(1)
+test('pings whose timers fire late, as in a tab in the background, do not count a connection that answers as dead', () => {
+  const session = joined()
+  const socket = last()
+  // Chrome fires the timers of a tab in the background up to a minute late: the pings and their deadlines alike
+  const schedule = globalThis.setTimeout
+  vi.stubGlobal('setTimeout', (handler: () => void, wait = 0) => schedule(handler, wait + 55_000))
+  try {
+    let answered = 0
+    for (let second = 0; second < 300; second++) {
+      vi.advanceTimersByTime(1000)
+      const pings = socket.sent.filter((message) => message.type === 'ping').length
+      for (; answered < pings; answered++) socket.receive({ type: 'pong' })
+    }
+    expect(answered).toBeGreaterThan(3)
+    expect(socket.closed).toBe(false)
+    expect(session.state.status).toBe('joined')
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
 
 test('a clock that steps back after the last message does not keep a silent connection alive', () => {
