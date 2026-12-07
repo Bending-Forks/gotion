@@ -1,0 +1,366 @@
+import {
+  CLOSE_CODES,
+  decodeClientMessage,
+  encodeServerMessage,
+  MAX_MESSAGE_BYTES,
+  PROTOCOL_VERSION as version,
+  type ClientMessage,
+  type Id,
+  type InsertBlock,
+  type InsertText,
+  type Operation,
+  type ServerMessage,
+} from '@gotion/crdt'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { backoff, Session, SESSION_TIMING, type View } from './session'
+
+/** A WebSocket the test drives: it opens, delivers messages and closes when told, and records what the session sends. */
+class FakeSocket {
+  onopen: (() => void) | null = null
+  onmessage: ((event: { data: string }) => void) | null = null
+  onclose: ((event: { code: number }) => void) | null = null
+  readonly sent: ClientMessage[] = []
+  closed = false
+  readonly url: string
+
+  constructor(url: string) {
+    this.url = url
+  }
+
+  send(data: string) {
+    this.sent.push(decodeClientMessage(data))
+  }
+
+  close() {
+    this.closed = true
+  }
+
+  open() {
+    this.onopen?.()
+  }
+
+  receive(message: ServerMessage) {
+    this.onmessage?.({ data: encodeServerMessage(message) })
+  }
+
+  drop(code = 1006) {
+    this.onclose?.({ code })
+  }
+
+  /** What the session sent, pings left out. */
+  messages() {
+    return this.sent.filter((message) => message.type !== 'ping')
+  }
+}
+
+let sockets: FakeSocket[]
+let random: number
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  sockets = []
+  random = 1
+})
+afterEach(() => vi.useRealTimers())
+
+const URL = 'ws://gotion.test/v1/pages/p/session'
+
+function start() {
+  return new Session(URL, {
+    connect: (url) => {
+      const socket = new FakeSocket(url)
+      sockets.push(socket)
+      return socket as unknown as WebSocket
+    },
+    random: () => random,
+  })
+}
+
+const last = () => sockets.at(-1)!
+
+/** A view that applies what it is given to the replica of the session, as the adapter does, and records it. */
+function view(session: Session) {
+  const replica = session.state.page!.replica
+  const received: Operation[] = []
+  const withdrawn: Operation[][] = []
+  const shown: View = {
+    receive: (operations) => {
+      operations.forEach((operation) => replica.apply(operation))
+      received.push(...operations)
+    },
+    withdraw: (operations) => {
+      replica.withdraw(operations)
+      withdrawn.push([...operations])
+    },
+  }
+  const handle = session.attach(shown)
+  /** Makes an operation on the replica, as the adapter does, and submits it. */
+  const make = <T extends Operation>(build: (id: Id) => T): T => {
+    const operation = build({ replica: session.state.page!.number, counter: replica.counter + 1 })
+    replica.apply(operation)
+    handle.submit([operation])
+    return operation
+  }
+  return {
+    replica,
+    received,
+    withdrawn,
+    handle,
+    block: () => make((id): InsertBlock => ({ type: 'insertBlock', version, id, at: replica.positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } })),
+    type: (after: Id, text: string) => make((id): InsertText => ({ type: 'insertText', version, id, at: replica.positionAfter(after), text })),
+  }
+}
+
+/** An operation of replica 9, another collaborator. */
+const theirs = (counter: number): InsertBlock => ({
+  type: 'insertBlock',
+  version,
+  id: { replica: 9, counter },
+  at: { parent: null, side: 'right' },
+  place: { parent: null, key: 'a0' },
+  content: { type: 'text' },
+})
+
+/** A session joined as replica 2 of a page that holds `snapshot`. */
+function joined(snapshot: Operation[] = []) {
+  const session = start()
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: snapshot.length, snapshot: { operations: snapshot } })
+  return session
+}
+
+test('the wait before each attempt is random, between 0 and a bound that doubles from 0.5 s up to 10 s', () => {
+  expect([0, 1, 2, 3, 4, 5, 6, 50].map((attempt) => backoff(attempt, SESSION_TIMING, () => 1))).toEqual([500, 1000, 2000, 4000, 8000, 10_000, 10_000, 10_000])
+  expect(backoff(3, SESSION_TIMING, () => 0)).toBe(0)
+  expect(backoff(3, SESSION_TIMING, () => 0.25)).toBe(1000)
+})
+
+test('the session joins the page on its WebSocket, and its replica starts from the snapshot', () => {
+  const session = start()
+  expect(last().url).toBe(URL)
+  expect(session.state.status).toBe('connecting')
+  last().open()
+  expect(last().messages()).toEqual([{ type: 'joinSession', version }])
+
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 1, snapshot: { operations: [theirs(1)] } })
+
+  expect(session.state).toMatchObject({ status: 'joined', page: { number: 2 } })
+  expect(session.state.page!.replica.present()).toEqual([{ replica: 9, counter: 1 }])
+})
+
+test('the operations of the user go to Editing, and those of the others to the view, also those that came before it was attached', () => {
+  const session = joined()
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+  const v = view(session)
+  expect(v.received).toEqual([theirs(1)])
+
+  const mine = v.block()
+  last().receive({ type: 'relayed', seq: 2, operation: theirs(3) })
+
+  expect(last().messages().slice(1)).toEqual([{ type: 'submitEdit', operation: mine }])
+  expect(v.received).toEqual([theirs(1), theirs(3)])
+})
+
+test('the users of the last Presence are the collaborators', () => {
+  const session = joined()
+  last().receive({ type: 'presence', collaborators: ['alice', 'bob'] })
+  expect(session.state.collaborators).toEqual(['alice', 'bob'])
+})
+
+test('a refusal takes back the refused operation and the operations of the user without an ack that build on it, also through others', () => {
+  const session = joined()
+  const v = view(session)
+  const kept = v.block()
+  const refused = v.block()
+  const word = v.type(refused.id, 'ab')
+  const more = v.type({ replica: 2, counter: word.id.counter + 1 }, 'c')
+  last().receive({ type: 'ack', id: kept.id, seq: 1 })
+
+  last().receive({ type: 'refused', ids: [refused.id], reason: 'invalid' })
+  // Editing refuses on its own the operations that build on a refused one; the replica no longer holds them.
+  last().receive({ type: 'refused', ids: [word.id], reason: 'invalid' })
+
+  expect(v.withdrawn).toEqual([[refused, word, more]])
+  expect(v.replica.present()).toEqual([kept.id])
+})
+
+test('an operation longer than Editing reads is taken back as refused, with those that build on it, and never sent', () => {
+  const session = joined()
+  const v = view(session)
+  const block = v.block()
+  // Four bytes each in UTF-8, so the operation holds fewer characters than its bytes
+  const long = v.type(block.id, '😀'.repeat(MAX_MESSAGE_BYTES / 4))
+  const after = v.type({ replica: 2, counter: long.id.counter + MAX_MESSAGE_BYTES / 4 - 1 }, 'b')
+  const other = v.block()
+
+  expect(last().messages().slice(1)).toEqual([
+    { type: 'submitEdit', operation: block },
+    { type: 'submitEdit', operation: other },
+  ])
+  return Promise.resolve().then(() => {
+    expect(v.withdrawn).toEqual([[long, after]])
+  })
+})
+
+test('a connection that drops is joined again after the backoff with the number and the last seq, and the operations without an ack are submitted again', () => {
+  const session = joined([theirs(1)])
+  const v = view(session)
+  const acked = v.block()
+  const unacked = v.block()
+  last().receive({ type: 'ack', id: acked.id, seq: 2 })
+  last().receive({ type: 'relayed', seq: 3, operation: theirs(5) })
+
+  last().drop()
+  expect(session.state.status).toBe('reconnecting')
+  expect(sockets).toHaveLength(1)
+  vi.advanceTimersByTime(500)
+  expect(sockets).toHaveLength(2)
+  last().open()
+  expect(last().messages()).toEqual([{ type: 'joinSession', version, rejoin: { replica: 2, seq: 3 } }])
+
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 3 })
+  expect(session.state.status).toBe('joined')
+  expect(last().messages().slice(1)).toEqual([{ type: 'submitEdit', operation: unacked }])
+
+  // Its own operation relayed after the rejoin is its ack: it goes to no view, and is not submitted again after the next rejoin
+  last().receive({ type: 'relayed', seq: 4, operation: unacked })
+  last().drop(CLOSE_CODES.unavailable)
+  vi.advanceTimersByTime(500)
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 4 })
+  expect(last().messages()).toEqual([{ type: 'joinSession', version, rejoin: { replica: 2, seq: 4 } }])
+  expect(v.received).toEqual([theirs(5)])
+})
+
+test('the backoff grows with each failed attempt, and starts again from the first after a join', () => {
+  joined()
+  const waits: number[] = []
+  const wait = () => {
+    const before = sockets.length
+    let waited = 0
+    while (sockets.length === before) {
+      vi.advanceTimersByTime(100)
+      waited += 100
+    }
+    waits.push(waited)
+  }
+  for (let attempt = 0; attempt < 7; attempt++) {
+    last().drop()
+    wait()
+  }
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0 })
+  last().drop()
+  wait()
+
+  expect(waits).toEqual([500, 1000, 2000, 4000, 8000, 10_000, 10_000, 500])
+})
+
+test('an editor waiting to join again shows nothing new, and a rejoin Editing does not resume starts a new page from the snapshot', () => {
+  const session = joined()
+  const v = view(session)
+  v.block()
+  const first = session.state.page
+  last().drop()
+  vi.advanceTimersByTime(500)
+  last().open()
+
+  last().receive({ type: 'sessionJoined', replica: 3, seq: 1, snapshot: { operations: [theirs(1)] } })
+
+  expect(session.state.page).not.toBe(first)
+  expect(session.state.page).toMatchObject({ number: 3 })
+  expect(session.state.page!.replica.present()).toEqual([{ replica: 9, counter: 1 }])
+  // The old view is detached: what it submits now goes nowhere, and the new page reaches only a new view
+  v.block()
+  last().receive({ type: 'relayed', seq: 2, operation: theirs(2) })
+  expect(last().messages()).toEqual([{ type: 'joinSession', version, rejoin: { replica: 2, seq: 0 } }])
+  expect(v.received).toEqual([])
+  expect(view(session).received).toEqual([theirs(2)])
+})
+
+test('a ping goes every 5 s, and a connection with no message from Editing within 10 s of a ping is closed and joined again', () => {
+  const session = joined()
+  const pings = () => last().sent.filter((message) => message.type === 'ping').length
+  for (let second = 0; second < 60; second++) {
+    vi.advanceTimersByTime(1000)
+    if (second % 5 === 4) last().receive({ type: 'pong' })
+  }
+  expect(pings()).toBe(12)
+  expect(sockets).toHaveLength(1)
+
+  const silent = last()
+  vi.advanceTimersByTime(14_999)
+  expect(silent.closed).toBe(false)
+  vi.advanceTimersByTime(1)
+  expect(silent.closed).toBe(true)
+  expect(session.state.status).toBe('reconnecting')
+  vi.advanceTimersByTime(500)
+  expect(sockets).toHaveLength(2)
+  // What the dead socket reports later changes nothing
+  silent.drop(CLOSE_CODES.forbidden)
+  expect(session.state.status).toBe('reconnecting')
+})
+
+test('a ping whose timer fires late, as in a tab in the background, does not count a connection that answered as dead', () => {
+  joined()
+  vi.advanceTimersByTime(5000)
+  last().receive({ type: 'pong' })
+  // The deadline of the ping fires only now, a minute later, as Chrome fires the timers of a tab in the background
+  vi.setSystemTime(Date.now() + 60_000)
+  vi.advanceTimersByTime(10_000)
+  expect(sockets).toHaveLength(1)
+})
+
+test('a connection that does not open within 10 s is given up and tried again', () => {
+  const session = start()
+  vi.advanceTimersByTime(10_000)
+  expect(sockets[0]!.closed).toBe(true)
+  expect(session.state.status).toBe('reconnecting')
+  vi.advanceTimersByTime(500)
+  expect(sockets).toHaveLength(2)
+})
+
+test.each([
+  [CLOSE_CODES.forbidden, 'forbidden'],
+  [CLOSE_CODES.replaced, 'replaced'],
+  [CLOSE_CODES.malformed, 'malformed'],
+  [CLOSE_CODES.unsupportedVersion, 'unsupportedVersion'],
+  [4999, 'malformed'],
+  [1000, 'left'],
+] as const)('a close with %i ends the session for good: %s', (code, end) => {
+  const session = joined()
+  last().drop(code)
+  vi.advanceTimersByTime(60_000)
+  expect(session.state).toMatchObject({ status: 'ended', end })
+  expect(sockets).toHaveLength(1)
+})
+
+test('Session Closed ends the session, and a message Editing does not speak ends it to reload', () => {
+  const closed = joined()
+  last().receive({ type: 'sessionClosed' })
+  expect(closed.state).toMatchObject({ status: 'ended', end: 'closed' })
+  expect(last().closed).toBe(true)
+
+  const garbled = joined()
+  last().onmessage?.({ data: '{"type":"later"}' })
+  expect(garbled.state).toMatchObject({ status: 'ended', end: 'malformed' })
+  vi.advanceTimersByTime(60_000)
+  expect(sockets).toHaveLength(2)
+})
+
+test('leaving sends Leave session and lets Editing close the connection, which is then not joined again', () => {
+  const session = joined()
+  const socket = last()
+  session.leave()
+  expect(socket.messages().at(-1)).toEqual({ type: 'leaveSession' })
+  expect(session.state).toMatchObject({ status: 'ended', end: 'left' })
+  expect(socket.closed).toBe(false)
+  vi.advanceTimersByTime(10_000)
+  expect(socket.closed).toBe(true)
+  expect(sockets).toHaveLength(1)
+
+  const waiting = start()
+  waiting.leave()
+  expect(last().closed).toBe(true)
+  expect(last().sent).toEqual([])
+})
