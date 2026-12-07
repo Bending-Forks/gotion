@@ -417,7 +417,7 @@ describe('Page Block Tree, the events it derives from the effect of an operation
     );
   });
 
-  test('the page blocks of the tree are those it still holds, which deleting the tree lists in Block Tree Deleted', () => {
+  test('the page blocks of the tree are those it still holds, which deleting the tree lists in Block Tree Deleted, apart from those it deleted', () => {
     const p = page(['red', 'green']);
     const kept = p.alice.insertBlock(p.end('red'), { parent: null, key: keyBetween('a0', 'a1') }, pageBlock(SUB));
     const gone = p.alice.insertBlock(p.end('green'), { parent: p.block('green'), key: 'a0' }, pageBlock(OTHER_SUB));
@@ -426,6 +426,7 @@ describe('Page Block Tree, the events it derives from the effect of an operation
     }
 
     assert.deepEqual(p.tree.pageBlocks(), [{ blockId: kept.id, subPage: SUB }]);
+    assert.deepEqual(p.tree.deletedPageBlocks(), [{ blockId: gone.id, subPage: OTHER_SUB }]);
     assert.deepEqual(p.tree.delete(), { pageId: PAGE, pageBlocks: [{ blockId: kept.id, subPage: SUB }] });
   });
 });

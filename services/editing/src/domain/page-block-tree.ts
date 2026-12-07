@@ -108,8 +108,17 @@ export class PageBlockTree {
 
   /** The page blocks the page holds, each with its sub-page. */
   pageBlocks(): PageBlock[] {
+    return this.#pageBlocksHeld(true);
+  }
+
+  /** The page blocks the page held and has deleted since, each with its sub-page. */
+  deletedPageBlocks(): PageBlock[] {
+    return this.#pageBlocksHeld(false);
+  }
+
+  #pageBlocksHeld(held: boolean): PageBlock[] {
     const present = new Set(this.#replica.present().map(idKey));
-    return [...this.#pageBlocks.values()].filter((pageBlock) => present.has(idKey(pageBlock.blockId)));
+    return [...this.#pageBlocks.values()].filter((pageBlock) => present.has(idKey(pageBlock.blockId)) === held);
   }
 
   /** Delete block tree: the tree goes with its page, and the page blocks it still holds with it. */

@@ -284,7 +284,9 @@ export class EditingSessions {
   /**
    * Rebuilds the tree of the page from its log, up to the `seq` this instance has reached, then
    * creates the sub-page of any page block that has none, which a failure or a stop between the
-   * append of the page block and the creation of its sub-page left out.
+   * append of the page block and the creation of its sub-page left out, and deletes, outside the
+   * queue, the sub-page of any page block deleted since, which a failure or a stop after the append
+   * of the deletion may have left.
    */
   async #replay(open: OpenPage): Promise<void> {
     const tree = new PageBlockTree(open.session.page);
@@ -294,8 +296,9 @@ export class EditingSessions {
       open.session.record(operation);
     }
     open.tree = tree;
-    // ponytail: one lookup per page block each time a page opens; one query of the sub-pages of the page, on an index of the parent, if pages come to hold many page blocks.
+    // ponytail: one lookup per page block, deleted ones included, each time a page opens; one query of the sub-pages of the page, on an index of the parent, if pages come to hold many page blocks.
     for (const { subPage } of tree.pageBlocks()) await createSubPage(this.#ports.pages, open.page, subPage);
+    for (const { subPage } of tree.deletedPageBlocks()) void this.#deleteSubPage(subPage);
   }
 
   async #join(open: OpenPage, connection: Connection, user: UserId, rejoin: Rejoin | undefined, joining: Joining): Promise<Participant | undefined> {

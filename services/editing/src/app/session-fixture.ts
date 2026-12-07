@@ -69,6 +69,8 @@ export function memoryPorts() {
     hold: false,
     /** Makes the next append fail as if another instance had extended the log. */
     extended: false,
+    /** Makes an append commit and then fail, as when the connection drops before the reply. */
+    lostReply: false,
     /** Holds the creation of every page back until `release`. */
     holdPages: false,
     /** Makes the creation and the removal of a page fail, as if the database were down. */
@@ -109,6 +111,7 @@ export function memoryPorts() {
         claimed.add(operation.content.subPage);
       }
       logOf(page).push({ seq, operation });
+      if (control.lostReply) throw new Error('the connection dropped before the reply');
     },
     after: async (page, seq: Seq) => logOf(page).filter((entry) => entry.seq > seq),
     find: async (page, id) => logOf(page).find((entry) => entry.operation.id.replica === id.replica && entry.operation.id.counter === id.counter),

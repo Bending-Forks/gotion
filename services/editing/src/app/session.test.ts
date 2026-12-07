@@ -414,6 +414,26 @@ describe('Submit edit', () => {
     assert.equal(pageList.some((page) => page.id === SUB), false);
   });
 
+  test('deletes at the next join the sub-page of a page block that the log deleted, as when the reply of the append was lost', async () => {
+    const { sessions, control, pageList, deletedPages } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await settled();
+
+    control.lostReply = true;
+    await alice.participant.submit({ type: 'deleteBlock', version: 2, id: { replica: 1, counter: 2 }, block: { replica: 1, counter: 1 } });
+    await settled();
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+    assert.ok(pageList.some((page) => page.id === SUB));
+
+    control.lostReply = false;
+    await joined(session, ALICE, { replica: 1, seq: 0 });
+    await settled();
+    assert.equal(pageList.some((page) => page.id === SUB), false);
+    assert.deepEqual(deletedPages, [{ pageId: SUB }]);
+  });
+
   test('tries the deletion of a sub-page again every second until it is removed, and no more once the sessions close', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { sessions, control, pageList, deletedPages, failures } = memoryPorts();
