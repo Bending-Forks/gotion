@@ -1214,6 +1214,38 @@ test('a link someone else removes from text across a line break leaves no link i
   expect(e.editor.domElement?.querySelector('a')).toBeNull()
 })
 
+test('a link across a line break stays one link in the editor when someone else changes nothing of it', () => {
+  const p = page('ab\ncd', 'other')
+  const e = open(p.writer, true)
+  e.cursor(p.block('ab\ncd'), 0, 5)
+  e.editor.createLink('https://example.com')
+  e.made()
+  p.writer.type(p.char('other', 4), '!')
+  e.receive()
+  e.cursor(p.block('ab\ncd'), 1)
+  e.editor.deleteLink()
+
+  expect(styled(e.editor.document)).toEqual([[['ab\ncd', {}]], [['other!', {}]]])
+  expect(e.made()).toMatchObject([{ mark: 'link', applied: false }, { mark: 'link', applied: false }])
+})
+
+test('inline code put on bold text takes the bold off in the replica too, so what someone else types right after it has no style', () => {
+  const p = page('Hello world')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello world'), 0, 5)
+  e.press('Mod-b')
+  e.press('Mod-e')
+  expect(e.made()).toMatchObject([
+    { mark: 'bold', applied: true },
+    { mark: 'bold', applied: false },
+    { mark: 'code', applied: true },
+  ])
+  p.writer.type(p.char('Hello world', 4), '!')
+  e.receive()
+
+  expect(styled(e.editor.document)).toEqual([[['Hello', { code: true }], ['! world', {}]]])
+})
+
 test('text someone else types inside a bold run, and a block they insert with styles, show with those styles in the editor', () => {
   const p = page('Hello', 'end')
   p.writer.style('bold', p.char('Hello', 0), p.char('Hello', 4))

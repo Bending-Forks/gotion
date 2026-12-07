@@ -1122,10 +1122,11 @@ function perCharacter(spans: readonly Span[]): Styles[] {
 /**
  * The change of the style `mark` that brings a character with the styles `replica` in the replica to show the styles
  * `editor` it has in the editor, or `null` if it shows them already. Inline code in the editor excludes the other
- * styles, so a character there shows only that one, whatever others the replica gives it.
+ * styles: a character in inline code in both shows only that one, whatever others concurrent marks left in the replica,
+ * while one the user just put in inline code loses there the styles the editor dropped.
  */
 function change(mark: Mark, editor: Styles, replica: Styles): { readonly applied: boolean; readonly url: string | undefined } | null {
-  if ((editor.code === true && mark !== 'code') || editor[mark] === replica[mark]) {
+  if ((editor.code === true && replica.code === true && mark !== 'code') || editor[mark] === replica[mark]) {
     return null
   }
   return { applied: editor[mark] !== undefined, url: mark === 'link' ? editor.link : undefined }
@@ -1184,16 +1185,18 @@ function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void 
     let at = position + 2
     content.forEach((child) => {
       if (!child.isText) {
-        // A line break shows no style, but a link around it would still show
-        if (child.marks.length > 0) {
-          changes.push({ from: at, to: at + child.nodeSize, styles: {}, key: 'line break' })
+        // A line break shows no style, but a link around it does: it keeps the link the text on both sides has, so that
+        // the link stays one, and loses any other
+        const [before, after] = [visible(wanted[index - 1] ?? {}).link, visible(wanted[index + 1] ?? {}).link]
+        const link = before !== undefined && before === after ? before : undefined
+        if (linkOf(child.marks) !== link) {
+          changes.push({ from: at, to: at + child.nodeSize, styles: link === undefined ? {} : { link }, key: 'line break' })
         }
         index++
         at += child.nodeSize
         return
       }
-      const link = child.marks.find((mark) => mark.type.name === 'link')?.attrs['href']
-      const has = styleKey(crdtStyles(Object.fromEntries(child.marks.map((mark) => [mark.type.name, true])), typeof link === 'string' ? link : undefined))
+      const has = styleKey(crdtStyles(Object.fromEntries(child.marks.map((mark) => [mark.type.name, true])), linkOf(child.marks)))
       for (const character of child.text ?? '') {
         const styles = visible(wanted[index] ?? {})
         const key = styleKey(styles)
@@ -1225,6 +1228,12 @@ function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void 
       }
     }
   }
+}
+
+/** The URL of the link among the marks `marks` of the editor, if there is one. */
+function linkOf(marks: readonly Transaction['doc']['marks'][number][]): string | undefined {
+  const href = marks.find((mark) => mark.type.name === 'link')?.attrs['href']
+  return typeof href === 'string' ? href : undefined
 }
 
 /** A key that equal styles share. */
