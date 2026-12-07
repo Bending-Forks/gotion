@@ -47,6 +47,7 @@ export function connectionOf(socket: WebSocket, maxBuffered: number): Connection
     ack: (id, seq) => send({ type: 'ack', id, seq }),
     relayed: (seq, operation) => send({ type: 'relayed', seq, operation }),
     refused: (ids, reason) => send({ type: 'refused', ids, reason }),
+    presence: (collaborators) => send({ type: 'presence', collaborators }),
     close,
   };
 }

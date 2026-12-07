@@ -86,6 +86,11 @@ export class RealTimeEditingSession {
     return [...this.#collaborators.keys()];
   }
 
+  /** The presence: the users who have the page open, each once however many replicas they have in the session, in the order their replicas joined. */
+  presence(): UserId[] {
+    return [...new Set(this.#collaborators.values())];
+  }
+
   /**
    * Whether `operation`, submitted by `replica`, is its next one: it carries the number of the
    * replica and a counter greater than every counter the replica used before. Any other operation

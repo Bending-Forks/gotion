@@ -19,12 +19,17 @@ beforeEach(async () => {
 });
 afterEach(() => app.close());
 
-// A client that records the messages it receives and the code its connection is closed with. The WebSocket of Node.js takes the header that a browser leaves to the gateway.
+// A client that records the messages it receives, the presence apart, and the code its connection is closed with. The WebSocket of Node.js takes the header that a browser leaves to the gateway.
 async function client(user: string, page = PAGE) {
   const socket = new WebSocket(`${base}/v1/pages/${page}/session`, { headers: { 'x-user-id': user } } as unknown as string[]);
   const messages: ServerMessage[] = [];
+  const presences: (readonly string[])[] = [];
   let closed: number | undefined;
-  socket.addEventListener('message', (event) => void messages.push(decodeServerMessage(String(event.data))));
+  socket.addEventListener('message', (event) => {
+    const message = decodeServerMessage(String(event.data));
+    if (message.type === 'presence') presences.push(message.collaborators);
+    else messages.push(message);
+  });
   socket.addEventListener('close', (event) => (closed = event.code));
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve);
@@ -32,10 +37,12 @@ async function client(user: string, page = PAGE) {
   });
   return {
     messages,
+    presences,
     closed: () => closed,
     send: (message: ClientMessage) => socket.send(encodeClientMessage(message)),
     submit: (operation: Operation) => socket.send(encodeClientMessage({ type: 'submitEdit', operation })),
     raw: (data: string) => socket.send(data),
+    close: () => socket.close(),
     async until(done: () => boolean) {
       for (let waited = 0; !done(); waited += 5) {
         if (waited > 2000) assert.fail(`still waiting, with ${JSON.stringify(messages)} and close code ${closed}`);
@@ -75,6 +82,30 @@ test('two clients: each operation is acknowledged to its author and relayed to t
     { type: 'relayed', seq: 2, operation: text(1, 2, { replica: 1, counter: 1 }, 'ciao') },
     { type: 'ack', id: { replica: 2, counter: 6 }, seq: 3 },
   ]);
+});
+
+test('See who has the page open: each client sees the other among the collaborators, until the other leaves', async () => {
+  const alice = await joined(ALICE);
+  await alice.until(() => alice.presences.length === 1);
+  const bob = await joined(BOB);
+  await bob.until(() => bob.presences.length === 1);
+  await alice.until(() => alice.presences.length === 2);
+  assert.deepEqual(alice.presences, [[ALICE], [ALICE, BOB]]);
+  assert.deepEqual(bob.presences, [[ALICE, BOB]]);
+
+  bob.send({ type: 'leaveSession' });
+  await alice.until(() => alice.presences.length === 3);
+  assert.deepEqual(alice.presences.at(-1), [ALICE]);
+});
+
+test('a client whose socket closes without Leave session leaves the presence too', async () => {
+  const alice = await joined(ALICE);
+  const bob = await joined(BOB);
+  await alice.until(() => alice.presences.length === 2);
+
+  bob.close();
+  await alice.until(() => alice.presences.length === 3);
+  assert.deepEqual(alice.presences.at(-1), [ALICE]);
 });
 
 test('a Viewer joins and follows the edits, but its operations are refused', async () => {

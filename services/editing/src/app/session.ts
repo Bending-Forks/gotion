@@ -32,6 +32,8 @@ export interface Connection {
   relayed(seq: Seq, operation: Operation): void;
   /** Operations of the replica that reached neither the log nor another replica: one, and those of the replica waiting in the queue that build on it. */
   refused(ids: readonly Id[], reason: RefusalReason): void;
+  /** The presence: the users who have the page open, whole, each once. */
+  presence(collaborators: readonly UserId[]): void;
   /** Ends the session for this connection. */
   close(reason: CloseReason): void;
 }
@@ -196,11 +198,13 @@ export class EditingSessions {
       return undefined;
     }
     if (!connection.open) return undefined;
+    const present = open.session.presence();
     open.connections.get(replica)?.close('replaced');
     open.connections.set(replica, connection);
     open.session.join(replica, user);
     // A first join gets the operations as its snapshot, a resumed one as relays.
     connection.joined(replica, seq, resumed ? undefined : logged.map((entry) => entry.operation), resumed ? logged : []);
+    this.#present(open, present, connection);
     return this.#participant(open, connection, replica, user);
   }
 
@@ -238,8 +242,10 @@ export class EditingSessions {
       leave: () =>
         this.#enqueue(open, async () => {
           if (open.connections.get(replica) !== connection) return;
+          const present = open.session.presence();
           open.connections.delete(replica);
           open.session.leave(replica);
+          this.#present(open, present);
         }),
     };
   }
@@ -290,9 +296,18 @@ export class EditingSessions {
 
   /** Ends the session for a connection at once: none of its operations still in the queue runs. */
   #end(open: OpenPage, replica: ReplicaId, connection: Connection, reason: CloseReason): void {
+    const present = open.session.presence();
     open.connections.delete(replica);
     open.session.leave(replica);
     connection.close(reason);
+    this.#present(open, present);
+  }
+
+  /** Sends the presence to every replica of the page when it is no longer `before`, and to `joined` whatever it is. It goes through no log: it is not content of the page. */
+  #present(open: OpenPage, before: readonly UserId[], joined?: Connection): void {
+    const now = open.session.presence();
+    const changed = now.length !== before.length || now.some((user) => !before.includes(user));
+    for (const connection of open.connections.values()) if (changed || connection === joined) connection.presence(now);
   }
 
   /** Runs `command` after the commands of the page queued before it; a failure discards the session. Resolves once it has run. */

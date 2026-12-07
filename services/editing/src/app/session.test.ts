@@ -12,9 +12,10 @@ type Message =
   | { type: 'refused'; ids: readonly Id[]; reason: RefusalReason }
   | { type: 'closed'; reason: CloseReason };
 
-// A connection that records what the session sends it; it stays open until the test or the session closes it.
+// A connection that records what the session sends it, the presence apart; it stays open until the test or the session closes it.
 function connection() {
   const messages: Message[] = [];
+  const presences: (readonly string[])[] = [];
   const recorder: Connection & { open: boolean } = {
     open: true,
     joined: (replica, seq, snapshot, missed) => {
@@ -24,12 +25,13 @@ function connection() {
     ack: (id, seq) => void messages.push({ type: 'ack', id, seq }),
     relayed: (seq, operation) => void messages.push({ type: 'relayed', seq, operation }),
     refused: (ids, reason) => void messages.push({ type: 'refused', ids, reason }),
+    presence: (collaborators) => void presences.push([...collaborators]),
     close: (reason) => {
       recorder.open = false;
       messages.push({ type: 'closed', reason });
     },
   };
-  return { connection: recorder, messages, of: <T extends Message['type']>(type: T) => messages.filter((m): m is Extract<Message, { type: T }> => m.type === type) };
+  return { connection: recorder, messages, presences, of: <T extends Message['type']>(type: T) => messages.filter((m): m is Extract<Message, { type: T }> => m.type === type) };
 }
 
 // The commands of a page run one after the other on promises that the fakes settle at once: they are all done once the event loop moves on.
@@ -410,6 +412,51 @@ describe('Submit edit', () => {
     assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'unavailable' });
     control.hold = false;
     control.release();
+  });
+});
+
+describe('Presence', () => {
+  test('a replica gets the presence right after joining, and every replica gets it again whenever the users with the page open change', async () => {
+    const { sessions } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    assert.deepEqual(alice.presences, [[ALICE]]);
+
+    const bob = await joined(session, BOB);
+    assert.deepEqual(bob.presences, [[ALICE, BOB]]);
+    assert.deepEqual(alice.presences.at(-1), [ALICE, BOB]);
+
+    // A second tab of Alice changes nobody's presence but its own.
+    const tab = await joined(session, ALICE);
+    assert.deepEqual(tab.presences, [[ALICE, BOB]]);
+    assert.equal(alice.presences.length, 2);
+    assert.equal(bob.presences.length, 1);
+
+    await bob.participant.leave();
+    assert.deepEqual(alice.presences.at(-1), [ALICE]);
+    assert.deepEqual(tab.presences.at(-1), [ALICE]);
+
+    // Alice still has the page open in the other tab.
+    await alice.participant.leave();
+    assert.deepEqual(tab.presences, [[ALICE, BOB], [ALICE]]);
+  });
+
+  test('a replica that the session ends leaves the presence; a rejoin that replaces a connection changes nothing for the others', async () => {
+    const { sessions, accesses } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+
+    const again = await joined(session, BOB, { replica: 2, seq: 0 });
+    assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'replaced' });
+    assert.deepEqual(again.presences, [[ALICE, BOB]]);
+    assert.equal(alice.presences.length, 2, 'the replica of Bob is still in the session');
+
+    accesses.set(BOB, 'unavailable');
+    await again.participant.submit(block(2, 1));
+    await settled();
+    assert.deepEqual(again.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+    assert.deepEqual(alice.presences.at(-1), [ALICE]);
   });
 });
 
