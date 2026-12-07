@@ -231,7 +231,8 @@ function styled(blocks: readonly (ShownBlock | Editor['document'][number])[]): (
             })
           })
     const merged: [string, Styles][] = []
-    for (const [text, styles] of runs) {
+    // A line break shows no style
+    for (const [text, styles] of runs.flatMap(([text, styles]) => text.split(/(\n)/u).flatMap((part) => (part === '' ? [] : [[part, part === '\n' ? {} : styles] as const])))) {
       const last = merged.at(-1)
       if (last !== undefined && JSON.stringify(Object.entries(last[1]).sort()) === JSON.stringify(Object.entries(styles).sort())) {
         last[0] += text
@@ -1198,6 +1199,19 @@ test('a style someone else sets shows in the editor on its characters, those the
   p.writer.style('link', p.char('world', 0), p.char('world', 4), null)
   e.receive()
   expect(styled(e.editor.document)).toEqual([[['H', {}], ['e', { bold: true }], ['l', {}], ['l', { bold: true }], ['o', {}]], [['world', {}]]])
+})
+
+test('a link someone else removes from text across a line break leaves no link in the editor, on the line break neither', () => {
+  const p = page('ab\ncd')
+  const e = open(p.writer, true)
+  e.cursor(p.block('ab\ncd'), 0, 5)
+  e.editor.createLink('https://example.com')
+  e.made()
+  p.writer.style('link', p.char('ab\ncd', 0), p.char('ab\ncd', 4), null)
+  e.receive()
+
+  expect(styled(e.editor.document)).toEqual([[['ab\ncd', {}]]])
+  expect(e.editor.domElement?.querySelector('a')).toBeNull()
 })
 
 test('text someone else types inside a bold run, and a block they insert with styles, show with those styles in the editor', () => {

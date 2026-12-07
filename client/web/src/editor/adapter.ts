@@ -1167,7 +1167,8 @@ function inline(spans: readonly Span[]): Exclude<EditorPartialBlock['content'], 
 
 /**
  * Adds and removes marks in `tr` so that the text of each block of the editor shows the styles of the block of the
- * replica `shown` gives for its id, those the editor can show: none on a line break, and in a code block none at all.
+ * replica `shown` gives for its id, those the editor can show: none on a line break, which loses any mark it has, and
+ * in a code block none at all.
  */
 function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void {
   const marks = tr.doc.type.schema.marks
@@ -1183,6 +1184,10 @@ function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void 
     let at = position + 2
     content.forEach((child) => {
       if (!child.isText) {
+        // A line break shows no style, but a link around it would still show
+        if (child.marks.length > 0) {
+          changes.push({ from: at, to: at + child.nodeSize, styles: {}, key: 'line break' })
+        }
         index++
         at += child.nodeSize
         return

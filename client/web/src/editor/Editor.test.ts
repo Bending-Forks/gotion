@@ -2,9 +2,9 @@
 import { BlockNoteEditor } from '@blocknote/core'
 import { expect, test } from 'vitest'
 import { slashMenuItems } from './Editor'
-import { schema } from './schema'
+import { extensions, schema } from './schema'
 
-const editor = () => BlockNoteEditor.create({ schema })
+const editor = () => BlockNoteEditor.create({ schema, extensions })
 
 test('the slash menu offers the block types of US-07 and a sub-page among the basic blocks, and nothing else', () => {
   expect(slashMenuItems(editor()).map((item) => item.title)).toEqual([
@@ -32,6 +32,7 @@ test('the Page item inserts a page block for a new sub-page (US-04)', () => {
 test('a block in the editor carries only the fields of its type, as the CRDT does', () => {
   const e = BlockNoteEditor.create({
     schema,
+    extensions,
     initialContent: [
       { type: 'paragraph', content: 'Question' },
       { type: 'heading', props: { level: 2 }, content: 'Method' },
