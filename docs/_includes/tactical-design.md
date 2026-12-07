@@ -339,11 +339,9 @@ A document of a workspace, with its metadata and its place in the page tree (US-
 - **A page is either the root page of its workspace or a sub-page.** `RootPage` and `SubPage` are the two forms of the one root of the Page aggregate, and a page never turns from one into the other. Only a sub-page has a parent, and it always has one.
 - **Each workspace has exactly one root page.** It is created only by the policy on Workspace Created and deleted only by the policy on Workspace Deleted. Its `PageId` is a new UUID like that of any other page, so the rule rests on the database of Editing: a unique constraint on the workspace of the root pages refuses a second root page of the same workspace, for instance when Workspace Created is delivered again.
 - **Editing keeps the workspace of every page.** A `PageId` is a UUID and does not tell the workspace of its page: a sub-page's is a new UUID, and the sub-page gets the workspace of its parent. A page never changes workspace, so another context that needs it asks Editing once and keeps the answer, as Discussion does when it opens a thread.
-- **A sub-page is created, moved and deleted only through its page block.** Inserting, moving or
-  deleting the page block in the tree of the parent page fires the matching command on Page. Each
-  sub-page therefore has exactly one page block, and nothing flows back from Page to the block,
-  so the loop raised while reviewing the board cannot happen.
-- The parent of a sub-page is the page whose tree holds its page block, in the same workspace. The parent creates it, through `createSubPage` on Page, so the sub-page always gets the workspace of its parent, and the `PageId` that its page block already holds. The parent itself does not change, so one command still changes one aggregate. A page block moves only inside the tree of its page, so moving it never changes the parent of its sub-page.
+- **A sub-page is created and deleted only through its page block.** Inserting the page block in the tree of the parent page fires Create page, and deleting it fires Delete page. Each sub-page therefore has exactly one page block, and nothing flows back from Page to the block, so the loop raised while reviewing the board cannot happen. Moving the page block fires nothing on Page: a page block moves only inside the tree of its page, so its sub-page keeps its parent, and the page tree that the sidebar shows keeps no order among the sub-pages of a page for a move to change.
+- The parent of a sub-page is the page whose tree holds its page block, in the same workspace. The parent creates it, through `createSubPage` on Page, so the sub-page always gets the workspace of its parent, and the `PageId` that its page block already holds. The parent itself does not change, so one command still changes one aggregate.
+- **A sub-page exists before anyone learns of its page block.** The policy on Block Inserted creates it once the page block is in the session log, and Editing acknowledges and relays the page block only after that, so a client that opens the sub-page from a page block that Editing acknowledged or relayed finds it. A page block whose sub-page could not be created, because the database failed or Editing stopped in between, is in the log without an ack; the replay of the log, when the page opens again, creates the sub-pages its page blocks still miss. The policy on Block Deleted runs after the relay instead, since it waits for Kafka: it publishes Page Deleted before it removes the page, so a stop in between leaves the page to be deleted again rather than losing the event.
 - Deleting a page is final (US-04): its content and its sub-pages are deleted with it, by
   policies. A page knows its parent but not its sub-pages, which only the page blocks of its tree
   name, so the deletion goes through the tree: the tree of the page is deleted, and each sub-page
@@ -356,7 +354,6 @@ A document of a workspace, with its metadata and its place in the page tree (US-
 |---|---|---|
 | Create page | Policies *whenever a workspace is created, create its root page* and *whenever a page block is inserted, create the sub-page* | Page Created |
 | Set title, icon, cover | Editor | Page Metadata Changed |
-| Move page | Policy *whenever a page block is moved, move it in the tree as well* | Page Moved |
 | Delete page | Policies *whenever a page block is deleted, delete the page as well*, on Block Deleted and on Block Tree Deleted, and *whenever a workspace is deleted, delete its root page* | Page Deleted |
 
 #### Page Block Tree
@@ -386,13 +383,12 @@ The rules fall into two groups, by how they can be broken.
 - A block cannot be nested under itself or one of its descendants. Editing refuses a move that would put it there, also when a concurrent move made it so (A under B while B goes under A): of the two, the move that reaches Editing first stays. Until the refusal reaches its author, the replica of the author orders the moves by their timestamps and the one that would close the cycle has no effect, after Kleppmann et al., "A highly-available move operation for replicated trees"; the tree reports that move, which is how Editing tells that it must refuse. The refusal comes before the acknowledgement, so no acknowledged move loses its effect to a cycle and QA-05 needs no exception for cycles. Ordering the moves by timestamp alone would let a move that reaches Editing later with a smaller timestamp take away the effect of a move already acknowledged.
 - Editing refuses an update, a move, a deletion or a join of a block that is deleted or nested in a deleted block, and the insertion or the move of a block under one: a page block that came back after Block Deleted would have lost its sub-page. Text typed in a deleted block is not refused: it stays in the block, hidden. Dividing the text of a deleted block is refused: an insertion whose marker takes characters or join points from the text of a block that is deleted, nested in a deleted block or joined to one would show that text again after its Block Deleted. Characters already deleted count as well, since text typed right after them at the same time would go to the new block. An insertion whose marker takes none of them, such as Enter at the start of the block that follows a deleted one in the sequence, is accepted, and so is a division that reaches Editing before the deletion: the new block keeps its text, and Block Deleted goes out only for the deleted block. Text typed at the end of a deleted block at the same time as a block inserted right after it can still land after the new marker, as two insertions at the same place do, and show in the new block: refusing that insertion as well would leave no place for a block between a deleted block and the next one.
 
-**Events come from the effect of an operation, not from the operation.** Editing derives them from what the operation changed on its replica, so a move that has no effect emits no Block Moved. The two refusals above keep out of the log any move that has no effect because of a cycle and any update, move, deletion or join inside a deleted block, so a later operation never changes the effect of an earlier one, even with a smaller timestamp, and no event has to be corrected.
+**Events come from the effect of an operation, not from the operation.** Editing derives them from what the operation changed on its replica, so a join emits Block Deleted only for the blocks it leaves out of the page, and none when the text of the joined block still shows. The two refusals above keep out of the log any move that has no effect because of a cycle and any update, move, deletion or join inside a deleted block, so a later operation never changes the effect of an earlier one, even with a smaller timestamp, and no event has to be corrected.
 
 - Block Deleted is emitted for every deleted block, because Discussion deletes the threads anchored to it. It lists the page blocks removed with it, so that every sub-page underneath is deleted, not only the top one. A joined block is deleted once its text is, with the block that shows it, or once it is joined to a block already deleted, which Editing does not refuse.
 - Block Tree Deleted lists the page blocks the tree held, for the same reason: it is how the
   sub-pages of a deleted page are found and deleted.
-- Block Inserted and Block Moved are emitted only for page blocks, which the
-  policies on Page follow. The edits of the other blocks stay in the session log.
+- Block Inserted is emitted only for a page block, which the policy on Page follows. No move emits an event, not even the move of a page block, since its sub-page keeps its parent. The edits of the other blocks stay in the session log.
 
 A new block type is a new subtype of `BlockContent` and its rendering, both inside Editing, with no change to any other aggregate or context (QA-09). The content is saved as the name of its type plus its fields, so a new type needs no change to the persistence schema, as long as its edits fit the generic operations of the CRDT (ADR-01).
 
@@ -400,7 +396,7 @@ A new block type is a new subtype of `BlockContent` and its rendering, both insi
 |---|---|---|
 | Insert block | Collaborator, as an operation through *Submit edit* | Block Inserted, for a page block |
 | Update block | Same | None: the operation stays in the session log |
-| Move or nest block | Same | Block Moved, for a page block that moved |
+| Move or nest block | Same | None: the operation stays in the session log |
 | Delete block | Same | Block Deleted |
 | Join block | Same | Block Deleted, for each block whose text the join shows in a block already deleted: the joined block and the blocks whose text shows in it; otherwise none: the threads of the joined block keep their anchor and show on the block that shows its text |
 | Edit text | Same | None: the operation stays in the session log |
@@ -569,7 +565,7 @@ root page may not exist, and the read models must allow for it.
 | Losing the main workspace clears it; users may have no workspaces | *On Member Removed, Member Left or Workspace Membership Deleted, clear main if it is the lost workspace* | US-02, US-03 |
 | A workspace has an Admin from its creation | *Whenever a workspace is created, accept the creator as Admin* | US-03 |
 | A workspace has exactly one root page | *Whenever a workspace is created, create its root page*, plus a unique constraint on the workspace of the root pages in the database of Editing | US-04 |
-| Every page block has its sub-page, and every sub-page its page block | *Whenever a page block is inserted, moved or deleted…* | US-04 |
+| Every page block has its sub-page, and every sub-page its page block | *Whenever a page block is inserted, create the sub-page*, before Editing acknowledges the page block; *whenever a page block is deleted, delete the page as well* | US-04 |
 | Deleting a workspace deletes everything in it | *Whenever a workspace is deleted, delete its root page*, then the cascade below; *whenever a workspace is deleted, delete its membership* | US-02, PP-05 |
 | Deleting a page deletes its content, sub-pages, session and threads | *Whenever a page is deleted, delete its block tree*, then *whenever a page block is deleted, delete the page as well* for each page block the tree held; *when a page is deleted, close its editing session*; *whenever a page is deleted, delete its comment threads* | US-04, US-09, PP-05 |
 | Deleting a block deletes the threads anchored to it | *Whenever a block is deleted, delete its comment threads* | US-09, PP-05 |
@@ -603,11 +599,9 @@ The model refines the board, and these changes are to be carried back to it:
   becomes an invariant of Workspace Membership.
 - The deletion policies of Membership and Discussion, with *Workspace Membership Deleted* and
   *Thread Deleted*, settle PP-05.
-- The Editor no longer issues *Move page* and *Delete page*: the Editor moves or deletes the page
-  block, and the policies do the rest.
+- The Editor no longer issues *Delete page*: the Editor deletes the page block, and the policies do the rest.
 - *Edits Merged* and the policy *when edits are merged, apply them to the page block tree*
   leave the model: every replica merges on its own, and Submit edit hands each operation to the
   Page Block Tree, which checks and applies it
   ([ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)).
-- Moving a sub-page under a different parent page is not modelled: a page block moves only within
-  the tree of its own page.
+- *Move page* and *Page Moved* leave the model. Moving a sub-page under a different parent page is not modelled: a page block moves only within the tree of its own page, so its sub-page keeps its parent, and the page tree keeps no order among the sub-pages of a page for a move to change.
