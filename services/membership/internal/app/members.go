@@ -94,7 +94,16 @@ func NewListMembers(memberships WorkspaceMembershipRepository) *ListMembers {
 
 // Handle returns domain.ErrNotMember to a user outside the workspace, and for a workspace with no membership too, so the answer does not tell whether the workspace exists.
 func (q *ListMembers) Handle(ctx context.Context, workspace domain.WorkspaceID, user domain.UserID) ([]domain.Member, error) {
-	membership, err := q.memberships.Find(ctx, workspace)
+	membership, err := memberOf(ctx, q.memberships, workspace, user)
+	if err != nil {
+		return nil, err
+	}
+	return membership.Members(), nil
+}
+
+// memberOf returns the membership of workspace if user is one of its members, and domain.ErrNotMember otherwise, for a workspace with no membership too.
+func memberOf(ctx context.Context, memberships WorkspaceMembershipRepository, workspace domain.WorkspaceID, user domain.UserID) (*domain.WorkspaceMembership, error) {
+	membership, err := memberships.Find(ctx, workspace)
 	if errors.Is(err, domain.ErrMembershipNotFound) {
 		return nil, domain.ErrNotMember
 	}
@@ -104,5 +113,5 @@ func (q *ListMembers) Handle(ctx context.Context, workspace domain.WorkspaceID, 
 	if _, err := membership.RoleOf(user); err != nil {
 		return nil, err
 	}
-	return membership.Members(), nil
+	return membership, nil
 }

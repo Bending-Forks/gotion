@@ -17,6 +17,7 @@ type WorkspaceMembershipRepository interface {
 
 type EventPublisher interface {
 	PublishMemberJoined(ctx context.Context, event domain.MemberJoined) error
+	PublishMemberInvited(ctx context.Context, event domain.MemberInvited) error
 	PublishMemberRoleChanged(ctx context.Context, event domain.MemberRoleChanged) error
 	PublishMemberRemoved(ctx context.Context, event domain.MemberRemoved) error
 	PublishMemberLeft(ctx context.Context, event domain.MemberLeft) error
