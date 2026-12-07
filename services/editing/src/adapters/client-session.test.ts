@@ -46,9 +46,10 @@ async function until(what: string, done: () => boolean) {
  * A client of `user` on the WebSocket at `at`, as the browser opens it through the gateway, which adds the user. Its view
  * applies what the session gives it to the replica, as the adapter of the editor does, and it types as the editor does.
  */
-async function client(user: string, at = base) {
+async function client(user: string, at = base, inFlight?: number) {
   const session = new Session(`${at}/v1/pages/${PAGE}/session`, {
     timing: TIMING,
+    ...(inFlight !== undefined && { inFlight }),
     connect: (url) => new WebSocket(url, { headers: { 'x-user-id': user } } as unknown as string[]),
   });
   sessions.push(session);
@@ -145,6 +146,65 @@ test('a client behind a connection that goes silent notices within its deadline,
     await until('both show every operation', () => alice.text()[0]?.length === 4 && bob.text()[0]?.length === 4);
     assert.deepEqual(alice.text(), bob.text());
     inTheLog(alice.made, bob.made);
+  } finally {
+    await partition.close();
+  }
+});
+
+test('a client whose ack is lost after its operation reached the log joins again and finds it there: the operation is in the log once', async () => {
+  const partition = await proxy(base);
+  try {
+    const alice = await client(ALICE, partition.url.replace(/\/$/, ''));
+    alice.block();
+    await until('the block is in the log', () => fakes.entries.length === 1);
+
+    fakes.control.hold = true;
+    alice.type('Hi');
+    await sleep(20);
+    partition.freeze();
+    fakes.control.hold = false;
+    fakes.control.release();
+    // Its ack goes into the silence
+    await until('the operation is in the log', () => fakes.entries.length === 2);
+    await until('Alice notices the silence', () => status(alice.session) === 'reconnecting');
+
+    partition.thaw();
+    await until('Alice joins again', () => status(alice.session) === 'joined');
+    const bob = await client(BOB);
+    bob.type('!');
+    await until('Alice sees what Bob typed', () => alice.text()[0] === 'Hi!');
+    assert.deepEqual(bob.text(), ['Hi!']);
+    inTheLog(alice.made, bob.made);
+  } finally {
+    await partition.close();
+  }
+});
+
+test('a backlog longer than the queue of the page in Editing reaches the log after a rejoin, a few operations at a time, with no connection closed for it', async () => {
+  fakes.ports.maxWaiting = 5;
+  const partition = await proxy(base);
+  try {
+    const alice = await client(ALICE, partition.url.replace(/\/$/, ''), 3);
+    alice.block();
+    await until('the block is in the log', () => fakes.entries.length === 1);
+
+    partition.freeze();
+    for (let typed = 0; typed < 20; typed++) alice.type(String(typed % 10));
+    await until('Alice notices the silence', () => status(alice.session) === 'reconnecting');
+    // Editing appends slowly now, so what Alice submits waits in the queue of the page
+    fakes.control.hold = true;
+    partition.thaw();
+    await until('Alice joins again', () => status(alice.session) === 'joined');
+    let dropped = 0;
+    alice.session.subscribe(() => status(alice.session) === 'reconnecting' && dropped++);
+
+    for (let waited = 0; fakes.entries.length < 21; waited += 5) {
+      if (waited > 5000) assert.fail(`${fakes.entries.length} operations in the log`);
+      fakes.control.release();
+      await sleep(5);
+    }
+    assert.equal(dropped, 0, 'no connection closed for a full queue');
+    inTheLog(alice.made);
   } finally {
     await partition.close();
   }

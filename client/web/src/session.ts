@@ -29,6 +29,13 @@ export const SESSION_TIMING = { ping: 5_000, deadline: 10_000, retry: 500, maxRe
 
 export type SessionTiming = typeof SESSION_TIMING
 
+/**
+ * How many operations of the user wait for their ack at once, at most: the others go as the acks come. Editing closes with
+ * 4503 the connection of an operation that finds 1 000 others waiting in the queue of its page, and would close it again
+ * at each rejoin if the client sent a longer backlog all at once.
+ */
+export const IN_FLIGHT = 100
+
 /** The wait before attempt `attempt` of joining again, from 0: full jitter over an exponential backoff, so the clients of an instance that restarts do not all come back at once. */
 export function backoff(attempt: number, timing: SessionTiming = SESSION_TIMING, random: () => number = Math.random): number {
   return random() * Math.min(timing.maxRetry, timing.retry * 2 ** attempt)
@@ -54,6 +61,8 @@ export type SessionState = {
   readonly page: { readonly replica: Replica; readonly number: ReplicaId } | null
   /** The users who have the page open, from the last Presence. */
   readonly collaborators: readonly UserId[]
+  /** Whether Editing answered a ping on this connection, so it reads every message of the client. */
+  readonly understood: boolean
 }
 
 /** What shows the page, the adapter of the editor: it applies to the replica, then shows, the operations of the others, and takes back those of the user Editing refused. */
@@ -66,6 +75,7 @@ export type SessionOptions = {
   timing?: SessionTiming
   connect?: (url: string) => WebSocket
   random?: () => number
+  inFlight?: number
 }
 
 const same = (a: Id, b: Id) => a.replica === b.replica && a.counter === b.counter
@@ -75,19 +85,23 @@ export class Session {
   readonly #timing: SessionTiming
   readonly #connect: (url: string) => WebSocket
   readonly #random: () => number
-  #state: SessionState = { status: 'connecting', page: null, collaborators: [] }
+  readonly #inFlight: number
+  #state: SessionState = { status: 'connecting', page: null, collaborators: [], understood: false }
   readonly #listeners = new Set<() => void>()
   #socket: WebSocket | null = null
   /** Whether the socket got Session Joined, so it takes the operations. */
   #joined = false
   /** The timers of the connection, and the one before joining again. */
   readonly #timers = new Set<ReturnType<typeof setTimeout>>()
-  #lastMessage = 0
+  /** The messages the connection received, so a ping tells whether one came after it, whatever the clock does. */
+  #received = 0
   #attempt = 0
   /** The last seq the replica holds, or will once the view takes what waits for it. */
   #seq: Seq = 0
   /** The operations of the user without an ack, in the order they were made, all applied to the replica. */
   #pending: Operation[] = []
+  /** How many of the first pending operations went on this connection. */
+  #sent = 0
   #view: View | null = null
   /** The operations of the user too long to send, and those that build on them, until they are taken back. */
   #unsent: Operation[] = []
@@ -99,6 +113,7 @@ export class Session {
     this.#timing = options.timing ?? SESSION_TIMING
     this.#connect = options.connect ?? ((url) => new WebSocket(url))
     this.#random = options.random ?? Math.random
+    this.#inFlight = options.inFlight ?? IN_FLIGHT
     this.#open()
   }
 
@@ -143,8 +158,13 @@ export class Session {
     }
     const socket = this.#socket
     const joined = this.#joined
+    // ponytail: what waits for its turn goes at once, so a backlog longer than the queue of the page in Editing is lost; wait for the acks before Leave session if that matters
+    const waiting = this.#pending.slice(this.#sent).filter((operation) => !this.#unsent.includes(operation))
     this.#end('left', !joined)
     if (socket !== null && joined) {
+      for (const operation of waiting) {
+        socket.send(encodeClientMessage({ type: 'submitEdit', operation }))
+      }
       socket.send(encodeClientMessage({ type: 'leaveSession' }))
       // In case Editing never answers, as when the connection went silent
       setTimeout(() => socket.close(), this.#timing.deadline)
@@ -161,7 +181,7 @@ export class Session {
       this.#ping()
     }
     socket.onmessage = (event) => {
-      this.#lastMessage = Date.now()
+      this.#received++
       let message: ServerMessage
       try {
         message = decodeServerMessage(String(event.data))
@@ -188,10 +208,10 @@ export class Session {
   // background, then finds the answer that came meanwhile.
   #ping(): void {
     this.#after(this.#timing.ping, () => {
-      const sent = Date.now()
+      const received = this.#received
       this.#send({ type: 'ping' })
       this.#after(this.#timing.deadline, () => {
-        if (this.#lastMessage < sent) {
+        if (this.#received === received) {
           this.#retry()
         }
       })
@@ -206,10 +226,8 @@ export class Session {
         this.#joined = true
         if (message.snapshot === undefined) {
           // Resumed: what came after the seq of the rejoin follows as relays, and Editing acknowledges again what it already holds
-          for (const operation of this.#pending) {
-            this.#send({ type: 'submitEdit', operation })
-          }
           this.#set({ status: 'joined' })
+          this.#pump()
           return
         }
         // A first join, or a rejoin Editing did not resume: the page starts again from the snapshot, and the operations without an ack are lost
@@ -227,14 +245,14 @@ export class Session {
       }
       case 'ack':
         this.#seq = Math.max(this.#seq, message.seq)
-        this.#pending = this.#pending.filter((operation) => !same(operation.id, message.id))
+        this.#settle([message.id])
         return
       case 'relayed': {
         this.#seq = Math.max(this.#seq, message.seq)
         const { operation } = message
         if (operation.id.replica === this.#state.page?.number) {
           // Its own, relayed after a rejoin: the replica holds it, and Editing has it in the log
-          this.#pending = this.#pending.filter((own) => !same(own.id, operation.id))
+          this.#settle([operation.id])
         } else if (this.#view === null) {
           this.#waiting.push(operation)
         } else {
@@ -252,26 +270,48 @@ export class Session {
         this.#end('closed')
         return
       case 'pong':
+        if (!this.#state.understood) {
+          this.#set({ understood: true })
+        }
         return
     }
   }
 
+  /** Takes the operations of one change of the editor. */
   #submit(operations: readonly Operation[]): void {
-    // Editing would close the connection on a message longer than it reads, and again on each rejoin: such an operation is
-    // taken back, with those that build on it, as if Editing had refused it
-    for (const operation of operations) {
-      this.#pending.push(operation)
-      const message: ClientMessage = { type: 'submitEdit', operation }
-      if (buildsOn(operation, this.#unsent) || new TextEncoder().encode(encodeClientMessage(message)).length > MAX_MESSAGE_BYTES) {
-        if (this.#unsent.length === 0) {
-          // Once the change of the editor that made it is over
-          queueMicrotask(() => this.#refuse(this.#unsent.splice(0).map((unsent) => unsent.id)))
-        }
-        this.#unsent.push(operation)
-      } else if (this.#joined) {
-        this.#send(message)
+    this.#pending.push(...operations)
+    // Editing would close the connection on a message longer than it reads, and again on each rejoin: the change with such
+    // an operation is taken back whole, with what builds on it, as if Editing had refused it, so a paste over a selection
+    // does not delete the selection alone
+    const tooLong = (operation: Operation) => new TextEncoder().encode(encodeClientMessage({ type: 'submitEdit', operation })).length > MAX_MESSAGE_BYTES
+    if (operations.some((operation) => buildsOn(operation, this.#unsent) || tooLong(operation))) {
+      if (this.#unsent.length === 0) {
+        // Once the change of the editor is over
+        queueMicrotask(() => this.#refuse(this.#unsent.splice(0).map((unsent) => unsent.id)))
       }
+      this.#unsent.push(...operations)
     }
+    this.#pump()
+  }
+
+  /** Sends the pending operations whose turn came, up to the operations in flight, stopping at one too long to send. */
+  #pump(): void {
+    while (this.#joined && this.#sent < Math.min(this.#inFlight, this.#pending.length)) {
+      const operation = this.#pending[this.#sent]!
+      if (this.#unsent.includes(operation)) {
+        return
+      }
+      this.#send({ type: 'submitEdit', operation })
+      this.#sent++
+    }
+  }
+
+  /** Drops from the pending operations those with `ids`, acknowledged or taken back, and sends those whose turn came. */
+  #settle(ids: readonly Id[]): void {
+    const done = (operation: Operation) => ids.some((id) => same(id, operation.id))
+    this.#sent -= this.#pending.slice(0, this.#sent).filter(done).length
+    this.#pending = this.#pending.filter((operation) => !done(operation))
+    this.#pump()
   }
 
   /** Takes back the operations of the user with `ids`, and those without an ack that build on them, directly or through others. */
@@ -287,7 +327,7 @@ export class Session {
     if (taken.length === 0) {
       return
     }
-    this.#pending = this.#pending.filter((operation) => !taken.includes(operation))
+    this.#settle(taken.map((operation) => operation.id))
     if (this.#view === null) {
       this.#state.page?.replica.withdraw(taken)
     } else {
@@ -305,10 +345,9 @@ export class Session {
         return this.#end('replaced')
       case CLOSE_CODES.unsupportedVersion:
         return this.#end('unsupportedVersion')
-      case 1000:
-        return this.#end('left')
     }
-    // Any other code of Gotion, known or not, as malformed; a close without one, such as Editing stopping or the network, as unavailable
+    // Any other code of Gotion, known or not, as malformed; a close without one, such as Editing stopping or the network,
+    // as unavailable, 1000 included, since Editing sends it only after Leave session, which no longer listens
     if (code >= 4000 && code <= 4999) {
       return this.#end('malformed')
     }
@@ -318,7 +357,7 @@ export class Session {
   /** Gives the connection up, and joins again after the backoff: the page is read-only meanwhile. */
   #retry(): void {
     this.#disconnect(true)
-    this.#set({ status: 'reconnecting' })
+    this.#set({ status: 'reconnecting', understood: false })
     this.#after(backoff(this.#attempt++, this.#timing, this.#random), () => this.#open())
   }
 
@@ -336,6 +375,7 @@ export class Session {
     const socket = this.#socket
     this.#socket = null
     this.#joined = false
+    this.#sent = 0
     if (socket !== null) {
       socket.onopen = socket.onmessage = socket.onclose = null
       if (close) {

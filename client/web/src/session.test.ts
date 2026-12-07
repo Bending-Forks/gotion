@@ -5,6 +5,7 @@ import {
   MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION as version,
   type ClientMessage,
+  type DeleteText,
   type Id,
   type InsertBlock,
   type InsertText,
@@ -101,11 +102,22 @@ function view(session: Session) {
     handle.submit([operation])
     return operation
   }
+  /** Makes several operations in one change of the editor, and submits them together, as the adapter does. */
+  const change = (...builds: ((id: Id) => Operation)[]): Operation[] => {
+    const operations = builds.map((build) => {
+      const operation = build({ replica: session.state.page!.number, counter: replica.counter + 1 })
+      replica.apply(operation)
+      return operation
+    })
+    handle.submit(operations)
+    return operations
+  }
   return {
     replica,
     received,
     withdrawn,
     handle,
+    change,
     block: () => make((id): InsertBlock => ({ type: 'insertBlock', version, id, at: replica.positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } })),
     type: (after: Id, text: string) => make((id): InsertText => ({ type: 'insertText', version, id, at: replica.positionAfter(after), text })),
   }
@@ -184,7 +196,7 @@ test('a refusal takes back the refused operation and the operations of the user 
   expect(v.replica.present()).toEqual([kept.id])
 })
 
-test('an operation longer than Editing reads is taken back as refused, with those that build on it, and never sent', () => {
+test('an operation longer than Editing reads is taken back as refused, with those that build on it, and never sent', async () => {
   const session = joined()
   const v = view(session)
   const block = v.block()
@@ -193,13 +205,62 @@ test('an operation longer than Editing reads is taken back as refused, with thos
   const after = v.type({ replica: 2, counter: long.id.counter + MAX_MESSAGE_BYTES / 4 - 1 }, 'b')
   const other = v.block()
 
+  await Promise.resolve()
+  expect(v.withdrawn).toEqual([[long, after]])
   expect(last().messages().slice(1)).toEqual([
     { type: 'submitEdit', operation: block },
     { type: 'submitEdit', operation: other },
   ])
-  return Promise.resolve().then(() => {
-    expect(v.withdrawn).toEqual([[long, after]])
-  })
+})
+
+test('a change of the editor with an operation longer than Editing reads is taken back whole, with the deletion that came with it, and none of it is sent', async () => {
+  const session = joined()
+  const v = view(session)
+  const block = v.block()
+  const word = v.type(block.id, 'ab')
+  // Pasting over the selected "ab": one change deletes it and inserts what was pasted
+  const pasted = v.change(
+    (id): DeleteText => ({ type: 'deleteText', version, id, ranges: [{ replica: 2, counter: word.id.counter, length: 2 }] }),
+    (id): InsertText => ({ type: 'insertText', version, id, at: v.replica.positionAfter(block.id), text: '😀'.repeat(MAX_MESSAGE_BYTES / 4) }),
+  )
+
+  await Promise.resolve()
+  expect(last().messages().slice(1)).toEqual([
+    { type: 'submitEdit', operation: block },
+    { type: 'submitEdit', operation: word },
+  ])
+  expect(v.withdrawn).toEqual([pasted])
+  expect(v.replica.blocks().map((shown) => shown.text.map((span) => span.text).join(''))).toEqual(['ab'])
+})
+
+test('at most 100 operations of the user wait for their ack at once: the others go as acks and refusals come, also after a rejoin', () => {
+  // Each deletes its own character of a text of another collaborator, so none builds on another
+  const session = joined([theirs(1), { type: 'insertText', version, id: { replica: 9, counter: 2 }, at: { parent: { replica: 9, counter: 1 }, side: 'right' }, text: 'x'.repeat(150) }])
+  const v = view(session)
+  const made = Array.from({ length: 150 }, (_, at) => v.change((id): DeleteText => ({ type: 'deleteText', version, id, ranges: [{ replica: 9, counter: 2 + at, length: 1 }] }))[0]!)
+  const submitted = () => last().messages().flatMap((message) => (message.type === 'submitEdit' ? [message.operation] : []))
+  expect(submitted()).toEqual(made.slice(0, 100))
+
+  made.slice(0, 10).forEach((operation, at) => last().receive({ type: 'ack', id: operation.id, seq: at + 1 }))
+  expect(submitted()).toEqual(made.slice(0, 110))
+
+  last().drop()
+  vi.advanceTimersByTime(500)
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 12 })
+  expect(submitted()).toEqual(made.slice(10, 110))
+  last().receive({ type: 'refused', ids: [made[10]!.id], reason: 'invalid' })
+  last().receive({ type: 'relayed', seq: 13, operation: made[11]! })
+  expect(submitted()).toEqual(made.slice(10, 112))
+})
+
+test('leaving sends what still waits for its turn before Leave session', () => {
+  const session = joined()
+  const v = view(session)
+  const made = Array.from({ length: 101 }, () => v.block())
+  expect(last().messages()).toHaveLength(101)
+  session.leave()
+  expect(last().messages().slice(-2)).toEqual([{ type: 'submitEdit', operation: made[100] }, { type: 'leaveSession' }])
 })
 
 test('a connection that drops is joined again after the backoff with the number and the last seq, and the operations without an ack are submitted again', () => {
@@ -311,6 +372,25 @@ test('a ping whose timer fires late, as in a tab in the background, does not cou
   expect(sockets).toHaveLength(1)
 })
 
+test('a clock that steps back after the last message does not keep a silent connection alive', () => {
+  const session = joined()
+  vi.advanceTimersByTime(4000)
+  last().receive({ type: 'pong' })
+  vi.setSystemTime(Date.now() - 3_600_000)
+  vi.advanceTimersByTime(11_000)
+  expect(session.state.status).toBe('reconnecting')
+})
+
+test('the state tells once Editing answered a ping on the connection, and forgets it when the connection is lost', () => {
+  const session = joined()
+  expect(session.state.understood).toBe(false)
+  vi.advanceTimersByTime(5000)
+  last().receive({ type: 'pong' })
+  expect(session.state.understood).toBe(true)
+  last().drop()
+  expect(session.state.understood).toBe(false)
+})
+
 test('a connection that does not open within 10 s is given up and tried again', () => {
   const session = start()
   vi.advanceTimersByTime(10_000)
@@ -326,13 +406,20 @@ test.each([
   [CLOSE_CODES.malformed, 'malformed'],
   [CLOSE_CODES.unsupportedVersion, 'unsupportedVersion'],
   [4999, 'malformed'],
-  [1000, 'left'],
 ] as const)('a close with %i ends the session for good: %s', (code, end) => {
   const session = joined()
   last().drop(code)
   vi.advanceTimersByTime(60_000)
   expect(session.state).toMatchObject({ status: 'ended', end })
   expect(sockets).toHaveLength(1)
+})
+
+test('a close with 1000 that the user did not ask for is joined again', () => {
+  const session = joined()
+  last().drop(1000)
+  expect(session.state.status).toBe('reconnecting')
+  vi.advanceTimersByTime(500)
+  expect(sockets).toHaveLength(2)
 })
 
 test('Session Closed ends the session, and a message Editing does not speak ends it to reload', () => {
