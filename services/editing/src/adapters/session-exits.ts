@@ -1,3 +1,4 @@
+import { Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { FastifyBaseLogger } from 'fastify';
 import { Client, type Pool, type PoolClient } from 'pg';
@@ -43,7 +44,9 @@ export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSe
   const stop = new AbortController();
   const listen = async () => {
     while (!stop.signal.aborted) {
-      const connection = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: timing.timeout, query_timeout: timing.timeout });
+      // The socket is made here, so that it can be destroyed when the other side does not answer the close.
+      const socket = new Socket();
+      const connection = new Client({ connectionString: databaseUrl, connectionTimeoutMillis: timing.timeout, query_timeout: timing.timeout, stream: () => socket });
       const { promise: lost, resolve: drop } = Promise.withResolvers<unknown>();
       const stopped = () => drop(undefined);
       stop.signal.addEventListener('abort', stopped);
@@ -70,8 +73,9 @@ export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSe
       } finally {
         clearInterval(heartbeat);
         stop.signal.removeEventListener('abort', stopped);
-        // On a connection that stopped answering, ending it would wait for TCP to give up.
+        // On a connection that stopped answering, ending it would wait for TCP to give up, and its socket would keep the process alive until then.
         await Promise.race([connection.end().catch(() => {}), sleep(timing.timeout, undefined, { ref: false })]);
+        socket.destroy();
       }
       await sleep(timing.retry, undefined, { signal: stop.signal }).catch(() => {});
     }

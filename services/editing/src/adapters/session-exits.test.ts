@@ -17,16 +17,17 @@ import { createSessionExits, LISTENER_TIMING, listenSessionExits, type ListenerT
 // Integration test against a real PostgreSQL: TEST_DATABASE_URL names a server where it may create and drop a database.
 const server = process.env.TEST_DATABASE_URL;
 
-// A TCP proxy in front of PostgreSQL that can stop passing bytes without closing anything, as a silent network partition does.
+// A TCP proxy in front of PostgreSQL that can stop passing bytes without closing anything, as a silent network partition does: then it does not even close its side of a connection the other side closes.
 async function proxy(target: string) {
   const { hostname, port } = new URL(target);
   const sockets = new Set<Socket>();
   let frozen = false;
-  const server = createServer((client) => {
-    const upstream = connect(Number(port || 5432), hostname);
+  const server = createServer({ allowHalfOpen: true }, (client) => {
+    const upstream = connect({ port: Number(port || 5432), host: hostname, allowHalfOpen: true });
     for (const [from, to] of [[client, upstream], [upstream, client]] as const) {
       sockets.add(from);
       from.on('data', (chunk) => void (frozen || to.write(chunk)));
+      from.on('end', () => void (frozen || to.end()));
       from.on('error', () => {});
       from.on('close', () => to.destroy());
     }
@@ -180,6 +181,25 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
       assert.equal(bob.closed, 'forbidden');
       assert.equal(alice.closed, undefined);
       assert.ok(one.checks() >= 2);
+    } finally {
+      await partition.close();
+    }
+  });
+
+  test('a listener closes within its timeout and lets its socket go, even when the other side never answers the close', async () => {
+    const partition = await proxy(url);
+    const sockets = () => process.getActiveResourcesInfo().filter((resource) => resource === 'TCPSocketWrap').length;
+    try {
+      const one = await instance(partition.url, { heartbeat: 60_000, timeout: 300, retry: 100 });
+      partition.freeze();
+      const open = sockets();
+
+      const started = Date.now();
+      await listeners.pop()!.close();
+      assert.ok(Date.now() - started < 2_000, 'the close waits no longer than the timeout');
+      await sleep(100);
+      assert.equal(sockets(), open - 1, 'the socket of the listener is gone');
+      assert.equal(one.checks(), 1);
     } finally {
       await partition.close();
     }
