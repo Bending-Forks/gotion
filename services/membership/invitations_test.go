@@ -124,6 +124,10 @@ func TestRefuseAnInvitation(t *testing.T) {
 	if r := invite(t, h, alice, "carol@example.com", "Owner"); r.status != http.StatusBadRequest {
 		t.Errorf("a role that does not exist: %d with %s, want 400", r.status, r.raw)
 	}
+	// The stub of Account answers an empty address with 404, so a 400 means Account was not asked.
+	if r := call(t, h, http.MethodPost, invitations(research), alice, `{"role":"Viewer"}`); r.status != http.StatusBadRequest {
+		t.Errorf("no email address: %d with %s, want 400", r.status, r.raw)
+	}
 	if after := pendingInvitations(t, h); after != before {
 		t.Errorf("pending invitations changed from %s to %s", before, after)
 	}

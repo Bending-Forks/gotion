@@ -60,11 +60,21 @@ func tx(ctx context.Context, what string) (pgx.Tx, error) {
 	return tx, nil
 }
 
+// Find reads the members and the invitations in one snapshot: in the transaction of the context if there is one, otherwise in a read-only one of its own.
 func (s *Store) Find(ctx context.Context, workspace domain.WorkspaceID) (*domain.WorkspaceMembership, error) {
-	q := New(s.pool)
 	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
-		q = New(tx)
+		return find(ctx, New(tx), workspace)
 	}
+	var membership *domain.WorkspaceMembership
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		membership, err = find(ctx, New(tx), workspace)
+		return err
+	})
+	return membership, err
+}
+
+func find(ctx context.Context, q *Queries, workspace domain.WorkspaceID) (*domain.WorkspaceMembership, error) {
 	rows, err := q.ListMembers(ctx, string(workspace))
 	if err != nil {
 		return nil, fmt.Errorf("load the members of workspace %s: %w", workspace, err)
@@ -87,10 +97,12 @@ func (s *Store) Find(ctx context.Context, workspace domain.WorkspaceID) (*domain
 	invitations := make([]domain.Invitation, len(invitationRows))
 	for i, row := range invitationRows {
 		role, err := domain.NewRole(row.Role)
+		if err == nil {
+			invitations[i], err = domain.NewInvitation(domain.UserID(row.InviteeID), role, domain.UserID(row.InvitedBy))
+		}
 		if err != nil {
 			return nil, fmt.Errorf("invitation of %s to workspace %s: %w", row.InviteeID, workspace, err)
 		}
-		invitations[i] = domain.Invitation{Invitee: domain.UserID(row.InviteeID), Role: role, InvitedBy: domain.UserID(row.InvitedBy)}
 	}
 	return domain.RestoreWorkspaceMembership(workspace, members, invitations...), nil
 }
@@ -131,8 +143,8 @@ func (s *Store) Save(ctx context.Context, membership *domain.WorkspaceMembership
 		return err
 	}
 	for _, i := range membership.Invitations() {
-		if err := q.InsertInvitation(ctx, InsertInvitationParams{WorkspaceID: workspace, InviteeID: string(i.Invitee), Role: i.Role.String(), InvitedBy: string(i.InvitedBy)}); err != nil {
-			return fmt.Errorf("insert the invitation of %s: %w", i.Invitee, err)
+		if err := q.InsertInvitation(ctx, InsertInvitationParams{WorkspaceID: workspace, InviteeID: string(i.Invitee()), Role: i.Role().String(), InvitedBy: string(i.InvitedBy())}); err != nil {
+			return fmt.Errorf("insert the invitation of %s: %w", i.Invitee(), err)
 		}
 	}
 	return nil

@@ -161,7 +161,7 @@ func (s *Server) LeaveWorkspace(ctx context.Context, req LeaveWorkspaceRequestOb
 
 func invitationBody(i domain.Invitation) Invitation {
 	// The identities cannot be malformed: the invitee comes from Account as a UUID, and the database keeps both as UUIDs.
-	return Invitation{InviteeId: uuid.MustParse(string(i.Invitee)), Role: Role(i.Role.String()), InvitedBy: uuid.MustParse(string(i.InvitedBy))}
+	return Invitation{InviteeId: uuid.MustParse(string(i.Invitee())), Role: Role(i.Role().String()), InvitedBy: uuid.MustParse(string(i.InvitedBy()))}
 }
 
 func (s *Server) ListInvitations(ctx context.Context, req ListInvitationsRequestObject) (ListInvitationsResponseObject, error) {
@@ -184,7 +184,12 @@ const maxEmail = 254
 
 func (s *Server) InviteMember(ctx context.Context, req InviteMemberRequestObject) (InviteMemberResponseObject, error) {
 	role, err := domain.NewRole(string(req.Body.Role))
-	if err == nil && len(req.Body.Email) > maxEmail {
+	switch {
+	case err != nil:
+	// A body without email decodes to an empty address, which the generated code lets through.
+	case req.Body.Email == "":
+		err = errors.New("an invitation needs an email address")
+	case len(req.Body.Email) > maxEmail:
 		err = fmt.Errorf("an email address has at most %d characters", maxEmail)
 	}
 	if err != nil {

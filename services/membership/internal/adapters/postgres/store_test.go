@@ -92,8 +92,12 @@ func TestStore(t *testing.T) {
 		if want := changed.Members(); !slices.Equal(found.Members(), want) {
 			t.Errorf("members = %+v, want %+v", found.Members(), want)
 		}
-		if want := []domain.Invitation{{Invitee: carol, Role: domain.Editor, InvitedBy: alice}}; !slices.Equal(found.Invitations(), want) {
-			t.Errorf("invitations = %+v, want %+v", found.Invitations(), want)
+		want, err := domain.NewInvitation(carol, domain.Editor, alice)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := found.Invitations(); !slices.Equal(got, []domain.Invitation{want}) {
+			t.Errorf("invitations = %+v, want %+v", got, want)
 		}
 	})
 	t.Run("a write outside a transaction is refused", func(t *testing.T) {
