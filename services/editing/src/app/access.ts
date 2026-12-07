@@ -41,14 +41,30 @@ export interface AccessCopy {
 }
 
 /**
+ * Makes the users who lost the access to a workspace leave the sessions of its pages, on every
+ * instance of Editing, and only once the copy no longer gives them the access: a user made to leave
+ * before could join again with the access still in the copy, and nothing would make them leave again.
+ */
+export interface SessionExits {
+  /** `user` leaves the sessions of the pages of `workspace`. */
+  leave(user: UserId, workspace: WorkspaceId): Promise<void>;
+  /** Every member leaves the sessions of the pages of `workspace`. */
+  leaveAll(workspace: WorkspaceId): Promise<void>;
+}
+
+/**
  * The policy that keeps the copy of the accesses as Membership changes who is a member and with
- * which role. The events reach it as accesses, already translated from the roles of Membership.
+ * which role, and makes a user who loses the access leave the sessions of the workspace. The events
+ * reach it as accesses, already translated from the roles of Membership. A user who becomes a Viewer
+ * stays: their next edit is refused.
  */
 export class KeepAccesses {
   readonly #copy: AccessCopy;
+  readonly #exits: SessionExits;
 
-  constructor(copy: AccessCopy) {
+  constructor(copy: AccessCopy, exits: SessionExits) {
     this.#copy = copy;
+    this.#exits = exits;
   }
 
   /** A user has joined `workspace`, or their role in it has changed: from now on they have `access`. */
@@ -56,13 +72,15 @@ export class KeepAccesses {
     return this.#copy.grant(user, workspace, access);
   }
 
-  /** A user is no longer a member of `workspace`: removed, or they left. */
-  revoked(user: UserId, workspace: WorkspaceId): Promise<void> {
-    return this.#copy.revoke(user, workspace);
+  /** A user is no longer a member of `workspace`, removed or because they left, or has a role that gives no access. */
+  async revoked(user: UserId, workspace: WorkspaceId): Promise<void> {
+    await this.#copy.revoke(user, workspace);
+    await this.#exits.leave(user, workspace);
   }
 
   /** The membership of `workspace` is deleted, with every member of it. */
-  revokedAll(workspace: WorkspaceId): Promise<void> {
-    return this.#copy.revokeAll(workspace);
+  async revokedAll(workspace: WorkspaceId): Promise<void> {
+    await this.#copy.revokeAll(workspace);
+    await this.#exits.leaveAll(workspace);
   }
 }

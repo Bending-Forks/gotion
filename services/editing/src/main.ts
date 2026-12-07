@@ -12,6 +12,7 @@ import { createPool, migrate } from './adapters/postgres.ts';
 import { createReplicaRegistry } from './adapters/replica-store.ts';
 import { registerRestApi } from './adapters/rest.ts';
 import { createAccessCopy, createAccessLookup } from './adapters/roles.ts';
+import { listenSessionExits } from './adapters/session-exits.ts';
 import { registerSessions, SESSION_LIMITS } from './adapters/websocket.ts';
 import { EditingSessions } from './app/session.ts';
 
@@ -39,9 +40,11 @@ const sessions = new EditingSessions({
   maxWaiting: SESSION_LIMITS.maxWaiting,
 });
 registerSessions(app, sessions);
+// The members who lose the access leave the sessions of this instance, whichever instance applied the event of Membership.
+const exits = listenSessionExits(config.databaseUrl, sessions, app.log);
 app.addHook('onClose', async () => {
   // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
-  await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect()]);
+  await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect(), exits.close()]);
   await pool.end();
 });
 

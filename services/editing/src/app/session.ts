@@ -1,5 +1,5 @@
 import type { Id, Operation, PageId, ReplicaId, Seq } from '../domain/document.ts';
-import type { Page } from '../domain/page.ts';
+import type { Page, WorkspaceId } from '../domain/page.ts';
 import { PageBlockTree, PageBlockTreeError, type BlockEvent } from '../domain/page-block-tree.ts';
 import { buildsOn, sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
 import { RolesUnavailableError, type AccessLookupService, type UserId } from './access.ts';
@@ -12,7 +12,8 @@ export type RefusalReason = 'invalid' | 'forbidden';
 
 /**
  * Why the session ends for a connection: a message out of the protocol, a page the user may not
- * read, a newer connection of the same replica, or a session that cannot go on here for now.
+ * read, or no longer may, a newer connection of the same replica, or a session that cannot go on
+ * here for now.
  */
 export type CloseReason = 'malformed' | 'forbidden' | 'replaced' | 'unavailable';
 
@@ -91,6 +92,14 @@ class OpenPage implements Collaborators {
   }
 }
 
+/** A Join session under way, from before it reads the role of its user until it has its replica or is closed. */
+type Joining = {
+  readonly user: UserId;
+  readonly workspace: WorkspaceId;
+  /** The role it read may have been revoked since: a revocation of its user in its workspace, or one that may have been missed, came meanwhile. */
+  stale: boolean;
+};
+
 /** Says whether a lookup of the roles allows, or `unavailable` when the role could not be told. */
 async function allows(lookup: Promise<boolean>): Promise<boolean | 'unavailable'> {
   try {
@@ -117,6 +126,7 @@ export class EditingSessions {
   readonly #ports: SessionPorts;
   // ponytail: a page stays in memory until Editing stops or discards its session; evicting the pages nobody has open needs the snapshots, so a page opens again without replaying its whole log.
   readonly #open = new Map<PageId, OpenPage>();
+  readonly #joining = new Set<Joining>();
 
   constructor(ports: SessionPorts) {
     this.#ports = ports;
@@ -131,22 +141,83 @@ export class EditingSessions {
    */
   async join(connection: Connection, user: UserId, pageId: PageId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
     const page = await this.#ports.pages.get(pageId);
-    const readable = page && (await allows(this.#ports.access.canRead(user, page.workspace)));
-    if (readable !== true) {
-      connection.close(readable === 'unavailable' ? 'unavailable' : 'forbidden');
+    if (!page) {
+      connection.close('forbidden');
       return undefined;
     }
-    const open = this.#opened(page!);
-    const { promise, resolve } = Promise.withResolvers<Participant | undefined>();
-    void this.#enqueue(open, async () => {
-      // A join that fails leaves the connection with no participant.
-      try {
-        resolve(await this.#join(open, connection, user, rejoin));
-      } finally {
-        resolve(undefined);
+    // Under way before the role is read, so that a revocation committed after the read began finds it.
+    const joining: Joining = { user, workspace: page.workspace, stale: false };
+    this.#joining.add(joining);
+    try {
+      const readable = await allows(this.#ports.access.canRead(user, page.workspace));
+      if (readable !== true) {
+        connection.close(readable === 'unavailable' ? 'unavailable' : 'forbidden');
+        return undefined;
       }
-    });
-    return promise;
+      const open = this.#opened(page);
+      const { promise, resolve } = Promise.withResolvers<Participant | undefined>();
+      void this.#enqueue(open, async () => {
+        // A join that fails leaves the connection with no participant.
+        try {
+          resolve(await this.#join(open, connection, user, rejoin, joining));
+        } finally {
+          resolve(undefined);
+        }
+      });
+      return await promise;
+    } finally {
+      this.#joining.delete(joining);
+    }
+  }
+
+  /**
+   * Leave session, by the policy on a member who lost the access to `workspace`, or on its deleted
+   * membership when `user` is undefined: their replicas leave the sessions of its pages here at once,
+   * and their connections close as forbidden. A Join session of theirs under way takes no replica.
+   * Called once the copy of the roles no longer gives the access, so a join that reads the role later
+   * is refused.
+   */
+  revoke(workspace: WorkspaceId, user?: UserId): void {
+    for (const joining of this.#joining) if (joining.workspace === workspace && (user === undefined || joining.user === user)) joining.stale = true;
+    this.#exit(workspace, user, 'forbidden');
+  }
+
+  /**
+   * Asks again whether each user with a page open here may still read it, for when revocations may
+   * have been missed: those who may not leave as on a revocation, those whose role cannot be told are
+   * closed as unavailable and join again later, and every Join session under way takes no replica.
+   */
+  async recheck(): Promise<void> {
+    for (const joining of this.#joining) joining.stale = true;
+    const present = new Map<string, { workspace: WorkspaceId; user: UserId }>();
+    for (const open of this.#open.values()) {
+      const { workspace } = open.session;
+      for (const user of open.session.presence()) present.set(`${workspace} ${user}`, { workspace, user });
+    }
+    await Promise.all(
+      [...present.values()].map(async ({ workspace, user }) => {
+        const readable = await allows(this.#ports.access.canRead(user, workspace)).catch((err: unknown) => {
+          this.#ports.failed(err);
+          return 'unavailable' as const;
+        });
+        if (readable !== true) this.#exit(workspace, user, readable === 'unavailable' ? 'unavailable' : 'forbidden');
+      }),
+    );
+  }
+
+  /** The replicas of `user`, or of everyone, leave the sessions of the pages of `workspace` here, closed for `reason`; the others get the presence once per page. */
+  #exit(workspace: WorkspaceId, user: UserId | undefined, reason: CloseReason): void {
+    for (const open of this.#open.values()) {
+      if (open.session.workspace !== workspace) continue;
+      const present = open.session.presence();
+      for (const [replica, connection] of open.connections) {
+        if (user !== undefined && open.session.collaborator(replica) !== user) continue;
+        open.connections.delete(replica);
+        open.session.leave(replica);
+        connection.close(reason);
+      }
+      this.#present(open, present);
+    }
   }
 
   /** The session of a page, opened by the first join: it replays the log of the page before any other command of it. */
@@ -175,7 +246,7 @@ export class EditingSessions {
     open.tree = tree;
   }
 
-  async #join(open: OpenPage, connection: Connection, user: UserId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
+  async #join(open: OpenPage, connection: Connection, user: UserId, rejoin: Rejoin | undefined, joining: Joining): Promise<Participant | undefined> {
     if (open.discarded) {
       connection.close('unavailable');
       return undefined;
@@ -198,6 +269,11 @@ export class EditingSessions {
       return undefined;
     }
     if (!connection.open) return undefined;
+    // The role may have been revoked after it was read: the client joins again, and its role is read anew.
+    if (joining.stale) {
+      connection.close('unavailable');
+      return undefined;
+    }
     const present = open.session.presence();
     open.connections.get(replica)?.close('replaced');
     open.connections.set(replica, connection);

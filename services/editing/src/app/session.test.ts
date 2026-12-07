@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type { Id, Operation, ReplicaId, Seq } from '../domain/document.ts';
-import { ALICE, BOB, block, memoryPorts, PAGE, pageBlock, STRANGER, text, VIEWER } from './session-fixture.ts';
+import { ALICE, BOB, block, memoryPorts, PAGE, pageBlock, STRANGER, text, VIEWER, WORKSPACE } from './session-fixture.ts';
 import type { CloseReason, Connection, Participant, RefusalReason } from './session.ts';
 
 type Message =
@@ -456,6 +456,111 @@ describe('Presence', () => {
     await again.participant.submit(block(2, 1));
     await settled();
     assert.deepEqual(again.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+    assert.deepEqual(alice.presences.at(-1), [ALICE]);
+  });
+});
+
+describe('A member who loses the access', () => {
+  const OTHER_WORKSPACE = '7a0d3c8f-1e5b-4d9f-8c4a-3b6e8f0d2c51';
+
+  test('leaves the sessions of the pages of the workspace: every connection of theirs closes as forbidden, and gets no more operations', async () => {
+    const { sessions, pageList } = memoryPorts();
+    const subPage = pageList[0]!.createSubPage('5f7b9d1e-4a6c-4e8a-9b3d-1c5e7a9b3d62');
+    pageList.push(subPage);
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    const tab = await joined(session, BOB);
+    const below = connection();
+    await session.join(below.connection, BOB, subPage.id, undefined);
+
+    session.revoke(OTHER_WORKSPACE, BOB);
+    assert.equal(bob.connection.open, true, 'another workspace leaves them alone');
+
+    session.revoke(WORKSPACE, BOB);
+    await alice.participant.submit(block(1, 1));
+    await settled();
+
+    for (const each of [bob, tab, below]) assert.deepEqual(each.messages.at(-1), { type: 'closed', reason: 'forbidden' });
+    assert.deepEqual(alice.presences.at(-1), [ALICE], 'the others see them leave the presence once');
+    assert.equal(alice.presences.length, 3);
+    assert.deepEqual(alice.of('ack'), [{ type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 }]);
+  });
+
+  test('every member leaves when the membership of the workspace is deleted', async () => {
+    const { sessions } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const viewer = await joined(session, VIEWER);
+
+    session.revoke(WORKSPACE);
+
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'forbidden' });
+    assert.deepEqual(viewer.messages.at(-1), { type: 'closed', reason: 'forbidden' });
+  });
+
+  test('a join stopped between the check of the role and its registration takes no replica once it resumes after the revocation, and gets no operation', async () => {
+    const { sessions, ports } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    // The replica of each join waits until the test lets it be registered: the role was read before the revocation.
+    const add = ports.replicas.add;
+    const held: (() => void)[] = [];
+    ports.replicas.add = async (page, user) => {
+      await new Promise<void>((resolve) => held.push(resolve));
+      return add(page, user);
+    };
+
+    const bob = connection();
+    const bobJoins = session.join(bob.connection, BOB, PAGE, undefined);
+    const viewer = connection();
+    const viewerJoins = session.join(viewer.connection, VIEWER, PAGE, undefined);
+    await settled();
+    assert.equal(held.length, 1, 'the first join waits for its replica, the second waits behind it in the queue of the page');
+
+    session.revoke(WORKSPACE, BOB);
+    for (let waited = 0; waited < 2; waited++) {
+      held.shift()?.();
+      await settled();
+    }
+    assert.equal(await bobJoins, undefined);
+    assert.notEqual(await viewerJoins, undefined, 'a revocation of another user does not stop the join');
+    await alice.participant.submit(block(1, 1));
+    await settled();
+
+    // Closed as unavailable, the client joins again and the role is read anew.
+    assert.deepEqual(bob.messages, [{ type: 'closed', reason: 'unavailable' }]);
+    assert.deepEqual(bob.presences, []);
+    assert.deepEqual(alice.presences.at(-1), [ALICE, VIEWER]);
+  });
+
+  test('a check of every user with a page open, after revocations may have been missed, closes those who may no longer read it and the joins under way', async () => {
+    const { sessions, accesses, ports } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    const viewer = await joined(session, VIEWER);
+    const canRead = ports.access.canRead;
+    let reading: (() => void) | undefined;
+    ports.access.canRead = async (user, workspace) => {
+      if (user === STRANGER) await new Promise<void>((resolve) => (reading = resolve));
+      return canRead(user, workspace);
+    };
+    accesses.set(STRANGER, 'read');
+    const late = connection();
+    const lateJoins = session.join(late.connection, STRANGER, PAGE, undefined);
+    await settled();
+
+    accesses.delete(BOB);
+    accesses.set(VIEWER, 'unavailable');
+    await session.recheck();
+    reading!();
+
+    assert.equal(alice.connection.open, true);
+    assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'forbidden' });
+    assert.deepEqual(viewer.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+    assert.equal(await lateJoins, undefined, 'a join under way may have read a role whose revocation was missed');
+    assert.deepEqual(late.messages, [{ type: 'closed', reason: 'unavailable' }]);
     assert.deepEqual(alice.presences.at(-1), [ALICE]);
   });
 });

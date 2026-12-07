@@ -202,10 +202,7 @@ the map.
   If Membership does not answer, the command is denied. A short cache of the negative answers
   keeps a non-member who probes pages (the stimulus of QA-06) from turning every attempt into a
   call to Membership.
-- **Editing removes a removed member from the open sessions.** On Member Removed, Member Left and
-  Workspace Membership Deleted a policy makes the user leave the sessions of the workspace, so
-  they stop receiving the operations of its pages. A change to Viewer needs no policy: the next
-  edit is checked against the table and refused.
+- **Editing removes a removed member from the open sessions.** On Member Removed, Member Left and Workspace Membership Deleted a policy makes the user leave the sessions of the workspace, so they stop receiving the operations of its pages. A change to Viewer needs no policy: the next edit is checked against the table and refused. The consumer group of Editing gives each event to one instance, while the sessions of a workspace are spread over all of them ([ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)), so the transaction that deletes the row also sends a `NOTIFY` of PostgreSQL, which every instance that listens receives once it commits. A user made to leave before the commit could join again with the row still in the table, and no later event would make them leave.
 - **Account asks Membership** whether the user is an Admin before renaming or deleting a workspace, and whether the user is a member before opening a workspace and saving it as main. If Membership does not answer, the command is refused and the saved main workspace stays unchanged. Account listens to Member Removed, Member Left and Workspace Membership Deleted to clear a main workspace the user has lost.
 - **Discussion asks Membership** whether the author, every user mentioned and whoever resolves
   are members, in one query per command for all of them. If Membership does not answer, the
@@ -233,6 +230,7 @@ On the bad side:
 - **Editing is eventually consistent with Membership.** Between Member Removed and the moment Editing applies it, a removed member can still edit and still receives the operations of the session; between Member Role Changed and its event, a member demoted to Viewer can still edit. The window is the lag of the events, including their wait in the outbox of Membership ([ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling)), bounded by the response measure added to QA-06.
 - **Account and Discussion depend on Membership at run time.** When it is down, no workspace can be renamed or deleted, opening one leaves the main workspace as it was, and no comment can be posted. Account and Membership already depend on each other through events; now each one also calls the other (Membership asks Account for the user registered with an email address), so each one's availability depends on the other's.
 - Editing has two adapters behind one port, the table and the query, both to be tested.
+- A notification sent while the connection on which an instance listens is down is lost. When the connection comes back, the instance reads again the role of every user with a page open there, so a lost notification delays the exit until then.
 - While a new instance of Editing rebuilds its table, every check falls back to Membership, so a
   restart under load moves that load onto Membership for a moment.
 - Membership's queries are part of its published language: changing them is a change of its
@@ -244,6 +242,7 @@ On the bad side:
 - The security test of QA-06 removes a member while they are editing, demotes another to Viewer,
   and checks that Editing refuses their edits and drops the removed one from the session within
   the bound of QA-06.
+- A test against PostgreSQL keeps the transaction of a revocation open and checks that the user leaves the sessions of two instances only once it commits, and leaves the sessions of an instance whose connection dropped meanwhile once it connects again.
 - The SLI of QA-01 is measured with the table of the roles in place, so a call to Membership on
   the path of an edit shows up as a slower ack.
 - A fitness function checks that in Editing only the Kafka consumer of the events of Membership names them, so they reach the copy of the roles behind `AccessLookupService` only through its anticorruption layer, and that Discussion consumes none of them.

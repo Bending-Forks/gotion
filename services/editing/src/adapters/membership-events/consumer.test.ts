@@ -9,6 +9,7 @@ import { createTestKafka, eventually } from '../kafka-fixture.ts';
 import { createConsumer } from '../kafka.ts';
 import { migrate } from '../postgres.ts';
 import { createAccessCopy } from '../roles.ts';
+import { listenSessionExits } from '../session-exits.ts';
 import { handleMembershipEvents } from './consumer.ts';
 
 // Integration test against a real Kafka and PostgreSQL: TEST_KAFKA_BROKERS names the brokers, where the test creates and deletes its own topics, and TEST_DATABASE_URL a server where it may create and drop a database.
@@ -31,6 +32,9 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
   let drop: (() => Promise<void>) | undefined;
   let topic: string;
   let consumer: ReturnType<typeof createConsumer> | undefined;
+  let listener: ReturnType<typeof listenSessionExits> | undefined;
+  // The session exits that reached the instance, as workspace and user, or workspace alone for the whole membership.
+  const exits: string[] = [];
 
   before(async () => {
     await testKafka.connect();
@@ -41,10 +45,14 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     topic = await testKafka.createTopic();
     consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool, Fastify().log);
     handleMembershipEvents(consumer, topic);
+    const { promise: listening, resolve } = Promise.withResolvers<void>();
+    listener = listenSessionExits(url, { revoke: (workspace, user) => void exits.push(user ? `${workspace} ${user}` : workspace), recheck: async () => resolve() }, Fastify().log);
+    await listening;
     await consumer.run();
   });
   after(async () => {
     try {
+      await listener?.close();
       await consumer?.disconnect();
       await pool?.end();
       await testKafka.close();
@@ -83,6 +91,12 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
 
     await publish(event('WorkspaceMembershipDeleted', { workspaceId: workspace }));
     assert.deepEqual([await access(staying, workspace), await access(staying, other)], [undefined, 'read']);
+    await eventually('the exits reach the listener', async () => exits.includes(workspace));
+    assert.deepEqual(
+      exits.filter((exit) => exit.startsWith(workspace)),
+      [`${workspace} ${removed}`, `${workspace} ${leaving}`, workspace],
+      'each loss of the access makes its users leave the sessions, in the order of the events',
+    );
   });
 
   test('applies an event delivered twice once, so a repeated Member Joined does not undo a later change', async () => {
@@ -104,5 +118,6 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     const [workspace, user] = [crypto.randomUUID(), crypto.randomUUID()];
     await publish(event('MemberJoined', { workspaceId: workspace, userId: user, role: 'Editor' }), event('MemberRoleChanged', { workspaceId: workspace, userId: user, role: 'Owner' }));
     assert.equal(await access(user, workspace), undefined);
+    await eventually('the user leaves the sessions', async () => exits.includes(`${workspace} ${user}`));
   });
 });

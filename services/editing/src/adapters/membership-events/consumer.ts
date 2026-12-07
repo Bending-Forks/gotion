@@ -3,6 +3,7 @@ import { KeepAccesses } from '../../app/access.ts';
 import type { EventEnvelope } from '../events/envelope.ts';
 import { idsOf, type createConsumer } from '../kafka.ts';
 import { accessOf, createAccessCopy } from '../roles.ts';
+import { createSessionExits } from '../session-exits.ts';
 import type { MemberJoinedV1 } from './member-joined.v1.ts';
 import type { MemberLeftV1 } from './member-left.v1.ts';
 import type { MemberRemovedV1 } from './member-removed.v1.ts';
@@ -13,12 +14,13 @@ import type { WorkspaceMembershipDeletedV1 } from './workspace-membership-delete
  * The consumer of the events of Membership on `topic`, the only code of Editing that names them.
  * Its anticorruption layer turns each one into a call to the policy that keeps the copy of the
  * accesses, in the transaction in which the consumer records the event as applied: a role becomes
- * an access, and losing the membership the loss of the access. An event whose identifiers are
+ * an access, and losing the membership the loss of the access, which also makes the user leave the
+ * sessions of the workspace on every instance once that transaction commits. An event whose identifiers are
  * not UUIDs breaks the contract, and the consumer skips it. The events of a workspace share a
  * key, so they arrive in the order Membership published them, and the copy follows its changes.
  */
 export function handleMembershipEvents(consumer: Pick<ReturnType<typeof createConsumer>, 'handle'>, topic: string): void {
-  const policy = (tx: PoolClient) => new KeepAccesses(createAccessCopy(tx));
+  const policy = (tx: PoolClient) => new KeepAccesses(createAccessCopy(tx), createSessionExits(tx));
   // A role missing or unknown gives no access, as accessOf says.
   const roleOf = (tx: PoolClient, event: EventEnvelope) => {
     const { workspaceId, userId } = idsOf(event, 'workspaceId', 'userId');
