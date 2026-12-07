@@ -13,6 +13,13 @@ type AppliedEvent struct {
 	AppliedAt pgtype.Timestamptz
 }
 
+type Invitation struct {
+	WorkspaceID string
+	InviteeID   string
+	Role        string
+	InvitedBy   string
+}
+
 type Member struct {
 	WorkspaceID string
 	UserID      string

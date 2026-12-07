@@ -45,7 +45,36 @@ func api(t *testing.T, memberships ...*domain.WorkspaceMembership) http.Handler 
 			t.Fatal(err)
 		}
 	}
-	return rest.NewHandler(newAPI(pool), slog.New(slog.DiscardHandler))
+	handlers, err := newAPI(pool, accountStub(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rest.NewHandler(handlers, slog.New(slog.DiscardHandler))
+}
+
+// accountStub is an Account where each user of queries_test.go and members_test.go registered <name>@example.com, and which fails for down@example.com; it returns its URL.
+func accountStub(t *testing.T) string {
+	t.Helper()
+	users := map[string]string{"alice@example.com": alice, "bob@example.com": bob, "carol@example.com": carol, "dave@example.com": dave}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		email := r.URL.Query().Get("email")
+		user, ok := users[email]
+		switch {
+		case r.URL.Path != "/internal/v1/users":
+			http.NotFound(w, r)
+		case email == "down@example.com":
+			http.Error(w, "down", http.StatusInternalServerError)
+		case !ok:
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"title":"Not Found","status":404}`))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"userId":"` + user + `"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
 }
 
 // call sends h a request as user, with body as JSON; an empty user or body is left out.

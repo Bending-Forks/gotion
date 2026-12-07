@@ -80,7 +80,19 @@ func (s *Store) Find(ctx context.Context, workspace domain.WorkspaceID) (*domain
 		}
 		members[i] = domain.Member{User: domain.UserID(row.UserID), Role: role}
 	}
-	return domain.RestoreWorkspaceMembership(workspace, members), nil
+	invitationRows, err := q.ListInvitations(ctx, string(workspace))
+	if err != nil {
+		return nil, fmt.Errorf("load the invitations of workspace %s: %w", workspace, err)
+	}
+	invitations := make([]domain.Invitation, len(invitationRows))
+	for i, row := range invitationRows {
+		role, err := domain.NewRole(row.Role)
+		if err != nil {
+			return nil, fmt.Errorf("invitation of %s to workspace %s: %w", row.InviteeID, workspace, err)
+		}
+		invitations[i] = domain.Invitation{Invitee: domain.UserID(row.InviteeID), Role: role, InvitedBy: domain.UserID(row.InvitedBy)}
+	}
+	return domain.RestoreWorkspaceMembership(workspace, members, invitations...), nil
 }
 
 func (s *Store) WorkspacesOf(ctx context.Context, user domain.UserID) ([]app.WorkspaceRole, error) {
@@ -99,7 +111,7 @@ func (s *Store) WorkspacesOf(ctx context.Context, user domain.UserID) ([]app.Wor
 	return workspaces, nil
 }
 
-// Save writes the members the membership has now in place of those stored.
+// Save writes the members and the pending invitations the membership has now in place of those stored.
 func (s *Store) Save(ctx context.Context, membership *domain.WorkspaceMembership) error {
 	tx, err := tx(ctx, "save a membership")
 	if err != nil {
@@ -115,6 +127,14 @@ func (s *Store) Save(ctx context.Context, membership *domain.WorkspaceMembership
 			return fmt.Errorf("insert member %s: %w", m.User, err)
 		}
 	}
+	if err := q.DeleteInvitations(ctx, workspace); err != nil {
+		return err
+	}
+	for _, i := range membership.Invitations() {
+		if err := q.InsertInvitation(ctx, InsertInvitationParams{WorkspaceID: workspace, InviteeID: string(i.Invitee), Role: i.Role.String(), InvitedBy: string(i.InvitedBy)}); err != nil {
+			return fmt.Errorf("insert the invitation of %s: %w", i.Invitee, err)
+		}
+	}
 	return nil
 }
 
@@ -123,11 +143,19 @@ func (s *Store) Delete(ctx context.Context, workspace domain.WorkspaceID) error 
 	if err != nil {
 		return err
 	}
-	return New(tx).DeleteMembers(ctx, string(workspace))
+	q := New(tx)
+	if err := q.DeleteInvitations(ctx, string(workspace)); err != nil {
+		return err
+	}
+	return q.DeleteMembers(ctx, string(workspace))
 }
 
 func (s *Store) PublishMemberJoined(ctx context.Context, e domain.MemberJoined) error {
 	return s.publish(ctx, "MemberJoined", e.Workspace, MemberJoinedV1{WorkspaceId: string(e.Workspace), UserId: string(e.User), Role: MemberJoinedV1Role(e.Role.String())})
+}
+
+func (s *Store) PublishMemberInvited(ctx context.Context, e domain.MemberInvited) error {
+	return s.publish(ctx, "MemberInvited", e.Workspace, MemberInvitedV1{WorkspaceId: string(e.Workspace), InviteeId: string(e.Invitee), Role: MemberInvitedV1Role(e.Role.String()), InvitedBy: string(e.InvitedBy)})
 }
 
 func (s *Store) PublishMemberRoleChanged(ctx context.Context, e domain.MemberRoleChanged) error {

@@ -23,12 +23,18 @@ type Server struct {
 	changeRole   *app.ChangeMemberRole
 	remove       *app.RemoveMember
 	leave        *app.LeaveWorkspace
+	invitations  *app.ListInvitations
+	invite       *app.InviteMember
+	accept       *app.AcceptInvitation
+	decline      *app.DeclineInvitation
 }
 
 var _ StrictServerInterface = (*Server)(nil)
 
-func NewServer(roleOf *app.RoleOf, membersAmong *app.MembersAmong, workspacesOf *app.WorkspacesOfUser, listMembers *app.ListMembers, changeRole *app.ChangeMemberRole, remove *app.RemoveMember, leave *app.LeaveWorkspace) *Server {
-	return &Server{roleOf: roleOf, membersAmong: membersAmong, workspacesOf: workspacesOf, listMembers: listMembers, changeRole: changeRole, remove: remove, leave: leave}
+func NewServer(roleOf *app.RoleOf, membersAmong *app.MembersAmong, workspacesOf *app.WorkspacesOfUser, listMembers *app.ListMembers, changeRole *app.ChangeMemberRole, remove *app.RemoveMember, leave *app.LeaveWorkspace,
+	invitations *app.ListInvitations, invite *app.InviteMember, accept *app.AcceptInvitation, decline *app.DeclineInvitation) *Server {
+	return &Server{roleOf: roleOf, membersAmong: membersAmong, workspacesOf: workspacesOf, listMembers: listMembers, changeRole: changeRole, remove: remove, leave: leave,
+		invitations: invitations, invite: invite, accept: accept, decline: decline}
 }
 
 // maxBody is far above the largest valid body, so a client cannot make a command read an endless one.
@@ -151,6 +157,85 @@ func (s *Server) LeaveWorkspace(ctx context.Context, req LeaveWorkspaceRequestOb
 		return nil, err
 	}
 	return LeaveWorkspace204Response{}, nil
+}
+
+func invitationBody(i domain.Invitation) Invitation {
+	// The identities cannot be malformed: the invitee comes from Account as a UUID, and the database keeps both as UUIDs.
+	return Invitation{InviteeId: uuid.MustParse(string(i.Invitee)), Role: Role(i.Role.String()), InvitedBy: uuid.MustParse(string(i.InvitedBy))}
+}
+
+func (s *Server) ListInvitations(ctx context.Context, req ListInvitationsRequestObject) (ListInvitationsResponseObject, error) {
+	invitations, err := s.invitations.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()))
+	if errors.Is(err, domain.ErrNotMember) {
+		return ListInvitations404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	body := ListInvitations200JSONResponse{Invitations: make([]Invitation, len(invitations))}
+	for i, invitation := range invitations {
+		body.Invitations[i] = invitationBody(invitation)
+	}
+	return body, nil
+}
+
+// maxEmail is the maxLength of the email of inviteMember, which the generated code does not check.
+const maxEmail = 254
+
+func (s *Server) InviteMember(ctx context.Context, req InviteMemberRequestObject) (InviteMemberResponseObject, error) {
+	role, err := domain.NewRole(string(req.Body.Role))
+	if err == nil && len(req.Body.Email) > maxEmail {
+		err = fmt.Errorf("an email address has at most %d characters", maxEmail)
+	}
+	if err != nil {
+		return InviteMember400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
+	}
+	invitation, err := s.invite.Handle(ctx, domain.WorkspaceID(req.WorkspaceId.String()), domain.UserID(req.Params.XUserId.String()), string(req.Body.Email), role)
+	switch {
+	case errors.Is(err, domain.ErrNotMember):
+		return InviteMember404ApplicationProblemPlusJSONResponse{NotFoundApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	case errors.Is(err, domain.ErrNotAdmin):
+		return InviteMember403ApplicationProblemPlusJSONResponse{NotAdminApplicationProblemPlusJSONResponse(problem(http.StatusForbidden, err.Error()))}, nil
+	case errors.Is(err, domain.ErrAlreadyMember), errors.Is(err, domain.ErrAlreadyInvited):
+		return InviteMember409ApplicationProblemPlusJSONResponse(problem(http.StatusConflict, err.Error())), nil
+	case errors.Is(err, app.ErrNotRegistered):
+		return InviteMember422ApplicationProblemPlusJSONResponse(problem(http.StatusUnprocessableEntity, err.Error())), nil
+	case errors.Is(err, app.ErrUnavailable):
+		return InviteMember503ApplicationProblemPlusJSONResponse(problem(http.StatusServiceUnavailable, app.ErrUnavailable.Error())), nil
+	case err != nil:
+		return nil, err
+	}
+	return InviteMember201JSONResponse(invitationBody(invitation)), nil
+}
+
+func (s *Server) AcceptInvitation(ctx context.Context, req AcceptInvitationRequestObject) (AcceptInvitationResponseObject, error) {
+	err := answer(ctx, s.accept.Handle, req.WorkspaceId, req.InviteeId, req.Params.XUserId)
+	if errors.Is(err, domain.ErrNoInvitation) {
+		return AcceptInvitation404ApplicationProblemPlusJSONResponse{NoInvitationApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return AcceptInvitation204Response{}, nil
+}
+
+func (s *Server) DeclineInvitation(ctx context.Context, req DeclineInvitationRequestObject) (DeclineInvitationResponseObject, error) {
+	err := answer(ctx, s.decline.Handle, req.WorkspaceId, req.InviteeId, req.Params.XUserId)
+	if errors.Is(err, domain.ErrNoInvitation) {
+		return DeclineInvitation404ApplicationProblemPlusJSONResponse{NoInvitationApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return DeclineInvitation204Response{}, nil
+}
+
+// answer runs the answer of the signed-in user to the invitation of invitee; the invitation of someone else is one the user does not have.
+func answer(ctx context.Context, handle func(context.Context, domain.WorkspaceID, domain.UserID) error, workspace, invitee, user Id) error {
+	if invitee != user {
+		return domain.ErrNoInvitation
+	}
+	return handle(ctx, domain.WorkspaceID(workspace.String()), domain.UserID(user.String()))
 }
 
 func problem(status int, detail string) Problem {

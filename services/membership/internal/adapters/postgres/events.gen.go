@@ -6,6 +6,80 @@ import "encoding/json"
 import "fmt"
 import "reflect"
 
+// An Admin has invited a registered user to a workspace.
+type MemberInvitedV1 struct {
+	// The UserId of the Admin who invited.
+	InvitedBy string `json:"invitedBy" yaml:"invitedBy" mapstructure:"invitedBy"`
+
+	// The UserId of the invitee, whom Notification tells about the invitation.
+	InviteeId string `json:"inviteeId" yaml:"inviteeId" mapstructure:"inviteeId"`
+
+	// The role the invitee will have on accepting.
+	Role MemberInvitedV1Role `json:"role" yaml:"role" mapstructure:"role"`
+
+	// WorkspaceId corresponds to the JSON schema field "workspaceId".
+	WorkspaceId string `json:"workspaceId" yaml:"workspaceId" mapstructure:"workspaceId"`
+}
+
+type MemberInvitedV1Role string
+
+const MemberInvitedV1RoleAdmin MemberInvitedV1Role = "Admin"
+const MemberInvitedV1RoleEditor MemberInvitedV1Role = "Editor"
+const MemberInvitedV1RoleViewer MemberInvitedV1Role = "Viewer"
+
+var enumValues_MemberInvitedV1Role = []interface{}{
+	"Admin",
+	"Editor",
+	"Viewer",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberInvitedV1Role) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_MemberInvitedV1Role {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_MemberInvitedV1Role, v)
+	}
+	*j = MemberInvitedV1Role(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MemberInvitedV1) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["invitedBy"]; raw != nil && !ok {
+		return fmt.Errorf("field invitedBy in MemberInvitedV1: required")
+	}
+	if _, ok := raw["inviteeId"]; raw != nil && !ok {
+		return fmt.Errorf("field inviteeId in MemberInvitedV1: required")
+	}
+	if _, ok := raw["role"]; raw != nil && !ok {
+		return fmt.Errorf("field role in MemberInvitedV1: required")
+	}
+	if _, ok := raw["workspaceId"]; raw != nil && !ok {
+		return fmt.Errorf("field workspaceId in MemberInvitedV1: required")
+	}
+	type Plain MemberInvitedV1
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MemberInvitedV1(plain)
+	return nil
+}
+
 // A user has become a member of a workspace: its creator, or an invitee who
 // accepted.
 type MemberJoinedV1 struct {

@@ -64,7 +64,11 @@ func scenario(t *testing.T) [][]byte {
 	policy(research, func(ctx context.Context) error {
 		return store.Save(ctx, domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}, {User: carol, Role: domain.Editor}}))
 	})
-	h := rest.NewHandler(newAPI(pool), slog.New(slog.DiscardHandler))
+	handlers, err := newAPI(pool, accountStub(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := rest.NewHandler(handlers, slog.New(slog.DiscardHandler))
 	for _, c := range []struct{ method, path, user, body string }{
 		{http.MethodPut, "/v1/workspaces/" + research + "/members/" + bob + "/role", alice, `{"role":"Viewer"}`},
 		{http.MethodDelete, "/v1/workspaces/" + research + "/members/" + bob, alice, ""},

@@ -14,3 +14,7 @@ output-options:
     - changeMemberRole
     - removeMember
     - leaveWorkspace
+    - listInvitations
+    - inviteMember
+    - acceptInvitation
+    - declineInvitation

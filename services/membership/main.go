@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,7 +19,9 @@ import (
 	"github.com/Bending-Forks/gotion/packages/chassis/metrics"
 	"github.com/Bending-Forks/gotion/packages/chassis/outbox"
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres"
+	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/packages/chassis/server"
+	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/account"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/kafka"
 	pg "github.com/Bending-Forks/gotion/services/membership/internal/adapters/postgres"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/rest"
@@ -48,6 +51,10 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	accountURL, err := config.ServiceURL("account")
+	if err != nil {
+		return err
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -68,16 +75,28 @@ func run(logger *slog.Logger) error {
 	mux := http.NewServeMux()
 	health.Register(mux, pool.Ping)
 	mux.Handle("GET /metrics", m.Handler())
-	api := rest.NewHandler(newAPI(pool), logger)
+	handlers, err := newAPI(pool, accountURL)
+	if err != nil {
+		return err
+	}
+	api := rest.NewHandler(handlers, logger)
 	mux.Handle("/v1/", m.Instrument("rest", api))
 	mux.Handle("/internal/v1/", m.Instrument("query", api))
 
 	return server.Run(ctx, addr, mux, logger, map[string]func(context.Context) error{"outbox forwarder": forwarder.Run, "consumers": consumers.Run})
 }
 
-// newAPI answers the client API and the queries of the other services on the database of pool.
-func newAPI(pool *pgxpool.Pool) *rest.Server {
+// queryTimeout bounds each query to Account, retry included.
+const queryTimeout = 2 * time.Second
+
+// newAPI answers the client API and the queries of the other services on the database of pool, asking the Account at accountURL for the user of an email address.
+func newAPI(pool *pgxpool.Pool, accountURL string) (*rest.Server, error) {
+	users, err := account.NewLookup(accountURL, queryclient.New(queryTimeout, "account"))
+	if err != nil {
+		return nil, fmt.Errorf("client of Account: %w", err)
+	}
 	store := pg.NewStore(pool)
 	return rest.NewServer(app.NewRoleOf(store), app.NewMembersAmong(store), app.NewWorkspacesOfUser(store),
-		app.NewListMembers(store), app.NewChangeMemberRole(store, store, store), app.NewRemoveMember(store, store, store), app.NewLeaveWorkspace(store, store, store))
+		app.NewListMembers(store), app.NewChangeMemberRole(store, store, store), app.NewRemoveMember(store, store, store), app.NewLeaveWorkspace(store, store, store),
+		app.NewListInvitations(store), app.NewInviteMember(store, store, store, users), app.NewAcceptInvitation(store, store, store), app.NewDeclineInvitation(store, store, store)), nil
 }

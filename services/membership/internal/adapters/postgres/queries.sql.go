@@ -9,12 +9,42 @@ import (
 	"context"
 )
 
+const deleteInvitations = `-- name: DeleteInvitations :exec
+DELETE FROM invitations WHERE workspace_id = $1
+`
+
+func (q *Queries) DeleteInvitations(ctx context.Context, workspaceID string) error {
+	_, err := q.db.Exec(ctx, deleteInvitations, workspaceID)
+	return err
+}
+
 const deleteMembers = `-- name: DeleteMembers :exec
 DELETE FROM members WHERE workspace_id = $1
 `
 
 func (q *Queries) DeleteMembers(ctx context.Context, workspaceID string) error {
 	_, err := q.db.Exec(ctx, deleteMembers, workspaceID)
+	return err
+}
+
+const insertInvitation = `-- name: InsertInvitation :exec
+INSERT INTO invitations (workspace_id, invitee_id, role, invited_by) VALUES ($1, $2, $3, $4)
+`
+
+type InsertInvitationParams struct {
+	WorkspaceID string
+	InviteeID   string
+	Role        string
+	InvitedBy   string
+}
+
+func (q *Queries) InsertInvitation(ctx context.Context, arg InsertInvitationParams) error {
+	_, err := q.db.Exec(ctx, insertInvitation,
+		arg.WorkspaceID,
+		arg.InviteeID,
+		arg.Role,
+		arg.InvitedBy,
+	)
 	return err
 }
 
@@ -31,6 +61,36 @@ type InsertMemberParams struct {
 func (q *Queries) InsertMember(ctx context.Context, arg InsertMemberParams) error {
 	_, err := q.db.Exec(ctx, insertMember, arg.WorkspaceID, arg.UserID, arg.Role)
 	return err
+}
+
+const listInvitations = `-- name: ListInvitations :many
+SELECT invitee_id, role, invited_by FROM invitations WHERE workspace_id = $1 ORDER BY invitee_id
+`
+
+type ListInvitationsRow struct {
+	InviteeID string
+	Role      string
+	InvitedBy string
+}
+
+func (q *Queries) ListInvitations(ctx context.Context, workspaceID string) ([]ListInvitationsRow, error) {
+	rows, err := q.db.Query(ctx, listInvitations, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInvitationsRow
+	for rows.Next() {
+		var i ListInvitationsRow
+		if err := rows.Scan(&i.InviteeID, &i.Role, &i.InvitedBy); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listMembers = `-- name: ListMembers :many

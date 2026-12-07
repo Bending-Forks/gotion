@@ -71,9 +71,18 @@ func TestStore(t *testing.T) {
 			t.Errorf("error = %v, want ErrMembershipNotFound", err)
 		}
 	})
-	t.Run("saving a membership again stores the members it has now", func(t *testing.T) {
+	t.Run("saving a membership again stores the members and the invitations it has now", func(t *testing.T) {
 		changed := domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}})
-		if err := inTransaction(func(ctx context.Context) error { return store.Save(ctx, changed) }); err != nil {
+		invited, err := changed.Invite(alice, carol, domain.Editor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := inTransaction(func(ctx context.Context) error {
+			if err := store.Save(ctx, changed); err != nil {
+				return err
+			}
+			return store.PublishMemberInvited(ctx, invited)
+		}); err != nil {
 			t.Fatal(err)
 		}
 		found, err := store.Find(ctx, research)
@@ -82,6 +91,9 @@ func TestStore(t *testing.T) {
 		}
 		if want := changed.Members(); !slices.Equal(found.Members(), want) {
 			t.Errorf("members = %+v, want %+v", found.Members(), want)
+		}
+		if want := []domain.Invitation{{Invitee: carol, Role: domain.Editor, InvitedBy: alice}}; !slices.Equal(found.Invitations(), want) {
+			t.Errorf("invitations = %+v, want %+v", found.Invitations(), want)
 		}
 	})
 	t.Run("a write outside a transaction is refused", func(t *testing.T) {
@@ -107,17 +119,22 @@ func TestStore(t *testing.T) {
 		if _, err := store.Find(ctx, research); !errors.Is(err, domain.ErrMembershipNotFound) {
 			t.Errorf("error = %v, want ErrMembershipNotFound", err)
 		}
+		var invitations int
+		if err := pool.QueryRow(ctx, "SELECT count(*) FROM invitations WHERE workspace_id = $1", research).Scan(&invitations); err != nil || invitations != 0 {
+			t.Errorf("%d invitations left (%v), want none", invitations, err)
+		}
 	})
 	t.Run("the events go into the outbox, keyed by their workspace", func(t *testing.T) {
 		events := outbox(t, pool)
-		if len(events) != 2 {
-			t.Fatalf("%d events in the outbox, want Member Joined and Workspace Membership Deleted", len(events))
+		if len(events) != 3 {
+			t.Fatalf("%d events in the outbox, want Member Joined, Member Invited and Workspace Membership Deleted", len(events))
 		}
 		for i, want := range []struct {
 			eventType string
 			data      map[string]any
 		}{
 			{"MemberJoined", map[string]any{"workspaceId": string(research), "userId": string(alice), "role": "Admin"}},
+			{"MemberInvited", map[string]any{"workspaceId": string(research), "inviteeId": string(carol), "role": "Editor", "invitedBy": string(alice)}},
 			{"WorkspaceMembershipDeleted", map[string]any{"workspaceId": string(research)}},
 		} {
 			e := events[i]
