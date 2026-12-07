@@ -1005,3 +1005,26 @@ test('a selection from the end of a block keeps what it selected when someone el
   expect(texts(e.editor.document)).toEqual(['alphabeta'])
   expect(selectionOf(e.editor)).toEqual({ from: { block: idKey(p.block('alpha')), offset: 5 }, to: { block: idKey(p.block('alpha')), offset: 7 } })
 })
+
+test('operations Editing refuses go back out of the replica and the editor, outside the undo history, and the cursor stays on a character still shown', () => {
+  const p = page('Hello', 'world')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 5)
+  e.type('!')
+  e.type('?')
+  e.cursor(p.block('Hello'), 2)
+  e.press('Enter')
+  const refused = e.made()
+  expect(texts(e.editor.document)).toEqual(['He', 'llo!?', 'world'])
+  e.cursor(p.block('world'), 3)
+
+  e.adapter.withdraw(e.editor, refused)
+
+  expect(texts(e.editor.document)).toEqual(['Hello', 'world'])
+  expect(texts(e.replica.blocks())).toEqual(['Hello', 'world'])
+  expect(cursorOf(e.editor)).toEqual({ block: idKey(p.block('world')), offset: 3 })
+  expect(e.made()).toEqual([])
+  e.editor.undo()
+  expect(texts(e.editor.document)).toEqual(['Hello', 'world'])
+  expect(e.made()).toEqual([])
+})

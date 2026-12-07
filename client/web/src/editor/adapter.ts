@@ -152,6 +152,26 @@ export class Adapter {
    * shows; the start of a selection goes first right before the nearest selected character that still shows.
    */
   receive(editor: Editor, operations: readonly Operation[]): void {
+    this.#update(editor, () => {
+      for (const operation of operations) {
+        this.#replica.apply(operation)
+      }
+    })
+  }
+
+  /**
+   * Takes `operations` of the user back, as Editing refused them: withdraws them from the replica, together, then brings
+   * `editor` to show what the replica shows as `receive` does, outside the undo history and with the cursor anchored to
+   * the characters of the CRDT. The counter of the replica does not go back, since a replica never uses a counter twice.
+   *
+   * @throws {Error} as `Replica.withdraw` does, for operations taken back without those that build on them.
+   */
+  withdraw(editor: Editor, operations: readonly Operation[]): void {
+    this.#update(editor, () => this.#replica.withdraw(operations))
+  }
+
+  /** Changes the replica with `change`, then brings `editor` to show what it shows, as `receive` describes. */
+  #update(editor: Editor, change: () => void): void {
     this.#view = null
     const before = this.#shown()
     const { selection, storedMarks } = editor.prosemirrorState
@@ -161,9 +181,7 @@ export class Adapter {
     const to = selected === null ? null : this.#anchor(selected.to, before, false)
     const order = [...placesOf(before).at.keys()]
     try {
-      for (const operation of operations) {
-        this.#replica.apply(operation)
-      }
+      change()
     } finally {
       // What the replica took shows in the editor even when an operation is refused
       this.#view = null
