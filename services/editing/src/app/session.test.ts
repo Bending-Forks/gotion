@@ -458,6 +458,33 @@ describe('Presence', () => {
     assert.deepEqual(again.messages.at(-1), { type: 'closed', reason: 'unavailable' });
     assert.deepEqual(alice.presences.at(-1), [ALICE]);
   });
+
+  test('a user who moves to another tab keeps their place, so a replica that joins later gets the list the others have', async () => {
+    const { sessions } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    await joined(session, ALICE);
+    await alice.participant.leave();
+
+    const again = await joined(session, BOB, { replica: 2, seq: 0 });
+    assert.deepEqual(again.presences, [bob.presences.at(-1)]);
+    assert.deepEqual(again.presences, [[ALICE, BOB]]);
+  });
+});
+
+test('a check of the users closes as unavailable a user whose role does not come back in time', async () => {
+  const { sessions, ports } = memoryPorts();
+  const session = sessions();
+  const alice = await joined(session, ALICE);
+  const bob = await joined(session, BOB);
+  const canRead = ports.access.canRead;
+  ports.access.canRead = (user, workspace) => (user === BOB ? new Promise(() => {}) : canRead(user, workspace));
+
+  await session.recheck(20);
+
+  assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+  assert.equal(alice.connection.open, true);
 });
 
 test('a check of the users applies what it read only to the connections open when it read it', async () => {
@@ -474,7 +501,7 @@ test('a check of the users applies what it read only to the connections open whe
   };
 
   accesses.delete(BOB);
-  const checked = session.recheck();
+  const checked = session.recheck(1_000);
   await settled();
   // Bob is added back, and joins again in another tab before the denial read above comes back.
   accesses.set(BOB, 'change');
@@ -534,6 +561,35 @@ describe('A member who loses the access', () => {
     assert.deepEqual(entries, []);
     assert.deepEqual(alice.of('relayed'), []);
     assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'forbidden' });
+  });
+
+  test('an operation dropped because a check of the roles closed its replica during the check of its sub-page is taken once the replica joins again', async () => {
+    const { sessions, ports, accesses, entries } = memoryPorts();
+    const session = sessions();
+    const bob = await joined(session, BOB);
+    const get = ports.pages.get;
+    let lookup: (() => void) | undefined;
+    ports.pages.get = async (id) => {
+      if (id !== PAGE && lookup === undefined) await new Promise<void>((resolve) => (lookup = resolve));
+      return get(id);
+    };
+    const operation = pageBlock(1, 1, '5f7b9d1e-4a6c-4e8a-9b3d-1c5e7a9b3d62');
+
+    await bob.participant.submit(operation);
+    await settled();
+    accesses.set(BOB, 'unavailable');
+    await session.recheck(1_000);
+    lookup!();
+    await settled();
+    assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+
+    accesses.set(BOB, 'change');
+    const again = await joined(session, BOB, { replica: 1, seq: 0 });
+    await again.participant.submit(operation);
+    await settled();
+
+    assert.deepEqual(again.messages.at(-1), { type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 });
+    assert.equal(entries.length, 1);
   });
 
   test('every member leaves when the membership of the workspace is deleted', async () => {
@@ -602,7 +658,7 @@ describe('A member who loses the access', () => {
 
     accesses.delete(BOB);
     accesses.set(VIEWER, 'unavailable');
-    await session.recheck();
+    await session.recheck(1_000);
     reading!();
 
     assert.equal(alice.connection.open, true);

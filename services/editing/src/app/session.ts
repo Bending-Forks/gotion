@@ -103,6 +103,13 @@ type Joining = {
 /** A connection of a session held here, with its page and the replica it joined with. */
 type Joined = readonly [open: OpenPage, replica: ReplicaId, connection: Connection];
 
+/** `promise`, or a rejection if it does not settle within `ms` milliseconds. */
+function within<T>(ms: number, promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms)));
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 /** Says whether a lookup of the roles allows, or `unavailable` when the role could not be told. */
 async function allows(lookup: Promise<boolean>): Promise<boolean | 'unavailable'> {
   try {
@@ -190,9 +197,10 @@ export class EditingSessions {
    * have been missed: those who may not leave as on a revocation, those whose role cannot be told are
    * closed as unavailable and join again later, and every Join session under way takes no replica.
    * An answer counts only for the connections open when its question was asked: one opened since
-   * then had its own role read.
+   * then had its own role read. A role that does not come back within `deadline` milliseconds counts
+   * as one that cannot be told.
    */
-  async recheck(): Promise<void> {
+  async recheck(deadline: number): Promise<void> {
     for (const joining of this.#joining) joining.stale = true;
     const asked = new Map<string, { workspace: WorkspaceId; user: UserId; connections: Joined[] }>();
     for (const joined of this.#connections(() => true)) {
@@ -205,7 +213,7 @@ export class EditingSessions {
     }
     await Promise.all(
       [...asked.values()].map(async ({ workspace, user, connections }) => {
-        const readable = await allows(this.#ports.access.canRead(user, workspace)).catch((err: unknown) => {
+        const readable = await within(deadline, allows(this.#ports.access.canRead(user, workspace))).catch((err: unknown) => {
           this.#ports.failed(err);
           return 'unavailable' as const;
         });
@@ -361,13 +369,23 @@ export class EditingSessions {
     }
     // The role could not be told: the replica leaves at once and submits the operation again once it joins again, so its counter is not recorded.
     if (allowed === 'unavailable') return this.#end(open, replica, connection, 'unavailable');
+    if (!allowed) {
+      session.record(operation);
+      return refuse(operation, 'forbidden');
+    }
+    const subPage = await checkNewSubPage(this.#ports.pages, operation).then(
+      () => 'new' as const,
+      (err: unknown) => {
+        if (err instanceof PageBlockTreeError) return 'taken' as const;
+        throw err;
+      },
+    );
+    // The replica may have left while the pages were read, made to leave by a revocation or by a check of the roles: the operation goes nowhere, and its counter stays free for the replica to submit it again once it joins again. Only an append already under way still reaches the log.
+    if (open.discarded || open.connections.get(replica) !== connection) return;
     session.record(operation);
-    if (!allowed) return refuse(operation, 'forbidden');
+    if (subPage === 'taken') return refuse(operation, 'invalid');
     let events: BlockEvent[];
     try {
-      await checkNewSubPage(this.#ports.pages, operation);
-      // The replica may have left while the pages were read, made to leave by a revocation: only an append already under way still reaches the log.
-      if (open.discarded || open.connections.get(replica) !== connection) return;
       events = open.tree.apply(operation);
     } catch (err) {
       if (err instanceof PageBlockTreeError) return refuse(operation, 'invalid');
@@ -398,7 +416,7 @@ export class EditingSessions {
   /** Sends the presence to every replica of the page when it is no longer `before`, and to `joined` whatever it is. It goes through no log: it is not content of the page. */
   #present(open: OpenPage, before: readonly UserId[], joined?: Connection): void {
     const now = open.session.presence();
-    const changed = now.length !== before.length || now.some((user) => !before.includes(user));
+    const changed = now.length !== before.length || now.some((user, i) => user !== before[i]);
     for (const connection of open.connections.values()) if (changed || connection === joined) connection.presence(now);
   }
 

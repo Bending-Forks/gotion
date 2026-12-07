@@ -12,7 +12,8 @@ type Exit = { workspace: WorkspaceId; user?: UserId };
 
 /**
  * The times of the listener, in milliseconds: how often it asks PostgreSQL whether its connection
- * still answers, how long it waits for an answer, and how long it waits before it connects again.
+ * still answers, how long it waits for an answer, there and for each role the check of the sessions
+ * reads again, and how long it waits before it connects again.
  */
 export type ListenerTiming = { heartbeat: number; timeout: number; retry: number };
 
@@ -61,7 +62,7 @@ export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSe
       try {
         await connection.connect();
         await connection.query(`LISTEN ${CHANNEL}`);
-        void sessions.recheck().catch((err: unknown) => log.error({ err }, 'the users with a page open could not be checked again'));
+        void sessions.recheck(timing.timeout).catch((err: unknown) => log.error({ err }, 'the users with a page open could not be checked again'));
         const err = await lost;
         if (!stop.signal.aborted) log.warn({ err }, 'lost the connection that listens to the session exits, connecting again');
       } catch (err) {

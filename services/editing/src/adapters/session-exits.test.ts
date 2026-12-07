@@ -85,7 +85,7 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
   async function instance(listenTo = url, timing: ListenerTiming = LISTENER_TIMING) {
     const sessions = new EditingSessions({ ...memoryPorts().ports, access: createAccessLookup(createAccessCopy(pool!), { access: async () => undefined }) });
     let checks = 0;
-    listeners.push(listenSessionExits(listenTo, { revoke: (workspace, user) => sessions.revoke(workspace, user), recheck: () => (checks++, sessions.recheck()) }, Fastify().log, timing));
+    listeners.push(listenSessionExits(listenTo, { revoke: (workspace, user) => sessions.revoke(workspace, user), recheck: (deadline) => (checks++, sessions.recheck(deadline)) }, Fastify().log, timing));
     await eventually('the listener listens', async () => checks > 0);
     const join = async (user: string) => {
       const opened = connection();

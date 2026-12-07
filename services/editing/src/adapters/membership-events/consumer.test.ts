@@ -45,9 +45,9 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     topic = await testKafka.createTopic();
     consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool, Fastify().log);
     handleMembershipEvents(consumer, topic);
-    const { promise: listening, resolve } = Promise.withResolvers<void>();
-    listener = listenSessionExits(url, { revoke: (workspace, user) => void exits.push(user ? `${workspace} ${user}` : workspace), recheck: async () => resolve() }, Fastify().log);
-    await listening;
+    let listening = false;
+    listener = listenSessionExits(url, { revoke: (workspace, user) => void exits.push(user ? `${workspace} ${user}` : workspace), recheck: async () => void (listening = true) }, Fastify().log);
+    await eventually('the instance listens to the session exits', async () => listening);
     await consumer.run();
   });
   after(async () => {
