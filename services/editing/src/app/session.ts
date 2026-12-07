@@ -418,6 +418,7 @@ export class EditingSessions {
       if (err instanceof PageBlockTreeError) return refuse(operation, 'invalid');
       throw err;
     }
+    // Block Moved changes nothing outside the tree: a page block moves only inside its page, so its sub-page keeps its parent.
     const inserted = events.find((event) => event.type === 'BlockInserted');
     let seq: Seq;
     try {

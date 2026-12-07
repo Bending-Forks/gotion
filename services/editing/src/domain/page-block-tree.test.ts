@@ -345,13 +345,18 @@ describe('Page Block Tree, the events it derives from the effect of an operation
     assert.deepEqual(p.tree.apply(p.alice.insertBlock(block.id, { parent: null, key: 'a6' })), []);
   });
 
-  test('moving a page block emits nothing, since its sub-page keeps its parent', () => {
+  test('moving a page block emits Block Moved, a move that leaves it where it is or moves another block nothing', () => {
     const p = page(['red', 'green']);
     const block = p.alice.insertBlock(p.end('green'), { parent: null, key: 'a5' }, pageBlock(SUB));
     p.tree.apply(block);
+    p.bob.receive(block);
+    const x = p.alice.move(block.id, { parent: p.block('red'), key: 'a0' });
+    const y = p.bob.move(block.id, { parent: p.block('green'), key: 'a0' });
 
-    assert.deepEqual(p.tree.apply(p.alice.move(block.id, { parent: p.block('red'), key: 'a0' })), []);
-    assert.deepEqual(p.tree.pageBlocks(), [{ blockId: block.id, subPage: SUB }]);
+    assert.deepEqual(p.tree.apply(y), [{ type: 'BlockMoved', pageId: PAGE, blockId: block.id, subPage: SUB }]);
+    assert.deepEqual(p.tree.apply(x), [], 'the move with the greater id keeps the block where it put it');
+    assert.deepEqual(p.tree.apply(p.alice.move(p.block('red'), { parent: null, key: 'a9' })), []);
+    assert.deepEqual(p.tree.pageBlocks(), [{ blockId: block.id, subPage: SUB }], 'a moved page block is still in the page');
   });
 
   test('deleting a block emits a Block Deleted for it and for each block nested in it, each with the page blocks deleted with it', () => {
