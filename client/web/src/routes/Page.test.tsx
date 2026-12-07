@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { CLOSE_CODES, encodeServerMessage, PROTOCOL_VERSION as version, type ServerMessage } from '@gotion/crdt'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
-import { createRoutesStub, Outlet, useParams } from 'react-router'
+import { createRoutesStub, Link, Outlet, useParams } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { requests, stubFetch } from '../testing'
 import { Page } from './Page'
@@ -36,7 +36,10 @@ beforeEach(() => {
   sockets = []
   vi.stubGlobal('WebSocket', FakeSocket)
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  sessionStorage.clear()
+})
 
 const research = { workspaceId: 'w1', name: 'Research', role: 'Editor' as const, main: true }
 const teaching = { workspaceId: 'w2', name: 'Teaching', role: 'Viewer' as const, main: false }
@@ -50,7 +53,12 @@ function open() {
       id: 'workspace',
       path: '/workspaces/:workspaceId',
       loader: () => ({ workspaces: [research, teaching], current: research }),
-      Component: Outlet,
+      Component: () => (
+        <>
+          <Link to="/workspaces/w1/pages/p2">Another page</Link>
+          <Outlet />
+        </>
+      ),
       children: [
         { index: true, Component: Root },
         { path: 'pages/:pageId', Component: Page },
@@ -123,4 +131,28 @@ test('a page the user may no longer read leaves for the root page of its workspa
   const socket = await joined()
   socket.drop(CLOSE_CODES.forbidden)
   await screen.findByText('Root page of w1')
+})
+
+test('a page left while it looks for where to go after a 4403 stays where the user went', async () => {
+  let answer: (response: Response) => void = () => {}
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))))
+  open()
+  const socket = await joined()
+  socket.drop(CLOSE_CODES.forbidden)
+  act(() => screen.getByRole('link', { name: 'Another page' }).click())
+  await waitFor(() => expect(sockets).toHaveLength(2))
+
+  await act(async () => answer(Response.json({ workspaces: [teaching] })))
+  expect(sockets[1]!.url).toMatch(/pages\/p2\/session$/)
+  expect(screen.queryByText('Root page of w2')).toBeNull()
+})
+
+test('after a reload because Editing did not understand the client, the page reloads again only once Editing answered a ping', async () => {
+  sessionStorage.setItem('gotion-session-reloaded', 'malformed')
+  open()
+  const socket = await joined()
+  // An Editing that joins and then refuses the ping, as an older one does, does not make the page reload in a loop
+  expect(sessionStorage.getItem('gotion-session-reloaded')).toBe('malformed')
+  socket.receive({ type: 'pong' })
+  expect(sessionStorage.getItem('gotion-session-reloaded')).toBeNull()
 })

@@ -72,18 +72,26 @@ function PageView({ pageId }: { pageId: string | undefined }) {
   const { session, state } = useSession(pageId) ?? {}
   const status = state?.status
   const end = state?.end
+  const understood = state?.understood
 
   useEffect(() => {
-    if (status === 'joined') {
+    // Only once Editing answered a ping: an older Editing joins the client and then refuses its ping
+    if (understood) {
       sessionStorage.removeItem(RELOADED)
-    } else if ((end === 'malformed' || end === 'unsupportedVersion') && sessionStorage.getItem(RELOADED) === null) {
+    }
+    if ((end === 'malformed' || end === 'unsupportedVersion') && sessionStorage.getItem(RELOADED) === null) {
       // Once: if they still do not understand each other after it, the page says Gotion is being upgraded
       sessionStorage.setItem(RELOADED, end)
       location.reload()
     } else if (end === 'forbidden') {
-      void leavingFor(current.workspaceId).then((path) => navigate(path, { replace: true }))
+      let left = false
+      void leavingFor(current.workspaceId).then((path) => left || navigate(path, { replace: true }))
+      // The user may have gone elsewhere meanwhile
+      return () => {
+        left = true
+      }
     }
-  }, [status, end, current.workspaceId, navigate])
+  }, [understood, end, current.workspaceId, navigate])
 
   const notice = pageId === undefined ? undefined : NOTICES[end ?? status ?? 'connecting']
   return (
