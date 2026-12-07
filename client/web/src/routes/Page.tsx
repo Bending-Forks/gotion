@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useNavigate, useNavigation, useParams } from 'react-router'
 import { MessageSquare } from 'lucide-react'
 import { call } from '../api/client'
 import type { Directory } from '../api/types'
@@ -66,6 +66,8 @@ export async function leavingFor(workspaceId: string): Promise<string> {
 function PageView({ pageId }: { pageId: string | undefined }) {
   const { current } = useWorkspace()
   const navigate = useNavigate()
+  // Whether the user is going elsewhere, while the loaders of where they go run
+  const going = useNavigation().state !== 'idle'
   const writable = current.role !== 'Viewer'
   const [page, setPage] = useState<PageMetadata>({ title: '' })
   const [comments, setComments] = useState(false)
@@ -83,15 +85,15 @@ function PageView({ pageId }: { pageId: string | undefined }) {
       // Once: if they still do not understand each other after it, the page says Gotion is being upgraded
       sessionStorage.setItem(RELOADED, end)
       location.reload()
-    } else if (end === 'forbidden') {
+    } else if (end === 'forbidden' && !going) {
       let left = false
       void leavingFor(current.workspaceId).then((path) => left || navigate(path, { replace: true }))
-      // The user may have gone elsewhere meanwhile
+      // The user may go elsewhere meanwhile
       return () => {
         left = true
       }
     }
-  }, [understood, end, current.workspaceId, navigate])
+  }, [understood, end, going, current.workspaceId, navigate])
 
   const notice = pageId === undefined ? undefined : NOTICES[end ?? status ?? 'connecting']
   return (

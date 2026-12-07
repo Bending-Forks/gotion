@@ -46,16 +46,23 @@ const teaching = { workspaceId: 'w2', name: 'Teaching', role: 'Viewer' as const,
 const alice = 'a11ce000-0000-4000-8000-000000000001'
 const bob = 'b0b00000-0000-4000-8000-000000000002'
 
-function open() {
+/** Opens page p1 of Research; the loader of Teaching waits for `teachingLoaded`. */
+function open(teachingLoaded: Promise<unknown> = Promise.resolve()) {
   const Root = () => <p>Root page of {useParams().workspaceId}</p>
   const Stub = createRoutesStub([
     {
       id: 'workspace',
       path: '/workspaces/:workspaceId',
-      loader: () => ({ workspaces: [research, teaching], current: research }),
+      loader: async ({ params }) => {
+        if (params.workspaceId === 'w2') {
+          await teachingLoaded
+        }
+        return { workspaces: [research, teaching], current: params.workspaceId === 'w2' ? teaching : research }
+      },
       Component: () => (
         <>
           <Link to="/workspaces/w1/pages/p2">Another page</Link>
+          <Link to="/workspaces/w2">Teaching</Link>
           <Outlet />
         </>
       ),
@@ -155,4 +162,19 @@ test('after a reload because Editing did not understand the client, the page rel
   expect(sessionStorage.getItem('gotion-session-reloaded')).toBe('malformed')
   socket.receive({ type: 'pong' })
   expect(sessionStorage.getItem('gotion-session-reloaded')).toBeNull()
+})
+
+test('a workspace the user opens while the page looks for where to go after a 4403 opens, even while its loader still runs', async () => {
+  let answer: (response: Response) => void = () => {}
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))))
+  let loaded: () => void = () => {}
+  open(new Promise<void>((resolve) => (loaded = resolve)))
+  const socket = await joined()
+  socket.drop(CLOSE_CODES.forbidden)
+  act(() => screen.getByRole('link', { name: 'Teaching' }).click())
+
+  await act(async () => answer(Response.json({ workspaces: [research, teaching] })))
+  await act(async () => loaded())
+  await screen.findByText('Root page of w2')
+  expect(screen.queryByText('Root page of w1')).toBeNull()
 })
