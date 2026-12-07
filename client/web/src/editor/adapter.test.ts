@@ -1226,7 +1226,45 @@ test('a link across a line break stays one link in the editor when someone else 
   e.editor.deleteLink()
 
   expect(styled(e.editor.document)).toEqual([[['ab\ncd', {}]], [['other!', {}]]])
-  expect(e.made()).toMatchObject([{ mark: 'link', applied: false }, { mark: 'link', applied: false }])
+  expect(e.made()).toMatchObject([{ mark: 'link', applied: false }])
+})
+
+test('a style on a selection across a line break is one mark, so what someone else types right after the line break takes it too', () => {
+  const p = page('ab\ncd')
+  const e = open(p.writer, true)
+  e.cursor(p.block('ab\ncd'), 0, 5)
+  e.press('Mod-b')
+  expect(e.made()).toMatchObject([{ mark: 'bold', applied: true }])
+  p.writer.type(p.char('ab\ncd', 2), 'X')
+  e.receive()
+
+  expect(styled(e.editor.document)).toEqual([[['ab', { bold: true }], ['\n', {}], ['Xcd', { bold: true }]]])
+})
+
+test('a style someone else takes off text across a line break comes off the line break too, so what the user types right after it has no style', () => {
+  const p = page('ab\ncd')
+  const e = open(p.writer, true)
+  e.cursor(p.block('ab\ncd'), 0, 5)
+  e.press('Mod-b')
+  e.made()
+  p.writer.style('bold', p.char('ab\ncd', 0), p.char('ab\ncd', 4), null)
+  e.receive()
+  e.cursor(p.block('ab\ncd'), 3)
+  e.input('X')
+
+  expect(e.made()).toMatchObject([{ type: 'insertText' }])
+  expect(styled(e.editor.document)).toEqual([[['ab\nXcd', {}]]])
+})
+
+test('a link across a line break is one link in an editor opened on the page', () => {
+  const p = page('ab\ncd')
+  p.writer.style('link', p.char('ab\ncd', 0), p.char('ab\ncd', 4), 'https://example.com')
+  const e = open(p.writer)
+  e.cursor(p.block('ab\ncd'), 1)
+  e.editor.deleteLink()
+
+  expect(styled(e.editor.document)).toEqual([[['ab\ncd', {}]]])
+  expect(e.made()).toMatchObject([{ mark: 'link', applied: false }])
 })
 
 test('inline code put on bold text takes the bold off in the replica too, so what someone else types right after it has no style', () => {

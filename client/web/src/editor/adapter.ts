@@ -662,8 +662,9 @@ export class Adapter {
   /**
    * Sets the marks that bring the styles of the text of the block of `block`, which is already the text of the editor,
    * to the styles the editor shows: for each style, one mark over each run of characters that needs the same change and
-   * lies in one run of the sequence, which no join point breaks, with the edges of `Replica.anchors`. A line break shows
-   * no style, and a character in inline code no style but that one, so their other styles stay as they are.
+   * lies in one run of the sequence, which no join point breaks, with the edges of `Replica.anchors`. A line break takes
+   * the change the text on both sides of it needs, if the same, so that a mark over a selection across it is one, and
+   * otherwise keeps its styles; a character in inline code shows no style but that one, so its others stay as they are.
    */
   #style(block: EditorBlock): void {
     const shown = this.#shownOf(block)
@@ -674,14 +675,21 @@ export class Adapter {
     const editor = stylesOf(block)
     const replica = perCharacter(shown.text)
     const shownCharacters = runsOf(shown.elements)
+    const characters = shownCharacters.map(({ character }) => character)
     for (const mark of MARKS) {
       let run: { readonly first: Id; last: Id; readonly along: number; readonly applied: boolean; readonly url: string | undefined } | null = null
       const set = ({ first, last, applied, url }: NonNullable<typeof run>) => {
         const { start, end } = this.#replica.anchors(mark, first, last)
         this.#make((id) => ({ type: 'setMark', version, id, mark, applied, ...(url !== undefined && { url }), start, end }))
       }
-      for (const [index, { id, character, along }] of shownCharacters.entries()) {
-        const wanted = character === '\n' ? null : change(mark, editor[index] ?? {}, replica[index] ?? {})
+      const changes = characters.map((character, index) => (character === '\n' ? null : change(mark, editor[index] ?? {}, replica[index] ?? {})))
+      const bridged = changes.map((wanted, index) => {
+        const sides = characters[index] === '\n' ? around(characters, index) : null
+        const [before, after] = sides === null ? [null, null] : [changes[sides[0]] ?? null, changes[sides[1]] ?? null]
+        return before !== null && after !== null && before.applied === after.applied && before.url === after.url ? before : wanted
+      })
+      for (const [index, { id, along }] of shownCharacters.entries()) {
+        const wanted = bridged[index] ?? null
         if (run !== null && (wanted === null || wanted.applied !== run.applied || wanted.url !== run.url || along !== run.along)) {
           set(run)
           run = null
@@ -868,6 +876,8 @@ type Slot = { readonly parent: BlockId | null; readonly siblings: readonly TreeC
  * @returns the function that stops it.
  */
 export function track(editor: Editor, adapter: Adapter, submit: (operations: Operation[]) => void): () => void {
+  // An editor opened on `editorBlocks` shows no style on its line breaks, since BlockNote gives them none
+  adapter.receive(editor, [])
   let before: Selection | null = null
   // Called while the editor still shows what it showed before the change
   const remember = editor.onBeforeChange(() => {
@@ -1168,8 +1178,8 @@ function inline(spans: readonly Span[]): Exclude<EditorPartialBlock['content'], 
 
 /**
  * Adds and removes marks in `tr` so that the text of each block of the editor shows the styles of the block of the
- * replica `shown` gives for its id, those the editor can show: none on a line break, which loses any mark it has, and
- * in a code block none at all.
+ * replica `shown` gives for its id, those the editor can show: on a line break those the text on both sides of it
+ * shares, and in a code block none at all.
  */
 function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void {
   const marks = tr.doc.type.schema.marks
@@ -1181,16 +1191,18 @@ function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void 
       return !node.inlineContent
     }
     const wanted = perCharacter(block.text)
+    const characters = block.text.flatMap((span) => [...span.text])
     let index = 0
     let at = position + 2
     content.forEach((child) => {
       if (!child.isText) {
-        // A line break shows no style, but a link around it does: it keeps the link the text on both sides has, so that
-        // the link stays one, and loses any other
-        const [before, after] = [visible(wanted[index - 1] ?? {}).link, visible(wanted[index + 1] ?? {}).link]
-        const link = before !== undefined && before === after ? before : undefined
-        if (linkOf(child.marks) !== link) {
-          changes.push({ from: at, to: at + child.nodeSize, styles: link === undefined ? {} : { link }, key: 'line break' })
+        // A line break takes the styles the text on both sides of it shares: they show for what is typed right after it,
+        // and a link around it stays one
+        const sides = around(characters, index)
+        const styles = sides === null ? {} : shared(visible(wanted[sides[0]] ?? {}), visible(wanted[sides[1]] ?? {}))
+        const key = styleKey(styles)
+        if (key !== styleKey(crdtStyles(Object.fromEntries(child.marks.map((mark) => [mark.type.name, true])), linkOf(child.marks)))) {
+          changes.push({ from: at, to: at + child.nodeSize, styles, key: `line break ${key}` })
         }
         index++
         at += child.nodeSize
@@ -1228,6 +1240,24 @@ function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void 
       }
     }
   }
+}
+
+/** The indices of the characters nearest to the one at `index` in `characters`, on each side, that are no line break, or `null` if a side has none. */
+function around(characters: readonly string[], index: number): readonly [number, number] | null {
+  let before = index - 1
+  while (before >= 0 && characters[before] === '\n') {
+    before--
+  }
+  let after = index + 1
+  while (after < characters.length && characters[after] === '\n') {
+    after++
+  }
+  return before < 0 || after >= characters.length ? null : [before, after]
+}
+
+/** The styles that `a` and `b` both have, a link only to the same URL. */
+function shared(a: Styles, b: Styles): Styles {
+  return Object.fromEntries(MARKS.flatMap((mark) => (a[mark] !== undefined && a[mark] === b[mark] ? [[mark, a[mark]]] : [])))
 }
 
 /** The URL of the link among the marks `marks` of the editor, if there is one. */
