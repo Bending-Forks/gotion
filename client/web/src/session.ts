@@ -106,6 +106,8 @@ export class Session {
   #catchUp = 0
   /** Whether the user left, and the session only sends what still waits before Leave session. */
   #leaving = false
+  /** While leaving, the timer that gives the connection up when no ack comes. */
+  #stall: ReturnType<typeof setTimeout> | undefined
   #view: View | null = null
   /** The operations of the user too long to send, and those that build on them, until they are taken back. */
   #unsent: Operation[] = []
@@ -170,7 +172,17 @@ export class Session {
     this.#leaving = true
     this.#view = null
     this.#set({ status: 'ended', end: 'left' })
+    this.#stalled()
     this.#pump()
+  }
+
+  /** Gives the connection up `deadline` after the last ack, so a leave never waits for ever on an Editing that answers the pings and takes no operation. */
+  #stalled(): void {
+    if (this.#stall !== undefined) {
+      clearTimeout(this.#stall)
+      this.#timers.delete(this.#stall)
+    }
+    this.#stall = this.#after(this.#timing.deadline, () => this.#disconnect(true))
   }
 
   #open(): void {
@@ -316,13 +328,14 @@ export class Session {
     if (this.#leaving && this.#sent === this.#pending.length) {
       this.#send({ type: 'leaveSession' })
       this.#leaving = false
-      // In case Editing never closes the connection
-      this.#after(this.#timing.deadline, () => this.#disconnect(true))
     }
   }
 
   /** Drops from the pending operations those with `ids`, acknowledged or taken back, and sends those whose turn came. */
   #settle(ids: readonly Id[]): void {
+    if (this.#state.status === 'ended') {
+      this.#stalled()
+    }
     const done = (operation: Operation) => ids.some((id) => same(id, operation.id))
     this.#sent -= this.#pending.slice(0, this.#sent).filter(done).length
     this.#pending = this.#pending.filter((operation) => !done(operation))
@@ -412,12 +425,13 @@ export class Session {
     this.#socket?.send(encodeClientMessage(message))
   }
 
-  #after(wait: number, then: () => void): void {
+  #after(wait: number, then: () => void): ReturnType<typeof setTimeout> {
     const timer = setTimeout(() => {
       this.#timers.delete(timer)
       then()
     }, wait)
     this.#timers.add(timer)
+    return timer
   }
 
   #set(change: Partial<SessionState>): void {

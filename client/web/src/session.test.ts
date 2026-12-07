@@ -301,6 +301,48 @@ test('a connection that drops is joined again after the backoff with the number 
   expect(v.received).toEqual([theirs(5)])
 })
 
+test('a leave whose acks stop coming closes the connection 10 s after the last one, even while Editing answers the pings', () => {
+  const session = joined()
+  const v = view(session)
+  const socket = last()
+  const made = Array.from({ length: 101 }, () => v.block())
+  let answered = 0
+  const wait = (ms: number) => {
+    for (let waited = 0; waited < ms; waited += 100) {
+      vi.advanceTimersByTime(100)
+      const pings = socket.sent.filter((message) => message.type === 'ping').length
+      for (; answered < pings; answered++) socket.receive({ type: 'pong' })
+    }
+  }
+  session.leave()
+  wait(5000)
+  socket.receive({ type: 'ack', id: made[0]!.id, seq: 1 })
+  wait(5000)
+  socket.receive({ type: 'ack', id: made[1]!.id, seq: 2 })
+  wait(9900)
+  expect(socket.closed).toBe(false)
+  wait(100)
+  expect(socket.closed).toBe(true)
+  expect(sockets).toHaveLength(1)
+})
+
+test('a leave that gets no ack at all closes the connection 10 s after it, even while Editing answers the pings', () => {
+  const session = joined()
+  const v = view(session)
+  const socket = last()
+  Array.from({ length: 101 }, () => v.block())
+  let answered = 0
+  session.leave()
+  for (let waited = 0; waited < 10_000; waited += 100) {
+    expect(socket.closed).toBe(false)
+    vi.advanceTimersByTime(100)
+    const pings = socket.sent.filter((message) => message.type === 'ping').length
+    for (; answered < pings; answered++) socket.receive({ type: 'pong' })
+  }
+  expect(socket.closed).toBe(true)
+  expect(socket.messages().at(-1)).toMatchObject({ type: 'submitEdit' })
+})
+
 test('a resumed rejoin submits again only once the relays up to the seq of Session Joined came, and not what they acknowledge', () => {
   const session = joined()
   const v = view(session)
