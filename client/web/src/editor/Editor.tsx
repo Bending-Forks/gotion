@@ -28,9 +28,9 @@ export function slashMenuItems(editor: Editor): DefaultReactSuggestionItem[] {
 /** The page of a session: its replica with the number Editing gave it, and how the editor attaches to the session. */
 export type SessionPage = { readonly replica: Replica; readonly number: ReplicaId; readonly attach: Session['attach'] }
 
-// The content of a page (US-06, US-07); a Viewer reads it but cannot change it (US-04). With a session, the editor opens on the page
+// The content of a page; a Viewer reads it but cannot change it. With a session, the editor opens on the page
 // its replica holds, sends the changes of the user to Editing through the adapter and shows those of the others; the page keys it by
-// the replica, so a page that starts again from a snapshot gets a new editor (ADR-01)
+// the replica, so a page that starts again from a snapshot gets a new editor
 export function Editor({ editable, session }: { editable: boolean; session?: SessionPage }) {
   // shortcut: without a session, as for the root page whose id the client does not know until Editing serves the page tree, the content lives only in this editor and is lost when the page closes
   const editor = useCreateBlockNote({ schema, ...(session && { initialContent: editorBlocks(session.replica.blocks()) }) })

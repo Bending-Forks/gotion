@@ -49,7 +49,7 @@ function useSession(pageId: string | undefined): { session: Session; state: Sess
 /**
  * Where a user goes when Editing closes the session of a page they may not read: the root page of its workspace if they
  * are still a member, otherwise the first workspace of the directory, which becomes the main one once open, or the
- * directory when there is none (US-02).
+ * directory when there is none.
  */
 export async function leavingFor(workspaceId: string): Promise<string> {
   try {

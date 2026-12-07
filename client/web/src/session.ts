@@ -1,5 +1,5 @@
 // The session of a page with Editing over its WebSocket: it joins, submits the operations of the user, applies those of the
-// others, takes back the refused ones, and joins again when the connection drops (ADR-01, ADR-02). It imports nothing
+// others, takes back the refused ones, and joins again when the connection drops. It imports nothing
 // but the CRDT, and no editor: a view, the adapter of the editor, shows what the session gives it.
 import {
   buildsOn,
