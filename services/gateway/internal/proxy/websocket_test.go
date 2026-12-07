@@ -80,6 +80,7 @@ func TestSessionOfAPageReachesTheInstanceOfItsHash(t *testing.T) {
 		"7a9e0000-0000-4000-8000-000000000004",
 		"7a9e0000-0000-4000-8000-000000000005",
 		"7a9e0000-0000-4000-8000-000000000006",
+		"6a8c0e2f-5b7d-4f9a-8c1e-4d6f8a0c2e97",
 	}
 	for _, n := range []int{1, 3} {
 		t.Run(fmt.Sprint("N = ", n), func(t *testing.T) {
@@ -102,6 +103,10 @@ func TestSessionOfAPageReachesTheInstanceOfItsHash(t *testing.T) {
 
 				if answer := openSession(t, strings.TrimPrefix(gateway.URL, "http://"), page); answer != want {
 					t.Fatalf("page %s: the instance wrote %q, want %q", page, answer, want)
+				}
+				// Editing reads the page id in lower case, so its spelling in upper case is the same page, on the same instance.
+				if answer := openSession(t, strings.TrimPrefix(gateway.URL, "http://"), strings.ToUpper(page)); answer[:len("editing-0")] != want[:len("editing-0")] {
+					t.Fatalf("page %s in upper case: the instance wrote %q, want %q", page, answer, want[:len("editing-0")])
 				}
 				taken[want[:len("editing-0")]] = true
 			}

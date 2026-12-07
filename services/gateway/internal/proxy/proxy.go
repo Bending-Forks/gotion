@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/Bending-Forks/gotion/services/gateway/internal/problem"
@@ -52,10 +53,10 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 			mux.Handle(pattern, forward)
 		}
 	}
-	// The session of page P goes to the instance hash(P) mod N, the one relay of P.
+	// The session of page P goes to the instance hash(P) mod N, the one relay of P. Editing reads P in lower case, so the hash does too: another spelling of P is the same page.
 	session := forwarder(func(r *http.Request) *url.URL {
 		h := fnv.New32a()
-		h.Write([]byte(r.PathValue("pageId")))
+		h.Write([]byte(strings.ToLower(r.PathValue("pageId"))))
 		return s.EditingInstances[h.Sum32()%uint32(len(s.EditingInstances))]
 	}, transport, logger)
 	plain := bounded(session, timeout)

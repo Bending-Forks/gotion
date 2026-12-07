@@ -539,7 +539,7 @@ A single instance never scales out, and while it restarts every page is read-onl
 **Decision.** We will route each page with a fixed rule:
 
 - The instances of Editing are a StatefulSet of `N`, each reached by its stable name, from `editing-0.editing` to `editing-(N-1).editing`.
-- Page `P` belongs to instance `k = FNV-1a(P) mod N`, the 32-bit FNV-1a hash of the page id as the path writes it, a lower-case UUID.
+- Page `P` belongs to instance `k = FNV-1a(P) mod N`, the 32-bit FNV-1a hash of the page id in lower case, the spelling in which Editing reads it, so the same page in upper case reaches the same instance.
 - The client opens the session of a page on `/v1/pages/{pageId}/session`. The gateway reads `P` from the path and forwards the WebSocket to instance `k`.
 - Editing computes the same function to know which pages are its own.
 - An instance that crashes comes back under the same name and keeps its pages, so nothing is rebalanced.
