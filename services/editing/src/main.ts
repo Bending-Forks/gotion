@@ -47,6 +47,7 @@ registerSessions(app, sessions, SESSION_LIMITS, metrics.acked);
 // The members who lose the access leave the sessions of this instance, whichever instance applied the event of Membership.
 const exits = listenSessionExits(config.databaseUrl, sessions, app.log);
 app.addHook('onClose', async () => {
+  sessions.close();
   // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
   await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect(), exits.close()]);
   await pool.end();

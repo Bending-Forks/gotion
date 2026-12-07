@@ -1,5 +1,5 @@
 import type { Id, Operation, PageId, ReplicaId, Seq } from '../domain/document.ts';
-import type { Page, WorkspaceId } from '../domain/page.ts';
+import { PageError, type Page, type WorkspaceId } from '../domain/page.ts';
 import { PageBlockTree, PageBlockTreeError, type BlockDeleted, type BlockEvent } from '../domain/page-block-tree.ts';
 import { buildsOn, sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
 import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
@@ -153,9 +153,15 @@ export class EditingSessions {
   // ponytail: a page stays in memory until Editing stops or discards its session; evicting the pages nobody has open needs the snapshots, so a page opens again without replaying its whole log.
   readonly #open = new Map<PageId, OpenPage>();
   readonly #joining = new Set<Joining>();
+  #closed = false;
 
   constructor(ports: SessionPorts) {
     this.#ports = ports;
+  }
+
+  /** Stops trying again the deletions of sub-pages that failed, when Editing stops. */
+  close(): void {
+    this.#closed = true;
   }
 
   /**
@@ -432,9 +438,22 @@ export class EditingSessions {
    * nested in them. Nothing waits for them: the deletion of a sub-page waits for Kafka.
    */
   #deleted(events: readonly BlockDeleted[]): void {
-    const { pages, publisher, failed } = this.#ports;
-    for (const event of events) publisher.blockDeleted(event);
-    for (const subPage of new Set(events.flatMap((event) => event.pageBlocks.map((pageBlock) => pageBlock.subPage)))) void deleteSubPage(pages, publisher, subPage).catch(failed);
+    for (const event of events) this.#ports.publisher.blockDeleted(event);
+    for (const subPage of new Set(events.flatMap((event) => event.pageBlocks.map((pageBlock) => pageBlock.subPage)))) void this.#deleteSubPage(subPage);
+  }
+
+  /** Deletes a sub-page, trying again a second after each failure, as when the database is down for a while, until Editing stops. */
+  async #deleteSubPage(subPage: PageId): Promise<void> {
+    for (;;) {
+      try {
+        return await deleteSubPage(this.#ports.pages, this.#ports.publisher, subPage);
+      } catch (err) {
+        this.#ports.failed(err);
+        if (err instanceof PageError) return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (this.#closed) return;
+    }
   }
 
   /** The replica of `connection` leaves the session, if it is still on it, and the others get the presence. */

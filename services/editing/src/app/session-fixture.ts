@@ -71,7 +71,7 @@ export function memoryPorts() {
     extended: false,
     /** Holds the creation of every page back until `release`. */
     holdPages: false,
-    /** Makes the creation of a page fail, as if the database were down. */
+    /** Makes the creation and the removal of a page fail, as if the database were down. */
     pagesDown: false,
     release() {
       for (const commit of held.splice(0)) commit();
@@ -88,6 +88,7 @@ export function memoryPorts() {
     },
     save: async () => true,
     async remove(id) {
+      if (control.pagesDown) throw new Error('the database is down');
       const at = pageList.findIndex((stored) => stored.id === id);
       if (at >= 0) pageList.splice(at, 1);
     },

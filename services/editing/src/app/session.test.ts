@@ -414,6 +414,42 @@ describe('Submit edit', () => {
     assert.equal(pageList.some((page) => page.id === SUB), false);
   });
 
+  test('tries the deletion of a sub-page again every second until it is removed, and no more once the sessions close', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { sessions, control, pageList, deletedPages, failures } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const other = '6a8c0e2f-5b7d-4f9a-8c1e-4d6f8a0c2e97';
+    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await alice.participant.submit(pageBlock(1, 2, other));
+    await settled();
+    const deleted = (counter: number, block: number): Operation => ({ type: 'deleteBlock', version: 2, id: { replica: 1, counter }, block: { replica: 1, counter: block } });
+    const stored = (id: string) => pageList.some((page) => page.id === id);
+
+    control.pagesDown = true;
+    await alice.participant.submit(deleted(3, 1));
+    await settled();
+    t.mock.timers.tick(1000);
+    await settled();
+    assert.ok(stored(SUB));
+    assert.equal(failures.length, 2);
+
+    control.pagesDown = false;
+    t.mock.timers.tick(1000);
+    await settled();
+    assert.equal(stored(SUB), false);
+    assert.ok(deletedPages.length > 0 && deletedPages.every((event) => event.pageId === SUB));
+
+    control.pagesDown = true;
+    await alice.participant.submit(deleted(4, 2));
+    await settled();
+    session.close();
+    control.pagesDown = false;
+    t.mock.timers.tick(1000);
+    await settled();
+    assert.ok(stored(other), 'no try after the sessions closed');
+  });
+
   test('closes every connection of the page as unavailable, with no ack nor relay, when another instance has extended the log; a new join replays the log', async () => {
     const { sessions, entries, failures } = memoryPorts();
     const session = sessions();
