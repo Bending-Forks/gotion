@@ -134,6 +134,7 @@ function clientMessage(value: unknown, path: string): ClientMessage {
       };
     }
     case 'leaveSession':
+    case 'ping':
       object(value, path, ['type']);
       return { type };
     case 'submitEdit': {
@@ -185,6 +186,7 @@ function serverMessage(value: unknown, path: string): ServerMessage {
       return { type, collaborators: collaborators(fields['collaborators'], `${path}.collaborators`) };
     }
     case 'sessionClosed':
+    case 'pong':
       object(value, path, ['type']);
       return { type };
     default:

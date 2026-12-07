@@ -21,6 +21,7 @@ export {
 export {
   ANCHOR_SIDES,
   CLOSE_CODES,
+  MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   REFUSAL_REASONS,
   SIDES,
@@ -37,6 +38,8 @@ export {
   type LeaveSession,
   type MoveBlock,
   type Operation,
+  type Ping,
+  type Pong,
   type Presence,
   type ProtocolVersion,
   type RefusalReason,

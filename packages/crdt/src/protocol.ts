@@ -228,10 +228,23 @@ export type LeaveSession = { readonly type: 'leaveSession' };
 export type SubmitEdit = { readonly type: 'submitEdit'; readonly operation: Operation };
 
 /**
+ * Asks Editing for a {@link Pong}, so the client can tell a connection that went silent, as in a
+ * partition, from one that is only quiet. Editing answers at once, without waiting for the messages
+ * before it; any message from Editing shows the connection is alive.
+ */
+export type Ping = { readonly type: 'ping' };
+
+/**
  * A message from the client to Editing. The first one on a WebSocket is {@link JoinSession}, and
  * only the first: Editing closes the connection as malformed otherwise.
  */
-export type ClientMessage = JoinSession | LeaveSession | SubmitEdit;
+export type ClientMessage = JoinSession | LeaveSession | SubmitEdit | Ping;
+
+/**
+ * The largest message Editing reads, in bytes of its JSON text: Editing closes with 1009 a
+ * connection that sends a longer one, so the client never sends one.
+ */
+export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
 /**
  * The state of a page that a replica starts from. For now it is the operations accepted up to the
@@ -308,11 +321,14 @@ export type Presence = { readonly type: 'presence'; readonly collaborators: read
 /** The session is closed because its page was deleted; it accepts no more edits. */
 export type SessionClosed = { readonly type: 'sessionClosed' };
 
+/** The answer to a {@link Ping}. */
+export type Pong = { readonly type: 'pong' };
+
 /**
  * A message from Editing to the client. A client that cannot read one, for instance after Editing
  * was upgraded, reloads.
  */
-export type ServerMessage = SessionJoined | Ack | Refused | Relayed | Presence | SessionClosed;
+export type ServerMessage = SessionJoined | Ack | Refused | Relayed | Presence | SessionClosed | Pong;
 
 /**
  * The codes Editing closes the WebSocket of a page with when it cannot go on with the session, in
