@@ -1,0 +1,151 @@
+// The session of the web client against this adapter, over the ports in memory: what the client does when the
+// connection drops or goes silent, end to end.
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { idKey, type Id, type Operation } from '@gotion/crdt';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { Session, type SessionState } from '../../../../client/web/src/session.ts';
+import { ALICE, BOB, memoryPorts, PAGE } from '../app/session-fixture.ts';
+import { proxy } from './proxy-fixture.ts';
+import { registerSessions } from './websocket.ts';
+
+const TIMING = { ping: 50, deadline: 150, retry: 20, maxRetry: 100 };
+
+let fakes: ReturnType<typeof memoryPorts>;
+let app: FastifyInstance;
+let port: number;
+let base: string;
+const sessions: Session[] = [];
+
+async function startEditing(at = 0) {
+  app = Fastify();
+  registerSessions(app, fakes.sessions());
+  await app.listen({ host: '127.0.0.1', port: at });
+  port = (app.server.address() as { port: number }).port;
+  base = `ws://127.0.0.1:${port}`;
+}
+
+beforeEach(async () => {
+  fakes = memoryPorts();
+  await startEditing();
+});
+afterEach(async () => {
+  for (const session of sessions.splice(0)) session.leave();
+  await app.close();
+});
+
+async function until(what: string, done: () => boolean) {
+  for (let waited = 0; !done(); waited += 5) {
+    if (waited > 5000) assert.fail(`still waiting until ${what}`);
+    await sleep(5);
+  }
+}
+
+/**
+ * A client of `user` on the WebSocket at `at`, as the browser opens it through the gateway, which adds the user. Its view
+ * applies what the session gives it to the replica, as the adapter of the editor does, and it types as the editor does.
+ */
+async function client(user: string, at = base) {
+  const session = new Session(`${at}/v1/pages/${PAGE}/session`, {
+    timing: TIMING,
+    connect: (url) => new WebSocket(url, { headers: { 'x-user-id': user } } as unknown as string[]),
+  });
+  sessions.push(session);
+  await until(`${user} joins`, () => session.state.status === 'joined');
+  const replica = () => session.state.page!.replica;
+  let handle = attach();
+  function attach() {
+    return session.attach({
+      receive: (operations) => operations.forEach((operation) => replica().apply(operation)),
+      withdraw: (operations) => replica().withdraw(operations),
+    });
+  }
+  const made: Operation[] = [];
+  const make = (build: (id: Id) => Operation) => {
+    const operation = build({ replica: session.state.page!.number, counter: replica().counter + 1 });
+    replica().apply(operation);
+    made.push(operation);
+    handle.submit([operation]);
+    return operation;
+  };
+  return {
+    session,
+    made,
+    /** The text of the page. */
+    text: () => replica().blocks().map((block) => block.text.map((span) => span.text).join('')),
+    /** Inserts a block at the top of the page. */
+    block: () => make((id) => ({ type: 'insertBlock', version: 2, id, at: replica().positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } })),
+    /** Types `text` at the end of the first block. */
+    type: (text: string) => {
+      const [first] = replica().blocks();
+      const after = first!.elements.at(-1)?.id ?? first!.block;
+      return make((id) => ({ type: 'insertText', version: 2, id, at: replica().positionAfter(after), text }));
+    },
+    /** Attaches the view again, after the page started again. */
+    reattach: () => (handle = attach()),
+  };
+}
+
+/** Each operation of the log once, and every operation of `made` in it. */
+function inTheLog(...made: Operation[][]) {
+  const ids = fakes.entries.map((entry) => idKey(entry.operation.id));
+  assert.equal(new Set(ids).size, ids.length, 'no operation twice');
+  for (const operation of made.flat()) assert.ok(ids.includes(idKey(operation.id)), `${idKey(operation.id)} in the log`);
+}
+
+const status = (session: Session): SessionState['status'] => session.state.status;
+
+test('a client whose Editing stops while operations wait for their ack joins again once it is back, and submits them again: the page converges, with no operation lost or twice', async () => {
+  const alice = await client(ALICE);
+  alice.block();
+  alice.type('Hello');
+  await until('the first operations are in the log', () => fakes.entries.length === 2);
+
+  fakes.control.hold = true;
+  alice.type(' world');
+  await sleep(20);
+  await app.close();
+  await until('Alice waits to join again', () => status(alice.session) === 'reconnecting');
+
+  // The appends held by the stopped instance never commit
+  fakes.control.hold = false;
+  await startEditing(port);
+  await until('Alice joins again', () => status(alice.session) === 'joined');
+  await until('the operation without its ack is in the log', () => fakes.entries.length === 3);
+
+  const bob = await client(BOB);
+  bob.type('!');
+  await until('Alice sees what Bob typed', () => alice.text()[0] === 'Hello world!');
+  assert.deepEqual(bob.text(), ['Hello world!']);
+  inTheLog(alice.made, bob.made);
+});
+
+test('a client behind a connection that goes silent notices within its deadline, stays read-only, and joins again once the network is back, converging with what it missed', async () => {
+  const partition = await proxy(base);
+  try {
+    const alice = await client(ALICE, partition.url.replace(/\/$/, ''));
+    const bob = await client(BOB);
+    alice.block();
+    alice.type('Hi');
+    await until('Bob sees what Alice typed', () => bob.text()[0] === 'Hi');
+
+    partition.freeze();
+    const frozen = Date.now();
+    // Sent into the silence: it reaches Editing only once Alice joins again
+    alice.type('!');
+    await until('Alice notices the silence', () => status(alice.session) === 'reconnecting');
+    assert.ok(Date.now() - frozen <= TIMING.ping + TIMING.deadline + 250, `noticed after ${Date.now() - frozen} ms`);
+    bob.type('?');
+    await sleep(300);
+    assert.equal(status(alice.session), 'reconnecting', 'no join through a silent network');
+
+    partition.thaw();
+    await until('Alice joins again', () => status(alice.session) === 'joined');
+    await until('both show every operation', () => alice.text()[0]?.length === 4 && bob.text()[0]?.length === 4);
+    assert.deepEqual(alice.text(), bob.text());
+    inTheLog(alice.made, bob.made);
+  } finally {
+    await partition.close();
+  }
+});
