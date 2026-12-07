@@ -303,7 +303,7 @@ test('a ping gets its pong at once, even while an operation before it waits for 
   assert.equal(early.closed(), CLOSE_CODES.malformed);
 });
 
-test('Editing pings every connection, and closes one that does not answer before the next ping, whose collaborator leaves the presence', async () => {
+test('Editing pings every connection, and closes one that does not answer before the next ping, whose collaborator leaves the presence at once, even while an operation of theirs waits for the role', async () => {
   await app.close();
   app = Fastify();
   registerSessions(app, fakes.sessions(), { ...SESSION_LIMITS, ping: 50 });
@@ -313,6 +313,9 @@ test('Editing pings every connection, and closes one that does not answer before
     const alice = await joined(ALICE);
     const bob = await joined(BOB, undefined, partition.url.replace(/\/$/, ''));
     await alice.until(() => alice.presences.length === 2);
+    fakes.ports.access.canChange = () => new Promise(() => {});
+    bob.submit(block(2, 1));
+    await sleep(20);
 
     // Node.js answers the pings by itself, as a browser does: through a frozen proxy they get no answer.
     partition.freeze();

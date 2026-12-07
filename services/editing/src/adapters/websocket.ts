@@ -138,7 +138,10 @@ export function registerSessions(app: FastifyInstance, sessions: EditingSessions
         });
         socket.on('close', () => {
           clearInterval(pinging);
-          then(() => participant?.leave());
+          // At once, so the others see the collaborator go even while a message of theirs waits for the role; a join still under way leaves once it is done.
+          const present = participant;
+          void present?.leave();
+          then(() => participant !== present && participant?.leave());
         });
       },
     );
