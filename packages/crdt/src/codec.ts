@@ -341,6 +341,16 @@ function link(value: unknown, path: string): string {
   return url;
 }
 
+/** Whether a link can carry `url`: whether the decoders take it as the URL of a mark of a link. */
+export function isLinkUrl(url: string): boolean {
+  try {
+    link(url, 'url');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The version of a client, which must be the current one.
 function protocolVersion(value: unknown, path: string): typeof PROTOCOL_VERSION {
   const version = integer(value, path, 1);

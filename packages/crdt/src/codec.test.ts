@@ -13,6 +13,7 @@ import {
   encodeOperation,
   encodeServerMessage,
   GROWING_MARKS,
+  isLinkUrl,
   MARKS,
   ProtocolError,
   UnsupportedVersionError,
@@ -168,6 +169,15 @@ describe('the block schema', () => {
 
   test('has the styles Markdown can express', () => {
     assert.deepEqual(MARKS, ['bold', 'italic', 'code', 'strikethrough', 'link']);
+  });
+
+  test('tells the URLs a link can carry, those the decoder takes in a link', () => {
+    for (const url of ['HTTPS://alice:pw@xn--fsq.example:8443/a', 'http://192.168.0.1#top', 'https://例え.jp.?q']) {
+      assert.equal(isLinkUrl(url), true, url);
+    }
+    for (const url of ['mailto:someone@example.com', 'example.com', 'javascript:alert(1)', 'https://[::1]', 'https://example.com/a b']) {
+      assert.equal(isLinkUrl(url), false, url);
+    }
   });
 
   // The JSON of each content as the session log keeps it, inside the operations.

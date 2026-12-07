@@ -68,4 +68,5 @@ export {
   encodeClientMessage,
   encodeOperation,
   encodeServerMessage,
+  isLinkUrl,
 } from './codec.ts';
