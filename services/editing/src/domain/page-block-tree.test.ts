@@ -345,17 +345,13 @@ describe('Page Block Tree, the events it derives from the effect of an operation
     assert.deepEqual(p.tree.apply(p.alice.insertBlock(block.id, { parent: null, key: 'a6' })), []);
   });
 
-  test('moving a page block emits Block Moved, a move that leaves it where it is or moves another block nothing', () => {
+  test('moving a page block emits nothing, since its sub-page keeps its parent', () => {
     const p = page(['red', 'green']);
     const block = p.alice.insertBlock(p.end('green'), { parent: null, key: 'a5' }, pageBlock(SUB));
     p.tree.apply(block);
-    p.bob.receive(block);
-    const x = p.alice.move(block.id, { parent: p.block('red'), key: 'a0' });
-    const y = p.bob.move(block.id, { parent: p.block('green'), key: 'a0' });
 
-    assert.deepEqual(p.tree.apply(y), [{ type: 'BlockMoved', pageId: PAGE, blockId: block.id, subPage: SUB }]);
-    assert.deepEqual(p.tree.apply(x), [], 'the move with the greater id keeps the block where it put it');
-    assert.deepEqual(p.tree.apply(p.alice.move(p.block('red'), { parent: null, key: 'a9' })), []);
+    assert.deepEqual(p.tree.apply(p.alice.move(block.id, { parent: p.block('red'), key: 'a0' })), []);
+    assert.deepEqual(p.tree.pageBlocks(), [{ blockId: block.id, subPage: SUB }]);
   });
 
   test('deleting a block emits a Block Deleted for it and for each block nested in it, each with the page blocks deleted with it', () => {
@@ -416,7 +412,7 @@ describe('Page Block Tree, the events it derives from the effect of an operation
     );
   });
 
-  test('deleting the tree emits Block Tree Deleted with the page blocks it still holds', () => {
+  test('the page blocks of the tree are those it still holds, which deleting the tree lists in Block Tree Deleted', () => {
     const p = page(['red', 'green']);
     const kept = p.alice.insertBlock(p.end('red'), { parent: null, key: keyBetween('a0', 'a1') }, pageBlock(SUB));
     const gone = p.alice.insertBlock(p.end('green'), { parent: p.block('green'), key: 'a0' }, pageBlock(OTHER_SUB));
@@ -424,6 +420,7 @@ describe('Page Block Tree, the events it derives from the effect of an operation
       p.tree.apply(operation);
     }
 
+    assert.deepEqual(p.tree.pageBlocks(), [{ blockId: kept.id, subPage: SUB }]);
     assert.deepEqual(p.tree.delete(), { pageId: PAGE, pageBlocks: [{ blockId: kept.id, subPage: SUB }] });
   });
 });

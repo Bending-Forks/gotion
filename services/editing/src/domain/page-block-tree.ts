@@ -7,9 +7,6 @@ export type PageBlock = { readonly blockId: BlockId; readonly subPage: PageId };
 /** Block Inserted: a page block was inserted, so its sub-page is to be created. */
 export type BlockInserted = { readonly type: 'BlockInserted'; readonly pageId: PageId; readonly blockId: BlockId; readonly subPage: PageId };
 
-/** Block Moved: a page block moved to another place in the tree. */
-export type BlockMoved = { readonly type: 'BlockMoved'; readonly pageId: PageId; readonly blockId: BlockId; readonly subPage: PageId };
-
 /**
  * Block Deleted: a block left the page, deleted with the block it is nested in or with the block
  * that shows its text. It lists the page blocks deleted with it: itself, if it is one, and those
@@ -18,7 +15,7 @@ export type BlockMoved = { readonly type: 'BlockMoved'; readonly pageId: PageId;
 export type BlockDeleted = { readonly type: 'BlockDeleted'; readonly pageId: PageId; readonly blockId: BlockId; readonly pageBlocks: readonly PageBlock[] };
 
 /** An event of an operation on the tree. */
-export type BlockEvent = BlockInserted | BlockMoved | BlockDeleted;
+export type BlockEvent = BlockInserted | BlockDeleted;
 
 /** Block Tree Deleted: the tree of a deleted page is gone, with the page blocks it still held. */
 export type BlockTreeDeleted = { readonly pageId: PageId; readonly pageBlocks: readonly PageBlock[] };
@@ -65,7 +62,6 @@ export class PageBlockTree {
   apply(operation: Operation): BlockEvent[] {
     this.#check(operation);
     const before = operation.type === 'deleteBlock' || operation.type === 'joinBlock' ? this.#replica.present() : [];
-    const placed = operation.type === 'moveBlock' ? this.#replica.place(operation.block) : undefined;
     let reported: readonly unknown[];
     try {
       reported = this.#replica.apply(operation);
@@ -91,13 +87,6 @@ export class PageBlockTree {
         this.#pageBlocks.set(idKey(operation.id), pageBlock);
         return [{ type: 'BlockInserted', pageId: this.page, ...pageBlock }];
       }
-      case 'moveBlock': {
-        const pageBlock = this.#pageBlocks.get(idKey(operation.block));
-        const place = this.#replica.place(operation.block);
-        const parent = (at: typeof place) => (at?.parent ? idKey(at.parent) : null);
-        if (pageBlock === undefined || (place?.key === placed?.key && parent(place) === parent(placed))) return [];
-        return [{ type: 'BlockMoved', pageId: this.page, ...pageBlock }];
-      }
       case 'deleteBlock':
       case 'joinBlock':
         return this.#deleted(before);
@@ -106,10 +95,15 @@ export class PageBlockTree {
     }
   }
 
+  /** The page blocks the page holds, each with its sub-page. */
+  pageBlocks(): PageBlock[] {
+    const present = new Set(this.#replica.present().map(idKey));
+    return [...this.#pageBlocks.values()].filter((pageBlock) => present.has(idKey(pageBlock.blockId)));
+  }
+
   /** Delete block tree: the tree goes with its page, and the page blocks it still holds with it. */
   delete(): BlockTreeDeleted {
-    const present = new Set(this.#replica.present().map(idKey));
-    return { pageId: this.page, pageBlocks: [...this.#pageBlocks.values()].filter((pageBlock) => present.has(idKey(pageBlock.blockId))) };
+    return { pageId: this.page, pageBlocks: this.pageBlocks() };
   }
 
   /** The rules that the replica can tell before it applies `operation`. */
