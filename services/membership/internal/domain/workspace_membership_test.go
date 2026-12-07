@@ -199,7 +199,40 @@ func checkInvitations(t *testing.T, membership *domain.WorkspaceMembership, want
 }
 
 // pending is the invitation of erin as an Editor, sent by Alice.
-var pending = []domain.Invitation{{Invitee: "erin", Role: domain.Editor, InvitedBy: "alice"}}
+var pending = []domain.Invitation{invitation("erin", domain.Editor, "alice")}
+
+func invitation(invitee domain.UserID, role domain.Role, invitedBy domain.UserID) domain.Invitation {
+	i, err := domain.NewInvitation(invitee, role, invitedBy)
+	if err != nil {
+		panic(err)
+	}
+	return i
+}
+
+func TestNewInvitation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		invitee, invitedBy domain.UserID
+		role               domain.Role
+		err                error
+	}{
+		{"An invitation is addressed to a user", "", "alice", domain.Viewer, domain.ErrInvalidUserID},
+		{"An invitation is sent by a user", "erin", "", domain.Viewer, domain.ErrInvalidUserID},
+		{"An invitation carries a role", "erin", "alice", domain.Role{}, domain.ErrInvalidRole},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got, err := domain.NewInvitation(tc.invitee, tc.role, tc.invitedBy); !errors.Is(err, tc.err) || got != (domain.Invitation{}) {
+				t.Fatalf("NewInvitation returned (%+v, %v), want %v", got, err, tc.err)
+			}
+		})
+	}
+	got, err := domain.NewInvitation("erin", domain.Editor, "alice")
+	if err != nil || got.Invitee() != "erin" || got.Role() != domain.Editor || got.InvitedBy() != "alice" {
+		t.Fatalf("NewInvitation returned (%+v, %v), want Erin as an Editor, sent by Alice", got, err)
+	}
+}
 
 func TestInvite(t *testing.T) {
 	t.Parallel()
@@ -228,7 +261,7 @@ func TestInvite(t *testing.T) {
 			checkCommand(t, membership, team, invited, err, domain.MemberInvited{Workspace: "research", Invitee: tc.invitee, Role: tc.role, InvitedBy: tc.admin}, tc.err, team)
 			want := tc.invitations
 			if tc.err == nil {
-				want = append(slices.Clone(tc.invitations), domain.Invitation{Invitee: tc.invitee, Role: tc.role, InvitedBy: tc.admin})
+				want = append(slices.Clone(tc.invitations), invitation(tc.invitee, tc.role, tc.admin))
 			}
 			checkInvitations(t, membership, want)
 		})

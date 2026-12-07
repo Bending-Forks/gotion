@@ -51,10 +51,25 @@ type Member struct {
 
 // Invitation is pending until its invitee accepts or declines it; a user has at most one per workspace.
 type Invitation struct {
-	Invitee   UserID
-	Role      Role
-	InvitedBy UserID
+	invitee   UserID
+	role      Role
+	invitedBy UserID
 }
+
+// NewInvitation is the invitation of invitee, who will have role, sent by invitedBy.
+func NewInvitation(invitee UserID, role Role, invitedBy UserID) (Invitation, error) {
+	switch {
+	case invitee == "", invitedBy == "":
+		return Invitation{}, ErrInvalidUserID
+	case role == (Role{}):
+		return Invitation{}, ErrInvalidRole
+	}
+	return Invitation{invitee: invitee, role: role, invitedBy: invitedBy}, nil
+}
+
+func (i Invitation) Invitee() UserID   { return i.invitee }
+func (i Invitation) Role() Role        { return i.role }
+func (i Invitation) InvitedBy() UserID { return i.invitedBy }
 
 type MemberInvited struct {
 	Workspace WorkspaceID
@@ -134,11 +149,9 @@ func (m *WorkspaceMembership) RoleOf(user UserID) (Role, error) {
 
 // Invite invites a registered user with the role they will have on accepting. Only an Admin invites, and the invitee is neither a member nor already invited.
 func (m *WorkspaceMembership) Invite(admin, invitee UserID, role Role) (MemberInvited, error) {
-	switch {
-	case invitee == "":
-		return MemberInvited{}, ErrInvalidUserID
-	case role == (Role{}):
-		return MemberInvited{}, ErrInvalidRole
+	invitation, err := NewInvitation(invitee, role, admin)
+	if err != nil {
+		return MemberInvited{}, err
 	}
 	if err := m.isAdmin(admin); err != nil {
 		return MemberInvited{}, err
@@ -149,7 +162,7 @@ func (m *WorkspaceMembership) Invite(admin, invitee UserID, role Role) (MemberIn
 	if m.invitation(invitee) >= 0 {
 		return MemberInvited{}, ErrAlreadyInvited
 	}
-	m.invitations = append(m.invitations, Invitation{Invitee: invitee, Role: role, InvitedBy: admin})
+	m.invitations = append(m.invitations, invitation)
 	return MemberInvited{Workspace: m.workspace, Invitee: invitee, Role: role, InvitedBy: admin}, nil
 }
 
@@ -159,7 +172,7 @@ func (m *WorkspaceMembership) AcceptInvitation(invitee UserID) (MemberJoined, er
 	if i < 0 {
 		return MemberJoined{}, ErrNoInvitation
 	}
-	role := m.invitations[i].Role
+	role := m.invitations[i].role
 	m.invitations = slices.Delete(m.invitations, i, i+1)
 	m.members = append(m.members, Member{User: invitee, Role: role})
 	return MemberJoined{Workspace: m.workspace, User: invitee, Role: role}, nil
@@ -176,7 +189,7 @@ func (m *WorkspaceMembership) DeclineInvitation(invitee UserID) (InvitationDecli
 }
 
 func (m *WorkspaceMembership) invitation(invitee UserID) int {
-	return slices.IndexFunc(m.invitations, func(i Invitation) bool { return i.Invitee == invitee })
+	return slices.IndexFunc(m.invitations, func(i Invitation) bool { return i.invitee == invitee })
 }
 
 // ChangeRole gives member a new role. Only an Admin changes roles, and the only Admin cannot step down.
