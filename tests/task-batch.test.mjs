@@ -407,3 +407,145 @@ test('proposals exits 2 when ntn fails', () => {
   assert.equal(r.status, 2);
   assert.match(r.stderr, /reading the task a with ntn failed/);
 });
+
+// A comment object as the Notion comments API returns it.
+const note = (text) => ({ object: 'comment', rich_text: [{ plain_text: text }] });
+
+// A pull request body holding a Linked tasks block for the given entries.
+const prBody = (entries) =>
+  `## Tasks\n\n## Linked tasks\n\nIntro\n\n<!-- linked-tasks\n${JSON.stringify(entries).replaceAll('-->', '--\\u003e')}\n-->\n`;
+
+test('pending-proposals paginates comments, drops applied and closed ones, and fetches edits of unapplied and open ones', () => {
+  const s = sandbox();
+  const taskId = '41bf720c-4b16-8111-9460-d60a9e7650d0';
+  const taskCompact = taskId.replaceAll('-', '');
+  const pr = (n) => `https://github.com/x/y/pull/${n}`;
+  s.file('comments1.json', page([
+    note('Commento umano normale'),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(1)}: già applicata.`),
+    note(`🤖 Al merge di ${pr(1)}: descrizione aggiornata con la proposta di aggiornamento.`),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(2)}: applicata su pagina cambiata altrove.`),
+    note(`🤖 Al merge di ${pr(2)}: descrizione aggiornata con la proposta di aggiornamento (la descrizione era cambiata altrove, ma i tratti toccati coincidevano).`),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(3)}: chiusa senza merge.`),
+    note(`🤖 Alla chiusura di ${pr(3)}: chiusa senza merge, la proposta di aggiornamento è caduta.`),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(4)}: chiusa poi riaperta e mergiata senza applicare.`),
+    note(`🤖 Alla chiusura di ${pr(4)}: chiusa senza merge, la proposta di aggiornamento è caduta.`),
+  ], 'CUR2'));
+  s.file('comments2.json', page([
+    note(`🤖 Al merge di ${pr(4)}: proposta di aggiornamento non applicata, la descrizione è cambiata dopo la proposta. Rivedila a mano.`),
+    note(`🤖 Al merge di ${pr(5)}: descrizione aggiornata con la proposta di aggiornamento, tranne queste modifiche: hunk 2.`),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(6)}: ancora aperta.`),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(7)}: mergiata mentre il workflow era giù.`),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(8)}: chiusa senza merge mentre il workflow era giù.`),
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr(9)}: aperta ma senza blocco linked-tasks.`),
+  ]));
+  s.fake('ntn', `[[ -n $NOTION_API_TOKEN && "$1 $2 $3 $4" == "api v1/comments block_id==${taskId} page_size==100" ]] || exit 1
+if [[ " $* " == *" start_cursor==CUR2 "* ]]; then cat "${s.dir}/comments2.json"; else cat "${s.dir}/comments1.json"; fi`);
+
+  const prs = {
+    [pr(4)]: { title: 'feat: four', state: 'MERGED', mergedAt: '2026-12-07T10:00:00Z',
+      body: prBody([{ task: taskCompact, sha256: 'x', edits: [{ old_str: 'a --> b', new_str: 'c' }] }]).replaceAll('\n', '\r\n') },
+    [pr(5)]: { title: 'feat: five', state: 'MERGED', mergedAt: '2026-12-07T11:00:00Z',
+      body: prBody([{ task: taskId, sha256: 'y', edits: [{ old_str: 'h2', new_str: 'h2b' }] }]) },
+    [pr(6)]: { title: 'feat: six', state: 'OPEN', mergedAt: null,
+      body: prBody([{ task: taskId, sha256: 'z', edits: [{ old_str: 'open', new_str: 'open2' }] }]) },
+    [pr(7)]: { title: 'feat: seven', state: 'MERGED', mergedAt: '2026-12-07T12:00:00Z',
+      body: prBody([{ task: taskId, sha256: 'w', edits: [{ old_str: 'seven', new_str: 'seven2' }] }]) },
+    [pr(8)]: { title: 'feat: eight', state: 'CLOSED', mergedAt: null,
+      body: prBody([{ task: taskId, sha256: 'q', edits: [{ old_str: 'eight', new_str: 'eight2' }] }]) },
+    [pr(9)]: { title: 'feat: nine', state: 'OPEN', mergedAt: null, body: 'No linked tasks section here.' },
+  };
+  for (const [n, url] of [[4, pr(4)], [5, pr(5)], [6, pr(6)], [7, pr(7)], [8, pr(8)], [9, pr(9)]]) {
+    s.file(`pr-${n}.json`, prs[url]);
+  }
+  s.fake('gh', `[[ "$1 $2" == "pr view" ]] || exit 1
+printf '%s\\n' "$3" >> "${s.dir}/gh-calls"
+n=\${3##*/}
+cat "${s.dir}/pr-\${n}.json"`);
+
+  const r = s.run(['pending-proposals', taskId]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), {
+    task: taskId,
+    unapplied: [
+      {
+        pr: pr(4),
+        title: 'feat: four',
+        reason: 'proposta di aggiornamento non applicata, la descrizione è cambiata dopo la proposta. Rivedila a mano.',
+        summary: 'chiusa poi riaperta e mergiata senza applicare.',
+        edits: [{ old_str: 'a --> b', new_str: 'c' }],
+      },
+      {
+        pr: pr(5),
+        title: 'feat: five',
+        reason: 'descrizione aggiornata con la proposta di aggiornamento, tranne queste modifiche: hunk 2.',
+        summary: null,
+        edits: [{ old_str: 'h2', new_str: 'h2b' }],
+      },
+      {
+        pr: pr(7),
+        title: 'feat: seven',
+        reason: 'PR mergiata senza commento di esito su Notion.',
+        summary: 'mergiata mentre il workflow era giù.',
+        edits: [{ old_str: 'seven', new_str: 'seven2' }],
+      },
+    ],
+    open: [
+      {
+        pr: pr(6),
+        title: 'feat: six',
+        summary: 'ancora aperta.',
+        edits: [{ old_str: 'open', new_str: 'open2' }],
+      },
+      {
+        pr: pr(9),
+        title: 'feat: nine',
+        summary: 'aperta ma senza blocco linked-tasks.',
+        edits: null,
+      },
+    ],
+  });
+  const called = readFileSync(join(s.dir, 'gh-calls'), 'utf8').trim().split('\n');
+  assert.deepEqual(called, [pr(4), pr(5), pr(6), pr(7), pr(8), pr(9)], 'already applied and closed PRs are never fetched from GitHub');
+});
+
+test('pending-proposals skips gh when nothing is pending, keeps the comment when gh fails, and exits 2 when ntn fails', () => {
+  const s = sandbox();
+  const pr = 'https://github.com/x/y/pull/9';
+  s.file('done.json', page([
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr}: fatto.`),
+    note(`🤖 Al merge di ${pr}: descrizione aggiornata con la proposta di aggiornamento.`),
+  ]));
+  s.fake('ntn', `cat "${s.dir}/done.json"`);
+  s.fake('gh', `touch "${s.dir}/gh-called"; exit 1`);
+  let r = s.run(['pending-proposals', 'task-1']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { task: 'task-1', unapplied: [], open: [] });
+  assert.equal(existsSync(join(s.dir, 'gh-called')), false);
+
+  s.file('unapplied.json', page([
+    note(`🤖 Proposta di aggiornamento della descrizione da ${pr}: aggiungi un test.`),
+    note(`🤖 Al merge di ${pr}: proposta di aggiornamento non applicata, il task è In progress. Rivedila a mano.`),
+  ]));
+  s.fake('ntn', `cat "${s.dir}/unapplied.json"`);
+  r = s.run(['pending-proposals', 'task-1']);
+  assert.equal(r.status, 0);
+  assert.match(r.stderr, /pull\/9/);
+  assert.deepEqual(JSON.parse(r.stdout), {
+    task: 'task-1',
+    unapplied: [{
+      pr,
+      title: null,
+      reason: 'proposta di aggiornamento non applicata, il task è In progress. Rivedila a mano.',
+      summary: 'aggiungi un test.',
+      edits: null,
+      error: `reading ${pr} with gh failed`,
+    }],
+    open: [],
+  });
+
+  s.fake('ntn', 'exit 1');
+  r = s.run(['pending-proposals', 'task-1']);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /reading the comments of task-1 with ntn failed/);
+});

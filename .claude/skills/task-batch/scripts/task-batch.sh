@@ -14,6 +14,8 @@
 #                                                   after REVIEW_WAIT seconds, 1 if it failed
 #   task-batch.sh proposals FILE                    the Linked tasks section of the pull request, from the proposals in
 #                                                   FILE; 1 and why if an edit does not fit its task, 2 if ntn fails
+#   task-batch.sh pending-proposals TASK            the unapplied proposals of merged PRs and the proposals of open PRs
+#                                                   found in the comments of TASK, with their edits from GitHub; 2 if ntn fails
 set -uo pipefail
 
 BATCH_POINTS=${BATCH_POINTS:-8}   # the most story points (Effort) in a batch, that is in a pull request
@@ -228,7 +230,7 @@ def diff: [(.old_str | split("\n") | map("- " + .)), (.new_str | split("\n") | m
 + (map("### \(.title)\n\n\(.why)\n\n" + (.edits | map("````diff\n\(diff)\n````\n") | join("\n"))) | join("\n"))
 + "\n<!-- linked-tasks\n" + (map({task, sha256, edits}) | tojson | gsub("-->"; "--\\u003e")) + "\n-->"
 EOF
-INTRO='When this pull request reaches `main`, the `notion.yml` workflow applies these edits to the descriptions of the tasks below, to each task only if it is still Not started and its description has not changed since the proposal; otherwise it leaves a comment on the task. If the pull request is closed without a merge, nothing changes.'
+INTRO='When this pull request reaches `main`, the `notion.yml` workflow applies these edits to the descriptions of the tasks below, to each task only if it is still Not started and either its description has not changed since the proposal or every edited passage still matches once; otherwise it leaves a comment on the task. If the pull request is closed without a merge, nothing changes.'
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
 
@@ -255,6 +257,98 @@ proposals() {
   jq -r --argjson pages "$pages" --arg intro "$INTRO" "map(.sha256 = \$pages[.task].sha256) | $SECTION_JQ" "$file"
 }
 
+# Comments of a task → the pull requests whose proposal was not applied at the merge or has no outcome comment yet, in
+# the order they first appeared. Applied proposals and pull requests closed without a merge are dropped; a merge outcome
+# after a close (closed, reopened, merged) wins.
+read -r -d '' PENDING_JQ <<'EOF'
+def parse:
+  if test("^🤖 Proposta di aggiornamento della descrizione da https://\\S+?:") then
+    capture("^🤖 Proposta di aggiornamento della descrizione da (?<pr>https://\\S+?):\\s*(?<rest>.*)$"; "s") + {op: "propose"}
+  elif test("^🤖 Al merge di https://\\S+?:") then
+    capture("^🤖 Al merge di (?<pr>https://\\S+?):\\s*(?<rest>.*)$"; "s") + {op: "merged"}
+  elif test("^🤖 Alla chiusura di https://\\S+?:") then
+    capture("^🤖 Alla chiusura di (?<pr>https://\\S+?):\\s*(?<rest>.*)$"; "s") + {op: "closed"}
+  else null end;
+def applied: startswith("descrizione aggiornata con la proposta di aggiornamento") and (contains(", tranne queste modifiche:") | not);
+reduce (.[].results[] | (.rich_text | map(.plain_text) | join("")) | parse | select(. != null)) as $c (
+  {order: [], by: {}};
+  (if .by[$c.pr] then .order else .order + [$c.pr] end) as $order
+  | (.by[$c.pr] // {pr: $c.pr, kind: null, reason: null, summary: null}) as $cur
+  | ($cur |
+      if $c.op == "propose" then
+        .summary = $c.rest | if .kind == null or .kind == "dropped" then .kind = "pending" else . end
+      elif $c.op == "merged" then
+        if ($c.rest | applied) then .kind = "applied" | .reason = null
+        else .kind = "unapplied" | .reason = $c.rest end
+      else
+        if .kind == null or .kind == "pending" then .kind = "dropped" else . end
+      end) as $next
+  | {order: $order, by: (.by + {($c.pr): $next})}
+)
+| .by as $by | [ .order[] | $by[.] | select(.kind == "unapplied" or .kind == "pending") ]
+EOF
+
+# Extracts the edits for $task from the Linked tasks hidden block of $info.body, matching task ids with or without dashes.
+read -r -d '' EDITS_JQ <<'EOF'
+(($task | gsub("-"; "") | ascii_downcase) as $want
+ | ($info.body // "" | gsub("\r\n"; "\n")) as $body
+ | (if ($body | test("(?m)^## Linked tasks$[\\s\\S]*?<!-- linked-tasks\\n[\\s\\S]*?\\n-->"))
+    then ($body | capture("(?m)^## Linked tasks$[\\s\\S]*?<!-- linked-tasks\\n(?<json>[\\s\\S]*?)\\n-->").json | try fromjson catch null)
+    else null end)
+ | if type == "array" then (map(select((.task | type) == "string" and (.task | gsub("-"; "") | ascii_downcase) == $want))[0].edits // null) else null end) as $edits
+EOF
+
+pending_proposals() {
+  local task=$1 dir cursor="" page raw pr kind info unapplied='[]' open='[]' state
+  need NOTION_API_TOKEN; export NOTION_API_TOKEN
+  dir=$(mktemp -d)
+  : >"$dir/comments.jsonl"
+  while :; do
+    page=$dir/page.json
+    ntn api v1/comments "block_id==$task" page_size==100 ${cursor:+"start_cursor==$cursor"} </dev/null >"$page" \
+      || { rm -rf "$dir"; echo "reading the comments of $task with ntn failed" >&2; return 2; }
+    cat "$page" >>"$dir/comments.jsonl"
+    [[ $(jq -r .has_more "$page") == true ]] || break
+    cursor=$(jq -r .next_cursor "$page")
+    [[ -n $cursor && $cursor != null ]] || break
+  done
+  jq -s "$PENDING_JQ" "$dir/comments.jsonl" >"$dir/pending.json" || { rm -rf "$dir"; return 2; }
+  while IFS= read -r raw; do
+    [[ -n $raw ]] || continue
+    pr=$(jq -r .pr <<<"$raw")
+    kind=$(jq -r .kind <<<"$raw")
+    if info=$(gh pr view "$pr" --json title,state,mergedAt,body </dev/null 2>/dev/null) && jq -e 'type == "object"' <<<"$info" >/dev/null 2>&1; then
+      if [[ $kind == pending ]]; then
+        state=$(jq -r 'if .state == "MERGED" or .mergedAt != null then "MERGED" elif .state == "CLOSED" then "CLOSED" else "OPEN" end' <<<"$info")
+        case $state in
+          CLOSED) continue ;;
+          MERGED)
+            unapplied=$(jq -c --arg task "$task" --argjson item "$raw" --argjson info "$info" \
+              "$EDITS_JQ | . + [{pr: \$item.pr, title: \$info.title, reason: \"PR mergiata senza commento di esito su Notion.\", summary: \$item.summary, edits: \$edits}]" <<<"$unapplied") ;;
+          OPEN)
+            open=$(jq -c --arg task "$task" --argjson item "$raw" --argjson info "$info" \
+              "$EDITS_JQ | . + [{pr: \$item.pr, title: \$info.title, summary: \$item.summary, edits: \$edits}]" <<<"$open") ;;
+        esac
+      else
+        unapplied=$(jq -c --arg task "$task" --argjson item "$raw" --argjson info "$info" \
+          "$EDITS_JQ | . + [{pr: \$item.pr, title: \$info.title, reason: \$item.reason, summary: \$item.summary, edits: \$edits}]" <<<"$unapplied")
+      fi
+    else
+      echo "warning: reading $pr with gh failed" >&2
+      if [[ $kind == pending ]]; then
+        open=$(jq -c --argjson item "$raw" --arg err "reading $pr with gh failed" \
+          '. + [{pr: $item.pr, title: null, summary: $item.summary, edits: null, error: $err}]' <<<"$open")
+      else
+        unapplied=$(jq -c --argjson item "$raw" --arg err "reading $pr with gh failed" \
+          '. + [{pr: $item.pr, title: null, reason: $item.reason, summary: $item.summary, edits: null, error: $err}]' <<<"$unapplied")
+      fi
+    fi
+  done < <(jq -c '.[]' "$dir/pending.json")
+  rm -rf "$dir"
+  jq -cn --arg task "$task" --argjson unapplied "$unapplied" --argjson open "$open" \
+    '{task: $task, unapplied: $unapplied, open: $open}'
+}
+
 case ${1:-} in
   config)
     need NOTION_API_TOKEN; need NOTION_USER_ID
@@ -267,5 +361,6 @@ case ${1:-} in
   review) review "${2:?the agent}" "${3:?the model}" "${4:?the effort}" "${5:?the worktree}" "${6:?the prompt}" "${7:?the output folder}" ;;
   review-wait) review_wait "${2:?the output folder}" ;;
   proposals) proposals "${2:?the file of the proposals}" ;;
-  *) sed -n '3,16s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  pending-proposals) pending_proposals "${2:?the task id}" ;;
+  *) sed -n '3,18s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

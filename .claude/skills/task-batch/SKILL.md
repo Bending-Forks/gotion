@@ -43,6 +43,7 @@ Optional variables: `BATCH_POINTS` (default 8), `MAX_TASKS` (3), `REVIEW_ROUNDS`
 - `task-batch.sh check-reviewer <agent> <model> <effort>`: exits with 1, saying why, if that reviewer can't run.
 - `task-batch.sh review <agent> <model> <effort> <worktree> <prompt file> <out dir>` starts a reviewer outside the session and returns at once; `task-batch.sh review-wait <out dir>` waits for it up to 9 minutes and prints its verdict, `{"clean": ..., "issues": [...]}`. It exits with 3 and prints `running` if the reviewer is still at work (call it again), with 1 if the reviewer failed.
 - `task-batch.sh proposals <file>`: the Linked tasks section of the pull request, from the proposals in the file (step 5). It exits with 1, saying why, if the old text of an edit is not in the description of its task exactly once.
+- `task-batch.sh pending-proposals <task-id>`: reads all comments of a task, drops proposals already applied or closed without a merge, and prints `{"task": ..., "unapplied": [...], "open": [...]}` with the exact edits fetched from each pull request's Linked tasks section via `gh`. Exits with 2 if `ntn` fails.
 
 With `ntn`:
 
@@ -85,7 +86,7 @@ If no agent is listed, or `REVIEW_ROUNDS` is 0, there is no review: say so, and 
 If there is one:
 
 1. Enter the worktree of its branch as in step 3, point 1; if the worktree exists already, use it.
-2. Rebuild where the work got to: the `## Progress` checklist and the tasks with their Notion links in the body of the pull request, `git log origin/main..HEAD`, the subpage "🤖 task-batch" of each task. Write `selection.json`, if needed, and the reviewer of step 0 in `## Progress`.
+2. Rebuild where the work got to: the `## Progress` checklist and the tasks with their Notion links in the body of the pull request, `git log origin/main..HEAD`, the subpage "🤖 task-batch" of each task, and `task-batch.sh pending-proposals <task-id>` on every task of the batch, so any proposal merged while the task was In progress is picked up too. Write `selection.json`, if needed, and the reviewer of step 0 in `## Progress`.
 3. Go on from the step where the work stopped.
 
 If there is none, go to step 2.
@@ -100,7 +101,7 @@ If there is none, go to step 2.
    - the same target is not enough: add it only if it is related to the rest of the batch, that is it touches the same files, the same service, package or chapter of the report, or it continues a task of the batch, so that the same context and the same pull request serve all of them. When in doubt, fewer tasks;
    - a task without `estimate` or `target` goes alone.
 4. Don't pick or add a task that needs decisions belonging to a task In progress of another person, such as the folder structure of the services while someone builds the skeleton of the repository. You may read the pages of the tasks In progress.
-5. Read the body of the page of every task you consider, with its closing criteria and links, and its comments. In `auto`, confirm that it can be done without a person answering: a doubt that the documentation in `docs/` settles is no obstacle. If a task can't be done, drop it and move to the next one of the timeline.
+5. Read the body of the page of every task you consider, with its closing criteria and links, and its comments, and run `task-batch.sh pending-proposals <task-id>`. Treat `unapplied` proposals from merged pull requests as part of the task unless they are already in the description or superseded by `main`; if `open` proposals come from an open pull request that would clash with this work, consider waiting for it (in `auto`, drop the task if a clash or an open doubt cannot be settled from `docs/`). In `auto`, confirm that it can be done without a person answering: a doubt that the documentation in `docs/` settles is no obstacle. If a task can't be done, drop it and move to the next one of the timeline.
 6. `task-batch.sh batch <dir> <id>...`, with `--points <n>` before `<dir>` if the arguments give it, and the ids in the order you will work on them: keep only the tasks it returns.
 7. In interactive mode show the batch, with titles, points and why the tasks belong together, and have it confirmed or changed. If the user names a task that is not among the candidates, or that `batch` rejects, say what keeps it out (not Vibecodabile, not Not started, someone else's, open blockers, another target) and take it only if they confirm.
 8. Choose the name of the branch: `<type>/<slug>`, with the type among feat, fix, docs, ci, build, test, refactor and chore as in Conventional Commits, and a short English slug, lowercase, with hyphens.
@@ -122,7 +123,7 @@ If there is none, go to step 2.
 For every task, in order:
 
 1. Run `$TASK_BATCH_CHECK`, if set.
-2. Read the body of the page of the task, with its closing criteria and links, and its comments. Then read the code and the report that the task touches. Follow `CLAUDE.md` and `CLAUDE.local.md`, if there.
+2. Read the body of the page of the task, with its closing criteria and links, its comments, and the output of `task-batch.sh pending-proposals <task-id>`. Check every `unapplied` proposal against the current description and `main`: skip one only if its change is already in the description or clearly superseded on `main`, and implement the rest as part of the task and its closing criteria, recording any reconciliation choice under "Decisions to confirm" in `auto`. Then read the code and the report that the task touches. Follow `CLAUDE.md` and `CLAUDE.local.md`, if there.
 3. Make a signed commit, with a title in Conventional Commits, at every step done, then push and update the checklist.
 
 If a task can't be finished, write what is missing and move to the next one. At the end run locally the checks of the CI (`.github/workflows`) that can run here, and update the body of the pull request: the tasks with their Notion links, what you did, what is missing and, only if needed, a "Decisions to confirm" section.
@@ -154,7 +155,7 @@ The work of the batch can leave the descriptions of other tasks out of date: it 
 6. On every linked task with a proposal leave a comment, in Italian, that sums it up:
 
    ```bash
-   jq -n --arg page <task-id> --arg text "🤖 Proposta di aggiornamento della descrizione da <url of the pull request>: <what changes and why>. Le modifiche sono nella sezione Linked tasks della pull request; si applicano da sole quando arriva su main, se il task è ancora Not started e la descrizione non è cambiata." \
+   jq -n --arg page <task-id> --arg text "🤖 Proposta di aggiornamento della descrizione da <url of the pull request>: <what changes and why>. Le modifiche sono nella sezione Linked tasks della pull request; si applicano da sole quando arriva su main, se il task è ancora Not started e la descrizione non è cambiata (o i tratti toccati coincidono ancora)." \
      '{parent: {page_id: $page}, rich_text: [{text: {content: $text}}]}' | ntn api v1/comments
    ```
 
@@ -167,7 +168,7 @@ Up to `REVIEW_ROUNDS` rounds, each with a new reviewer launched from the worktre
 1. Run `$TASK_BATCH_CHECK`, if set.
 2. Launch the reviewer and wait for its answer:
    - if the reviewer is Claude and you run in Claude Code: a new subagent of type `reviewer`, with the chosen model and effort, not in the background. In the prompt: the round (n of `REVIEW_ROUNDS`), the worktree, the branch, the URL of the pull request and the tasks with their ids and Notion links. It answers `NOTHING TO FIX` or with a numbered list of problems;
-   - otherwise: write into a file the round, the worktree, the branch, the URL of the pull request, then for each task its id, its Notion link, the text of its page and its comments, then the body of the pull request, the id and title of every linked task you collected at step 5 and the descriptions of those you read, since the sandbox of Codex has no network. Run `task-batch.sh review <agent> <model> <effort> <worktree> <file> <dir>` with a new folder for every round, then `task-batch.sh review-wait <dir>` again and again until it doesn't exit with 3. If the reviewer fails, launch it once more; if it fails again, write it in the pull request and end the review.
+   - otherwise: write into a file the round, the worktree, the branch, the URL of the pull request, then for each task its id, its Notion link, the text of its page, its comments and the fresh output of `task-batch.sh pending-proposals <task-id>` (catching any proposal merged while the task was In progress), then the body of the pull request, the id and title of every linked task you collected at step 5 and the descriptions of those you read, since the sandbox of Codex has no network. Run `task-batch.sh review <agent> <model> <effort> <worktree> <file> <dir>` with a new folder for every round, then `task-batch.sh review-wait <dir>` again and again until it doesn't exit with 3. If the reviewer fails, launch it once more; if it fails again, write it in the pull request and end the review.
 3. If the answer is clean (`NOTHING TO FIX`, or `"clean": true`), the review is over. Otherwise fix the concrete problems with signed commits in Conventional Commits, push, and mark the round in the checklist. If a problem doesn't convince you, don't fix it by force: write why in the body of the pull request.
 4. If the fixes change what a proposal of step 5 says, or call for a new one, go through step 5 again for those tasks, confirmation included: write the section again, change the comment of a proposal that changed (the one that starts with "🤖 Proposta di aggiornamento" and holds the URL of the pull request), delete that of a proposal withdrawn, and comment on a new one.
 
@@ -175,7 +176,7 @@ If problems are still open after the last round, list them in the body of the pu
 
 ## Step 7: end
 
-1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, the linked tasks with a proposal, the decisions to confirm (heading "Decisioni da confermare"), what is missing. Remove the status "🚧 in corso".
+1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, any unapplied proposals picked up from the comments (or why one was already covered or superseded), the linked tasks with a proposal, the decisions to confirm (heading "Decisioni da confermare"), what is missing. Remove the status "🚧 in corso".
 2. Fill the page of the pull request in the Pull Requests database of Notion with the `pr-page` skill: in Claude Code, through the `pr-page` subagent, as the skill says.
 3. Remove `[interrotto] ` from the title of the pull request (`gh pr edit <number> --title ...`).
 4. Only in `auto`, leave on every task a comment that mentions `NOTION_USER_ID`, who gets it as a notification:
