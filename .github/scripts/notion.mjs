@@ -69,13 +69,37 @@ export const proposals = (body) => JSON.parse(lines(body).match(LINKED)?.[1] ?? 
 
 export const digest = (markdown) => createHash('sha256').update(markdown).digest('hex');
 
+// Whether every edit of a proposal still matches one non-overlapping passage of the description, so it can apply even
+// when another pull request changed the description elsewhere.
+export function fits(markdown, edits) {
+  if (!Array.isArray(edits) || edits.length === 0) return false;
+  const spans = [];
+  for (const edit of edits) {
+    if (typeof edit?.old_str !== 'string' || !edit.old_str || typeof edit.new_str !== 'string') return false;
+    const at = markdown.indexOf(edit.old_str);
+    if (at === -1 || markdown.indexOf(edit.old_str, at + 1) !== -1) return false;
+    spans.push([at, at + edit.old_str.length]);
+  }
+  spans.sort((a, b) => a[0] - b[0]);
+  return spans.every(([, end], i) => i + 1 === spans.length || end <= spans[i + 1][0]);
+}
+
 // The end of the comment that settles a proposal, or null when the proposal applies: only on a merge, and only to a task
-// still Not started whose description is the one the proposal was written on
-export function verdict({ merged, status, markdown, sha256 }) {
+// still Not started whose description matches the digest or still holds every edited passage once without overlapping
+export function verdict({ merged, status, markdown, sha256, edits }) {
   if (!merged) return ': chiusa senza merge, la proposta di aggiornamento è caduta.';
   if (status !== 'Not started') return `: proposta di aggiornamento non applicata, il task è ${status}. Rivedila a mano.`;
-  if (digest(markdown) !== sha256) return ': proposta di aggiornamento non applicata, la descrizione è cambiata dopo la proposta. Rivedila a mano.';
+  if (digest(markdown) !== sha256 && !fits(markdown, edits)) {
+    return ': proposta di aggiornamento non applicata, la descrizione è cambiata dopo la proposta. Rivedila a mano.';
+  }
   return null;
+}
+
+// The end of the comment after Notion applied a proposal, noting when the description had changed elsewhere or Notion
+// skipped some edits.
+export function applied({ changed, missed } = {}) {
+  const elsewhere = changed ? ' (la descrizione era cambiata altrove, ma i tratti toccati coincidevano)' : '';
+  return `: descrizione aggiornata con la proposta di aggiornamento${elsewhere}${missed ? `, tranne queste modifiche: ${missed}` : ''}.`;
 }
 
 // The comment that settles on a task the proposal of a pull request. Its start, up to the colon after the URL, tells a
@@ -127,6 +151,16 @@ async function sync(pr) {
   if (state(pr) === 'Merged' || state(pr) === 'Closed') await settle(pr);
 }
 
+async function commentsOf(task) {
+  const all = [];
+  for (let cursor = ''; ;) {
+    const page = await notion(`comments?block_id=${task}&page_size=100${cursor ? `&start_cursor=${encodeURIComponent(cursor)}` : ''}`);
+    all.push(...page.results);
+    if (!page.has_more || !page.next_cursor) return all;
+    cursor = page.next_cursor;
+  }
+}
+
 // Applies the proposals of a merged pull request to the descriptions of their tasks, or drops those of a pull request
 // closed without a merge, leaving a comment on each task. Once per outcome: a merge comes both as a push and as a closed
 // event, and someone may edit the description of a closed pull request.
@@ -144,11 +178,10 @@ async function settle(pr) {
       console.log(`::warning::#${pr.number} proposes changes to ${task}, which is not a task of the Tasks Tracker the integration can read`);
       continue;
     }
-    // ponytail: the first 100 comments only; past them a second run finds the description changed and says so
-    const { results } = await notion(`comments?block_id=${task}&page_size=100`);
+    const results = await commentsOf(task);
     if (settled(results.map((c) => c.rich_text.map((r) => r.plain_text).join('')), pr.html_url, merged)) continue;
     const markdown = merged ? (await notion(`pages/${task}/markdown?markdown_version=v2`)).markdown : '';
-    let rest = verdict({ merged, status: page.properties.Status?.status?.name, markdown, sha256 });
+    let rest = verdict({ merged, status: page.properties.Status?.status?.name, markdown, sha256, edits });
     if (rest === null) {
       const update = { type: 'update_content', markdown_version: 'v2', update_content: { content_updates: edits } };
       const res = await notion(`pages/${task}/markdown`, 'PATCH', update).catch((e) => ({ error: e.message }));
@@ -156,7 +189,7 @@ async function settle(pr) {
       const missed = res.warnings?.map((w) => w.message).join('; ');
       rest = res.error
         ? ': proposta di aggiornamento non applicata, Notion ha rifiutato le modifiche. Rivedila a mano.'
-        : `: descrizione aggiornata con la proposta di aggiornamento${missed ? `, tranne queste modifiche: ${missed}` : ''}.`;
+        : applied({ changed: digest(markdown) !== sha256, missed });
     }
     await notion('comments', 'POST', { parent: { page_id: task }, rich_text: comment(pr.html_url, merged, rest) });
     console.log(`task ${task}${rest}`);

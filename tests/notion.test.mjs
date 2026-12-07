@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ci, comment, digest, properties, proposals, review, settled, state, taskIds, type, verdict } from '../.github/scripts/notion.mjs';
+import { applied, ci, comment, digest, fits, properties, proposals, review, settled, state, taskIds, type, verdict } from '../.github/scripts/notion.mjs';
 
 const id = '41bf720c4b16817aac38e36d2d0cecf0';
 
@@ -88,13 +88,47 @@ test('reads the proposals of the hidden block, with the end of a comment escaped
   assert.throws(() => proposals(section('[{')), SyntaxError);
 });
 
-test('applies a proposal only on a merge, to a task still Not started whose description is the one it was written on', () => {
-  const markdown = '## Task description\nè così';
+test('fits accepts non-empty disjoint edits whose old_str each appear once, and rejects missing, repeated or overlapping ones', () => {
+  assert.equal(fits('prima riga\nseconda riga', [{ old_str: 'prima', new_str: '1' }, { old_str: 'seconda', new_str: '2' }]), true);
+  assert.equal(fits('abcd', [{ old_str: 'ab', new_str: 'x' }, { old_str: 'cd', new_str: 'y' }]), true, 'adjacent spans do not overlap');
+  assert.equal(fits('abcde', [{ old_str: 'abc', new_str: 'x' }, { old_str: 'cde', new_str: 'y' }]), false, 'overlapping spans');
+  assert.equal(fits('aaa', [{ old_str: 'aa', new_str: 'b' }]), false, 'overlapping occurrences count as repeated');
+  assert.equal(fits('uno due uno', [{ old_str: 'uno', new_str: 'x' }]), false);
+  assert.equal(fits('uno due', [{ old_str: 'tre', new_str: 'x' }]), false);
+  assert.equal(fits('uno due', []), false);
+  assert.equal(fits('uno due', undefined), false);
+  assert.equal(fits('uno due', [{ old_str: '', new_str: 'x' }]), false);
+  assert.equal(fits('uno due', [{ old_str: 'uno' }]), false);
+});
+
+test('applies a proposal on a merge to a Not started task when the digest matches or every edited passage still matches once', () => {
+  const markdown = '## Task description\nprima frase.\nseconda frase.';
   const sha256 = digest(markdown);
-  assert.equal(verdict({ merged: true, status: 'Not started', markdown, sha256 }), null);
-  assert.match(verdict({ merged: false, status: 'Not started', markdown, sha256 }), /caduta/);
-  assert.match(verdict({ merged: true, status: 'In progress', markdown, sha256 }), /In progress/);
-  assert.match(verdict({ merged: true, status: 'Not started', markdown: `${markdown}.`, sha256 }), /cambiata/);
+  const edits = [{ old_str: 'seconda frase.', new_str: 'seconda frase aggiornata.' }];
+  assert.equal(verdict({ merged: true, status: 'Not started', markdown, sha256, edits }), null);
+  assert.match(verdict({ merged: false, status: 'Not started', markdown, sha256, edits }), /caduta/);
+  assert.match(verdict({ merged: true, status: 'In progress', markdown, sha256, edits }), /In progress/);
+  const changedElsewhere = '## Task description\nprima frase cambiata.\nseconda frase.';
+  assert.equal(verdict({ merged: true, status: 'Not started', markdown: changedElsewhere, sha256, edits }), null);
+  assert.match(verdict({ merged: true, status: 'In progress', markdown: changedElsewhere, sha256, edits }), /In progress/);
+  assert.match(verdict({ merged: true, status: 'Not started', markdown: '## Task description\nseconda frase cambiata.', sha256, edits }), /cambiata/);
+  assert.match(verdict({ merged: true, status: 'Not started', markdown: changedElsewhere, sha256 }), /cambiata/);
+});
+
+test('applied notes when the description had changed elsewhere and when Notion skipped some edits', () => {
+  assert.equal(applied({ changed: false }), ': descrizione aggiornata con la proposta di aggiornamento.');
+  assert.equal(
+    applied({ changed: true }),
+    ': descrizione aggiornata con la proposta di aggiornamento (la descrizione era cambiata altrove, ma i tratti toccati coincidevano).',
+  );
+  assert.equal(
+    applied({ changed: false, missed: 'x' }),
+    ': descrizione aggiornata con la proposta di aggiornamento, tranne queste modifiche: x.',
+  );
+  assert.equal(
+    applied({ changed: true, missed: 'x' }),
+    ': descrizione aggiornata con la proposta di aggiornamento (la descrizione era cambiata altrove, ma i tratti toccati coincidevano), tranne queste modifiche: x.',
+  );
 });
 
 test('settles a proposal once per outcome: a later run finds the comment of the merge or of the closing', () => {
