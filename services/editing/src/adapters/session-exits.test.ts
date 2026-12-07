@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer, connect, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -11,10 +12,38 @@ import { createTestDatabase } from './database-fixture.ts';
 import { eventually } from './kafka-fixture.ts';
 import { migrate } from './postgres.ts';
 import { createAccessCopy, createAccessLookup } from './roles.ts';
-import { createSessionExits, listenSessionExits } from './session-exits.ts';
+import { createSessionExits, LISTENER_TIMING, listenSessionExits, type ListenerTiming } from './session-exits.ts';
 
 // Integration test against a real PostgreSQL: TEST_DATABASE_URL names a server where it may create and drop a database.
 const server = process.env.TEST_DATABASE_URL;
+
+// A TCP proxy in front of PostgreSQL that can stop passing bytes without closing anything, as a silent network partition does.
+async function proxy(target: string) {
+  const { hostname, port } = new URL(target);
+  const sockets = new Set<Socket>();
+  let frozen = false;
+  const server = createServer((client) => {
+    const upstream = connect(Number(port || 5432), hostname);
+    for (const [from, to] of [[client, upstream], [upstream, client]] as const) {
+      sockets.add(from);
+      from.on('data', (chunk) => void (frozen || to.write(chunk)));
+      from.on('error', () => {});
+      from.on('close', () => to.destroy());
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = new URL(target);
+  url.host = `127.0.0.1:${(server.address() as { port: number }).port}`;
+  return {
+    url: url.href,
+    freeze: () => void (frozen = true),
+    thaw: () => void (frozen = false),
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
 
 // A connection that remembers why it was closed.
 function connection(): Connection & { closed?: CloseReason } {
@@ -52,11 +81,11 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     }
   });
 
-  // An instance of Editing: its sessions read the copy of the roles in the database, where Membership knows nobody, and its listener has run its first check of the users with a page open.
-  async function instance() {
+  // An instance of Editing: its sessions read the copy of the roles in the database, where Membership knows nobody, and its listener, on `listenTo`, has run its first check of the users with a page open.
+  async function instance(listenTo = url, timing: ListenerTiming = LISTENER_TIMING) {
     const sessions = new EditingSessions({ ...memoryPorts().ports, access: createAccessLookup(createAccessCopy(pool!), { access: async () => undefined }) });
     let checks = 0;
-    listeners.push(listenSessionExits(url, { revoke: (workspace, user) => sessions.revoke(workspace, user), recheck: () => (checks++, sessions.recheck()) }, Fastify().log));
+    listeners.push(listenSessionExits(listenTo, { revoke: (workspace, user) => sessions.revoke(workspace, user), recheck: () => (checks++, sessions.recheck()) }, Fastify().log, timing));
     await eventually('the listener listens', async () => checks > 0);
     const join = async (user: string) => {
       const opened = connection();
@@ -66,12 +95,19 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     return { join, checks: () => checks };
   }
 
-  const revokeInTransaction = async (user?: string) => {
+  // Runs the policy for `user`, or for the whole membership, in a transaction that `meanwhile` sees still open, then commits it, or rolls it back if `meanwhile` throws or asks to.
+  const revokeInTransaction = async (user: string | undefined, meanwhile: () => Promise<'rollback' | void> = async () => {}) => {
     const tx = await pool!.connect();
-    await tx.query('BEGIN');
-    const policy = new KeepAccesses(createAccessCopy(tx), createSessionExits(tx));
-    await (user === undefined ? policy.revokedAll(WORKSPACE) : policy.revoked(user, WORKSPACE));
-    return tx;
+    let end = 'ROLLBACK';
+    try {
+      await tx.query('BEGIN');
+      const policy = new KeepAccesses(createAccessCopy(tx), createSessionExits(tx));
+      await (user === undefined ? policy.revokedAll(WORKSPACE) : policy.revoked(user, WORKSPACE));
+      if ((await meanwhile()) !== 'rollback') end = 'COMMIT';
+    } finally {
+      await tx.query(end);
+      tx.release();
+    }
   };
 
   test('a removed member leaves the sessions of every instance, only once the transaction that removes their row commits', async () => {
@@ -80,17 +116,16 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     const [one, two] = [await instance(), await instance()];
     const [alice, bob, bobElsewhere] = [await one.join(ALICE), await one.join(BOB), await two.join(BOB)];
 
-    const tx = await revokeInTransaction(BOB);
-    await sleep(200);
-    assert.equal(bob.closed, undefined, 'the policy has run, but its transaction has not committed');
-    // Leaving now would let them join again with the row the copy still holds, and nothing would make them leave again.
-    const meanwhile = await one.join(BOB);
-    assert.equal(meanwhile.closed, undefined);
-
-    await tx.query('COMMIT');
-    tx.release();
-    await eventually('Bob leaves both instances', async () => bob.closed !== undefined && bobElsewhere.closed !== undefined && meanwhile.closed !== undefined);
-    assert.deepEqual([bob.closed, bobElsewhere.closed, meanwhile.closed], ['forbidden', 'forbidden', 'forbidden']);
+    let meanwhile: ReturnType<typeof connection> | undefined;
+    await revokeInTransaction(BOB, async () => {
+      await sleep(200);
+      assert.equal(bob.closed, undefined, 'the policy has run, but its transaction has not committed');
+      // Leaving now would let them join again with the row the copy still holds, and nothing would make them leave again.
+      meanwhile = await one.join(BOB);
+      assert.equal(meanwhile.closed, undefined);
+    });
+    await eventually('Bob leaves both instances', async () => bob.closed !== undefined && bobElsewhere.closed !== undefined && meanwhile!.closed !== undefined);
+    assert.deepEqual([bob.closed, bobElsewhere.closed, meanwhile!.closed], ['forbidden', 'forbidden', 'forbidden']);
     assert.equal(alice.closed, undefined);
     assert.equal((await one.join(BOB)).closed, 'forbidden', 'a later join finds no row');
   });
@@ -100,15 +135,11 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     const one = await instance();
     const alice = await one.join(ALICE);
 
-    const rolledBack = await revokeInTransaction();
-    await rolledBack.query('ROLLBACK');
-    rolledBack.release();
+    await revokeInTransaction(undefined, async () => 'rollback');
     await sleep(200);
     assert.equal(alice.closed, undefined);
 
-    const tx = await revokeInTransaction();
-    await tx.query('COMMIT');
-    tx.release();
+    await revokeInTransaction(undefined);
     await eventually('Alice leaves', async () => alice.closed !== undefined);
     assert.equal(alice.closed, 'forbidden');
   });
@@ -128,5 +159,29 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     assert.equal(bob.closed, 'forbidden');
     assert.equal(alice.closed, undefined);
     assert.ok(one.checks() >= 2);
+  });
+
+  test('a listener whose connection stops answering without closing connects again, and checks every user with a page open', async () => {
+    await createAccessCopy(pool!).grant(ALICE, WORKSPACE, 'change');
+    await createAccessCopy(pool!).grant(BOB, WORKSPACE, 'change');
+    const partition = await proxy(url);
+    try {
+      const one = await instance(partition.url, { heartbeat: 200, timeout: 300, retry: 100 });
+      const [alice, bob] = [await one.join(ALICE), await one.join(BOB)];
+
+      partition.freeze();
+      // The notification of this revocation never reaches the listener behind the partition.
+      await revokeInTransaction(BOB);
+      await sleep(1000);
+      assert.equal(bob.closed, undefined);
+      partition.thaw();
+
+      await eventually('Bob leaves', async () => bob.closed !== undefined);
+      assert.equal(bob.closed, 'forbidden');
+      assert.equal(alice.closed, undefined);
+      assert.ok(one.checks() >= 2);
+    } finally {
+      await partition.close();
+    }
   });
 });
