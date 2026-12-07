@@ -592,6 +592,42 @@ describe('A member who loses the access', () => {
     assert.equal(entries.length, 1);
   });
 
+  test('an operation refused with one it builds on records no counter once its replica has left, so the operations dropped before it can be submitted again', async () => {
+    const { sessions, ports, accesses, control, entries } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const get = ports.pages.get;
+    let lookup: (() => void) | undefined;
+    ports.pages.get = async (id) => {
+      if (id !== PAGE && lookup === undefined) await new Promise<void>((resolve) => (lookup = resolve));
+      return get(id);
+    };
+    const independent = pageBlock(1, 3, '5f7b9d1e-4a6c-4e8a-9b3d-1c5e7a9b3d62');
+
+    control.hold = true;
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.submit({ ...block(1, 2), place: { parent: { replica: 7, counter: 1 }, key: 'a0' } });
+    await alice.participant.submit(independent);
+    await alice.participant.submit(text(1, 4, { replica: 1, counter: 2 }, 'x'));
+    control.hold = false;
+    control.release();
+    await settled();
+    // The page block waits for its sub-page while a check of the roles closes its replica.
+    accesses.set(ALICE, 'unavailable');
+    await session.recheck(1_000);
+    lookup!();
+    await settled();
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+
+    accesses.set(ALICE, 'change');
+    const again = await joined(session, ALICE, { replica: 1, seq: 1 });
+    await again.participant.submit(independent);
+    await settled();
+
+    assert.deepEqual(again.messages.at(-1), { type: 'ack', id: { replica: 1, counter: 3 }, seq: 2 });
+    assert.equal(entries.length, 2);
+  });
+
   test('every member leaves when the membership of the workspace is deleted', async () => {
     const { sessions } = memoryPorts();
     const session = sessions();
