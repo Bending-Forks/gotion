@@ -81,17 +81,19 @@ export class PageLog {
 
   /**
    * Appends an operation the Page Block Tree accepted at the next `seq` of the page and, once the
-   * append is committed, acknowledges it to the replica of its id. Returns that `seq`.
-   * The caller appends the operations of a page one at a time.
+   * append is committed and `committed` has resolved, acknowledges it to the replica of its id.
+   * Returns that `seq`. The caller appends the operations of a page one at a time.
    *
    * If another instance extended the log, it rejects with {@link LogExtendedError} and sends no
    * ack. The `seq` stays where it was, so every later append is refused the same way. A sub-page
-   * already taken rejects with {@link SubPageTakenError}, with no ack either.
+   * already taken rejects with {@link SubPageTakenError}, with no ack either. If `committed`
+   * rejects, so does the append, with no ack, but the operation stays in the log at its `seq`.
    */
-  async append(operation: Operation): Promise<Seq> {
+  async append(operation: Operation, committed?: () => Promise<void>): Promise<Seq> {
     const seq = this.#seq + 1;
     await this.#log.append(this.page, seq, operation);
     this.#seq = seq;
+    await committed?.();
     this.#collaborators.ack(this.page, operation.id, seq);
     return seq;
   }

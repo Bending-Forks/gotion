@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { handleAccountEvents } from './adapters/account-events/consumer.ts';
 import { readConfig } from './adapters/config.ts';
 import { buildServer } from './adapters/http.ts';
-import { createConsumer, createProducer, publishBlockEvents } from './adapters/kafka.ts';
+import { createConsumer, createProducer, sessionPublisher } from './adapters/kafka.ts';
 import { createSessionLog } from './adapters/log-store.ts';
 import { createMembershipClient } from './adapters/membership.ts';
 import { handleMembershipEvents } from './adapters/membership-events/consumer.ts';
@@ -38,8 +38,8 @@ const sessions = new EditingSessions({
   access,
   log: createSessionLog(pool),
   replicas: createReplicaRegistry(pool),
-  events: publishBlockEvents(kafka.publish, app.log),
-  failed: (err) => app.log.error({ err }, 'a session of a page failed'),
+  publisher: sessionPublisher(kafka.publish, app.log),
+  failed: (err) => app.log.error({ err }, 'a session of a page, or the deletion of a sub-page, failed'),
   replayed: metrics.replayed,
   maxWaiting: SESSION_LIMITS.maxWaiting,
 });

@@ -1,10 +1,12 @@
 import type { Id, Operation, PageId, ReplicaId, Seq } from '../domain/document.ts';
 import type { Page, WorkspaceId } from '../domain/page.ts';
-import { PageBlockTree, PageBlockTreeError, type BlockEvent } from '../domain/page-block-tree.ts';
+import { PageBlockTree, PageBlockTreeError, type BlockDeleted, type BlockEvent } from '../domain/page-block-tree.ts';
 import { buildsOn, sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
 import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
 import type { PageRepository } from './page-repository.ts';
+import type { PagePublisher } from './root-page.ts';
 import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog } from './session-log.ts';
+import { createSubPage, deleteSubPage } from './sub-page.ts';
 import { checkNewSubPage } from './submit-edit.ts';
 
 /** Why an operation is refused: it breaks a rule of the Page Block Tree or of the session, or the role of its author may not change the content. */
@@ -60,14 +62,19 @@ export type Participant = {
   gone(): void;
 };
 
+/** Publishes the events of the sessions to the other contexts. */
+export interface SessionPublisher extends PagePublisher {
+  /** Takes Block Deleted once its operation is in the session log; nothing waits for it to be published. */
+  blockDeleted(event: BlockDeleted): void;
+}
+
 export type SessionPorts = {
   pages: PageRepository;
   access: AccessLookupService;
   log: SessionLog;
   replicas: ReplicaRegistry;
-  /** Takes each event of an operation once the operation is in the session log. */
-  events: (event: BlockEvent) => void;
-  /** Learns of a failure that discarded a session or failed a join. */
+  publisher: SessionPublisher;
+  /** Learns of a failure that discarded a session or failed a join, or of a sub-page not deleted. */
   failed: (error: unknown) => void;
   /** Takes the seconds the replay of the log of a page took when its session opened. */
   replayed: (seconds: number) => void;
@@ -77,6 +84,7 @@ export type SessionPorts = {
 
 /** The state of one page whose session this instance of Editing holds. */
 class OpenPage implements Collaborators {
+  readonly page: Page;
   readonly session: RealTimeEditingSession;
   readonly connections = new Map<ReplicaId, Connection>();
   tree: PageBlockTree;
@@ -86,9 +94,10 @@ class OpenPage implements Collaborators {
   waiting = 0;
   discarded = false;
 
-  constructor(session: RealTimeEditingSession) {
-    this.session = session;
-    this.tree = new PageBlockTree(session.page);
+  constructor(page: Page) {
+    this.page = page;
+    this.session = page.openSession();
+    this.tree = new PageBlockTree(page.id);
   }
 
   ack(_page: PageId, id: Id, seq: Seq): void {
@@ -129,13 +138,15 @@ async function allows(lookup: Promise<Access | undefined>, needed: Access): Prom
  * The Real-time Editing Sessions this instance of Editing holds, and their commands: Join session,
  * Submit edit and Leave session. Each page takes its commands one at a time, so every operation is
  * checked on a Page Block Tree that holds every operation accepted before it, and appended at the
- * next `seq`; only then is it acknowledged to its author and relayed to the other replicas, and its
- * events handed on.
+ * next `seq`; only then, and once the sub-page of a page block it inserts exists, is it
+ * acknowledged to its author and relayed to the other replicas, and the sub-pages of the page blocks
+ * it deletes deleted.
  *
  * An append that fails leaves the tree with an operation the log does not have. When another page
  * block already holds its sub-page, the tree is rebuilt from the log and the operation refused;
- * any other failure, another instance that extended the log included, discards the session and
- * closes its connections as unavailable, and the replicas join again later.
+ * any other failure, another instance that extended the log or a sub-page that cannot be created
+ * included, discards the session and closes its connections as unavailable, and the replicas join
+ * again later. The replay of the log at the next join creates the sub-pages still missing.
  */
 export class EditingSessions {
   readonly #ports: SessionPorts;
@@ -251,7 +262,7 @@ export class EditingSessions {
   #opened(page: Page): OpenPage {
     let open = this.#open.get(page.id);
     if (!open) {
-      const opened = new OpenPage(page.openSession());
+      const opened = new OpenPage(page);
       this.#open.set(page.id, opened);
       void this.#enqueue(opened, async () => {
         const start = performance.now();
@@ -264,7 +275,11 @@ export class EditingSessions {
     return open;
   }
 
-  /** Rebuilds the tree of the page from its log, up to the `seq` this instance has reached. */
+  /**
+   * Rebuilds the tree of the page from its log, up to the `seq` this instance has reached, then
+   * creates the sub-page of any page block that has none, which a failure or a stop between the
+   * append of the page block and the creation of its sub-page left out.
+   */
   async #replay(open: OpenPage): Promise<void> {
     const tree = new PageBlockTree(open.session.page);
     for (const { seq, operation } of await this.#ports.log.after(open.session.page, 0)) {
@@ -273,6 +288,8 @@ export class EditingSessions {
       open.session.record(operation);
     }
     open.tree = tree;
+    // ponytail: one lookup per page block each time a page opens; one query of the sub-pages of the page, on an index of the parent, if pages come to hold many page blocks.
+    for (const { subPage } of tree.pageBlocks()) await createSubPage(this.#ports.pages, open.page, subPage);
   }
 
   async #join(open: OpenPage, connection: Connection, user: UserId, rejoin: Rejoin | undefined, joining: Joining): Promise<Participant | undefined> {
@@ -395,17 +412,29 @@ export class EditingSessions {
       if (err instanceof PageBlockTreeError) return refuse(operation, 'invalid');
       throw err;
     }
+    const inserted = events.find((event) => event.type === 'BlockInserted');
     let seq: Seq;
     try {
-      // The log acknowledges the operation to its author once the append commits.
-      seq = await open.log!.append(operation);
+      // The log acknowledges the operation to its author once the append commits and the sub-page of a page block exists, so whoever learns of the page block can open its sub-page.
+      seq = await open.log!.append(operation, inserted && (() => createSubPage(this.#ports.pages, open.page, inserted.subPage)));
     } catch (err) {
       if (!(err instanceof SubPageTakenError)) throw err;
       await this.#replay(open);
       return refuse(operation, 'invalid');
     }
     for (const [other, peer] of open.connections) if (other !== replica) peer.relayed(seq, operation);
-    for (const event of events) this.#ports.events(event);
+    this.#deleted(events.filter((event): event is BlockDeleted => event.type === 'BlockDeleted'));
+  }
+
+  /**
+   * Publishes each Block Deleted and deletes the sub-pages of the page blocks they list, each once,
+   * since the Block Deleted of a block and those of the blocks nested in it all list a page block
+   * nested in them. Nothing waits for them: the deletion of a sub-page waits for Kafka.
+   */
+  #deleted(events: readonly BlockDeleted[]): void {
+    const { pages, publisher, failed } = this.#ports;
+    for (const event of events) publisher.blockDeleted(event);
+    for (const subPage of new Set(events.flatMap((event) => event.pageBlocks.map((pageBlock) => pageBlock.subPage)))) void deleteSubPage(pages, publisher, subPage).catch(failed);
   }
 
   /** The replica of `connection` leaves the session, if it is still on it, and the others get the presence. */

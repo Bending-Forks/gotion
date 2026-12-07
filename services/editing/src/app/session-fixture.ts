@@ -1,9 +1,9 @@
 // For the tests of the session: its ports in memory, and the operations a client makes.
 import type { Id, Operation, PageId, Seq } from '../domain/document.ts';
-import { RootPage } from '../domain/page.ts';
-import type { BlockEvent } from '../domain/page-block-tree.ts';
+import { RootPage, type PageDeleted } from '../domain/page.ts';
+import type { BlockDeleted } from '../domain/page-block-tree.ts';
 import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
-import type { PageRepository } from './page-repository.ts';
+import { PageExistsError, type PageRepository } from './page-repository.ts';
 import { LogExtendedError, SubPageTakenError, type LoggedOperation, type SessionLog } from './session-log.ts';
 import { EditingSessions, type ReplicaRegistry, type SessionPorts } from './session.ts';
 
@@ -44,9 +44,10 @@ export const text = (replica: number, counter: number, after: Id, typed: string)
 });
 
 /**
- * The ports of the session in memory: one root page, the accesses of Alice and Bob (change) and of
- * the Viewer (read), a session log that can hold its appends back or refuse them, the numbers of
- * the replicas, and the events and failures the session reported.
+ * The ports of the session in memory: one root page, with the pages the policies create, which can
+ * hold back or fail their creation, the accesses of Alice and Bob (change) and of the Viewer
+ * (read), a session log that can hold its appends back or refuse them, the numbers of the replicas,
+ * and the events published and failures the session reported.
  */
 export function memoryPorts() {
   const page = new RootPage(PAGE, WORKSPACE);
@@ -62,39 +63,54 @@ export function memoryPorts() {
     return access;
   };
   const access: AccessLookupService = { access: role };
-  const pages: PageRepository = {
-    get: async (id) => pageList.find((stored) => stored.id === id),
-    getRoot: async () => undefined,
-    add: async (added) => void pageList.push(added),
-    save: async () => true,
-    remove: async () => {},
-  };
-
-  const entries: LoggedOperation[] = [];
-  const claimed = new Set<PageId>();
   const held: (() => void)[] = [];
   const control = {
     /** Holds every append back until `release`. */
     hold: false,
     /** Makes the next append fail as if another instance had extended the log. */
     extended: false,
+    /** Holds the creation of every page back until `release`. */
+    holdPages: false,
+    /** Makes the creation of a page fail, as if the database were down. */
+    pagesDown: false,
     release() {
       for (const commit of held.splice(0)) commit();
     },
   };
+  const pages: PageRepository = {
+    get: async (id) => pageList.find((stored) => stored.id === id),
+    getRoot: async () => undefined,
+    async add(added) {
+      if (control.holdPages) await new Promise<void>((resolve) => held.push(resolve));
+      if (control.pagesDown) throw new Error('the database is down');
+      if (pageList.some((stored) => stored.id === added.id)) throw new PageExistsError(added);
+      pageList.push(added);
+    },
+    save: async () => true,
+    async remove(id) {
+      const at = pageList.findIndex((stored) => stored.id === id);
+      if (at >= 0) pageList.splice(at, 1);
+    },
+  };
+
+  const entries: LoggedOperation[] = [];
+  const claimed = new Set<PageId>();
+  // The log of each page; `entries` is that of the root page.
+  const logs = new Map<PageId, LoggedOperation[]>([[PAGE, entries]]);
+  const logOf = (page: PageId) => logs.get(page) ?? logs.set(page, []).get(page)!;
   const log: SessionLog = {
-    lastSeq: async () => entries.length,
-    async append(_page, seq, operation) {
+    lastSeq: async (page) => logOf(page).length,
+    async append(page, seq, operation) {
       if (control.hold) await new Promise<void>((resolve) => held.push(resolve));
-      if (control.extended || seq !== entries.length + 1) throw new LogExtendedError(PAGE, seq);
+      if (control.extended || seq !== logOf(page).length + 1) throw new LogExtendedError(page, seq);
       if (operation.type === 'insertBlock' && operation.content.type === 'pageBlock') {
-        if (claimed.has(operation.content.subPage)) throw new SubPageTakenError(PAGE, operation.content.subPage);
+        if (claimed.has(operation.content.subPage)) throw new SubPageTakenError(page, operation.content.subPage);
         claimed.add(operation.content.subPage);
       }
-      entries.push({ seq, operation });
+      logOf(page).push({ seq, operation });
     },
-    after: async (_page, seq: Seq) => entries.filter((entry) => entry.seq > seq),
-    find: async (_page, id) => entries.find((entry) => entry.operation.id.replica === id.replica && entry.operation.id.counter === id.counter),
+    after: async (page, seq: Seq) => logOf(page).filter((entry) => entry.seq > seq),
+    find: async (page, id) => logOf(page).find((entry) => entry.operation.id.replica === id.replica && entry.operation.id.counter === id.counter),
   };
 
   const numbers: UserId[] = [];
@@ -103,18 +119,20 @@ export function memoryPorts() {
     userOf: async (_page, replica) => numbers[replica - 1],
   };
 
-  const events: BlockEvent[] = [];
+  const events: BlockDeleted[] = [];
+  const deletedPages: PageDeleted[] = [];
   const failures: unknown[] = [];
   const replays: number[] = [];
+  const publisher = { pageDeleted: async (event: PageDeleted) => void deletedPages.push(event), blockDeleted: (event: BlockDeleted) => void events.push(event) };
   const ports: SessionPorts = {
     pages,
     access,
     log,
     replicas,
-    events: (event) => void events.push(event),
+    publisher,
     failed: (err) => void failures.push(err),
     replayed: (seconds) => void replays.push(seconds),
     maxWaiting: 1000,
   };
-  return { ports, sessions: () => new EditingSessions(ports), accesses, pageList, entries, claimed, control, events, failures, replays };
+  return { ports, sessions: () => new EditingSessions(ports), accesses, pageList, entries, claimed, control, events, deletedPages, failures, replays };
 }

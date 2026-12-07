@@ -55,3 +55,20 @@ test('an append refused because another instance extended the log acknowledges n
   assert.deepEqual(acks, []);
   assert.equal(pageLog.seq, 0);
 });
+
+test('the ack also waits for what has to follow the commit, and none leaves when that fails, while the operation keeps its seq', async () => {
+  const { log, collaborators, commits, acks } = fakes(0);
+  const pageLog = await PageLog.open(page, log, collaborators);
+  const { promise: created, reject: fail } = Promise.withResolvers<void>();
+
+  const appended = pageLog.append(edit(1), () => created);
+  await setImmediate();
+  commits[0]!.commit();
+  await setImmediate();
+  assert.deepEqual(acks, [], 'no ack before what follows the commit');
+
+  fail(new Error('the database is down'));
+  await assert.rejects(appended, /the database is down/);
+  assert.deepEqual(acks, []);
+  assert.equal(pageLog.seq, 1);
+});

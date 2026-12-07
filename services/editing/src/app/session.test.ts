@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type { Id, Operation, ReplicaId, Seq } from '../domain/document.ts';
+import { SubPage } from '../domain/page.ts';
+import { setPageMetadata } from './page-metadata.ts';
 import { ALICE, BOB, block, memoryPorts, PAGE, pageBlock, STRANGER, text, VIEWER, WORKSPACE } from './session-fixture.ts';
 import type { CloseReason, Connection, Participant, RefusalReason } from './session.ts';
 
@@ -33,6 +35,8 @@ function connection() {
   };
   return { connection: recorder, messages, presences, of: <T extends Message['type']>(type: T) => messages.filter((m): m is Extract<Message, { type: T }> => m.type === type) };
 }
+
+const SUB = '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85';
 
 // The commands of a page run one after the other on promises that the fakes settle at once: they are all done once the event loop moves on.
 const settled = () => setImmediate();
@@ -342,19 +346,72 @@ describe('Submit edit', () => {
     assert.deepEqual(bob.messages.slice(1), [{ type: 'relayed', seq: 1, operation: block(1, 1) }]);
   });
 
-  test('hands the events of an operation on only once it is in the log', async () => {
-    const { sessions, control, events } = memoryPorts();
+  test('creates the sub-page of a page block once the page block is in the log, and only then acknowledges and relays it', async () => {
+    const { sessions, control, pageList, entries } = memoryPorts();
     const session = sessions();
     const alice = await joined(session, ALICE);
-    control.hold = true;
+    const bob = await joined(session, BOB);
+    control.holdPages = true;
 
-    await alice.participant.submit(pageBlock(1, 1, '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85'));
+    await alice.participant.submit(pageBlock(1, 1, SUB));
     await settled();
-    assert.deepEqual(events, []);
+    assert.equal(entries.length, 1);
+    assert.equal(pageList.length, 1, 'the sub-page is not created yet');
+    assert.deepEqual(alice.of('ack'), []);
+    assert.deepEqual(bob.of('relayed'), []);
 
     control.release();
     await settled();
-    assert.deepEqual(events, [{ type: 'BlockInserted', pageId: PAGE, blockId: { replica: 1, counter: 1 }, subPage: '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85' }]);
+    assert.deepEqual(alice.of('ack'), [{ type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 }]);
+    assert.deepEqual(bob.of('relayed'), [{ type: 'relayed', seq: 1, operation: pageBlock(1, 1, SUB) }]);
+    const sub = connection();
+    await session.join(sub.connection, BOB, SUB, undefined);
+    assert.deepEqual(sub.messages, [{ type: 'joined', replica: 3, seq: 0, snapshot: [] }], 'whoever sees the page block can open its sub-page at once');
+  });
+
+  test('closes the connections of the page as unavailable when the sub-page of a page block cannot be created; the next join creates it, and the page block is acknowledged again', async () => {
+    const { sessions, control, pageList, failures } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    control.pagesDown = true;
+
+    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await settled();
+    assert.deepEqual(alice.messages.slice(1), [{ type: 'closed', reason: 'unavailable' }]);
+    assert.deepEqual(bob.messages.slice(1), [{ type: 'closed', reason: 'unavailable' }]);
+    assert.equal(failures.length, 1);
+
+    control.pagesDown = false;
+    const again = await joined(session, ALICE, { replica: 1, seq: 0 });
+    assert.ok(pageList.some((page) => page.id === SUB));
+    await again.participant.submit(pageBlock(1, 1, SUB));
+    await settled();
+    assert.deepEqual(again.messages.at(-1), { type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 });
+  });
+
+  test('deleting a page block deletes its sub-page once, also when it is nested in the deleted block, and publishes Page Deleted and each Block Deleted', async () => {
+    const { sessions, pageList, events, deletedPages } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const parent = { replica: 1, counter: 1 };
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.submit({ ...pageBlock(1, 2, SUB), at: { parent, side: 'right' }, place: { parent, key: 'a0' } } as Operation);
+    await settled();
+    assert.ok(pageList.some((page) => page.id === SUB));
+
+    await alice.participant.submit({ type: 'deleteBlock', version: 2, id: { replica: 1, counter: 3 }, block: parent });
+    await settled();
+
+    assert.deepEqual(
+      events.map((event) => [event.blockId.counter, event.pageBlocks.map((pageBlock) => pageBlock.subPage)]),
+      [
+        [1, [SUB]],
+        [2, [SUB]],
+      ],
+    );
+    assert.deepEqual(deletedPages, [{ pageId: SUB }]);
+    assert.equal(pageList.some((page) => page.id === SUB), false);
   });
 
   test('closes every connection of the page as unavailable, with no ack nor relay, when another instance has extended the log; a new join replays the log', async () => {
@@ -735,4 +792,59 @@ test('Leave session: a replica that left gets no more operations, and its own qu
   await settled();
   assert.equal(entries.length, 2);
   assert.deepEqual(bob.messages.slice(1), [{ type: 'ack', id: { replica: 2, counter: 1 }, seq: 1 }]);
+});
+
+describe('Page tree', () => {
+  test('Create nested pages: a sub-page inserted in the root page and one inserted in it open from their parents, and belong to the workspace', async () => {
+    const { sessions, ports, pageList } = memoryPorts();
+    const session = sessions();
+    const experiments = SUB;
+    const trial = '6a8c0e2f-5b7d-4f9a-8c1e-4d6f8a0c2e97';
+    const root = await joined(session, ALICE);
+
+    await root.participant.submit(pageBlock(1, 1, experiments));
+    await settled();
+    await setPageMetadata(ports.pages, ports.access, ALICE, experiments, { title: 'Experiments' });
+    const inExperiments = connection();
+    const writer = (await session.join(inExperiments.connection, ALICE, experiments, undefined))!;
+    await writer.submit(pageBlock(2, 1, trial));
+    await settled();
+    await setPageMetadata(ports.pages, ports.access, ALICE, trial, { title: 'Trial 1' });
+    const inTrial = connection();
+    await session.join(inTrial.connection, ALICE, trial, undefined);
+
+    assert.deepEqual(root.of('ack'), [{ type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 }]);
+    assert.deepEqual(inExperiments.messages, [
+      { type: 'joined', replica: 2, seq: 0, snapshot: [] },
+      { type: 'ack', id: { replica: 2, counter: 1 }, seq: 1 },
+    ]);
+    assert.deepEqual(inTrial.messages, [{ type: 'joined', replica: 3, seq: 0, snapshot: [] }]);
+    assert.deepEqual(
+      pageList.map((page) => [page.metadata.title, page instanceof SubPage ? page.parent : null, page.workspace]),
+      [
+        ['', null, WORKSPACE],
+        ['Experiments', PAGE, WORKSPACE],
+        ['Trial 1', experiments, WORKSPACE],
+      ],
+    );
+  });
+
+  test('Protect the root page: no page block can hold it, so deleting a page block never deletes it', async () => {
+    const { sessions, pageList, entries, deletedPages } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+
+    await alice.participant.submit(pageBlock(1, 1, PAGE));
+    await settled();
+    await alice.participant.submit({ type: 'deleteBlock', version: 2, id: { replica: 1, counter: 2 }, block: { replica: 1, counter: 1 } });
+    await settled();
+
+    assert.deepEqual(alice.of('refused'), [
+      { type: 'refused', ids: [{ replica: 1, counter: 1 }], reason: 'invalid' },
+      { type: 'refused', ids: [{ replica: 1, counter: 2 }], reason: 'invalid' },
+    ]);
+    assert.deepEqual(entries, []);
+    assert.deepEqual(deletedPages, []);
+    assert.deepEqual(pageList.map((page) => page.id), [PAGE]);
+  });
 });
