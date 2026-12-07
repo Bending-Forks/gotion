@@ -189,3 +189,87 @@ func TestLeave(t *testing.T) {
 		})
 	}
 }
+
+// checkInvitations checks the invitations a command leaves pending.
+func checkInvitations(t *testing.T, membership *domain.WorkspaceMembership, want []domain.Invitation) {
+	t.Helper()
+	if got := membership.Invitations(); !slices.Equal(got, want) {
+		t.Fatalf("invitations = %+v, want %+v", got, want)
+	}
+}
+
+// pending is the invitation of erin as an Editor, sent by Alice.
+var pending = []domain.Invitation{{Invitee: "erin", Role: domain.Editor, InvitedBy: "alice"}}
+
+func TestInvite(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		invitations    []domain.Invitation
+		admin, invitee domain.UserID
+		role           domain.Role
+		err            error
+	}{
+		{"An Admin invites a user as an Admin", nil, "alice", "frank", domain.Admin, nil},
+		{"An Admin invites a user as an Editor", nil, "alice", "frank", domain.Editor, nil},
+		{"An Admin invites a user as a Viewer", pending, "alice", "frank", domain.Viewer, nil},
+		{"An Editor invites nobody", nil, "carol", "frank", domain.Viewer, domain.ErrNotAdmin},
+		{"A Viewer invites nobody", nil, "bob", "frank", domain.Viewer, domain.ErrNotAdmin},
+		{"A user outside the membership invites nobody", nil, "erin", "frank", domain.Viewer, domain.ErrNotMember},
+		{"A member cannot be invited", nil, "alice", "bob", domain.Editor, domain.ErrAlreadyMember},
+		{"A user already invited cannot be invited again", pending, "alice", "erin", domain.Viewer, domain.ErrAlreadyInvited},
+		{"An invitation is addressed to a user", nil, "alice", "", domain.Viewer, domain.ErrInvalidUserID},
+		{"An invitation carries a role", nil, "alice", "frank", domain.Role{}, domain.ErrInvalidRole},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			membership := domain.RestoreWorkspaceMembership("research", team, tc.invitations...)
+			invited, err := membership.Invite(tc.admin, tc.invitee, tc.role)
+			checkCommand(t, membership, team, invited, err, domain.MemberInvited{Workspace: "research", Invitee: tc.invitee, Role: tc.role, InvitedBy: tc.admin}, tc.err, team)
+			want := tc.invitations
+			if tc.err == nil {
+				want = append(slices.Clone(tc.invitations), domain.Invitation{Invitee: tc.invitee, Role: tc.role, InvitedBy: tc.admin})
+			}
+			checkInvitations(t, membership, want)
+		})
+	}
+}
+
+func TestAnswerAnInvitation(t *testing.T) {
+	t.Parallel()
+	withErin := append(slices.Clone(team), domain.Member{User: "erin", Role: domain.Editor})
+
+	t.Run("The invitee who accepts becomes a member with the role of the invitation", func(t *testing.T) {
+		t.Parallel()
+		membership := domain.RestoreWorkspaceMembership("research", team, pending...)
+		joined, err := membership.AcceptInvitation("erin")
+		checkCommand(t, membership, team, joined, err, domain.MemberJoined{Workspace: "research", User: "erin", Role: domain.Editor}, nil, withErin)
+		checkInvitations(t, membership, nil)
+	})
+
+	t.Run("The invitee who declines does not become a member", func(t *testing.T) {
+		t.Parallel()
+		membership := domain.RestoreWorkspaceMembership("research", team, pending...)
+		declined, err := membership.DeclineInvitation("erin")
+		checkCommand(t, membership, team, declined, err, domain.InvitationDeclined{Workspace: "research", Invitee: "erin"}, nil, team)
+		checkInvitations(t, membership, nil)
+	})
+
+	for _, tc := range []struct {
+		name string
+		user domain.UserID
+	}{
+		{"Only the invitee answers an invitation", "alice"},
+		{"A user with no invitation has nothing to answer", "frank"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			membership := domain.RestoreWorkspaceMembership("research", team, pending...)
+			joined, err := membership.AcceptInvitation(tc.user)
+			checkCommand(t, membership, team, joined, err, domain.MemberJoined{}, domain.ErrNoInvitation, team)
+			declined, err := membership.DeclineInvitation(tc.user)
+			checkCommand(t, membership, team, declined, err, domain.InvitationDeclined{}, domain.ErrNoInvitation, team)
+			checkInvitations(t, membership, pending)
+		})
+	}
+}

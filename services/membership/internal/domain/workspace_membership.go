@@ -26,8 +26,11 @@ var (
 	ErrInvalidRole        = errors.New("a role is Admin, Editor or Viewer")
 	ErrMembershipNotFound = errors.New("no membership for this workspace")
 	ErrNotMember          = errors.New("the user is not a member of the workspace")
-	ErrNotAdmin           = errors.New("only an Admin changes roles and removes members")
+	ErrNotAdmin           = errors.New("only an Admin invites, changes roles and removes members")
 	ErrLastAdmin          = errors.New("the workspace must keep at least one Admin")
+	ErrAlreadyMember      = errors.New("the user is already a member of the workspace")
+	ErrAlreadyInvited     = errors.New("the user already has a pending invitation to the workspace")
+	ErrNoInvitation       = errors.New("the user has no pending invitation to the workspace")
 )
 
 func NewRole(name string) (Role, error) {
@@ -44,6 +47,25 @@ func (r Role) String() string { return r.value }
 type Member struct {
 	User UserID
 	Role Role
+}
+
+// Invitation is pending until its invitee accepts or declines it; a user has at most one per workspace.
+type Invitation struct {
+	Invitee   UserID
+	Role      Role
+	InvitedBy UserID
+}
+
+type MemberInvited struct {
+	Workspace WorkspaceID
+	Invitee   UserID
+	Role      Role
+	InvitedBy UserID
+}
+
+type InvitationDeclined struct {
+	Workspace WorkspaceID
+	Invitee   UserID
 }
 
 type MemberJoined struct {
@@ -72,10 +94,11 @@ type WorkspaceMembershipDeleted struct {
 	Workspace WorkspaceID
 }
 
-// WorkspaceMembership is who belongs to one workspace, and with which role. A user is a member at most once, with one role.
+// WorkspaceMembership is who belongs to one workspace, with which role, and who is invited to it. A user is a member at most once, with one role.
 type WorkspaceMembership struct {
-	workspace WorkspaceID
-	members   []Member
+	workspace   WorkspaceID
+	members     []Member
+	invitations []Invitation
 }
 
 // CreateWorkspaceMembership is the WorkspaceMembershipFactory: the creator is the only member, an Admin, so the workspace never lacks one.
@@ -90,13 +113,14 @@ func CreateWorkspaceMembership(workspace WorkspaceID, creator UserID) (*Workspac
 	return membership, MemberJoined{Workspace: workspace, User: creator, Role: Admin}, nil
 }
 
-// RestoreWorkspaceMembership rebuilds a membership the repository has stored, raising no event.
-func RestoreWorkspaceMembership(workspace WorkspaceID, members []Member) *WorkspaceMembership {
-	return &WorkspaceMembership{workspace: workspace, members: slices.Clone(members)}
+// RestoreWorkspaceMembership rebuilds a membership the repository has stored, with its pending invitations, raising no event.
+func RestoreWorkspaceMembership(workspace WorkspaceID, members []Member, invitations ...Invitation) *WorkspaceMembership {
+	return &WorkspaceMembership{workspace: workspace, members: slices.Clone(members), invitations: slices.Clone(invitations)}
 }
 
-func (m *WorkspaceMembership) Workspace() WorkspaceID { return m.workspace }
-func (m *WorkspaceMembership) Members() []Member      { return slices.Clone(m.members) }
+func (m *WorkspaceMembership) Workspace() WorkspaceID    { return m.workspace }
+func (m *WorkspaceMembership) Members() []Member         { return slices.Clone(m.members) }
+func (m *WorkspaceMembership) Invitations() []Invitation { return slices.Clone(m.invitations) }
 
 // RoleOf returns the role of user, or ErrNotMember.
 func (m *WorkspaceMembership) RoleOf(user UserID) (Role, error) {
@@ -106,6 +130,53 @@ func (m *WorkspaceMembership) RoleOf(user UserID) (Role, error) {
 		}
 	}
 	return Role{}, ErrNotMember
+}
+
+// Invite invites a registered user with the role they will have on accepting. Only an Admin invites, and the invitee is neither a member nor already invited.
+func (m *WorkspaceMembership) Invite(admin, invitee UserID, role Role) (MemberInvited, error) {
+	switch {
+	case invitee == "":
+		return MemberInvited{}, ErrInvalidUserID
+	case role == (Role{}):
+		return MemberInvited{}, ErrInvalidRole
+	}
+	if err := m.isAdmin(admin); err != nil {
+		return MemberInvited{}, err
+	}
+	if m.index(invitee) >= 0 {
+		return MemberInvited{}, ErrAlreadyMember
+	}
+	if m.invitation(invitee) >= 0 {
+		return MemberInvited{}, ErrAlreadyInvited
+	}
+	m.invitations = append(m.invitations, Invitation{Invitee: invitee, Role: role, InvitedBy: admin})
+	return MemberInvited{Workspace: m.workspace, Invitee: invitee, Role: role, InvitedBy: admin}, nil
+}
+
+// AcceptInvitation makes the invitee a member with the role of their invitation, which ends.
+func (m *WorkspaceMembership) AcceptInvitation(invitee UserID) (MemberJoined, error) {
+	i := m.invitation(invitee)
+	if i < 0 {
+		return MemberJoined{}, ErrNoInvitation
+	}
+	role := m.invitations[i].Role
+	m.invitations = slices.Delete(m.invitations, i, i+1)
+	m.members = append(m.members, Member{User: invitee, Role: role})
+	return MemberJoined{Workspace: m.workspace, User: invitee, Role: role}, nil
+}
+
+// DeclineInvitation ends the invitation of the invitee, who does not become a member.
+func (m *WorkspaceMembership) DeclineInvitation(invitee UserID) (InvitationDeclined, error) {
+	i := m.invitation(invitee)
+	if i < 0 {
+		return InvitationDeclined{}, ErrNoInvitation
+	}
+	m.invitations = slices.Delete(m.invitations, i, i+1)
+	return InvitationDeclined{Workspace: m.workspace, Invitee: invitee}, nil
+}
+
+func (m *WorkspaceMembership) invitation(invitee UserID) int {
+	return slices.IndexFunc(m.invitations, func(i Invitation) bool { return i.Invitee == invitee })
 }
 
 // ChangeRole gives member a new role. Only an Admin changes roles, and the only Admin cannot step down.
@@ -152,18 +223,26 @@ func (m *WorkspaceMembership) Leave(member UserID) (MemberLeft, error) {
 
 // administered returns the index of member once admin is found to be an Admin of the membership.
 func (m *WorkspaceMembership) administered(admin, member UserID) (int, error) {
-	role, err := m.RoleOf(admin)
-	if err != nil {
+	if err := m.isAdmin(admin); err != nil {
 		return 0, err
-	}
-	if role != Admin {
-		return 0, ErrNotAdmin
 	}
 	i := m.index(member)
 	if i < 0 {
 		return 0, ErrNotMember
 	}
 	return i, nil
+}
+
+// isAdmin returns ErrNotMember or ErrNotAdmin unless user is an Admin of the membership.
+func (m *WorkspaceMembership) isAdmin(user UserID) error {
+	role, err := m.RoleOf(user)
+	if err != nil {
+		return err
+	}
+	if role != Admin {
+		return ErrNotAdmin
+	}
+	return nil
 }
 
 func (m *WorkspaceMembership) index(user UserID) int {
