@@ -6,7 +6,7 @@
 - A workspace that does not exist is answered as one the user is not a member of (QA-06).
 - Only an Admin invites, changes roles and removes members, and Change member role, Remove member and Leave workspace are refused when they would leave the workspace with no Admin; any member may leave, even their only workspace.
 - A command of the client API runs through `Transactor.InTransaction`, which takes the lock of the workspace before any write; the policies run in the transaction of the router instead. The client API reads at most 4 KiB of a body.
-- Invite member first asks Account for the `UserId` of the email address, outside the transaction; a query that fails refuses the command. Only the invitee accepts or declines, and Invitation Declined is not published.
+- Invite member checks that the user is an Admin, then asks Account for the `UserId` of the email address, outside the transaction; a query that fails refuses the command. Only the invitee accepts or declines, and Invitation Declined is not published.
 
 ## State
 

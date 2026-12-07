@@ -44,23 +44,27 @@ func TestInviteMember(t *testing.T) {
 		{"The invitation is refused when Account does not answer", alice, "carol@example.com", &accounts{err: app.ErrUnavailable}, app.ErrUnavailable},
 		{"A member cannot be invited", alice, "bob@example.com", &accounts{users: registered}, domain.ErrAlreadyMember},
 		{"A Viewer invites nobody", bob, "carol@example.com", &accounts{users: registered}, domain.ErrNotAdmin},
+		{"A user outside the workspace invites nobody", carol, "bob@example.com", &accounts{users: registered}, domain.ErrNotMember},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			memberships, publisher := twoWorkspaces(), &publisher{}
 
-			invitation, err := app.NewInviteMember(memberships, publisher, &transactor{}, tc.accounts).Handle(t.Context(), research, tc.admin, tc.email, domain.Editor)
+			got, err := app.NewInviteMember(memberships, publisher, &transactor{}, tc.accounts).Handle(t.Context(), research, tc.admin, tc.email, domain.Editor)
 
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("error = %v, want %v", err, tc.err)
 			}
+			if asked := tc.accounts.called; asked != (tc.err != domain.ErrNotAdmin && tc.err != domain.ErrNotMember) {
+				t.Errorf("asked Account: %v; Account is asked only for an Admin", asked)
+			}
 			var want []domain.Invitation
 			var events []any
 			if tc.err == nil {
-				want = []domain.Invitation{{Invitee: carol, Role: domain.Editor, InvitedBy: alice}}
+				want = []domain.Invitation{invitation(carol, domain.Editor, alice)}
 				events = []any{domain.MemberInvited{Workspace: research, Invitee: carol, Role: domain.Editor, InvitedBy: alice}}
-				if invitation != want[0] {
-					t.Errorf("invitation = %+v, want %+v", invitation, want[0])
+				if got != want[0] {
+					t.Errorf("invitation = %+v, want %+v", got, want[0])
 				}
 			}
 			if got := memberships[research].Invitations(); !slices.Equal(got, want) {
@@ -77,7 +81,7 @@ func TestAnswerAnInvitation(t *testing.T) {
 	t.Parallel()
 	invited := func() memberships {
 		m := twoWorkspaces()
-		m[research] = domain.RestoreWorkspaceMembership(research, m[research].Members(), domain.Invitation{Invitee: carol, Role: domain.Viewer, InvitedBy: alice})
+		m[research] = domain.RestoreWorkspaceMembership(research, m[research].Members(), invitation(carol, domain.Viewer, alice))
 		return m
 	}
 	for _, tc := range []struct {
@@ -97,7 +101,7 @@ func TestAnswerAnInvitation(t *testing.T) {
 		{
 			"The invitee who declines does not join, and nothing is published",
 			func(ctx context.Context, m memberships, p *publisher) error {
-				return app.NewDeclineInvitation(m, p, &transactor{}).Handle(ctx, research, carol)
+				return app.NewDeclineInvitation(m, &transactor{}).Handle(ctx, research, carol)
 			},
 			[]domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Viewer}},
 			nil,
@@ -132,7 +136,7 @@ func TestAnswerAnInvitation(t *testing.T) {
 func TestListInvitations(t *testing.T) {
 	t.Parallel()
 	m := twoWorkspaces()
-	pending := []domain.Invitation{{Invitee: carol, Role: domain.Viewer, InvitedBy: alice}}
+	pending := []domain.Invitation{invitation(carol, domain.Viewer, alice)}
 	m[research] = domain.RestoreWorkspaceMembership(research, m[research].Members(), pending...)
 	query := app.NewListInvitations(m)
 	for _, tc := range []struct {
@@ -154,6 +158,14 @@ func TestListInvitations(t *testing.T) {
 			}
 		})
 	}
+}
+
+func invitation(invitee domain.UserID, role domain.Role, invitedBy domain.UserID) domain.Invitation {
+	i, err := domain.NewInvitation(invitee, role, invitedBy)
+	if err != nil {
+		panic(err)
+	}
+	return i
 }
 
 func (p *publisher) PublishMemberInvited(_ context.Context, event domain.MemberInvited) error {

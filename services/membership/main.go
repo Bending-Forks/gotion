@@ -98,5 +98,5 @@ func newAPI(pool *pgxpool.Pool, accountURL string) (*rest.Server, error) {
 	store := pg.NewStore(pool)
 	return rest.NewServer(app.NewRoleOf(store), app.NewMembersAmong(store), app.NewWorkspacesOfUser(store),
 		app.NewListMembers(store), app.NewChangeMemberRole(store, store, store), app.NewRemoveMember(store, store, store), app.NewLeaveWorkspace(store, store, store),
-		app.NewListInvitations(store), app.NewInviteMember(store, store, store, users), app.NewAcceptInvitation(store, store, store), app.NewDeclineInvitation(store, store, store)), nil
+		app.NewListInvitations(store), app.NewInviteMember(store, store, store, users), app.NewAcceptInvitation(store, store, store), app.NewDeclineInvitation(store, store)), nil
 }

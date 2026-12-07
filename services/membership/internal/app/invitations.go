@@ -32,22 +32,25 @@ func NewInviteMember(memberships WorkspaceMembershipRepository, publisher EventP
 	return &InviteMember{memberships: memberships, publisher: publisher, tx: tx, users: users}
 }
 
-// Handle asks Account for the invitee before the transaction, so no lock waits on the network.
+// Handle asks Account for the invitee before the transaction, so no lock waits on the network, and only once the caller is found to be an Admin, so no other user learns which addresses are registered. The transaction checks the role again.
 func (s *InviteMember) Handle(ctx context.Context, workspace domain.WorkspaceID, admin domain.UserID, email string, role domain.Role) (domain.Invitation, error) {
+	membership, err := memberOf(ctx, s.memberships, workspace, admin)
+	if err != nil {
+		return domain.Invitation{}, err
+	}
+	if r, _ := membership.RoleOf(admin); r != domain.Admin {
+		return domain.Invitation{}, domain.ErrNotAdmin
+	}
 	invitee, err := s.users.FindByEmail(ctx, email)
 	if err != nil {
 		return domain.Invitation{}, err
 	}
-	var invitation domain.Invitation
-	err = command(ctx, s.tx, s.memberships, workspace, func(m *domain.WorkspaceMembership) (domain.MemberInvited, error) {
-		invited, err := m.Invite(admin, invitee, role)
-		invitation = domain.Invitation{Invitee: invited.Invitee, Role: invited.Role, InvitedBy: invited.InvitedBy}
-		return invited, err
-	}, s.publisher.PublishMemberInvited)
-	if err != nil {
+	if err := command(ctx, s.tx, s.memberships, workspace, func(m *domain.WorkspaceMembership) (domain.MemberInvited, error) {
+		return m.Invite(admin, invitee, role)
+	}, s.publisher.PublishMemberInvited); err != nil {
 		return domain.Invitation{}, err
 	}
-	return invitation, nil
+	return domain.NewInvitation(invitee, role, admin)
 }
 
 // AcceptInvitation is the command of an invitee who joins the workspace.
@@ -70,12 +73,11 @@ func (s *AcceptInvitation) Handle(ctx context.Context, workspace domain.Workspac
 // DeclineInvitation is the command of an invitee who refuses the invitation.
 type DeclineInvitation struct {
 	memberships WorkspaceMembershipRepository
-	publisher   EventPublisher
 	tx          Transactor
 }
 
-func NewDeclineInvitation(memberships WorkspaceMembershipRepository, publisher EventPublisher, tx Transactor) *DeclineInvitation {
-	return &DeclineInvitation{memberships: memberships, publisher: publisher, tx: tx}
+func NewDeclineInvitation(memberships WorkspaceMembershipRepository, tx Transactor) *DeclineInvitation {
+	return &DeclineInvitation{memberships: memberships, tx: tx}
 }
 
 // Handle publishes nothing: no other context reacts to Invitation Declined.
