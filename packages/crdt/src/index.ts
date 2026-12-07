@@ -59,7 +59,7 @@ export {
 export { insertionKeys, keyBetween } from './keys.ts';
 export { Sequence, type BlockText, type ShownElement, type Span, type Styles } from './sequence.ts';
 export { Tree, type TreeChild, type TreeNode } from './tree.ts';
-export { Replica, type ShownBlock } from './replica.ts';
+export { buildsOn, lastCounter, Replica, type ShownBlock } from './replica.ts';
 export {
   characterCount,
   decodeClientMessage,
