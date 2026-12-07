@@ -117,7 +117,7 @@ export class Session {
    * the operations the user made, already applied to the replica; once the page starts again, or `detach` is called,
    * the view gets nothing more and what it submits is dropped.
    */
-  attach(view: View): { submit(operations: readonly Operation[]): void; detach(): void } {
+  readonly attach = (view: View): { submit(operations: readonly Operation[]): void; detach(): void } => {
     this.#view = view
     if (this.#waiting.length > 0) {
       view.receive(this.#waiting.splice(0))
