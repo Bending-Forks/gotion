@@ -18,7 +18,7 @@ import {
   type TreeNode,
   type TreePlace,
 } from '@gotion/crdt'
-import { TextSelection, type Transaction } from 'prosemirror-state'
+import { TextSelection, type EditorState, type Transaction } from 'prosemirror-state'
 import { languages, type schema } from './schema'
 
 type Schema = typeof schema
@@ -163,18 +163,22 @@ export class Adapter {
    * Takes `operations` of the user back, as Editing refused them: withdraws them from the replica, together, then brings
    * `editor` to show what the replica shows as `receive` does, outside the undo history and with the cursor anchored to
    * the characters of the CRDT. The counter of the replica does not go back, since a replica never uses a counter twice.
+   * The undo history is emptied: undoing a step Editing refused would apply its inverse to a text that no longer holds
+   * it, as when a replacement is undone after it was taken back.
    *
    * @throws {Error} as `Replica.withdraw` does, for operations taken back without those that build on them.
    */
   withdraw(editor: Editor, operations: readonly Operation[]): void {
-    this.#update(editor, () => this.#replica.withdraw(operations))
+    // ponytail: the accepted edits leave the undo history too; keeping them needs an undo history of our own, which drops the refused steps
+    this.#update(editor, () => this.#replica.withdraw(operations), true)
   }
 
-  /** Changes the replica with `change`, then brings `editor` to show what it shows, as `receive` describes. */
-  #update(editor: Editor, change: () => void): void {
+  /** Changes the replica with `change`, then brings `editor` to show what it shows, as `receive` describes, emptying the undo history if `forget`. */
+  #update(editor: Editor, change: () => void, forget = false): void {
     this.#view = null
     const before = this.#shown()
-    const { selection, storedMarks } = editor.prosemirrorState
+    const state = editor.prosemirrorState
+    const { selection, storedMarks } = state
     const { empty, anchor, head } = selection
     const selected = selectionOf(editor)
     const from = selected === null ? null : this.#anchor(selected.from, before, !empty)
@@ -189,6 +193,9 @@ export class Adapter {
       try {
         editor.transact((tr) => {
           tr.setMeta('addToHistory', false)
+          if (forget) {
+            emptyHistory(state, tr)
+          }
           const places = placesOf(this.#shown())
           const ids = this.#show(editor, tr, before, places)
           const start = from === null ? null : locate(from, places, order, to)
@@ -1225,4 +1232,13 @@ function moved(before: ReadonlyMap<string, BlockId>, after: ReadonlyMap<string, 
     const is = after.get(key)
     return was !== undefined && is !== undefined && idKey(was) === idKey(is) ? [] : [was === undefined ? key : idKey(was), is === undefined ? key : idKey(is)]
   })
+}
+
+/** Makes `tr` empty the undo history of the editor in `state`, which prosemirror-history keeps as the state of its plugin, `history$`. */
+function emptyHistory(state: EditorState, tr: Transaction): void {
+  const history = state.plugins.find((plugin) => (plugin as unknown as { key: string }).key === 'history$')
+  const init = history?.spec.state?.init
+  if (history !== undefined && init !== undefined) {
+    tr.setMeta(history, { historyState: init.call(history, {}, state) })
+  }
 }

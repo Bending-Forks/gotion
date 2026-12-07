@@ -1028,3 +1028,20 @@ test('operations Editing refuses go back out of the replica and the editor, outs
   expect(texts(e.editor.document)).toEqual(['Hello', 'world'])
   expect(e.made()).toEqual([])
 })
+
+test('undo after a refused replacement changes nothing: the steps Editing refused leave the undo history', () => {
+  const p = page('Hello')
+  const e = open(p.writer, true)
+  e.select(p.block('Hello'), 1, p.block('Hello'), 4)
+  e.type('X')
+  const refused = e.made()
+  expect(texts(e.editor.document)).toEqual(['HXo'])
+
+  e.adapter.withdraw(e.editor, refused)
+  expect(texts(e.editor.document)).toEqual(['Hello'])
+  e.editor.undo()
+
+  expect(texts(e.editor.document)).toEqual(['Hello'])
+  expect(texts(e.replica.blocks())).toEqual(['Hello'])
+  expect(e.made()).toEqual([])
+})
