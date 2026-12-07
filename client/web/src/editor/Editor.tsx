@@ -7,7 +7,7 @@ import { FileText } from 'lucide-react'
 import { useEffect } from 'react'
 import type { Session } from '../session'
 import { Adapter, editorBlocks, track, type Editor } from './adapter'
-import { schema } from './schema'
+import { extensions, schema } from './schema'
 
 // The items of the slash menu: the block types of the schema, without the emoji picker BlockNote adds, and a sub-page among the basic blocks (US-04, US-07)
 export function slashMenuItems(editor: Editor): DefaultReactSuggestionItem[] {
@@ -31,7 +31,7 @@ export type SessionPage = { readonly replica: Replica; readonly number: ReplicaI
 // the replica, so a page that starts again from a snapshot gets a new editor
 export function Editor({ editable, session }: { editable: boolean; session?: SessionPage }) {
   // shortcut: without a session, as for the root page whose id the client does not know until Editing serves the page tree, the content lives only in this editor and is lost when the page closes
-  const editor = useCreateBlockNote({ schema, ...(session && { initialContent: editorBlocks(session.replica.blocks()) }) })
+  const editor = useCreateBlockNote({ schema, extensions, ...(session && { initialContent: editorBlocks(session.replica.blocks()) }) })
   const { replica, number, attach } = session ?? {}
   useEffect(() => {
     if (replica === undefined || number === undefined || attach === undefined) {

@@ -2,6 +2,7 @@
 import { BlockNoteEditor } from '@blocknote/core'
 import {
   encodeOperation,
+  GROWING_MARKS,
   idKey,
   keyBetween,
   PROTOCOL_VERSION as version,
@@ -12,14 +13,17 @@ import {
   type InsertBlock,
   type InsertText,
   type JoinBlock,
+  type Mark,
   type MoveBlock,
   type Operation,
+  type SetMark,
   type ShownBlock,
+  type Styles,
   type TreePlace,
 } from '@gotion/crdt'
 import { expect, test, vi } from 'vitest'
 import { Adapter, cursorOf, editorBlocks, selectionOf, track, type Editor } from './adapter'
-import { schema } from './schema'
+import { extensions, schema } from './schema'
 
 /** Another collaborator, replica 1, who makes the page the tests start from; the user of the editor is replica 2. */
 class Writer {
@@ -71,6 +75,12 @@ class Writer {
   erase(...ids: Id[]): DeleteText {
     return this.#make((id) => ({ type: 'deleteText', version, id, ranges: ids.map((char) => ({ ...char, length: 1 })) }))
   }
+
+  /** Puts the style `mark` on the characters from `first` to `last`, a link with `url`, or takes it off when `url` is `null`. */
+  style(mark: Mark, first: Id, last: Id, url?: string | null): SetMark {
+    const { start, end } = this.replica.anchors(mark, first, last)
+    return this.#make((id) => ({ type: 'setMark', version, id, mark, applied: url !== null, ...(typeof url === 'string' && { url }), start, end }))
+  }
 }
 
 /** A page of one block per text, typed one after the other at the top of the page. */
@@ -112,7 +122,7 @@ function open(writer: Writer, own = false) {
   if (own) {
     writer.operations.forEach((operation) => replica.apply(operation))
   }
-  const editor: Editor = BlockNoteEditor.create({ schema, initialContent: editorBlocks(replica.blocks()) })
+  const editor: Editor = BlockNoteEditor.create({ schema, extensions, initialContent: editorBlocks(replica.blocks()) })
   editor.mount(document.body.appendChild(document.createElement('div')))
   const adapter = new Adapter(replica, 2)
   const made: Operation[] = []
@@ -139,6 +149,7 @@ function open(writer: Writer, own = false) {
     made: (): Operation[] => {
       expect(adapter.edit(editor.document, cursorOf(editor))).toEqual([])
       expect(texts(replica.blocks())).toEqual(texts(editor.document))
+      expect(styled(replica.blocks())).toEqual(styled(editor.document))
       return made.splice(0)
     },
     /** Delivers what the writer did since the last call, then checks that the editor shows what the replica shows, and that it made no operation. */
@@ -149,6 +160,7 @@ function open(writer: Writer, own = false) {
       expect(made).toHaveLength(before)
       expect(adapter.edit(editor.document, cursorOf(editor))).toEqual([])
       expect(shape(editor.document)).toEqual(shape(editorBlocks(replica.blocks())))
+      expect(styled(editor.document)).toEqual(styled(replica.blocks()))
     },
     /** Puts the cursor after `offset` characters of the block with the key of `block`, or selects up to `to` characters of it. */
     cursor: (block: Id, offset: number, to = offset) => {
@@ -197,6 +209,37 @@ function texts(blocks: readonly (ShownBlock | Editor['document'][number])[]): Sh
           ? block.content.map((item) => (item.type === 'link' ? item.content.map((styled) => styled.text).join('') : item.text)).join('')
           : ''
     return block.children.length === 0 ? [text] : [text, texts(block.children)]
+  })
+}
+
+/**
+ * The text of each block that has some, as runs of characters with the same styles, named as the CRDT names them,
+ * followed by those of the blocks nested in it, from the replica or the editor. A character in inline code shows no
+ * other style, as in the editor, whose inline code excludes the others.
+ */
+function styled(blocks: readonly (ShownBlock | Editor['document'][number])[]): (readonly [string, Styles])[][] {
+  const names = { bold: 'bold', italic: 'italic', strike: 'strikethrough', code: 'code' } as const
+  return blocks.flatMap((block) => {
+    const runs: (readonly [string, Styles])[] =
+      'elements' in block
+        ? block.text.map(({ text, styles }) => [text, styles.code === true ? { code: true } : styles] as const)
+        : (Array.isArray(block.content) ? block.content : []).flatMap((item) => {
+            const texts = item.type === 'link' ? item.content : [item]
+            return texts.map(({ text, styles }) => {
+              const marks = Object.fromEntries(Object.keys(styles).map((style) => [names[style as keyof typeof names], true]))
+              return [text, item.type === 'link' ? { ...marks, link: item.href } : marks] as const
+            })
+          })
+    const merged: [string, Styles][] = []
+    for (const [text, styles] of runs) {
+      const last = merged.at(-1)
+      if (last !== undefined && JSON.stringify(Object.entries(last[1]).sort()) === JSON.stringify(Object.entries(styles).sort())) {
+        last[0] += text
+      } else {
+        merged.push([text, styles])
+      }
+    }
+    return merged.length === 0 ? styled(block.children) : [merged, ...styled(block.children)]
   })
 }
 
@@ -1044,4 +1087,160 @@ test('undo after a refused replacement changes nothing: the steps Editing refuse
   expect(texts(e.editor.document)).toEqual(['Hello'])
   expect(texts(e.replica.blocks())).toEqual(['Hello'])
   expect(e.made()).toEqual([])
+})
+
+test('putting a style or a link on a run of text and taking it off again sets marks with the edges of the style', () => {
+  const p = page('Hello')
+  const e = open(p.writer)
+  const shortcuts: [Mark, string][] = [
+    ['bold', 'Mod-b'],
+    ['italic', 'Mod-i'],
+    ['strikethrough', 'Mod-Shift-s'],
+    ['code', 'Mod-e'],
+  ]
+  const start = { element: p.char('Hello', 1), side: 'before' }
+  const edges = (mark: Mark) => ({ start, end: GROWING_MARKS.includes(mark) ? { element: p.char('Hello', 3), side: 'before' } : { element: p.char('Hello', 2), side: 'after' } })
+  for (const [mark, shortcut] of shortcuts) {
+    e.cursor(p.block('Hello'), 1, 3)
+    e.press(shortcut)
+    e.press(shortcut)
+
+    expect(e.made()).toEqual([
+      { type: 'setMark', version, id: expect.anything(), mark, applied: true, ...edges(mark) },
+      { type: 'setMark', version, id: expect.anything(), mark, applied: false, ...edges(mark) },
+    ])
+  }
+
+  e.cursor(p.block('Hello'), 1, 3)
+  e.editor.createLink('https://example.com')
+  e.editor.createLink('https://example.org')
+  e.editor.deleteLink()
+  expect(e.made()).toEqual([
+    { type: 'setMark', version, id: expect.anything(), mark: 'link', applied: true, url: 'https://example.com', ...edges('link') },
+    { type: 'setMark', version, id: expect.anything(), mark: 'link', applied: true, url: 'https://example.org', ...edges('link') },
+    { type: 'setMark', version, id: expect.anything(), mark: 'link', applied: false, ...edges('link') },
+  ])
+})
+
+test('typing right after a bold word makes no style operation, typing with bold turned on or off where the replica disagrees makes one', () => {
+  const p = page('Hello world')
+  const e = open(p.writer)
+  e.cursor(p.block('Hello world'), 0, 5)
+  e.press('Mod-b')
+  e.made()
+
+  e.cursor(p.block('Hello world'), 5)
+  e.input('!')
+  expect(e.made()).toMatchObject([{ type: 'insertText', text: '!' }])
+
+  e.cursor(p.block('Hello world'), 12)
+  e.editor.toggleStyles({ bold: true })
+  e.input('?')
+  const [typed, bold] = e.made() as [InsertText, SetMark]
+  expect(bold).toMatchObject({ type: 'setMark', mark: 'bold', applied: true, start: { element: typed.id, side: 'before' } })
+
+  e.cursor(p.block('Hello world'), 6)
+  e.editor.toggleStyles({ bold: true })
+  e.input('.')
+  const [plain, unbold] = e.made() as [InsertText, SetMark]
+  expect(unbold).toMatchObject({ type: 'setMark', mark: 'bold', applied: false, start: { element: plain.id, side: 'before' } })
+  expect(styled(e.replica.blocks())).toEqual([[['Hello!', { bold: true }], ['. world', {}], ['?', { bold: true }]]])
+})
+
+test('typing right after inline code or a link gives text without a style, in the editor and in the replica', () => {
+  const p = page('Hello world')
+  const e = open(p.writer)
+  e.cursor(p.block('Hello world'), 0, 5)
+  e.press('Mod-e')
+  e.cursor(p.block('Hello world'), 6, 11)
+  e.editor.createLink('https://example.com')
+  e.made()
+
+  e.cursor(p.block('Hello world'), 5)
+  e.input('!')
+  e.cursor(p.block('Hello world'), 12)
+  e.input('?')
+
+  expect(e.made().map((operation) => operation.type)).toEqual(['insertText', 'insertText'])
+  expect(styled(e.editor.document)).toEqual([[['Hello', { code: true }], ['! ', {}], ['world', { link: 'https://example.com' }], ['?', {}]]])
+})
+
+test('a link to a URL the protocol refuses does not stay in the editor, so no operation carries it', () => {
+  const p = page('Hello')
+  const e = open(p.writer)
+  e.cursor(p.block('Hello'), 0, 5)
+  e.editor.createLink('mailto:someone@example.com')
+
+  expect(e.made()).toEqual([])
+  expect(styled(e.editor.document)).toEqual([[['Hello', {}]]])
+})
+
+test('a style someone else sets shows in the editor on its characters, those the user typed inside it meanwhile too, and undo leaves it', () => {
+  const p = page('Hello', 'world')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 2)
+  e.input('X')
+  e.made()
+  p.writer.style('bold', p.char('Hello', 1), p.char('Hello', 3))
+  p.writer.style('link', p.char('world', 0), p.char('world', 4), 'https://example.com')
+  p.writer.style('link', p.char('world', 1), p.char('world', 2), 'https://example.org')
+  e.receive()
+  expect(styled(e.editor.document)).toEqual([
+    [['H', {}], ['eXll', { bold: true }], ['o', {}]],
+    [['w', { link: 'https://example.com' }], ['or', { link: 'https://example.org' }], ['ld', { link: 'https://example.com' }]],
+  ])
+
+  e.editor.undo()
+  expect(styled(e.editor.document)).toEqual([[['H', {}], ['ell', { bold: true }], ['o', {}]], expect.anything()])
+  expect(e.made()).toMatchObject([{ type: 'deleteText' }])
+
+  p.writer.style('bold', p.char('Hello', 2), p.char('Hello', 2), null)
+  p.writer.style('link', p.char('world', 0), p.char('world', 4), null)
+  e.receive()
+  expect(styled(e.editor.document)).toEqual([[['H', {}], ['e', { bold: true }], ['l', {}], ['l', { bold: true }], ['o', {}]], [['world', {}]]])
+})
+
+test('text someone else types inside a bold run, and a block they insert with styles, show with those styles in the editor', () => {
+  const p = page('Hello', 'end')
+  p.writer.style('bold', p.char('Hello', 0), p.char('Hello', 4))
+  const e = open(p.writer, true)
+  expect(styled(e.editor.document)).toEqual([[['Hello', { bold: true }]], [['end', {}]]])
+
+  p.writer.type(p.char('Hello', 2), 'XY')
+  const added = p.writer.block(p.char('end', 2), { parent: null, key: keyBetween(p.place('end').key, null) }, 'new')
+  p.writer.style('italic', added.text.id, { ...added.text.id, counter: added.text.id.counter + 1 })
+  e.receive()
+
+  expect(styled(e.editor.document)).toEqual([[['HelXYlo', { bold: true }]], [['end', {}]], [['ne', { italic: true }], ['w', {}]]])
+})
+
+test('inline code and bold that someone else sets on the same text at the same time show as inline code, and make no operation', () => {
+  const p = page('Hello')
+  const e = open(p.writer, true)
+  p.writer.style('code', p.char('Hello', 0), p.char('Hello', 4))
+  p.writer.style('bold', p.char('Hello', 0), p.char('Hello', 4))
+  e.receive()
+
+  expect(styled(e.editor.document)).toEqual([[['Hello', { code: true }]]])
+  expect(e.replica.blocks()[0]?.text).toEqual([{ text: 'Hello', styles: { bold: true, code: true } }])
+})
+
+test('a style on a selection across a join point, after the joined block moved, covers the selection and leaves the text between its runs in the sequence', () => {
+  // Forward: the text joined to the selected one comes after it in the sequence; backward: before it
+  for (const backward of [false, true]) {
+    const p = page('ab', 'cd', 'ef')
+    const [host, joined] = backward ? ['ef', 'ab'] : ['ab', 'ef']
+    p.writer.move(p.block(joined), { parent: null, key: keyBetween(p.place(host).key, backward ? null : p.place('cd').key) })
+    p.writer.join(p.block(joined), p.char(host, 1))
+    const e = open(p.writer)
+    e.cursor(p.block(host), 1, 3)
+    e.press('Mod-b')
+
+    expect(e.made()).toMatchObject([
+      { type: 'setMark', mark: 'bold', applied: true, start: { element: p.char(host, 1) } },
+      { type: 'setMark', mark: 'bold', applied: true, start: { element: p.char(joined, 0) } },
+    ])
+    const joinedText = [[host[0], {}], [`${host[1]}${joined[0]}`, { bold: true }], [joined[1], {}]]
+    expect(styled(e.replica.blocks())).toEqual(backward ? [[['cd', {}]], joinedText] : [joinedText, [['cd', {}]]])
+  }
 })

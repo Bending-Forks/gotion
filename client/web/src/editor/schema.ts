@@ -3,14 +3,18 @@ import {
   createBulletListItemBlockSpec,
   createCheckListItemBlockSpec,
   createCodeBlockSpec,
+  createExtension,
   createHeadingBlockSpec,
   createNumberedListItemBlockSpec,
   createParagraphBlockSpec,
+  createStyleSpecFromTipTapMark,
   defaultInlineContentSpecs,
   defaultStyleSpecs,
   type BlockSpec,
   type PropSchema,
 } from '@blocknote/core'
+import { isLinkUrl } from '@gotion/crdt'
+import { Plugin } from 'prosemirror-state'
 import { pageBlock } from './PageBlock'
 
 // Keeps only the fields of a block type, as the CRDT does (packages/crdt/src/schema.ts): the colours and the alignment BlockNote gives every block are not Markdown (BR-03)
@@ -41,8 +45,37 @@ export const schema = BlockNoteSchema.create({
     bold: defaultStyleSpecs.bold,
     italic: defaultStyleSpecs.italic,
     strike: defaultStyleSpecs.strike,
-    code: defaultStyleSpecs.code,
+    // Inline code does not grow at its end, as in the CRDT, so what is typed right after it has no style in the editor either
+    code: createStyleSpecFromTipTapMark(defaultStyleSpecs.code.implementation.mark.extend({ inclusive: false }), 'boolean'),
   },
   // Text and links
   inlineContentSpecs: defaultInlineContentSpecs,
 })
+
+/**
+ * The extensions every editor of a page needs: a link keeps only a URL the CRDT takes, http or https. BlockNote also
+ * links mailto:, tel: and other schemes, and its link toolbar checks none, so the editor drops those links, however
+ * they came, rather than show one that no operation could carry.
+ */
+export const extensions = [
+  createExtension({
+    key: 'linkUrls',
+    prosemirrorPlugins: [
+      new Plugin({
+        appendTransaction: (transactions, _, state) => {
+          if (!transactions.some((transaction) => transaction.docChanged)) {
+            return null
+          }
+          const tr = state.tr
+          state.doc.descendants((node, position) => {
+            const link = node.marks.find((mark) => mark.type.name === 'link')
+            if (link !== undefined && !isLinkUrl(String(link.attrs['href']))) {
+              tr.removeMark(position, position + node.nodeSize, link)
+            }
+          })
+          return tr.docChanged ? tr : null
+        },
+      }),
+    ],
+  }),
+]

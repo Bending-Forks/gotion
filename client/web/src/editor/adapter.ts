@@ -1,7 +1,8 @@
-import { getNodeById, inlineContentToNodes, type Block, type BlockNoteEditor, type PartialBlock } from '@blocknote/core'
+import { getNodeById, inlineContentToNodes, type Block, type BlockNoteEditor, type PartialBlock, type StyledText } from '@blocknote/core'
 import {
   idKey,
   insertionKeys,
+  MARKS,
   PROTOCOL_VERSION as version,
   type BlockContent,
   type BlockId,
@@ -9,11 +10,14 @@ import {
   type HeadingLevel,
   type Id,
   type IdRange,
+  type Mark,
   type Operation,
   type Replica,
   type ReplicaId,
   type ShownBlock,
   type ShownElement,
+  type Span,
+  type Styles,
   type TreeChild,
   type TreeNode,
   type TreePlace,
@@ -25,6 +29,15 @@ type Schema = typeof schema
 export type Editor = BlockNoteEditor<Schema['blockSchema'], Schema['inlineContentSchema'], Schema['styleSchema']>
 type EditorBlock = Block<Schema['blockSchema'], Schema['inlineContentSchema'], Schema['styleSchema']>
 type EditorPartialBlock = PartialBlock<Schema['blockSchema'], Schema['inlineContentSchema'], Schema['styleSchema']>
+type EditorStyles = StyledText<Schema['styleSchema']>['styles']
+
+/** The styles of the CRDT that the editor holds as styles of its own, each with its name there; a link is inline content. */
+const STYLES = [
+  ['bold', 'bold'],
+  ['italic', 'italic'],
+  ['strikethrough', 'strike'],
+  ['code', 'code'],
+] as const
 
 /** Where the cursor is: in the text of a block of the editor, after `offset` characters of it, each a Unicode code point. */
 export type Cursor = { readonly block: string; readonly offset: number }
@@ -132,6 +145,9 @@ export class Adapter {
       this.#write(block, cursor)
     }
     this.#delete(new Set(flatten(document).map((block) => this.#key(block))))
+    for (const block of flatten(document)) {
+      this.#style(block)
+    }
     const operations = this.#operations
     this.#operations = []
     return operations
@@ -400,6 +416,15 @@ export class Adapter {
       }
       retext(tr, id, old.text, characters(shown.elements))
     }
+    // The styles last, on the text where it now is: those the replica gives the text it shows, which the operations may
+    // have changed, also on characters typed later inside a mark, and those of the text just inserted, without styles
+    const byId = new Map(
+      after.order.flatMap((shown) => {
+        const id = ids.get(idKey(shown.block))
+        return id === undefined ? [] : [[id, shown] as const]
+      }),
+    )
+    restyle(tr, byId)
     return ids
   }
 
@@ -634,6 +659,44 @@ export class Adapter {
     }
   }
 
+  /**
+   * Sets the marks that bring the styles of the text of the block of `block`, which is already the text of the editor,
+   * to the styles the editor shows: for each style, one mark over each run of characters that needs the same change and
+   * lies in one run of the sequence, which no join point breaks, with the edges of `Replica.anchors`. A line break shows
+   * no style, and a character in inline code no style but that one, so their other styles stay as they are.
+   */
+  #style(block: EditorBlock): void {
+    const shown = this.#shownOf(block)
+    if (shown === undefined || shown.content.type === 'code') {
+      return
+    }
+    // ponytail: compares every character of the page at each change, as the text diff does; comparing only the blocks BlockNote reports as changed would make it as long as the change
+    const editor = stylesOf(block)
+    const replica = perCharacter(shown.text)
+    const shownCharacters = runsOf(shown.elements)
+    for (const mark of MARKS) {
+      let run: { readonly first: Id; last: Id; readonly along: number; readonly applied: boolean; readonly url: string | undefined } | null = null
+      const set = ({ first, last, applied, url }: NonNullable<typeof run>) => {
+        const { start, end } = this.#replica.anchors(mark, first, last)
+        this.#make((id) => ({ type: 'setMark', version, id, mark, applied, ...(url !== undefined && { url }), start, end }))
+      }
+      for (const [index, { id, character, along }] of shownCharacters.entries()) {
+        const wanted = character === '\n' ? null : change(mark, editor[index] ?? {}, replica[index] ?? {})
+        if (run !== null && (wanted === null || wanted.applied !== run.applied || wanted.url !== run.url || along !== run.along)) {
+          set(run)
+          run = null
+        }
+        if (wanted !== null) {
+          run ??= { first: id, last: id, along, ...wanted }
+          run.last = id
+        }
+      }
+      if (run !== null) {
+        set(run)
+      }
+    }
+  }
+
   /** Deletes the blocks the replica shows and the editor no longer does, but not those nested in one it deletes. */
   #delete(present: ReadonlySet<string>): void {
     const visit = (blocks: readonly ShownBlock[]): void => {
@@ -860,10 +923,9 @@ function partials(blocks: readonly ShownBlock[]): EditorPartialBlock[] {
   return blocks.map((shown) => ({ ...partial(shown, idKey(shown.block)), children: partials(shown.children) }))
 }
 
-/** The block of the editor with the id `id` for `shown`, without the blocks under it. */
+/** The block of the editor with the id `id` for `shown`, with its styled text but without the blocks under it. */
 function partial(shown: ShownBlock, id: string): EditorPartialBlock {
-  const content = shown.text.map((span) => span.text).join('')
-  // ponytail: the text only, without its styles, which the editor gets once the adapter carries them
+  const content = inline(shown.text)
   switch (shown.content.type) {
     case 'text':
       return { id, type: 'paragraph', content }
@@ -876,7 +938,7 @@ function partial(shown: ShownBlock, id: string): EditorPartialBlock {
     case 'toDo':
       return { id, type: 'checkListItem', props: { checked: shown.content.checked }, content }
     case 'code':
-      return { id, type: 'codeBlock', props: { language: languageOf(shown.content) }, content }
+      return { id, type: 'codeBlock', props: { language: languageOf(shown.content) }, content: shown.text.map((span) => span.text).join('') }
     case 'pageBlock':
       return { id, type: 'pageBlock', props: { subPage: shown.content.subPage } }
   }
@@ -975,9 +1037,9 @@ function locate(anchor: Anchor, places: Places, order: readonly string[], end: A
 }
 
 /** Pushes `elements` on `stack` from the last to the first, one at a time, since a joined text may be longer than the arguments a call takes. */
-function pushReversed(stack: ShownElement[], elements: readonly ShownElement[]): void {
+function pushReversed<T>(stack: T[], elements: readonly T[]): void {
   for (let index = elements.length - 1; index >= 0; index--) {
-    stack.push(elements[index] as ShownElement)
+    stack.push(elements[index] as T)
   }
 }
 
@@ -1039,6 +1101,132 @@ function textOf(block: EditorBlock): string[] {
   return [...text].map((character) => (/[\u2028\u2029]/u.test(character) ? '\n' : /^[\p{Cc}\p{Cs}]$/u.test(character) && !/[\t\n]/u.test(character) ? '\uFFFD' : character))
 }
 
+/** The styles of each character of the text of a block of the editor, as `textOf` counts them, named as the CRDT names them. */
+function stylesOf(block: EditorBlock): Styles[] {
+  if (!Array.isArray(block.content)) {
+    return []
+  }
+  return block.content.flatMap((item) =>
+    (item.type === 'link' ? item.content : [item]).flatMap((text) => {
+      const styles = crdtStyles(text.styles, item.type === 'link' ? item.href : undefined)
+      return Array.from([...text.text], () => styles)
+    }),
+  )
+}
+
+/** The styles of each character of `spans`. */
+function perCharacter(spans: readonly Span[]): Styles[] {
+  return spans.flatMap((span) => Array.from([...span.text], () => span.styles))
+}
+
+/**
+ * The change of the style `mark` that brings a character with the styles `replica` in the replica to show the styles
+ * `editor` it has in the editor, or `null` if it shows them already. Inline code in the editor excludes the other
+ * styles, so a character there shows only that one, whatever others the replica gives it.
+ */
+function change(mark: Mark, editor: Styles, replica: Styles): { readonly applied: boolean; readonly url: string | undefined } | null {
+  if ((editor.code === true && mark !== 'code') || editor[mark] === replica[mark]) {
+    return null
+  }
+  return { applied: editor[mark] !== undefined, url: mark === 'link' ? editor.link : undefined }
+}
+
+/** The styles of a text of the editor, in a link to `link` if given, as the CRDT names them. */
+function crdtStyles(styles: Readonly<Record<string, unknown>>, link: string | undefined): Styles {
+  const named: { -readonly [K in keyof Styles]: Styles[K] } = {}
+  for (const [mark, name] of STYLES) {
+    if (styles[name] === true) {
+      named[mark] = true
+    }
+  }
+  if (link !== undefined) {
+    named.link = link
+  }
+  return named
+}
+
+/** The styles `styles` of the CRDT that the editor shows: inline code excludes the others there. */
+function visible(styles: Styles): Styles {
+  return styles.code === true ? { code: true } : styles
+}
+
+/** The text of `spans` as inline content of the editor, with the styles it shows of theirs, links included. */
+function inline(spans: readonly Span[]): Exclude<EditorPartialBlock['content'], undefined | string> {
+  return spans.map(({ text, styles }) => {
+    const shown = visible(styles)
+    const named: { -readonly [K in keyof EditorStyles]: EditorStyles[K] } = {}
+    for (const [mark, name] of STYLES) {
+      if (shown[mark] === true) {
+        named[name] = true
+      }
+    }
+    const styled = { type: 'text' as const, text, styles: named }
+    return shown.link === undefined ? styled : { type: 'link' as const, href: shown.link, content: [styled] }
+  })
+}
+
+/**
+ * Adds and removes marks in `tr` so that the text of each block of the editor shows the styles of the block of the
+ * replica `shown` gives for its id, those the editor can show: none on a line break, and in a code block none at all.
+ */
+function restyle(tr: Transaction, shown: ReadonlyMap<string, ShownBlock>): void {
+  const marks = tr.doc.type.schema.marks
+  const changes: { readonly from: number; to: number; readonly styles: Styles; readonly key: string }[] = []
+  tr.doc.descendants((node, position) => {
+    const block = node.type.name === 'blockContainer' ? shown.get(String(node.attrs['id'])) : undefined
+    const content = node.firstChild
+    if (block === undefined || content === null || !content.inlineContent || content.type.spec.code === true) {
+      return !node.inlineContent
+    }
+    const wanted = perCharacter(block.text)
+    let index = 0
+    let at = position + 2
+    content.forEach((child) => {
+      if (!child.isText) {
+        index++
+        at += child.nodeSize
+        return
+      }
+      const link = child.marks.find((mark) => mark.type.name === 'link')?.attrs['href']
+      const has = styleKey(crdtStyles(Object.fromEntries(child.marks.map((mark) => [mark.type.name, true])), typeof link === 'string' ? link : undefined))
+      for (const character of child.text ?? '') {
+        const styles = visible(wanted[index] ?? {})
+        const key = styleKey(styles)
+        const last = changes.at(-1)
+        if (key !== has && last?.to === at && last.key === key) {
+          last.to += character.length
+        } else if (key !== has) {
+          changes.push({ from: at, to: at + character.length, styles, key })
+        }
+        index++
+        at += character.length
+      }
+    })
+    return true
+  })
+  for (const { from, to, styles } of changes) {
+    // The marks it drops first, since inline code excludes the others
+    for (const [mark, name] of [...STYLES, ['link', 'link'] as const]) {
+      const type = marks[name]
+      if (type !== undefined && styles[mark] === undefined) {
+        tr.removeMark(from, to, type)
+      }
+    }
+    for (const [mark, name] of [...STYLES, ['link', 'link'] as const]) {
+      const type = marks[name]
+      const value = styles[mark]
+      if (type !== undefined && value !== undefined) {
+        tr.addMark(from, to, type.create(mark === 'link' ? { href: value } : null))
+      }
+    }
+  }
+}
+
+/** A key that equal styles share. */
+function styleKey(styles: Styles): string {
+  return JSON.stringify(MARKS.map((mark) => styles[mark] ?? null))
+}
+
 /** Whether a block of the editor with `content`, made from a block with `shown`, still shows that block as it is. */
 function shows(shown: BlockContent, content: BlockContent): boolean {
   if (shown.type === 'code' && content.type === 'code') {
@@ -1066,6 +1254,29 @@ function characters(elements: readonly ShownElement[]): Character[] {
     if ('character' in element) {
       shown.push(element)
     } else {
+      pushReversed(stack, element.elements)
+    }
+  }
+  return shown
+}
+
+/**
+ * The characters `elements` show, as `characters` gives them, each with the number of the run of the sequence it is
+ * in: the text of one block that no join point breaks, so that a join point starts a run, and so does the text after it.
+ */
+function runsOf(elements: readonly ShownElement[]): (Character & { readonly along: number })[] {
+  const shown: (Character & { readonly along: number })[] = []
+  let along = 0
+  // Without recursion, since a chain of joins is as deep as it is long; `null` marks the end of a joined text
+  const stack: (ShownElement | null)[] = elements.toReversed()
+  for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
+    if (element === null) {
+      along++
+    } else if ('character' in element) {
+      shown.push({ id: element.id, character: element.character, along })
+    } else {
+      along++
+      stack.push(null)
       pushReversed(stack, element.elements)
     }
   }
