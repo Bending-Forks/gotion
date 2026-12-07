@@ -299,8 +299,9 @@ export type Refused = {
 export type Relayed = { readonly type: 'relayed'; readonly seq: Seq; readonly operation: Operation };
 
 /**
- * The users who have the page open, sent whole whenever one joins or leaves. It shows no cursor
- * and does not go through the session log.
+ * The users who have the page open, sent whole whenever one joins or leaves, in the order they
+ * came, the same for every replica of the page. It shows no cursor and does not go through the
+ * session log.
  */
 export type Presence = { readonly type: 'presence'; readonly collaborators: readonly UserId[] };
 

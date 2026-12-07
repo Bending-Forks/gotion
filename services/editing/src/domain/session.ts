@@ -58,6 +58,8 @@ export class RealTimeEditingSession {
   /** The workspace of the page, which never changes, for the checks of the roles. */
   readonly workspace: WorkspaceId;
   readonly #collaborators = new Map<ReplicaId, UserId>();
+  /** How many replicas each user has in the session, in the order the users came. */
+  readonly #present = new Map<UserId, number>();
   /** The greatest counter each replica of the page used, also after it left. */
   readonly #counters = new Map<ReplicaId, number>();
 
@@ -68,12 +70,20 @@ export class RealTimeEditingSession {
 
   /** Join session: the replica `replica`, given to `user`, takes part in the session. */
   join(replica: ReplicaId, user: UserId): void {
+    if (this.#collaborators.get(replica) === user) return;
+    this.leave(replica);
     this.#collaborators.set(replica, user);
+    this.#present.set(user, (this.#present.get(user) ?? 0) + 1);
   }
 
   /** Leave session: the replica no longer takes part in the session. */
   leave(replica: ReplicaId): void {
+    const user = this.#collaborators.get(replica);
+    if (user === undefined) return;
     this.#collaborators.delete(replica);
+    const left = this.#present.get(user)! - 1;
+    if (left === 0) this.#present.delete(user);
+    else this.#present.set(user, left);
   }
 
   /** The user of a replica that takes part in the session, if it does. */
@@ -86,9 +96,13 @@ export class RealTimeEditingSession {
     return [...this.#collaborators.keys()];
   }
 
-  /** The presence: the users who have the page open, each once however many replicas they have in the session, in the order their replicas joined. */
+  /**
+   * The presence: the users who have the page open, each once however many replicas they have in the
+   * session, in the order they came. A user keeps their place while one of their replicas stays, so
+   * the order changes only when a user comes or goes.
+   */
   presence(): UserId[] {
-    return [...new Set(this.#collaborators.values())];
+    return [...this.#present.keys()];
   }
 
   /**

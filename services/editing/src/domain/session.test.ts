@@ -40,18 +40,21 @@ test('a replica takes part in the session from its join to its leave', () => {
   assert.equal(opened.collaborator(1), undefined);
 });
 
-test('the presence is the users of the replicas in the session, each once, in the order their replicas joined', () => {
+test('the presence is the users of the replicas in the session, each once, in the order they came, each keeping their place while one of their replicas stays', () => {
   const opened = session();
   assert.deepEqual(opened.presence(), []);
   opened.join(1, 'alice');
   opened.join(2, 'bob');
   opened.join(3, 'alice');
   assert.deepEqual(opened.presence(), ['alice', 'bob'], 'two tabs of the same user count once');
-
+  opened.join(3, 'alice');
   opened.leave(1);
-  assert.deepEqual(opened.presence(), ['bob', 'alice'], 'the user stays while another tab of theirs is in the session');
+  assert.deepEqual(opened.presence(), ['alice', 'bob'], 'the user keeps their place while another tab of theirs is in the session');
+
   opened.leave(3);
   assert.deepEqual(opened.presence(), ['bob']);
+  opened.join(1, 'alice');
+  assert.deepEqual(opened.presence(), ['bob', 'alice']);
 });
 
 test('the next operation of a replica carries its number and a counter past every one it used, each character of a text included', () => {
