@@ -15,7 +15,7 @@ import (
 
 const (
 	bob   domain.UserID = "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
-	email               = "bob@example.com"
+	email string        = "bob@example.com"
 )
 
 // findByEmail asks the Account at server through the query client that main gives the adapter, with a short timeout.
