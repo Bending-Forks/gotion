@@ -100,6 +100,9 @@ type Joining = {
   stale: boolean;
 };
 
+/** A connection of a session held here, with its page and the replica it joined with. */
+type Joined = readonly [open: OpenPage, replica: ReplicaId, connection: Connection];
+
 /** Says whether a lookup of the roles allows, or `unavailable` when the role could not be told. */
 async function allows(lookup: Promise<boolean>): Promise<boolean | 'unavailable'> {
   try {
@@ -179,45 +182,56 @@ export class EditingSessions {
    */
   revoke(workspace: WorkspaceId, user?: UserId): void {
     for (const joining of this.#joining) if (joining.workspace === workspace && (user === undefined || joining.user === user)) joining.stale = true;
-    this.#exit(workspace, user, 'forbidden');
+    this.#exit(this.#connections((open, replica) => open.session.workspace === workspace && (user === undefined || open.session.collaborator(replica) === user)), 'forbidden');
   }
 
   /**
    * Asks again whether each user with a page open here may still read it, for when revocations may
    * have been missed: those who may not leave as on a revocation, those whose role cannot be told are
    * closed as unavailable and join again later, and every Join session under way takes no replica.
+   * An answer counts only for the connections open when its question was asked: one opened since
+   * then had its own role read.
    */
   async recheck(): Promise<void> {
     for (const joining of this.#joining) joining.stale = true;
-    const present = new Map<string, { workspace: WorkspaceId; user: UserId }>();
-    for (const open of this.#open.values()) {
+    const asked = new Map<string, { workspace: WorkspaceId; user: UserId; connections: Joined[] }>();
+    for (const joined of this.#connections(() => true)) {
+      const [open, replica] = joined;
       const { workspace } = open.session;
-      for (const user of open.session.presence()) present.set(`${workspace} ${user}`, { workspace, user });
+      const user = open.session.collaborator(replica)!;
+      const key = `${workspace} ${user}`;
+      if (!asked.has(key)) asked.set(key, { workspace, user, connections: [] });
+      asked.get(key)!.connections.push(joined);
     }
     await Promise.all(
-      [...present.values()].map(async ({ workspace, user }) => {
+      [...asked.values()].map(async ({ workspace, user, connections }) => {
         const readable = await allows(this.#ports.access.canRead(user, workspace)).catch((err: unknown) => {
           this.#ports.failed(err);
           return 'unavailable' as const;
         });
-        if (readable !== true) this.#exit(workspace, user, readable === 'unavailable' ? 'unavailable' : 'forbidden');
+        if (readable !== true) this.#exit(connections, readable === 'unavailable' ? 'unavailable' : 'forbidden');
       }),
     );
   }
 
-  /** The replicas of `user`, or of everyone, leave the sessions of the pages of `workspace` here, closed for `reason`; the others get the presence once per page. */
-  #exit(workspace: WorkspaceId, user: UserId | undefined, reason: CloseReason): void {
-    for (const open of this.#open.values()) {
-      if (open.session.workspace !== workspace) continue;
-      const present = open.session.presence();
-      for (const [replica, connection] of open.connections) {
-        if (user !== undefined && open.session.collaborator(replica) !== user) continue;
-        open.connections.delete(replica);
-        open.session.leave(replica);
-        connection.close(reason);
-      }
-      this.#present(open, present);
+  /** The connections of the sessions held here that `chosen` picks, each with its page and its replica. */
+  #connections(chosen: (open: OpenPage, replica: ReplicaId) => boolean): Joined[] {
+    const found: Joined[] = [];
+    for (const open of this.#open.values()) for (const [replica, connection] of open.connections) if (chosen(open, replica)) found.push([open, replica, connection]);
+    return found;
+  }
+
+  /** The replicas of `connections` still on them leave their sessions here, closed for `reason`; the others of each page get the presence once. */
+  #exit(connections: readonly Joined[], reason: CloseReason): void {
+    const before = new Map<OpenPage, UserId[]>();
+    for (const [open, replica, connection] of connections) {
+      if (open.connections.get(replica) !== connection) continue;
+      if (!before.has(open)) before.set(open, open.session.presence());
+      open.connections.delete(replica);
+      open.session.leave(replica);
+      connection.close(reason);
     }
+    for (const [open, present] of before) this.#present(open, present);
   }
 
   /** The session of a page, opened by the first join: it replays the log of the page before any other command of it. */
@@ -352,6 +366,8 @@ export class EditingSessions {
     let events: BlockEvent[];
     try {
       await checkNewSubPage(this.#ports.pages, operation);
+      // The replica may have left while the pages were read, made to leave by a revocation: only an append already under way still reaches the log.
+      if (open.discarded || open.connections.get(replica) !== connection) return;
       events = open.tree.apply(operation);
     } catch (err) {
       if (err instanceof PageBlockTreeError) return refuse(operation, 'invalid');

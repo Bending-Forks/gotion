@@ -460,6 +460,32 @@ describe('Presence', () => {
   });
 });
 
+test('a check of the users applies what it read only to the connections open when it read it', async () => {
+  const { sessions, accesses, ports } = memoryPorts();
+  const session = sessions();
+  const bob = await joined(session, BOB);
+  // The role of Bob is read as it is, then the answer waits until the test lets it go.
+  const canRead = ports.access.canRead;
+  let answer: (() => void) | undefined;
+  ports.access.canRead = async (user, workspace) => {
+    const read = await canRead(user, workspace);
+    if (answer === undefined) await new Promise<void>((resolve) => (answer = resolve));
+    return read;
+  };
+
+  accesses.delete(BOB);
+  const checked = session.recheck();
+  await settled();
+  // Bob is added back, and joins again in another tab before the denial read above comes back.
+  accesses.set(BOB, 'change');
+  const again = await joined(session, BOB);
+  answer!();
+  await checked;
+
+  assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'forbidden' });
+  assert.equal(again.connection.open, true);
+});
+
 describe('A member who loses the access', () => {
   const OTHER_WORKSPACE = '7a0d3c8f-1e5b-4d9f-8c4a-3b6e8f0d2c51';
 
@@ -485,6 +511,29 @@ describe('A member who loses the access', () => {
     assert.deepEqual(alice.presences.at(-1), [ALICE], 'the others see them leave the presence once');
     assert.equal(alice.presences.length, 3);
     assert.deepEqual(alice.of('ack'), [{ type: 'ack', id: { replica: 1, counter: 1 }, seq: 1 }]);
+  });
+
+  test('an operation whose check of the sub-page spans the revocation reaches neither the log nor the others', async () => {
+    const { sessions, ports, entries } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    const get = ports.pages.get;
+    let lookup: (() => void) | undefined;
+    ports.pages.get = async (id) => {
+      if (id !== PAGE) await new Promise<void>((resolve) => (lookup = resolve));
+      return get(id);
+    };
+
+    await bob.participant.submit(pageBlock(2, 1, '5f7b9d1e-4a6c-4e8a-9b3d-1c5e7a9b3d62'));
+    await settled();
+    session.revoke(WORKSPACE, BOB);
+    lookup!();
+    await settled();
+
+    assert.deepEqual(entries, []);
+    assert.deepEqual(alice.of('relayed'), []);
+    assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'forbidden' });
   });
 
   test('every member leaves when the membership of the workspace is deleted', async () => {
