@@ -56,6 +56,8 @@ export type Participant = {
   submit(operation: Operation): Promise<void>;
   /** Leave session, after the operations already submitted: resolves once the replica has left. */
   leave(): Promise<void>;
+  /** The connection closed: the replica leaves at once, ahead of its operations still waiting, which then go nowhere. */
+  gone(): void;
 };
 
 export type SessionPorts = {
@@ -340,14 +342,8 @@ export class EditingSessions {
           await this.#submit(open, connection, replica, operation, allowed, refuse);
         });
       },
-      leave: () =>
-        this.#enqueue(open, async () => {
-          if (open.connections.get(replica) !== connection) return;
-          const present = open.session.presence();
-          open.connections.delete(replica);
-          open.session.leave(replica);
-          this.#present(open, present);
-        }),
+      leave: () => this.#enqueue(open, async () => this.#gone(open, replica, connection)),
+      gone: () => this.#gone(open, replica, connection),
     };
   }
 
@@ -405,6 +401,15 @@ export class EditingSessions {
     }
     for (const [other, peer] of open.connections) if (other !== replica) peer.relayed(seq, operation);
     for (const event of events) this.#ports.events(event);
+  }
+
+  /** The replica of `connection` leaves the session, if it is still on it, and the others get the presence. */
+  #gone(open: OpenPage, replica: ReplicaId, connection: Connection): void {
+    if (open.connections.get(replica) !== connection) return;
+    const present = open.session.presence();
+    open.connections.delete(replica);
+    open.session.leave(replica);
+    this.#present(open, present);
   }
 
   /** Ends the session for a connection at once: none of its operations still in the queue runs. */

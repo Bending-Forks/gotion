@@ -109,6 +109,20 @@ test('a client whose socket closes without Leave session leaves the presence too
   assert.deepEqual(alice.presences.at(-1), [ALICE]);
 });
 
+test('a client whose socket closes while an operation of the page waits for its append leaves the presence at once', async () => {
+  const alice = await joined(ALICE);
+  const bob = await joined(BOB);
+  await alice.until(() => alice.presences.length === 2);
+  fakes.control.hold = true;
+  bob.submit(block(2, 1));
+  await sleep(20);
+
+  bob.close();
+  await alice.until(() => alice.presences.length === 3);
+  assert.deepEqual(alice.presences.at(-1), [ALICE]);
+  fakes.control.release();
+});
+
 test('a Viewer joins and follows the edits, but its operations are refused', async () => {
   const alice = await joined(ALICE);
   const viewer = await joined(VIEWER);
