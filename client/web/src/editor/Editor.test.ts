@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { BlockNoteEditor } from '@blocknote/core'
 import { expect, test } from 'vitest'
-import { slashMenuItems } from './Editor'
+import { slashMenuItems, timedInput } from './Editor'
 import { extensions, schema } from './schema'
 
 const editor = () => BlockNoteEditor.create({ schema, extensions })
@@ -46,4 +46,19 @@ test('a block in the editor carries only the fields of its type, as the CRDT doe
     ['numberedListItem', {}],
     ['checkListItem', { checked: false }],
   ])
+})
+
+test('a change takes the time of the input that made it, once, and a change without an input goes without a time', () => {
+  const element = document.createElement('div')
+  const submitted: (number | undefined)[] = []
+  let clock = 100
+  const timed = timedInput(element, (_, typedAt) => submitted.push(typedAt), () => clock)
+  element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true }))
+  clock = 108
+  timed.submit([])
+  timed.submit([])
+  timed.stop()
+  element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true }))
+  timed.submit([])
+  expect(submitted).toEqual([100, undefined, undefined])
 })

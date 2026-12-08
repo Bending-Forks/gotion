@@ -8,6 +8,7 @@ import { PageHeader, type PageMetadata } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
 import { User } from '../components/User'
 import { Editor } from '../editor/Editor'
+import { MeasureSender } from '../measures'
 import { Session, sessionUrl, type SessionState } from '../session'
 import { useWorkspace } from './Workspace'
 
@@ -36,11 +37,13 @@ function useSession(pageId: string | undefined): { session: Session; state: Sess
     if (pageId === undefined) {
       return
     }
-    const opened = new Session(sessionUrl(pageId, location))
+    const measures = new MeasureSender(pageId)
+    const opened = new Session(sessionUrl(pageId, location), { measure: measures.record })
     const stop = opened.subscribe(() => setCurrent({ session: opened, state: opened.state }))
     return () => {
       stop()
       opened.leave()
+      measures.stop()
     }
   }, [pageId])
   return current

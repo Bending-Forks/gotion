@@ -2,9 +2,9 @@ import '@blocknote/ariakit/style.css'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { BlockNoteView } from '@blocknote/ariakit'
 import { SuggestionMenuController, getDefaultReactSlashMenuItems, useCreateBlockNote, type DefaultReactSuggestionItem } from '@blocknote/react'
-import type { Replica, ReplicaId } from '@gotion/crdt'
+import type { Operation, Replica, ReplicaId } from '@gotion/crdt'
 import { FileText } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type { Session } from '../session'
 import { Adapter, editorBlocks, track, type Editor } from './adapter'
 import { extensions, schema } from './schema'
@@ -23,6 +23,27 @@ export function slashMenuItems(editor: Editor): DefaultReactSuggestionItem[] {
   return items
 }
 
+/**
+ * Takes to `submit` the operations of a change with the time of the input of the user on `element` that made it, if one
+ * did, on the clock of the session, so the session times its render and its ack from the keystroke. A change no input
+ * made, such as a drag of a block, goes without a time.
+ */
+export function timedInput(element: HTMLElement, submit: (operations: Operation[], typedAt?: number) => void, now = () => performance.now()) {
+  let typedAt: number | undefined
+  const typed = () => {
+    typedAt = now()
+  }
+  element.addEventListener('beforeinput', typed, true)
+  return {
+    submit: (operations: Operation[]) => {
+      const at = typedAt
+      typedAt = undefined
+      submit(operations, at)
+    },
+    stop: () => element.removeEventListener('beforeinput', typed, true),
+  }
+}
+
 /** The page of a session: its replica with the number Editing gave it, and how the editor attaches to the session. */
 export type SessionPage = { readonly replica: Replica; readonly number: ReplicaId; readonly attach: Session['attach'] }
 
@@ -33,21 +54,27 @@ export function Editor({ editable, session }: { editable: boolean; session?: Ses
   // shortcut: without a session, as for the root page whose id the client does not know until Editing serves the page tree, the content lives only in this editor and is lost when the page closes
   const editor = useCreateBlockNote({ schema, extensions, ...(session && { initialContent: editorBlocks(session.replica.blocks()) }) })
   const { replica, number, attach } = session ?? {}
+  const frame = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (replica === undefined || number === undefined || attach === undefined) {
       return
     }
     const adapter = new Adapter(replica, number)
     const attached = attach({ receive: (operations) => adapter.receive(editor, operations), withdraw: (operations) => adapter.withdraw(editor, operations) })
-    const stop = track(editor, adapter, attached.submit)
+    const timed = timedInput(frame.current!, attached.submit)
+    const stop = track(editor, adapter, timed.submit)
     return () => {
+      timed.stop()
       stop()
       attached.detach()
     }
   }, [editor, replica, number, attach])
+  // The frame is no box of its own: it only hears the input of the user
   return (
-    <BlockNoteView editor={editor} editable={editable} slashMenu={false} theme="light">
-      <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashMenuItems(editor), query)} />
-    </BlockNoteView>
+    <div ref={frame} style={{ display: 'contents' }}>
+      <BlockNoteView editor={editor} editable={editable} slashMenu={false} theme="light">
+        <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashMenuItems(editor), query)} />
+      </BlockNoteView>
+    </div>
   )
 }
