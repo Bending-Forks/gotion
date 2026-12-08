@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
-import type { Operation } from '@gotion/crdt';
+import type { Id, Operation } from '@gotion/crdt';
 import type { Pool } from 'pg';
 import type { SessionLog, SnapshotStore } from '../app/session-log.ts';
+import { ALICE, block, memoryPorts, PAGE, text } from '../app/session-fixture.ts';
+import { EditingSessions, type Connection } from '../app/session.ts';
 import { createMigratedDatabase } from './database-fixture.ts';
 import { createSessionLog } from './log-store.ts';
 import { createSnapshotStore } from './snapshot-store.ts';
@@ -64,10 +66,69 @@ describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is
     assert.equal((await snapshots.last(page))?.operations.length, long.length);
   });
 
+  test('an operation gets its ack without waiting for the snapshot that the store is writing meanwhile', async () => {
+    // A page whose log holds 100 links of about 1 MiB each, the size of a message, which the tree applies at little cost: a snapshot of 100 MiB.
+    const link = (counter: number): Operation => ({
+      type: 'setMark',
+      version: 2,
+      id: { replica: 9, counter },
+      mark: 'link',
+      applied: true,
+      url: `https://example.com/${'a'.repeat(1_000_000)}`,
+      start: { element: { replica: 9, counter: 2 }, side: 'before' },
+      end: { element: { replica: 9, counter: 5 }, side: 'after' },
+    });
+    const history = [block(9, 1), text(9, 2, { replica: 9, counter: 1 }, 'ciao'), ...Array.from({ length: 100 }, (_, i) => link(6 + i))];
+    for (const [i, operation] of history.entries()) await log.append(PAGE, i + 1, operation);
+    let [started, written] = [0, 0];
+    const watched: SnapshotStore = {
+      ...snapshots,
+      extend: (...args) => {
+        started++;
+        return snapshots.extend(...args).finally(() => written++);
+      },
+    };
+    const fakes = memoryPorts();
+    const sessions = new EditingSessions({ ...fakes.ports, log, snapshots: watched, snapshotEvery: history.length + 1 });
+    const answers = new Map<number, (refused?: string) => void>();
+    const connection: Connection = {
+      open: true,
+      joined() {},
+      ack: (id) => answers.get(id.counter)?.(),
+      relayed() {},
+      refused: (ids, reason) => ids.forEach((id) => answers.get(id.counter)?.(reason)),
+      presence() {},
+      close: (reason) => answers.forEach((answer) => answer(reason)),
+    };
+    const alice = (await sessions.join(connection, ALICE, PAGE, undefined))!;
+    let last: Id = { replica: 9, counter: 5 };
+    const typed = async (counter: number) => {
+      const acked = new Promise<void>((resolve, reject) => answers.set(counter, (refused) => (refused ? reject(new Error(refused)) : resolve())));
+      const start = performance.now();
+      await alice.submit(text(1, counter, last, 'x'));
+      last = { replica: 1, counter };
+      await acked;
+      return performance.now() - start;
+    };
+
+    // The operation that makes the snapshot due, then one after the other while the store writes it.
+    await typed(1000);
+    const waits: number[] = [];
+    while (written === 0 && fakes.failures.length === 0) waits.push(await typed(1001 + waits.length));
+
+    assert.deepEqual(fakes.failures, []);
+    assert.ok(waits.length > 1, 'the snapshot was written before an operation could be timed');
+    assert.ok(Math.max(...waits) < 50, `an ack waited ${Math.max(...waits).toFixed(0)} ms`);
+    // The operations typed meanwhile make later snapshots due, which the session writes one after the other.
+    while (written < started) await setTimeout(5);
+    assert.ok((await snapshots.last(PAGE))!.seq >= history.length + 1);
+  });
+
   test('a snapshot written by version 1 of the protocol is read in the current one', async () => {
     const page = crypto.randomUUID();
     const v1 = { type: 'insertText', version: 1, id: { replica: 3, counter: 1 }, at: { parent: null, side: 'right' }, text: 'ciao' };
-    await pool.query('INSERT INTO page_snapshots (page_id, seq, operations) VALUES ($1, 1, $2)', [page, JSON.stringify([v1])]);
+    await pool.query('INSERT INTO page_snapshots (page_id, seq) VALUES ($1, 1)', [page]);
+    await pool.query('INSERT INTO page_snapshot_parts (page_id, seq, part, operations) VALUES ($1, 1, 0, $2)', [page, JSON.stringify([v1])]);
 
     assert.deepEqual(await snapshots.last(page), { seq: 1, operations: [edit(1)] });
   });

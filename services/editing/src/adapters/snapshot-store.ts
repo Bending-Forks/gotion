@@ -5,34 +5,54 @@ import type { SnapshotStore } from '../app/session-log.ts';
 // The operations a page appends between two of its snapshots: a page left open when Editing stops replays about as many from its log, more if a write was under way or failed.
 export const SNAPSHOT_EVERY = 1000;
 
-// The characters of operations the thread encodes before it lets other work run.
+// The characters of operations in a part of a snapshot: the thread encodes, and the driver sends, about as many at a time, one operation more at most.
 const SLICE = 65_536;
 
-// The snapshots in the table `page_snapshots` of the database of Editing, one row per page, with its operations in a JSON array, each encoded as in the session log.
+// The snapshots in the tables `page_snapshots`, the seq each page reaches, and `page_snapshot_parts`, its operations in JSON arrays, each operation encoded as in the session log.
 export function createSnapshotStore(pool: Pool): SnapshotStore {
   return {
-    // The decoder reads the operations of older versions of the protocol too, as for the log.
+    // One statement, so the seq and the parts come from the same commit. The decoder reads the operations of older versions of the protocol too, as for the log.
     async last(page) {
-      const { rows } = await pool.query<{ seq: string; operations: unknown[] }>('SELECT seq, operations FROM page_snapshots WHERE page_id = $1', [page]);
-      return rows[0] && { seq: Number(rows[0].seq), operations: rows[0].operations.map(decodeOperation) };
+      const { rows } = await pool.query<{ seq: string; operations: unknown[] | null }>(
+        'SELECT s.seq, p.operations FROM page_snapshots s LEFT JOIN page_snapshot_parts p ON p.page_id = s.page_id WHERE s.page_id = $1 ORDER BY p.seq, p.part',
+        [page],
+      );
+      return rows[0] && { seq: Number(rows[0].seq), operations: rows.flatMap((row) => (row.operations ?? []).map(decodeOperation)) };
     },
 
-    // One statement, a transaction of its own: the first snapshot of a page is inserted, a later one appends its operations to the array of the row, only if the row is still at `from`. PostgreSQL rewrites the whole array, which spares the thread of Editing encoding it again.
+    // One transaction: the first snapshot of a page is inserted, a later one moves its row from `from` to `seq`, and the lock on the row makes a concurrent extension from the same seq wait and then find the row moved. The operations follow in parts of about SLICE characters, one statement each, which lets the thread run other work between them.
     async extend(page, from, seq, operations) {
-      const parts: string[] = [];
-      let size = 0;
-      for (const operation of operations) {
-        size += parts[parts.push(encodeOperation(operation)) - 1]!.length;
-        if (size < SLICE) continue;
-        size = 0;
-        await new Promise((resolve) => setImmediate(resolve));
+      const tx = await pool.connect();
+      let failed = false;
+      try {
+        await tx.query('BEGIN');
+        const { rowCount } =
+          from === 0
+            ? await tx.query('INSERT INTO page_snapshots (page_id, seq) VALUES ($1, $2) ON CONFLICT (page_id) DO NOTHING', [page, seq])
+            : await tx.query('UPDATE page_snapshots SET seq = $3 WHERE page_id = $1 AND seq = $2', [page, from, seq]);
+        if (rowCount !== 1) throw new Error(`the snapshot of page ${page} is not at seq ${from}`);
+        let encoded: string[] = [];
+        let size = 0;
+        let part = 0;
+        const write = async () => {
+          await tx.query('INSERT INTO page_snapshot_parts (page_id, seq, part, operations) VALUES ($1, $2, $3, $4)', [page, seq, part++, `[${encoded.join(',')}]`]);
+          encoded = [];
+          size = 0;
+        };
+        for (const operation of operations) {
+          size += encoded[encoded.push(encodeOperation(operation)) - 1]!.length;
+          if (size >= SLICE) await write();
+        }
+        if (encoded.length > 0) await write();
+        await tx.query('COMMIT');
+      } catch (err) {
+        failed = true;
+        await tx.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        // A connection whose transaction failed is closed rather than reused.
+        tx.release(failed);
       }
-      const encoded = `[${parts.join(',')}]`;
-      const { rowCount } =
-        from === 0
-          ? await pool.query('INSERT INTO page_snapshots (page_id, seq, operations) VALUES ($1, $2, $3) ON CONFLICT (page_id) DO NOTHING', [page, seq, encoded])
-          : await pool.query('UPDATE page_snapshots SET seq = $3, operations = operations || $4::jsonb WHERE page_id = $1 AND seq = $2', [page, from, seq, encoded]);
-      if (rowCount !== 1) throw new Error(`the snapshot of page ${page} is not at seq ${from}`);
     },
 
     // ponytail: groups the whole log at each start; a table of the last seq of each page replaces the scan if the log grows large.
