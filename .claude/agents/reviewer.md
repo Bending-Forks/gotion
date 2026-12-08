@@ -14,6 +14,7 @@ You review a draft pull request of Gotion, written by another session for some t
    - meets the requirements in `CLAUDE.md` and good programming principles, with no code beyond what is needed;
    - is correct: run the tests and the checks of the CI that run locally, when you can, and look at the edge cases;
    - writes down its choices where *Working here* in `CLAUDE.md` says, updates the State in the rule of every package it moves forward, and changes the Current state of `CLAUDE.md` only if the phase of the project changes;
+   - keeps every State it touches in the format of `.claude/rules/agent-instructions.md`: points separated by a blank line, each about that package only and true to the code;
    - adds no code comment or test name that cites an ADR, a quality attribute scenario, a user story or a chapter of the report.
 4. Check the linked tasks, as step 5 of `.claude/skills/task-batch/SKILL.md` describes them, taking their descriptions from the prompt, if it holds them, or reading them as that step says:
    - whether or not the body of the pull request has a `## Linked tasks` section, no task among those that step lists is left out of date by the diff without a proposal;
