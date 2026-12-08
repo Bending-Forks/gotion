@@ -32,7 +32,9 @@ components:
     PageDeletedV1:
       name: PageDeleted
       title: Page Deleted
-      summary: Consumed by Discussion, to delete the threads anchored to the page and to its blocks.
+      summary: >-
+        Consumed by Discussion, to delete the threads anchored to the page and to its blocks, and by
+        Editing itself, to delete the sub-pages, the session and the content of the page.
       bindings:
         kafka:
           key:

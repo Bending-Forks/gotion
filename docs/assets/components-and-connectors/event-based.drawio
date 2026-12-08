@@ -166,6 +166,12 @@
         <mxCell id="che-sub-discussion" value="Sub" style="rounded=0;html=0;fillColor=#ffffff;strokeColor=#b7791f;fontSize=10;fontColor=#2d3748;labelPosition=right;verticalLabelPosition=bottom;align=left;verticalAlign=top;spacingLeft=2;spacingTop=-2;" vertex="1" parent="1">
           <mxGeometry x="1245" y="385" width="10" height="10" as="geometry" />
         </mxCell>
+        <mxCell id="ed-sub-editing" value="Sub" style="rounded=0;html=0;fillColor=#ffffff;strokeColor=#2b6cb0;fontSize=10;fontColor=#2d3748;labelPosition=right;verticalLabelPosition=top;align=left;verticalAlign=bottom;spacingLeft=-2;spacingBottom=-2;" vertex="1" parent="1">
+          <mxGeometry x="595" y="352" width="10" height="10" as="geometry" />
+        </mxCell>
+        <mxCell id="che-sub-editing" value="Sub" style="rounded=0;html=0;fillColor=#ffffff;strokeColor=#b7791f;fontSize=10;fontColor=#2d3748;labelPosition=left;verticalLabelPosition=bottom;align=right;verticalAlign=top;spacingRight=-2;spacingTop=-2;" vertex="1" parent="1">
+          <mxGeometry x="1145" y="352" width="10" height="10" as="geometry" />
+        </mxCell>
         <mxCell id="chd-pub" value="Pub" style="rounded=0;html=0;fillColor=#ffffff;strokeColor=#b7791f;fontSize=10;fontColor=#2d3748;labelPosition=left;verticalLabelPosition=top;align=right;verticalAlign=bottom;spacingRight=-2;" vertex="1" parent="1">
           <mxGeometry x="1445" y="545" width="10" height="10" as="geometry" />
         </mxCell>
@@ -210,6 +216,11 @@
         </mxCell>
         <mxCell id="w-ed-pub" value="" style="dashed=1;endArrow=open;endSize=8;html=0;strokeColor=#b7791f;strokeWidth=1.5;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="ed-pub" target="che-pub">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="w-che-ed" value="Page Deleted only" style="dashed=1;endArrow=open;endSize=8;html=0;strokeColor=#b7791f;strokeWidth=1.5;fontSize=10;fontColor=#744210;labelBackgroundColor=none;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="che-sub-editing" target="ed-sub-editing">
+          <mxGeometry x="-0.7" relative="1" as="geometry">
+            <mxPoint x="0" y="12" as="offset" />
+          </mxGeometry>
         </mxCell>
         <mxCell id="w-che-di" value="" style="dashed=1;endArrow=open;endSize=8;html=0;strokeColor=#b7791f;strokeWidth=1.5;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="che-sub-discussion" target="di-sub-editing">
           <mxGeometry relative="1" as="geometry" />
