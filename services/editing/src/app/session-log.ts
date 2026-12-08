@@ -33,6 +33,8 @@ export type Snapshot = { readonly seq: Seq; readonly operations: readonly Operat
 export interface SnapshotStore {
   /** The last snapshot of `page`, if it has one. */
   last(page: PageId): Promise<Snapshot | undefined>;
+  /** The `seq` the last snapshot of `page` reaches, 0 when it has none, without reading its operations. */
+  seq(page: PageId): Promise<Seq>;
   /**
    * Extends the snapshot of `page` from `from`, 0 when it has none, to `seq` with `operations`,
    * which rebuild those of the log after `from` up to `seq`. Rejects, writing nothing, if the

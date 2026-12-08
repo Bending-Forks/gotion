@@ -32,6 +32,8 @@ const ready = {
 const app = await buildServer({ logLevel: config.logLevel, ready });
 const metrics = createMetrics(app);
 const pool = createPool(config.databaseUrl, app.log);
+// The writes of the snapshots wait their turn for two connections of their own, so that however many pages write one at once the edits always find a connection.
+const snapshotWrites = createPool(config.databaseUrl, app.log, { max: 2, connectionTimeoutMillis: 0 });
 const kafka = createProducer(config.kafkaBrokers, 'editing', app.log);
 // One consumer per topic, each in a group of its own, so that a handler of Account that waits to publish Page Deleted holds up neither the revocations of Membership nor a rebalance of their group.
 const accountEvents = createConsumer(config.kafkaBrokers, 'editing-account', pool, app.log);
@@ -51,7 +53,7 @@ const sessions = new EditingSessions({
   failed: (err) => app.log.error({ err }, 'a session of a page, its snapshot or the deletion of a sub-page failed'),
   replayed: metrics.replayed,
   maxWaiting: SESSION_LIMITS.maxWaiting,
-  snapshots: createSnapshotStore(pool),
+  snapshots: createSnapshotStore(pool, snapshotWrites),
   snapshotEvery: SNAPSHOT_EVERY,
   instances: config.instances,
   ordinal: config.ordinal,
@@ -63,7 +65,7 @@ app.addHook('onClose', async () => {
   sessions.close();
   // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
   await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect(), exits.close()]);
-  await pool.end();
+  await Promise.all([pool.end(), snapshotWrites.end()]);
 });
 
 // Kubernetes stops a pod with SIGTERM: Fastify finishes the requests in flight, then the hook above closes Kafka and the pool.

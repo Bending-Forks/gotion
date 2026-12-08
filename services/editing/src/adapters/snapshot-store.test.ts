@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout } from 'node:timers/promises';
-import type { Id, Operation } from '@gotion/crdt';
-import type { Pool } from 'pg';
+import { MAX_MESSAGE_BYTES, type Id, type Operation } from '@gotion/crdt';
+import { Pool } from 'pg';
 import type { SessionLog, SnapshotStore } from '../app/session-log.ts';
 import { ALICE, block, memoryPorts, PAGE, text } from '../app/session-fixture.ts';
 import { EditingSessions, type Connection } from '../app/session.ts';
@@ -17,13 +17,14 @@ const server = process.env.TEST_DATABASE_URL;
 const edit = (counter: number): Operation => ({ type: 'insertText', version: 2, id: { replica: 3, counter }, at: { parent: null, side: 'right' }, text: 'ciao' });
 
 describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not set' }, () => {
+  let url: string;
   let pool: Pool;
   let log: SessionLog;
   let snapshots: SnapshotStore;
   let close: () => Promise<void>;
 
   before(async () => {
-    ({ pool, close } = await createMigratedDatabase(server!));
+    ({ url, pool, close } = await createMigratedDatabase(server!));
     log = createSessionLog(pool);
     snapshots = createSnapshotStore(pool);
   });
@@ -37,6 +38,8 @@ describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is
     await snapshots.extend(page, 2, 5, [edit(5), edit(9)]);
 
     assert.deepEqual(await snapshots.last(page), { seq: 5, operations: [edit(1), edit(5), edit(9)] });
+    assert.equal(await snapshots.seq(page), 5);
+    assert.equal(await snapshots.seq(crypto.randomUUID()), 0);
   });
 
   test('an extension from a seq the snapshot is not at is refused and writes nothing', async () => {
@@ -66,8 +69,8 @@ describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is
     assert.equal((await snapshots.last(page))?.operations.length, long.length);
   });
 
-  test('an operation gets its ack without waiting for the snapshot that the store is writing meanwhile', async () => {
-    // A page whose log holds 100 links of about 1 MiB each, the size of a message, which the tree applies at little cost: a snapshot of 100 MiB.
+  test('a snapshot goes to PostgreSQL in parts, and an operation gets its ack while a part is held and all along the write', async () => {
+    // A page whose log holds 20 links of about 1 MiB each, the size of a message, which the tree applies at little cost.
     const link = (counter: number): Operation => ({
       type: 'setMark',
       version: 2,
@@ -78,14 +81,33 @@ describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is
       start: { element: { replica: 9, counter: 2 }, side: 'before' },
       end: { element: { replica: 9, counter: 5 }, side: 'after' },
     });
-    const history = [block(9, 1), text(9, 2, { replica: 9, counter: 1 }, 'ciao'), ...Array.from({ length: 100 }, (_, i) => link(6 + i))];
+    const history = [block(9, 1), text(9, 2, { replica: 9, counter: 1 }, 'ciao'), ...Array.from({ length: 20 }, (_, i) => link(6 + i))];
     for (const [i, operation] of history.entries()) await log.append(PAGE, i + 1, operation);
+
+    // The connections of the writes record the characters each part carries, and can hold the parts back.
+    const writes = new Pool({ connectionString: url });
+    const parts: number[] = [];
+    const partSent = Promise.withResolvers<void>();
+    const hold = Promise.withResolvers<void>();
+    let held: Promise<void> | undefined = hold.promise;
+    writes.on('connect', (client) => {
+      const query = client.query.bind(client) as (text: string, values?: unknown[]) => Promise<unknown>;
+      client.query = (async (text: string, values?: unknown[]) => {
+        if (text.startsWith('INSERT INTO page_snapshot_parts')) {
+          parts.push((values ?? []).reduce<number>((size, value) => size + String(value).length, 0));
+          partSent.resolve();
+          await held;
+        }
+        return query(text, values);
+      }) as unknown as typeof client.query;
+    });
+    const store = createSnapshotStore(pool, writes);
     let [started, written] = [0, 0];
     const watched: SnapshotStore = {
-      ...snapshots,
+      ...store,
       extend: (...args) => {
         started++;
-        return snapshots.extend(...args).finally(() => written++);
+        return store.extend(...args).finally(() => written++);
       },
     };
     const fakes = memoryPorts();
@@ -102,26 +124,33 @@ describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is
     };
     const alice = (await sessions.join(connection, ALICE, PAGE, undefined))!;
     let last: Id = { replica: 9, counter: 5 };
+    // The milliseconds from Submit edit to its ack, or Infinity after 5 s.
     const typed = async (counter: number) => {
       const acked = new Promise<void>((resolve, reject) => answers.set(counter, (refused) => (refused ? reject(new Error(refused)) : resolve())));
       const start = performance.now();
       await alice.submit(text(1, counter, last, 'x'));
       last = { replica: 1, counter };
-      await acked;
-      return performance.now() - start;
+      return Promise.race([acked.then(() => performance.now() - start), setTimeout(5000, Infinity, { ref: false })]);
     };
 
-    // The operation that makes the snapshot due, then one after the other while the store writes it.
+    // The operation that makes the snapshot due; the next one is typed while the first part waits, then one after the other until the write ends.
     await typed(1000);
-    const waits: number[] = [];
+    await partSent.promise;
+    const waits = [await typed(1001)];
+    held = undefined;
+    hold.resolve();
     while (written === 0 && fakes.failures.length === 0) waits.push(await typed(1001 + waits.length));
-
-    assert.deepEqual(fakes.failures, []);
-    assert.ok(waits.length > 1, 'the snapshot was written before an operation could be timed');
-    assert.ok(Math.max(...waits) < 50, `an ack waited ${Math.max(...waits).toFixed(0)} ms`);
     // The operations typed meanwhile make later snapshots due, which the session writes one after the other.
     while (written < started) await setTimeout(5);
+    await writes.end();
+
+    assert.deepEqual(fakes.failures, []);
     assert.ok((await snapshots.last(PAGE))!.seq >= history.length + 1);
+    // A part holds about 64 Ki characters, and one operation more at most, which came in a message.
+    assert.ok(parts.length > 1, 'the snapshot went in one statement');
+    assert.ok(Math.max(...parts) < MAX_MESSAGE_BYTES + 65_536, `a part carried ${Math.max(...parts)} characters`);
+    // An ack comes well within the half second an edit waits for it at most.
+    assert.ok(Math.max(...waits) < 500, `an ack waited ${Math.max(...waits).toFixed(0)} ms`);
   });
 
   test('a snapshot written by version 1 of the protocol is read in the current one', async () => {

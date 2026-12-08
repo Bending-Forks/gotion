@@ -130,6 +130,7 @@ export function memoryPorts() {
   const stored = new Map<PageId, Snapshot>();
   const snapshots: SnapshotStore = {
     last: async (page) => stored.get(page),
+    seq: async (page) => stored.get(page)?.seq ?? 0,
     async extend(page, from, seq, operations) {
       if (control.holdSnapshots) await new Promise<void>((resolve) => held.push(resolve));
       const at = stored.get(page);

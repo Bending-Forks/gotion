@@ -1,10 +1,10 @@
 import type { FastifyBaseLogger } from 'fastify';
 import { runner, type RunnerOption } from 'node-pg-migrate';
-import { Pool } from 'pg';
+import { Pool, type PoolConfig } from 'pg';
 
-// The pool of connections to the database of Editing. A connection that drops while idle, because PostgreSQL restarted, is logged and replaced: without the listener its error would stop the process.
-export function createPool(databaseUrl: string, log: FastifyBaseLogger): Pool {
-  const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 2000 });
+// A pool of connections to the database of Editing, of `max` connections (10 by default), where a request that finds them all busy waits at most `connectionTimeoutMillis` (0 for no limit). A connection that drops while idle, because PostgreSQL restarted, is logged and replaced: without the listener its error would stop the process.
+export function createPool(databaseUrl: string, log: FastifyBaseLogger, options: Pick<PoolConfig, 'max' | 'connectionTimeoutMillis'> = { connectionTimeoutMillis: 2000 }): Pool {
+  const pool = new Pool({ connectionString: databaseUrl, ...options });
   pool.on('error', (err) => log.warn({ err }, 'idle database connection lost'));
   return pool;
 }

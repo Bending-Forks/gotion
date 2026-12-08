@@ -8,8 +8,8 @@ export const SNAPSHOT_EVERY = 1000;
 // The characters of operations in a part of a snapshot: the thread encodes, and the driver sends, about as many at a time, one operation more at most.
 const SLICE = 65_536;
 
-// The snapshots in the tables `page_snapshots`, the seq each page reaches, and `page_snapshot_parts`, its operations in JSON arrays, each operation encoded as in the session log.
-export function createSnapshotStore(pool: Pool): SnapshotStore {
+// The snapshots in the tables `page_snapshots`, the seq each page reaches, and `page_snapshot_parts`, its operations in JSON arrays, each operation encoded as in the session log. The writes take their connections from `writes`, a pool of their own where they wait their turn, so that the snapshots of many pages at once leave the connections of `pool` to the edits.
+export function createSnapshotStore(pool: Pool, writes: Pool = pool): SnapshotStore {
   return {
     // One statement, so the seq and the parts come from the same commit. The decoder reads the operations of older versions of the protocol too, as for the log.
     async last(page) {
@@ -20,9 +20,14 @@ export function createSnapshotStore(pool: Pool): SnapshotStore {
       return rows[0] && { seq: Number(rows[0].seq), operations: rows.flatMap((row) => (row.operations ?? []).map(decodeOperation)) };
     },
 
+    async seq(page) {
+      const { rows } = await pool.query<{ seq: string }>('SELECT seq FROM page_snapshots WHERE page_id = $1', [page]);
+      return Number(rows[0]?.seq ?? 0);
+    },
+
     // One transaction: the first snapshot of a page is inserted, a later one moves its row from `from` to `seq`, and the lock on the row makes a concurrent extension from the same seq wait and then find the row moved. The operations follow in parts of about SLICE characters, one statement each, which lets the thread run other work between them.
     async extend(page, from, seq, operations) {
-      const tx = await pool.connect();
+      const tx = await writes.connect();
       let failed = false;
       try {
         await tx.query('BEGIN');
