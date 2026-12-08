@@ -2,7 +2,7 @@ import { decodeOperation, encodeOperation } from '@gotion/crdt';
 import type { Pool } from 'pg';
 import type { SnapshotStore } from '../app/session-log.ts';
 
-// The operations a page appends between two of its snapshots: a page left open when Editing stops replays about as many from its log, more if a snapshot failed, and a snapshot compacts and encodes about as many on the thread.
+// The operations a page appends between two of its snapshots: a page left open when Editing stops replays about as many from its log, more if a write was under way or failed.
 export const SNAPSHOT_EVERY = 1000;
 
 // The characters of operations the thread encodes before it lets other work run.
