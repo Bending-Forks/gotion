@@ -1,5 +1,36 @@
-import { idKey, Replica, type BlockId, type Operation, type PageId, type ShownBlock } from '@gotion/crdt';
+import { idKey, lastCounter, Replica, type BlockId, type Operation, type PageId, type ShownBlock } from '@gotion/crdt';
 import { UUID } from './page.ts';
+
+/**
+ * The operations of a snapshot: `operations`, in their order, with each insertion of text that
+ * starts right after the last character of an earlier one of its replica joined to that one, as
+ * one insertion of both texts. They rebuild the same replica, since each character of an insertion
+ * of text after the first is the right child of the one before it, with the next counter; so a
+ * page typed one character per operation takes one operation per run of text.
+ */
+export function compact(operations: readonly Operation[]): Operation[] {
+  const compacted: Operation[] = [];
+  // Where each insertion of text is among the compacted operations, by the key of its last character.
+  const ends = new Map<string, number>();
+  for (const operation of operations) {
+    if (operation.type !== 'insertText') {
+      compacted.push(operation);
+      continue;
+    }
+    const { id, at } = operation;
+    const continued = at.side === 'right' && at.parent?.replica === id.replica && at.parent.counter === id.counter - 1 ? ends.get(idKey(at.parent)) : undefined;
+    const end = idKey({ replica: id.replica, counter: lastCounter(operation) });
+    if (continued === undefined) {
+      ends.set(end, compacted.push(operation) - 1);
+      continue;
+    }
+    const before = compacted[continued] as typeof operation;
+    compacted[continued] = { ...before, text: before.text + operation.text };
+    ends.delete(idKey(at.parent!));
+    ends.set(end, continued);
+  }
+  return compacted;
+}
 
 /** A page block, with the sub-page it holds. */
 export type PageBlock = { readonly blockId: BlockId; readonly subPage: PageId };
@@ -44,6 +75,24 @@ export class PageBlockTree {
   /** The tree of the page `page`, which starts empty together with it. */
   constructor(page: PageId) {
     this.page = page;
+  }
+
+  /**
+   * The tree of `page` from a snapshot, the operations of {@link compact} on those of its session
+   * log up to a `seq`. They are a history the tree already accepted, so they are applied in their
+   * order with no check: a check of an operation against those before it in the snapshot could
+   * refuse one that the tree took in another order. The page blocks it held are kept, deleted ones
+   * included, so a deleted one still keeps its sub-page from coming back.
+   */
+  static restore(page: PageId, operations: readonly Operation[]): PageBlockTree {
+    const tree = new PageBlockTree(page);
+    for (const operation of operations) {
+      tree.#replica.apply(operation);
+      if (operation.type === 'insertBlock' && operation.content.type === 'pageBlock') {
+        tree.#pageBlocks.set(idKey(operation.id), { blockId: operation.id, subPage: operation.content.subPage });
+      }
+    }
+    return tree;
   }
 
   /** The blocks shown in the page, from the top down, each with its content, its text and the blocks under it. */

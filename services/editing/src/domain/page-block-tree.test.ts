@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { keyBetween, PROTOCOL_VERSION, Replica, type BlockContent, type Id, type Operation, type ShownBlock, type TreePlace } from '@gotion/crdt';
-import { PageBlockTree, PageBlockTreeError, type BlockEvent } from './page-block-tree.ts';
+import { compact, PageBlockTree, PageBlockTreeError, type BlockEvent } from './page-block-tree.ts';
 
 const version = PROTOCOL_VERSION;
 const TEXT: BlockContent = { type: 'text' };
@@ -59,6 +59,11 @@ class Author {
   join(block: Id, after: Id): Operation {
     const at = this.replica.positionAfter(after);
     return this.#make((id) => ({ type: 'joinBlock', version, id, block, at }));
+  }
+
+  bold(first: Id, last: Id): Operation {
+    const { start, end } = this.replica.anchors('bold', first, last);
+    return this.#make((id) => ({ type: 'setMark', version, id, mark: 'bold', applied: true, start, end }));
   }
 
   #make<T extends Operation>(build: (id: Id) => T): T {
@@ -428,5 +433,89 @@ describe('Page Block Tree, the events it derives from the effect of an operation
     assert.deepEqual(p.tree.pageBlocks(), [{ blockId: kept.id, subPage: SUB }]);
     assert.deepEqual(p.tree.deletedPageBlocks(), [{ blockId: gone.id, subPage: OTHER_SUB }]);
     assert.deepEqual(p.tree.delete(), { pageId: PAGE, pageBlocks: [{ blockId: kept.id, subPage: SUB }] });
+  });
+});
+
+describe('Page Block Tree, restored from a snapshot', () => {
+  test('compacting operations joins an insertion of text to the one its replica typed before it, when it starts right after its last character', () => {
+    const alice = new Author(1);
+    const bob = new Author(2);
+    const block = alice.insertBlock(null, { parent: null, key: 'a0' });
+    const ab = alice.type(block.id, 'ab');
+    bob.receive(block, ab);
+    const x = bob.type({ replica: 1, counter: ab.id.counter + 1 }, 'x');
+    const c = alice.type({ replica: 1, counter: ab.id.counter + 1 }, 'c');
+    alice.receive(x);
+    const y = alice.type(x.id, 'y');
+    const start = alice.type(block.id, 'z');
+
+    assert.deepEqual(compact([block, ab, x, c, y, start]), [block, { ...ab, text: 'abc' }, x, y, start]);
+  });
+
+  test('a tree restored from the compacted operations of its log shows the same page, holds the same page blocks, deleted ones included, and takes each next operation as the tree of the log does', () => {
+    const tree = new PageBlockTree(PAGE);
+    const alice = new Author(1);
+    const bob = new Author(2);
+    const log: Operation[] = [];
+    const accept = (...operations: Operation[]) => {
+      for (const operation of operations) {
+        tree.apply(operation);
+        log.push(operation);
+        alice.receive(operation);
+        bob.receive(operation);
+      }
+    };
+    // One character per operation, as a client sends what is typed; returns the last one.
+    const typed = (author: Author, after: Id, text: string): Id => {
+      for (const character of text) {
+        const operation = author.type(after, character);
+        accept(operation);
+        after = operation.id;
+      }
+      return after;
+    };
+    const red = alice.insertBlock(null, { parent: null, key: 'a0' });
+    accept(red);
+    const redEnd = typed(alice, red.id, 'red');
+    const green = alice.insertBlock(redEnd, { parent: null, key: 'a1' });
+    accept(green);
+    const greenEnd = typed(alice, green.id, 'green');
+    const blue = bob.insertBlock(greenEnd, { parent: null, key: 'a2' });
+    accept(blue);
+    const blueEnd = typed(bob, blue.id, 'blue');
+    const kept = bob.insertBlock(blueEnd, { parent: null, key: 'a3' }, pageBlock(SUB));
+    const gone = alice.insertBlock(greenEnd, { parent: green.id, key: 'a0' }, pageBlock(OTHER_SUB));
+    accept(kept, gone);
+    // Bob types in green while edits of Alice are on their way.
+    const late = bob.type(greenEnd, '!');
+    accept(alice.update(green.id, { type: 'heading', level: 1 }), alice.bold({ replica: 1, counter: red.id.counter + 1 }, redEnd), alice.erase(greenEnd));
+    accept(late, alice.deleteBlock(gone.id), bob.move(kept.id, { parent: null, key: keyBetween(null, 'a0') }), bob.join(blue.id, late.id));
+
+    const restored = PageBlockTree.restore(PAGE, compact(log));
+
+    assert.ok(compact(log).length < log.length);
+    assert.deepEqual(restored.blocks(), tree.blocks());
+    assert.deepEqual(restored.pageBlocks(), tree.pageBlocks());
+    assert.deepEqual(restored.deletedPageBlocks(), tree.deletedPageBlocks());
+    const take = (operation: Operation) => {
+      const outcome = (taking: PageBlockTree) => {
+        try {
+          return taking.apply(operation);
+        } catch (error) {
+          if (error instanceof PageBlockTreeError) return 'refused';
+          throw error;
+        }
+      };
+      assert.deepEqual(outcome(restored), outcome(tree));
+      assert.deepEqual(restored.blocks(), tree.blocks());
+    };
+    const nest = alice.move(red.id, { parent: green.id, key: 'a1' });
+    const cycle = bob.move(green.id, { parent: red.id, key: 'a0' });
+    take(alice.insertBlock(redEnd, { parent: null, key: 'a5' }, pageBlock(OTHER_SUB)));
+    take(alice.update(gone.id, TEXT));
+    take(alice.type(redEnd, 's'));
+    take(nest);
+    take(cycle);
+    take(alice.deleteBlock(green.id));
   });
 });
