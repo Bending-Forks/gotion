@@ -59,11 +59,12 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
     // Readiness requires Kafka, because an event Editing cannot publish is lost (Observability). Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
     reachable: () => admin.listTopics({ timeout: 2000 }),
     // Publishes an event in a new envelope, keyed by the PageId of its page in lower case so that the events of one page stay in one partition, and resolves once Kafka has acknowledged it.
-    publish({ type, data }: EditingEvent): Promise<void> {
+    publish(event: EditingEvent): Promise<void> {
+      const { type, data } = event;
       // A consumer skips an envelope whose aggregateId is not a UUID, so the event would be lost after its acknowledgement.
       if (!UUID.test(data.pageId)) return Promise.reject(new Error(`the PageId of ${type} is not a UUID: ${data.pageId}`));
-      const page = data.pageId.toLowerCase();
-      const envelope: EventEnvelope = { eventId: crypto.randomUUID(), type, version: 1, aggregateId: page, occurredAt: new Date().toISOString(), data };
+      const envelope = envelopeOf(event);
+      const page = envelope.aggregateId;
       const message = { key: page, value: JSON.stringify(envelope) };
       // An event of a page waits for the one before it, so a retry below never lets a later event of the page pass it.
       const sent = (queues.get(page) ?? Promise.resolve()).then(async () => {
@@ -89,6 +90,9 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
     },
   };
 }
+
+// An event of Editing in a new envelope, whose aggregate is the page, its PageId in lower case.
+export const envelopeOf = ({ type, data }: EditingEvent): EventEnvelope => ({ eventId: crypto.randomUUID(), type, version: 1, aggregateId: data.pageId.toLowerCase(), occurredAt: new Date().toISOString(), data });
 
 // The events the sessions publish, once their operation is in the session log: Page Deleted of the sub-page of a deleted page block, which resolves once Kafka has acknowledged it, and Block Deleted, for Discussion, which nothing waits for, since the producer tries a send again until Kafka acknowledges it.
 export function sessionPublisher(publish: (event: EditingEvent) => Promise<void>, log: FastifyBaseLogger): SessionPublisher {
@@ -218,7 +222,7 @@ async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promis
 }
 
 // The date-time of RFC 3339 that the envelope requires: Date.parse alone also reads a date with no time, or a bare number.
-const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
+export const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
 
 // The fields of the envelope the consumer relies on before a handler reads the data it knows. The identifiers are UUIDs, in lower case as the Go chassis reads them, so an event has one identifier whatever case it was written in.
 function decode(value: Buffer | null): EventEnvelope | undefined {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import Fastify from 'fastify';
 import { Pool } from 'pg';
+import { examples } from '../contract-fixture.ts';
 import { createMigratedDatabase } from '../database-fixture.ts';
 import type { EventEnvelope } from '../events/envelope.ts';
 import { applied, createTestKafka, eventually, testEvent } from '../kafka-fixture.ts';
@@ -56,6 +57,18 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     await eventually(`${events.at(-1)!.type} is applied`, () => applied(pool!, events.at(-1)!));
   };
   const access = (user: string, workspace: string) => createAccessCopy(pool!).get(user, workspace);
+
+  test('the events Editing expects of Membership, in its api/contracts/editing/, give the access of a role and take it', async () => {
+    const accessOf: Record<string, string> = { Admin: 'change', Editor: 'change', Viewer: 'read' };
+    for (const { event: example } of examples('membership/api/contracts/editing/*.json').filter((e) => e.event)) {
+      const { workspaceId, userId, role } = example!.data as { workspaceId: string; userId?: string; role?: string };
+      // An event that takes the access takes it from a member who has one.
+      const member = userId ?? crypto.randomUUID();
+      if (!role) await publish(event('MemberJoined', { workspaceId, userId: member, role: 'Editor' }));
+      await publish(example!);
+      assert.equal(await access(member, workspaceId), role && accessOf[role], example!.type);
+    }
+  });
 
   test('turns the role of a member into an access, and follows its changes', async () => {
     const [workspace, admin, editor, viewer] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];

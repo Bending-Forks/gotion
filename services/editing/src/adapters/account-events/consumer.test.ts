@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import Fastify from 'fastify';
 import { Pool } from 'pg';
+import { examples } from '../contract-fixture.ts';
 import { createMigratedDatabase } from '../database-fixture.ts';
 import type { EventEnvelope } from '../events/envelope.ts';
 import { applied, createTestKafka, eventually, testEvent } from '../kafka-fixture.ts';
@@ -70,6 +71,19 @@ describe('the consumer of the events of Account', { skip: (!brokers || !server) 
 
     assert.equal(await applied(pool!, broken), false);
     assert.equal((await rootPages(workspace)).length, 1);
+  });
+
+  test('the events Editing expects of Account, in its api/contracts/editing/, create the root page of the workspace, then delete it', async () => {
+    const { WorkspaceCreated: created, WorkspaceDeleted: deleted } = Object.fromEntries(examples('account/api/contracts/editing/*.json').map(({ event }) => [event!.type, event!]));
+    const workspace = String(created!.data.workspaceId);
+    await send(created!);
+    await eventually('Workspace Created is applied', async () => applied(pool!, created!));
+    assert.equal((await rootPages(workspace)).length, 1);
+
+    assert.equal(deleted!.data.workspaceId, workspace);
+    await send(deleted!);
+    await eventually('Workspace Deleted is applied', async () => applied(pool!, deleted!));
+    assert.deepEqual(await rootPages(workspace), []);
   });
 
   test('Workspace Deleted removes the root page and publishes Page Deleted for it', async () => {
