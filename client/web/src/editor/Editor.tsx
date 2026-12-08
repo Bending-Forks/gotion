@@ -24,14 +24,28 @@ export function slashMenuItems(editor: Editor): DefaultReactSuggestionItem[] {
 }
 
 /**
- * Takes to `submit` the operations of a change with the time of the input of the user on `element` that made it, if one
- * did, on the clock of the session, so the session times its render and its ack from the keystroke. A change no input
- * made, such as a drag of a block, goes without a time.
+ * Takes to `submit` the operations of a change with the time of the character the user typed on `element` that made it,
+ * if one did, on the clock of the session, so the session times its render and its ack from the keystroke. Any other
+ * change, such as a paste, a deletion or a drag of a block, goes without a time, and so does a character that made no
+ * change before the next frame.
  */
-export function timedInput(element: HTMLElement, submit: (operations: Operation[], typedAt?: number) => void, now = () => performance.now()) {
+export function timedInput(
+  element: HTMLElement,
+  submit: (operations: Operation[], typedAt?: number) => void,
+  { now = () => performance.now(), frame = (then: () => void) => requestAnimationFrame(then) } = {},
+) {
   let typedAt: number | undefined
-  const typed = () => {
-    typedAt = now()
+  const typed = (event: Event) => {
+    if ((event as InputEvent).inputType !== 'insertText') {
+      return
+    }
+    const at = now()
+    typedAt = at
+    frame(() => {
+      if (typedAt === at) {
+        typedAt = undefined
+      }
+    })
   }
   element.addEventListener('beforeinput', typed, true)
   return {

@@ -531,8 +531,8 @@ test('leaving sends Leave session and lets Editing close the connection, which i
   expect(last().sent).toEqual([])
 })
 
-/** A session on a clock the test moves, whose renders happen at once, and the measures it took, in milliseconds. */
-function measured() {
+/** A session on a clock the test moves, whose renders happen at once unless `rendered` says otherwise, and the measures it took, in milliseconds. */
+function measured({ rendered = (then: () => void) => then(), openedAt }: { rendered?: (then: () => void) => void; openedAt?: number } = {}) {
   let clock = 1000
   const measures: [string, number][] = []
   const session = new Session(URL, {
@@ -543,7 +543,8 @@ function measured() {
     },
     random: () => random,
     now: () => clock,
-    rendered: (then) => then(),
+    rendered,
+    openedAt,
     measure: (measure, seconds) => measures.push([measure, Math.round(seconds * 1000)]),
   })
   return { session, measures, wait: (ms: number) => (clock += ms), now: () => clock }
@@ -562,7 +563,16 @@ test('the page accepts input once the view of the first join is attached, timed 
   expect(measures).toHaveLength(1)
 })
 
-test('a keystroke is timed to its render and to the arrival of its ack, an operation not typed only to its ack', () => {
+test('the page accepts input timed from when the user opened it, when the page says so', () => {
+  const { session, measures, wait } = measured({ openedAt: 700 })
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  wait(5)
+  view(session)
+  expect(measures).toEqual([['interactive', 305]])
+})
+
+test('a keystroke is timed to its render and to the arrival of the ack of the last operation of its change, a change not typed not at all', () => {
   const { session, measures, wait, now } = measured()
   last().open()
   last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
@@ -571,16 +581,19 @@ test('a keystroke is timed to its render and to the arrival of its ack, an opera
   const typedAt = now()
   wait(8)
   const typed: InsertBlock = { type: 'insertBlock', version, id: { replica: 2, counter: 1 }, at: replica.positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } }
+  const char: InsertText = { type: 'insertText', version, id: { replica: 2, counter: 3 }, at: replica.positionAfter(null), text: 'x' }
   replica.apply(typed)
-  handle.submit([typed], typedAt)
-  wait(30)
+  handle.submit([typed, char], typedAt)
+  wait(20)
   last().receive({ type: 'ack', id: typed.id, seq: 1 })
+  wait(10)
+  last().receive({ type: 'ack', id: char.id, seq: 3 })
   const pasted: InsertText = { type: 'insertText', version, id: { replica: 2, counter: 2 }, at: replica.positionAfter(typed.id), text: 'a' }
   replica.apply(pasted)
   handle.submit([pasted])
   wait(20)
-  last().receive({ type: 'ack', id: pasted.id, seq: 2 })
-  expect(measures).toEqual([['render', 8], ['ack', 38], ['ack', 20]])
+  last().receive({ type: 'ack', id: pasted.id, seq: 4 })
+  expect(measures).toEqual([['render', 8], ['ack', 38]])
 })
 
 test('the operation of another collaborator is timed from its arrival to its render, plus the last round trip', () => {
@@ -614,4 +627,36 @@ test('nothing is measured for the operations that came while no view was attache
   last().receive({ type: 'refused', ids: [refused.id], reason: 'invalid' })
   last().receive({ type: 'ack', id: refused.id, seq: 2 })
   expect(measures).toEqual([])
+})
+
+test('a keystroke whose change is taken back before the next frame is not timed to its render', () => {
+  const frames: (() => void)[] = []
+  const { session, measures } = measured({ rendered: (then) => frames.push(then) })
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const { handle, replica } = view(session)
+  frames.splice(0)
+  const typed: InsertBlock = { type: 'insertBlock', version, id: { replica: 2, counter: 1 }, at: replica.positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } }
+  replica.apply(typed)
+  handle.submit([typed], 1000)
+  last().receive({ type: 'refused', ids: [typed.id], reason: 'invalid' })
+  frames.splice(0).forEach((then) => then())
+  expect(measures).toEqual([])
+})
+
+test('the relays a resumed rejoin catches up on are not timed to their render, those after them are', () => {
+  const { session, measures } = measured()
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const v = view(session)
+  last().drop()
+  vi.advanceTimersByTime(500)
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 1 })
+  measures.length = 0
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+  expect(measures).toEqual([])
+  last().receive({ type: 'relayed', seq: 2, operation: theirs(2) })
+  expect(measures.map(([measure]) => measure)).toEqual(['remoteRender'])
+  expect(v.received).toEqual([theirs(1), theirs(2)])
 })

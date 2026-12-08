@@ -83,23 +83,42 @@ export type SessionOptions = {
   measure?: (measure: ClientMeasure, seconds: number) => void
   /** The clock of the measures, in milliseconds: `performance.now`, the one the editor stamps a keystroke with. */
   now?: () => number
+  /** When the user opened the page, on that clock, which `interactive` is timed from: by default, when the session starts. */
+  openedAt?: number
   /** Calls `then` once what the view shows now is on the screen: at the next frame of the browser. */
   rendered?: (then: () => void) => void
 }
 
-// A tab in the background draws nothing, and would time how long it stayed there, so it measures nothing
+// The session also runs on Node.js, in a test of Editing, with neither
+const browser = globalThis as {
+  document?: { hidden: boolean; addEventListener(type: 'visibilitychange', listener: () => void): void }
+  requestAnimationFrame?: (callback: () => void) => number
+}
+/** How many times the tab went to the background. */
+let hidden = 0
+browser.document?.addEventListener('visibilitychange', () => {
+  if (browser.document!.hidden) {
+    hidden++
+  }
+})
+
+// A tab in the background draws nothing, and would time how long it stayed there, so it measures nothing, also when it
+// goes there before the frame
 const nextFrame = (then: () => void) => {
-  // The session also runs on Node.js, in a test of Editing, with neither
-  const browser = globalThis as { document?: { hidden: boolean }; requestAnimationFrame?: (callback: () => void) => number }
   if (browser.document?.hidden) {
     return
   }
+  const before = hidden
+  const frame = () => before === hidden && then()
   if (browser.requestAnimationFrame) {
-    browser.requestAnimationFrame(() => then())
+    browser.requestAnimationFrame(frame)
   } else {
-    setTimeout(then, 0)
+    setTimeout(frame, 0)
   }
 }
+
+/** A change the user typed: when, and its last operation, whose ack times it; withdrawn when Editing refused it. */
+type Typed = { readonly at: number; readonly last: string; withdrawn: boolean }
 
 const same = (a: Id, b: Id) => a.replica === b.replica && a.counter === b.counter
 
@@ -112,11 +131,11 @@ export class Session {
   readonly #measure: (measure: ClientMeasure, seconds: number) => void
   readonly #now: () => number
   readonly #rendered: (then: () => void) => void
-  /** When the session started, which the first attached view times as the page accepting input. */
+  /** When the user opened the page, which the first attached view times as the page accepting input. */
   readonly #openedAt: number
   #interactive = false
-  /** When the user made each operation without an ack, and when it went on this connection, by `idKey`. */
-  readonly #madeAt = new Map<string, number>()
+  /** The typed change of each operation without an ack, and when the operation went on this connection, by `idKey`. */
+  readonly #typed = new Map<string, Typed>()
   readonly #sentAt = new Map<string, number>()
   /** When Join session went on this connection. */
   #joinSentAt = 0
@@ -159,7 +178,7 @@ export class Session {
     this.#measure = options.measure ?? (() => {})
     this.#now = options.now ?? (() => performance.now())
     this.#rendered = options.rendered ?? nextFrame
-    this.#openedAt = this.#now()
+    this.#openedAt = options.openedAt ?? this.#now()
     this.#open()
   }
 
@@ -191,12 +210,12 @@ export class Session {
     return {
       submit: (operations, typedAt) => {
         if (this.#view === view) {
-          const madeAt = typedAt ?? this.#now()
-          for (const operation of operations) {
-            this.#madeAt.set(idKey(operation.id), madeAt)
-          }
-          if (typedAt !== undefined) {
-            this.#rendered(() => this.#measured('render', typedAt))
+          if (typedAt !== undefined && operations.length > 0) {
+            const typed: Typed = { at: typedAt, last: idKey(operations.at(-1)!.id), withdrawn: false }
+            for (const operation of operations) {
+              this.#typed.set(idKey(operation.id), typed)
+            }
+            this.#rendered(() => typed.withdrawn || this.#measured('render', typedAt))
           }
           this.#submit(operations)
         }
@@ -308,7 +327,7 @@ export class Session {
         this.#seq = message.seq
         this.#catchUp = 0
         this.#pending = []
-        this.#madeAt.clear()
+        this.#typed.clear()
         this.#unsent = []
         this.#waiting = []
         this.#view = null
@@ -322,9 +341,9 @@ export class Session {
         if (sentAt !== undefined) {
           this.#roundTrip = this.#now() - sentAt
         }
-        const madeAt = this.#madeAt.get(key)
-        if (madeAt !== undefined) {
-          this.#measured('ack', madeAt)
+        const typed = this.#typed.get(key)
+        if (typed?.last === key) {
+          this.#measured('ack', typed.at)
         }
         this.#settle([message.id])
         return
@@ -338,10 +357,13 @@ export class Session {
         } else if (this.#view === null) {
           this.#waiting.push(operation)
         } else {
-          // On one clock: from its arrival to its render, plus the last round trip, which covers the way from Editing
+          // On one clock: from its arrival to its render, plus the last round trip, which covers the way from Editing; the
+          // relays a resumed rejoin catches up on are old
           const arrivedAt = this.#now() - this.#roundTrip
           this.#view.receive([operation])
-          this.#rendered(() => this.#measured('remoteRender', arrivedAt))
+          if (message.seq > this.#catchUp) {
+            this.#rendered(() => this.#measured('remoteRender', arrivedAt))
+          }
         }
         this.#pump()
         return
@@ -407,7 +429,7 @@ export class Session {
     }
     const done = (operation: Operation) => ids.some((id) => same(id, operation.id))
     for (const id of ids) {
-      this.#madeAt.delete(idKey(id))
+      this.#typed.delete(idKey(id))
       this.#sentAt.delete(idKey(id))
     }
     this.#sent -= this.#pending.slice(0, this.#sent).filter(done).length
@@ -427,6 +449,12 @@ export class Session {
     // Those Editing refuses later on their own, as they build on one it refused, are no longer there
     if (taken.length === 0) {
       return
+    }
+    for (const operation of taken) {
+      const typed = this.#typed.get(idKey(operation.id))
+      if (typed !== undefined) {
+        typed.withdrawn = true
+      }
     }
     this.#settle(taken.map((operation) => operation.id))
     if (this.#view === null) {

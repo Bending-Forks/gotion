@@ -48,17 +48,24 @@ test('a block in the editor carries only the fields of its type, as the CRDT doe
   ])
 })
 
-test('a change takes the time of the input that made it, once, and a change without an input goes without a time', () => {
+test('a change takes the time of the character typed that made it, once; a change without one, or after the next frame, goes without a time', () => {
   const element = document.createElement('div')
   const submitted: (number | undefined)[] = []
+  const frames: (() => void)[] = []
   let clock = 100
-  const timed = timedInput(element, (_, typedAt) => submitted.push(typedAt), () => clock)
-  element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true }))
+  const timed = timedInput(element, (_, typedAt) => submitted.push(typedAt), { now: () => clock, frame: (then) => frames.push(then) })
+  const input = (inputType: string) => element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType }))
+  input('insertText')
   clock = 108
   timed.submit([])
   timed.submit([])
-  timed.stop()
-  element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true }))
+  input('insertFromPaste')
   timed.submit([])
-  expect(submitted).toEqual([100, undefined, undefined])
+  input('insertText')
+  frames.splice(0).forEach((then) => then())
+  timed.submit([])
+  timed.stop()
+  input('insertText')
+  timed.submit([])
+  expect(submitted).toEqual([100, undefined, undefined, undefined, undefined])
 })
