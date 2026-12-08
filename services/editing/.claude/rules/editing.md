@@ -36,7 +36,7 @@
 
 - `src/adapters/kafka.ts` has the producer, which publishes Page Deleted and Block Deleted, and the consumers, which apply each event once.
 
-- The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover, the measures of the client and `GET /internal/v1/pages/{pageId}/workspace` for Discussion.
+- The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover, the measures of the client and `GET /internal/v1/pages/{pageId}/workspace` for Discussion (`src/app/page-workspace.ts`).
 
 - Missing: the route of the page tree of a workspace.
 
