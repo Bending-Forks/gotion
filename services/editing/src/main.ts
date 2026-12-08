@@ -72,7 +72,8 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.
 await migrate(config.databaseUrl, fileURLToPath(new URL('../migrations', import.meta.url)), app.log);
 // Listening before Kafka is connected keeps liveness free of Kafka; readiness answers that Kafka is down until it is.
 await app.listen({ host: '0.0.0.0', port: config.port });
+await kafka.connect();
+// The replay deletes the sub-pages a stop left behind, which publishes Page Deleted: it ends with the producer connected, before readiness and the consumers.
 await sessions.replay();
 replayed = true;
-await kafka.connect();
 await Promise.all([accountEvents.run(), membershipEvents.run()]);

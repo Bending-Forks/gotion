@@ -111,8 +111,10 @@ class OpenPage implements Collaborators {
   queue: Promise<void> = Promise.resolve();
   /** The commands queued that have not started yet. */
   queued = 0;
-  /** A command that takes the page from memory is queued: one at a time, or each would wait for the other. */
-  leaving = false;
+  /** The page is leaving memory: its snapshot is being written, then a command in its queue takes it out. One at a time, or each would wait for the other. */
+  leaving: Promise<void> | undefined;
+  /** The deletions of sub-pages that the last replay started. */
+  repairs: Promise<void> = Promise.resolve();
   waiting = 0;
   discarded = false;
 
@@ -193,8 +195,8 @@ export class EditingSessions {
    * as when Editing stopped while it was edited, or while sub-pages of its were being deleted, is
    * replayed from that snapshot, which then takes the rest of its
    * log, and the sub-pages its page blocks miss, or still hold once deleted, are created and
-   * deleted. Resolves once every page is replayed; a page whose replay fails is left to its next
-   * join.
+   * deleted. Resolves once every page is replayed and its sub-pages created and deleted, which
+   * needs Kafka; a page whose replay fails is left to its next join.
    */
   async replay(): Promise<void> {
     for (const id of await this.#ports.snapshots.behind()) {
@@ -204,8 +206,10 @@ export class EditingSessions {
       // A deleted page keeps its log, and nobody opens it again.
       if (!page) continue;
       const open = this.#opened(page);
-      open.leaving = true;
-      await this.#enqueue(open, () => this.#evict(open));
+      // The replay runs in the queue of the page; the deletions it starts, which wait for Kafka, end before the page leaves.
+      await this.#enqueue(open, async () => {});
+      await open.repairs;
+      await this.#left(open);
     }
   }
 
@@ -239,7 +243,7 @@ export class EditingSessions {
           resolve(await this.#join(open, connection, user, rejoin, joining));
         } finally {
           resolve(undefined);
-          this.#left(open);
+          void this.#left(open);
         }
       });
       return await promise;
@@ -309,7 +313,7 @@ export class EditingSessions {
     }
     for (const [open, present] of before) {
       this.#present(open, present);
-      this.#left(open);
+      void this.#left(open);
     }
   }
 
@@ -360,7 +364,7 @@ export class EditingSessions {
     // ponytail: one lookup per page block, deleted ones included, each time a page opens; one query of the sub-pages of the page, on an index of the parent, if pages come to hold many page blocks.
     for (const { subPage } of tree.pageBlocks()) await createSubPage(this.#ports.pages, open.page, subPage);
     // The log does not tell from which seq each was deleted: no snapshot goes further until they are gone.
-    this.#deleteSubPages(
+    open.repairs = this.#deleteSubPages(
       open,
       snapshot.seq + 1,
       Array.from(tree.deletedPageBlocks(), ({ subPage }) => subPage),
@@ -515,23 +519,26 @@ export class EditingSessions {
    */
   #deleted(open: OpenPage, seq: Seq, events: readonly BlockDeleted[]): void {
     for (const event of events) this.#ports.publisher.blockDeleted(event);
-    this.#deleteSubPages(open, seq, new Set(events.flatMap((event) => event.pageBlocks.map((pageBlock) => pageBlock.subPage))));
+    void this.#deleteSubPages(open, seq, new Set(events.flatMap((event) => event.pageBlocks.map((pageBlock) => pageBlock.subPage))));
   }
 
   /**
    * Deletes sub-pages of the page outside its queue. Until they are gone no snapshot of the page
    * reaches `seq`, so a stop leaves the page behind its log and the replay at start deletes them; a
-   * page whose deletions are under way stays in memory, and leaves it after them.
+   * page whose deletions are under way stays in memory, and leaves it after them. Resolves once
+   * they are done, or stopped by `close`.
    */
-  #deleteSubPages(open: OpenPage, seq: Seq, subPages: Iterable<PageId>): void {
+  #deleteSubPages(open: OpenPage, seq: Seq, subPages: Iterable<PageId>): Promise<void> {
     const deleted = [...subPages];
-    if (deleted.length === 0) return;
+    if (deleted.length === 0) return Promise.resolve();
     open.deleting.push(seq);
-    void Promise.all(deleted.map((subPage) => this.#deleteSubPage(subPage))).then(() => {
+    return Promise.all(deleted.map((subPage) => this.#deleteSubPage(subPage))).then(() => {
       // Stopped by `close`, the deletions are left to the replay at start.
       if (this.#closed) return;
       open.deleting.splice(open.deleting.indexOf(seq), 1);
-      this.#left(open);
+      // The operations the deletions held out of the snapshot go into it now, if there are enough of them, or as the page leaves memory.
+      if (open.unsnapshotted.length >= this.#ports.snapshotEvery) void this.#snapshot(open);
+      void this.#left(open);
     });
   }
 
@@ -556,7 +563,7 @@ export class EditingSessions {
     open.connections.delete(replica);
     open.session.leave(replica);
     this.#present(open, present);
-    this.#left(open);
+    void this.#left(open);
   }
 
   /** Ends the session for a connection at once: none of its operations still in the queue runs. */
@@ -566,30 +573,34 @@ export class EditingSessions {
     open.session.leave(replica);
     connection.close(reason);
     this.#present(open, present);
-    this.#left(open);
-  }
-
-  /** A page that nobody has open any more leaves the memory, after the commands queued before. */
-  #left(open: OpenPage): void {
-    if (open.connections.size > 0 || open.discarded || open.leaving) return;
-    open.leaving = true;
-    void this.#enqueue(open, () => this.#evict(open));
+    void this.#left(open);
   }
 
   /**
-   * Writes the operations of the log after the snapshot into it, then takes the page from memory if
-   * nobody has opened it meanwhile and no command waits behind: its next join replays only what
-   * comes after the snapshot. A snapshot that fails, or sub-pages still being deleted, keep the page.
+   * A page that nobody has open any more leaves memory: its snapshot takes the rest of its log,
+   * beside its queue, so a join meanwhile finds the page as it is, and then a command in the queue
+   * takes the page out, after the commands queued before. Resolves once that command has run.
+   */
+  #left(open: OpenPage): Promise<void> {
+    if (open.connections.size > 0 || open.discarded) return Promise.resolve();
+    open.leaving ??= this.#snapshot(open).then(() => this.#enqueue(open, () => this.#evict(open)));
+    return open.leaving;
+  }
+
+  /**
+   * Takes the page from memory if nobody has opened it meanwhile, no command waits behind and the
+   * snapshot holds the whole log: its next join replays only what comes after the snapshot. A
+   * snapshot that failed, or sub-pages still being deleted, keep the page.
    */
   async #evict(open: OpenPage): Promise<void> {
-    open.leaving = false;
-    if (open.connections.size > 0 || open.discarded) return;
-    if (open.queued === 0) await this.#snapshot(open);
+    open.leaving = undefined;
     if (open.connections.size > 0 || open.discarded) return;
     // Commands queued meanwhile go first, such as an operation whose connection closed while it waited for its role: the page leaves after them.
-    if (open.queued > 0) return this.#left(open);
-    if (open.unsnapshotted.length > 0) return;
-    if (this.#open.get(open.session.page) === open) this.#open.delete(open.session.page);
+    if (open.queued > 0) {
+      void this.#left(open);
+      return;
+    }
+    if (open.unsnapshotted.length === 0 && this.#open.get(open.session.page) === open) this.#open.delete(open.session.page);
   }
 
   /**

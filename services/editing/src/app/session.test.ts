@@ -996,12 +996,16 @@ describe('Snapshots and the replay at start', () => {
     );
   });
 
-  test('restarted after the append of a page block whose reply was lost, Editing creates its sub-page at start', async () => {
-    const { sessions, control, pageList } = memoryPorts();
+  test('restarted after the append of a page block whose reply was lost, Editing creates its sub-page at start, from the snapshot and the log after it', async () => {
+    const { ports, sessions, control, pageList, reads, stored } = memoryPorts();
+    ports.snapshotEvery = 1;
     const session = sessions();
     const alice = await joined(session, ALICE);
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    assert.equal(stored.get(PAGE)?.seq, 1);
     control.lostReply = true;
-    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await alice.participant.submit(pageBlock(1, 2, SUB));
     await settled();
     session.close();
     assert.deepEqual(
@@ -1010,12 +1014,15 @@ describe('Snapshots and the replay at start', () => {
     );
 
     control.lostReply = false;
+    reads.length = 0;
     await sessions().replay();
 
+    assert.deepEqual(reads, [1], 'the replay reads the log after the snapshot');
     assert.deepEqual(
       pageList.map((page) => page.id),
       [PAGE, SUB],
     );
+    assert.equal(stored.get(PAGE)?.seq, 2);
   });
 
   test('a snapshot that was written but whose reply was lost counts as written, so the next ones go on from it and the page still leaves the memory', async () => {
@@ -1104,6 +1111,88 @@ describe('Snapshots and the replay at start', () => {
     assert.equal(instanceOf('foobar', 2 ** 32), 0xbf9cf968);
     assert.equal(instanceOf('FooBar', 2 ** 32), 0xbf9cf968);
     assert.equal(instanceOf(PAGE, 1), 0);
+  });
+
+  test('the replay at start ends once the deletions of sub-pages it started are done, Page Deleted published included', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { ports, sessions, control, pageList } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await settled();
+    control.pagesDown = true;
+    await alice.participant.submit(deleteBlock(1, 2, { replica: 1, counter: 1 }));
+    await settled();
+    session.close();
+    t.mock.timers.tick(1000);
+    await settled();
+    control.pagesDown = false;
+    const publish = ports.publisher.pageDeleted;
+    let published: (() => void) | undefined;
+    ports.publisher.pageDeleted = async (event) => {
+      await new Promise<void>((resolve) => (published = resolve));
+      return publish(event);
+    };
+
+    let replayed = false;
+    const replaying = sessions()
+      .replay()
+      .then(() => (replayed = true));
+    await settled();
+    assert.equal(replayed, false, 'Page Deleted of the sub-page is not published yet');
+    published!();
+    await replaying;
+
+    assert.deepEqual(
+      pageList.map((page) => page.id),
+      [PAGE],
+    );
+  });
+
+  test('a join is not held up by the snapshot written as the page leaves memory', async () => {
+    const { sessions, control, stored, reads } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    control.holdSnapshots = true;
+    await alice.participant.leave();
+    await settled();
+
+    const bob = await joined(session, BOB);
+
+    assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(1, 1)] }]);
+    control.holdSnapshots = false;
+    control.release();
+    await settled();
+    assert.equal(stored.get(PAGE)?.seq, 1);
+    reads.length = 0;
+    await joined(session, VIEWER);
+    assert.deepEqual(reads, [0], 'the page stays in memory while Bob has it open: the join reads the log, with no replay');
+  });
+
+  test('the operations a deletion of sub-pages held out of the snapshot go into it once the deletion ends, while the page stays open', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { ports, sessions, control, stored } = memoryPorts();
+    ports.snapshotEvery = 2;
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await settled();
+    control.pagesDown = true;
+    await alice.participant.submit(deleteBlock(1, 2, { replica: 1, counter: 1 }));
+    await alice.participant.submit(block(1, 3));
+    await alice.participant.submit(text(1, 4, { replica: 1, counter: 3 }, 'a'));
+    await alice.participant.submit(text(1, 5, { replica: 1, counter: 4 }, 'b'));
+    await settled();
+    assert.equal(stored.get(PAGE)?.seq, 1);
+
+    control.pagesDown = false;
+    t.mock.timers.tick(1000);
+    await settled();
+    await settled();
+
+    assert.equal(stored.get(PAGE)?.seq, 5);
   });
 
   test('the replay at start passes over a page that no longer exists, whose log stays', async () => {
