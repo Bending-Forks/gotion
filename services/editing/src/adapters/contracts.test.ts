@@ -6,13 +6,23 @@ import { envelopeOf, sessionPublisher, type EditingEvent } from './kafka.ts';
 
 const page = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 
-test('an example is in a message that holds its fields, with its values, any identity and any time', () => {
-  const example = { eventId: page, occurredAt: '2026-12-01T09:30:00Z', data: { role: 'Editor', ids: [{ n: 1 }] } };
-  const message = (data: unknown, eventId = '0B9A6C1E-6F0D-4C7A-9A43-2F1D5E8B7C10') => ({ eventId, occurredAt: '2026-12-08T10:00:00.123+01:00', extra: true, data });
-  assert.deepEqual(mismatches(example, message({ role: 'Editor', ids: [{ n: 1, m: 2 }] })), []);
-  assert.deepEqual(mismatches(example, message({ newRole: 'Editor', ids: [{ n: 1 }] })), ['/data/role: missing']);
+test('a message contains an example with its fields and values, any time, and an identity the provider draws wherever the example repeats it', () => {
+  const [event, workspace, other, alice, bob] = ['9f8e7d6c-5b4a-4392-8170-6e5d4c3b2a19', '4d5e6f70-8192-4a3b-8c4d-5e6f708192a3', '2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f', '0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10', '5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81'];
+  const message = ({ eventId = event, aggregateId = workspace, occurredAt = '2026-12-01T09:30:00Z', workspaceId = workspace, userId = bob, role = 'Editor' as unknown, ids = [{ n: 1 }] as unknown[] } = {}) => ({ eventId, aggregateId, occurredAt, data: { workspaceId, userId, role, ids } });
+  const example = message();
+  assert.deepEqual(mismatches(example, { ...message({ eventId: other, aggregateId: '7E6D5C4B-3A29-4817-9F6E-5D4C3B2A1908', workspaceId: '7e6d5c4b-3a29-4817-9f6e-5d4c3b2a1908', userId: bob.toUpperCase(), occurredAt: '2026-12-08T10:00:00.123+01:00', ids: [{ n: 1, m: 2 }] }), extra: true }), []);
+  assert.deepEqual(mismatches(example, message({ userId: alice })), [`/data/userId: "${alice}", want "${bob}"`]);
+  assert.deepEqual(mismatches(example, message({ workspaceId: other })), [`/data/workspaceId: "${other}", want "${workspace}"`]);
+  assert.deepEqual(mismatches(example, message({ aggregateId: alice, workspaceId: alice })), [`/aggregateId: "${alice}", which the example has as another identity`, `/data/workspaceId: "${alice}", which the example has as another identity`]);
+  assert.deepEqual(mismatches(example, message({ eventId: workspace })), [`/eventId: "${workspace}", which the example has as another identity`]);
   assert.deepEqual(mismatches(example, message({ role: 'Writer', ids: [{ n: '1' }] })), ['/data/ids/0/n: "1", want 1', '/data/role: "Writer", want "Editor"']);
-  assert.deepEqual(mismatches(example, message({ role: 'Editor', ids: [] }, '7')), ['/data/ids: [], want 1 items', `/eventId: "7", want "${page}"`]);
+  assert.deepEqual(mismatches(example, message({ eventId: '7', ids: [] })), ['/data/ids: [], want 1 items', `/eventId: "7", want "${event}"`]);
+  assert.deepEqual(mismatches(example, message({ occurredAt: '2026-99-99T99:99:99Z' })), ['/occurredAt: "2026-99-99T99:99:99Z", want "2026-12-01T09:30:00Z"']);
+});
+
+test('an event of Editing with an impossible time does not validate', () => {
+  const page = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
+  assert.deepEqual(invalid({ eventId: page, type: 'PageDeleted', version: 1, aggregateId: page, occurredAt: '2026-99-99T99:99:99Z', data: { pageId: page } }), ['/occurredAt must match format "date-time"']);
 });
 
 test('every example a consumer keeps in api/contracts/ is in what Editing publishes', async (t) => {
@@ -25,7 +35,9 @@ test('every example a consumer keeps in api/contracts/ is in what Editing publis
   const envelopes: EventExample[] = published.map((e) => JSON.parse(JSON.stringify(envelopeOf(e))));
 
   for (const { name, event, query } of examples('editing/api/contracts/*/*.json')) {
-    await t.test(name, { skip: query && 'Editing does not answer the query yet' }, () => {
+    // The only query of Editing has no route yet; any other query example has nothing that answers it, and fails.
+    await t.test(name, { skip: name.endsWith('/get-page-workspace.json') && 'Editing does not answer the query of the workspace of a page yet' }, () => {
+      assert.ok(event, `Editing answers no query ${query?.request.method} ${query?.request.path}`);
       const same = envelopes.filter((e) => e.type === event!.type && e.version === event!.version);
       assert.ok(same.length > 0, `the scenario publishes no ${event!.type} of version ${event!.version}`);
       for (const e of same) assert.deepEqual(invalid(e), [], `${e.type} does not validate against its schemas`);

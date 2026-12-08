@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import Fastify from 'fastify';
 import { RolesUnavailableError } from '../app/access.ts';
-import { examples } from './contract-fixture.ts';
+import { examples, serve } from './contract-fixture.ts';
 import { createMembershipClient } from './membership.ts';
 import { createAccessLookup } from './roles.ts';
 
@@ -49,13 +49,15 @@ describe('the query to Membership', () => {
     assert.equal(await lookup().access(user, workspace), 'read');
   });
 
-  test('the answer Editing expects of Membership, in its api/contracts/editing/, gives the access of its role', async () => {
-    const query = examples('membership/api/contracts/editing/get-role.json')[0]!.query!;
-    const [, workspaceId, userId] = /^\/internal\/v1\/workspaces\/([^/]+)\/members\/([^/]+)\/role$/.exec(query.request.path)!;
-    answers = [(_req, res) => void res.writeHead(query.response.status, { 'content-type': 'application/json' }).end(JSON.stringify(query.response.body))];
-    const role = (query.response.body as { role: string }).role;
-    assert.equal(await lookup().access(userId!, workspaceId!), role === 'Viewer' ? 'read' : 'change');
-    assert.deepEqual(asked, [query.request.path]);
+  test('the answers Editing expects of Membership, in its api/contracts/editing/, give the access of the role, and none to a user who is not a member', async () => {
+    const accessOf: Record<string, string> = { Admin: 'change', Editor: 'change', Viewer: 'read' };
+    for (const { query } of examples('membership/api/contracts/editing/get-role*.json')) {
+      const [, workspaceId, userId] = /^\/internal\/v1\/workspaces\/([^/]+)\/members\/([^/]+)\/role$/.exec(query!.request.path)!;
+      answers = [serve(query!)];
+      asked = [];
+      const role = (query!.response.body as { role?: string }).role;
+      assert.equal(await lookup().access(userId!, workspaceId!), role && accessOf[role], query!.request.path);
+    }
   });
 
   test('denies a Membership that denies, and does not ask it again for that user and workspace for a while', async () => {

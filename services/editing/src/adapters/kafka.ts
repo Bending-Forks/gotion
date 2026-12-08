@@ -222,7 +222,7 @@ async function apply(pool: Pool, event: EventEnvelope, handler: Handler): Promis
 }
 
 // The date-time of RFC 3339 that the envelope requires: Date.parse alone also reads a date with no time, or a bare number.
-export const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/i;
 
 // The fields of the envelope the consumer relies on before a handler reads the data it knows. The identifiers are UUIDs, in lower case as the Go chassis reads them, so an event has one identifier whatever case it was written in.
 function decode(value: Buffer | null): EventEnvelope | undefined {
