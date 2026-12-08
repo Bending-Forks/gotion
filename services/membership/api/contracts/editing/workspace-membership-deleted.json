@@ -1,0 +1,10 @@
+{
+  "eventId": "3f72a880-b2a9-4209-90fc-6b8f95e50bf3",
+  "type": "WorkspaceMembershipDeleted",
+  "version": 1,
+  "aggregateId": "1f2e3d4c-5b6a-4789-8a0b-c1d2e3f4a5b6",
+  "occurredAt": "2026-12-01T09:30:00Z",
+  "data": {
+    "workspaceId": "1f2e3d4c-5b6a-4789-8a0b-c1d2e3f4a5b6"
+  }
+}

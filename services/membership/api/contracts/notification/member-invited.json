@@ -1,0 +1,13 @@
+{
+  "eventId": "b51da941-e686-4123-b571-4f8f36e07758",
+  "type": "MemberInvited",
+  "version": 1,
+  "aggregateId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "occurredAt": "2026-12-01T09:30:00Z",
+  "data": {
+    "workspaceId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+    "inviteeId": "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81",
+    "role": "Editor",
+    "invitedBy": "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
+  }
+}

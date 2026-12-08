@@ -1,0 +1,11 @@
+{
+  "eventId": "1825db50-8459-4613-8274-a1b33f9eade6",
+  "type": "WorkspaceCreated",
+  "version": 1,
+  "aggregateId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "occurredAt": "2026-12-01T09:30:00Z",
+  "data": {
+    "workspaceId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+    "creatorId": "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
+  }
+}

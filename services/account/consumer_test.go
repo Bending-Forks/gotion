@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	chassisevent "github.com/Bending-Forks/gotion/packages/chassis/event"
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/kafka"
@@ -79,6 +80,50 @@ func TestClearTheMainWorkspaceAfterLosingIt(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The events that Account expects of Membership, in its api/contracts/account/, clear the main workspace they take from a user.
+func TestTheContractWithMembership(t *testing.T) {
+	brokers := os.Getenv("TEST_KAFKA_BROKERS")
+	if brokers == "" {
+		t.Skip("TEST_KAFKA_BROKERS is not set")
+	}
+	pool := postgrestest.Open(t, migrations.FS)
+	s := system{t: t, brokers: strings.Split(brokers, ","), pool: pool}
+	var events []chassisevent.EventEnvelope
+	// Each example takes from a user the workspace that was the main one: the member it names, or a user of the deleted membership.
+	mains := map[string]string{}
+	for _, example := range contracttest.Examples(t, "../membership/api/contracts/account/*.json") {
+		if example.Query != nil {
+			continue
+		}
+		e := example.Envelope(t)
+		user, _ := e.Data["userId"].(string)
+		if user == "" {
+			user = uuid.NewString()
+		}
+		mains[user] = e.Data["workspaceId"].(string)
+		events = append(events, e)
+	}
+	s.seed(mains)
+
+	membership := s.topic()
+	logger := slog.New(slog.DiscardHandler)
+	users := pg.NewUsers(pool)
+	router := consumer.NewRouter(s.brokers, membership+"-account", pool, logger)
+	kafka.Register(router, membership, app.NewClearLostMainWorkspace(users, users, users), logger)
+	s.run(router)
+	s.publish(membership, events...)
+
+	deadline := time.Now().Add(60 * time.Second)
+	for user := range mains {
+		for mainWorkspace(t, pool, user) != "" {
+			if time.Now().After(deadline) {
+				t.Fatalf("the main workspace of %s was not cleared within 60s", user)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 }
 

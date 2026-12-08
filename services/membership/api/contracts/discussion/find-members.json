@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/workspaces/7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f/members?userId=0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10&userId=8e9f0a1b-2c3d-4e5f-9a6b-7c8d9e0f1a2b"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "members": [
+        {
+          "userId": "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
+        }
+      ]
+    }
+  }
+}

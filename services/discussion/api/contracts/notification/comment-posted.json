@@ -1,0 +1,17 @@
+{
+  "eventId": "7ce65faf-c2f6-46ab-9a47-821bdd587db3",
+  "type": "CommentPosted",
+  "version": 1,
+  "aggregateId": "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c",
+  "occurredAt": "2026-12-01T09:30:00Z",
+  "data": {
+    "threadId": "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c",
+    "commentId": "2b3c4d5e-6f70-4812-9a3b-4c5d6e7f8091",
+    "workspaceId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+    "pageId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+    "authorId": "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10",
+    "mentions": [
+      "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
+    ]
+  }
+}

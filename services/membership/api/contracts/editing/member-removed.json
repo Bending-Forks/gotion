@@ -1,0 +1,11 @@
+{
+  "eventId": "2a786901-3284-466f-9835-79e4169a8473",
+  "type": "MemberRemoved",
+  "version": 1,
+  "aggregateId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "occurredAt": "2026-12-01T09:30:00Z",
+  "data": {
+    "workspaceId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+    "userId": "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
+  }
+}

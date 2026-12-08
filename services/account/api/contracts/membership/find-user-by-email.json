@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/users?email=alice@example.com"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "userId": "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
+    }
+  }
+}

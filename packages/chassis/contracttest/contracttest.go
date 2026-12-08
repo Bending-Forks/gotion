@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
@@ -44,11 +46,11 @@ type Query struct {
 	} `json:"response"`
 }
 
-// Examples reads the examples of the folders that match pattern: "api/contracts/*" for every consumer of a provider, "../account/api/contracts/membership" for one consumer.
+// Examples reads the examples in the files that match pattern: "api/contracts/*/*.json" for every consumer of a provider, "../account/api/contracts/membership/*.json" for one consumer.
 // It fails the test if there is none, so a folder moved or misspelt does not pass with nothing to check.
 func Examples(t testing.TB, pattern string) []Example {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join(pattern, "*.json"))
+	files, err := filepath.Glob(pattern)
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no example in %s (%v)", pattern, err)
 	}
@@ -87,9 +89,10 @@ func (e Example) Envelope(t testing.TB) event.EventEnvelope {
 }
 
 // Published checks the example against the events the provider published in its scenario, each as the JSON of its envelope:
-// the one of the same type and version must validate against the schemas of the provider, whose specifications are in api, and contain the example.
+// every one of the type and version of the example must validate against the schemas of the provider, whose specifications are in api, and one of them must contain the example.
 func Published(t *testing.T, api string, published [][]byte, example Example) {
 	t.Helper()
+	var found []string
 	for _, raw := range published {
 		var e map[string]any
 		if err := json.Unmarshal(raw, &e); err != nil {
@@ -99,10 +102,42 @@ func Published(t *testing.T, api string, published [][]byte, example Example) {
 			continue
 		}
 		validate(t, api, raw, e)
-		Contains(t, example.Event, e)
-		return
+		m := mismatches("", example.Event, e)
+		if len(m) == 0 {
+			return
+		}
+		found = append(found, strings.Join(m, "; "))
 	}
-	t.Errorf("the scenario publishes no %v of version %v", example.Event["type"], example.Event["version"])
+	if found == nil {
+		t.Errorf("the scenario publishes no %v of version %v", example.Event["type"], example.Event["version"])
+	}
+	for _, m := range found {
+		t.Errorf("an event of the scenario does not contain the example: %s", m)
+	}
+}
+
+// Outbox returns the events in the outbox of the database, each as the JSON of its envelope, in the order they were written.
+func Outbox(t testing.TB, pool *pgxpool.Pool) [][]byte {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `SELECT payload FROM watermill_outbox ORDER BY transaction_id, "offset"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, payload := range payloads {
+		// The Forwarder of Watermill wraps the message with the topic it goes to.
+		var forwarded struct {
+			Payload []byte `json:"payload"`
+		}
+		if err := json.Unmarshal(payload, &forwarded); err != nil {
+			t.Fatal(err)
+		}
+		payloads[i] = forwarded.Payload
+	}
+	return payloads
 }
 
 // validate checks an envelope against api/envelope.schema.json at the root of the repository, and its body against the schema of its type and version in api/events/.

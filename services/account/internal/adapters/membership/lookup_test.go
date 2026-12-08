@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/services/account/internal/adapters/membership"
 	"github.com/Bending-Forks/gotion/services/account/internal/app"
@@ -86,5 +87,15 @@ func TestMembershipThatDoesNotAnswerIsUnavailable(t *testing.T) {
 				t.Errorf("RoleOf = %q, %v; want ErrUnavailable", role, err)
 			}
 		})
+	}
+}
+
+// The answer that Account expects of Membership, in its api/contracts/account/, reads as the role it names.
+func TestTheContractWithMembership(t *testing.T) {
+	t.Parallel()
+	example := contracttest.Examples(t, "../../../../membership/api/contracts/account/get-role.json")[0]
+	role, err := roleOf(t, contracttest.Stub(t, example).URL)
+	if want := example.Query.Response.Body.(map[string]any)["role"]; err != nil || string(role) != want {
+		t.Errorf("RoleOf = %q, %v; want %v", role, err, want)
 	}
 }

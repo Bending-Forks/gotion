@@ -1,0 +1,10 @@
+{
+  "eventId": "b87f0b77-2039-4e60-b0f0-e7ccbb649e29",
+  "type": "PageDeleted",
+  "version": 1,
+  "aggregateId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "occurredAt": "2026-12-01T09:30:00Z",
+  "data": {
+    "pageId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+  }
+}
