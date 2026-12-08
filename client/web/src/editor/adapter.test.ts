@@ -1090,6 +1090,31 @@ test('undo after a refused replacement changes nothing: the steps Editing refuse
   expect(e.made()).toEqual([])
 })
 
+test('styles Editing refuses go back out of the replica and the editor, outside the undo history', () => {
+  const p = page('Hello', 'world')
+  p.writer.style('link', p.char('world', 0), p.char('world', 4), 'https://example.com')
+  const e = open(p.writer, true)
+  e.cursor(p.block('Hello'), 1, 4)
+  e.press('Mod-b')
+  e.cursor(p.block('world'), 1)
+  e.editor.deleteLink()
+  const refused = e.made()
+  expect(refused).toMatchObject([
+    { type: 'setMark', mark: 'bold', applied: true },
+    { type: 'setMark', mark: 'link', applied: false },
+  ])
+  expect(styled(e.editor.document)).toEqual([[['H', {}], ['ell', { bold: true }], ['o', {}]], [['world', {}]]])
+
+  e.adapter.withdraw(e.editor, refused)
+
+  expect(styled(e.editor.document)).toEqual([[['Hello', {}]], [['world', { link: 'https://example.com' }]]])
+  expect(styled(e.replica.blocks())).toEqual([[['Hello', {}]], [['world', { link: 'https://example.com' }]]])
+  expect(e.made()).toEqual([])
+  e.editor.undo()
+  expect(styled(e.editor.document)).toEqual([[['Hello', {}]], [['world', { link: 'https://example.com' }]]])
+  expect(e.made()).toEqual([])
+})
+
 test('putting a style or a link on a run of text and taking it off again sets marks with the edges of the style', () => {
   const p = page('Hello')
   const e = open(p.writer)
