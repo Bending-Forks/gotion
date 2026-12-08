@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { basename } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { examples, invalid, mismatches, type EventExample } from './contract-fixture.ts';
@@ -18,11 +19,14 @@ test('a message contains an example with its fields and values, any time, and an
   assert.deepEqual(mismatches(example, message({ role: 'Writer', ids: [{ n: '1' }] })), ['/data/ids/0/n: "1", want 1', '/data/role: "Writer", want "Editor"']);
   assert.deepEqual(mismatches(example, message({ eventId: '7', ids: [] })), ['/data/ids: [], want 1 items', `/eventId: "7", want "${event}"`]);
   assert.deepEqual(mismatches(example, message({ occurredAt: '2026-99-99T99:99:99Z' })), ['/occurredAt: "2026-99-99T99:99:99Z", want "2026-12-01T09:30:00Z"']);
+  assert.deepEqual(mismatches(example, message({ occurredAt: '2026-12-01t09:30:00z' })), ['/occurredAt: "2026-12-01t09:30:00z", want "2026-12-01T09:30:00Z"']);
 });
 
-test('an event of Editing with an impossible time does not validate', () => {
+test('an event of Editing with a time the Go services do not read does not validate', () => {
   const page = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
-  assert.deepEqual(invalid({ eventId: page, type: 'PageDeleted', version: 1, aggregateId: page, occurredAt: '2026-99-99T99:99:99Z', data: { pageId: page } }), ['/occurredAt must match format "date-time"']);
+  for (const occurredAt of ['2026-99-99T99:99:99Z', '2026-12-01t09:30:00z']) {
+    assert.deepEqual(invalid({ eventId: page, type: 'PageDeleted', version: 1, aggregateId: page, occurredAt, data: { pageId: page } }), ['/occurredAt must match format "date-time"'], occurredAt);
+  }
 });
 
 test('every example a consumer keeps in api/contracts/ is in what Editing publishes', async (t) => {
@@ -36,7 +40,7 @@ test('every example a consumer keeps in api/contracts/ is in what Editing publis
 
   for (const { name, event, query } of examples('editing/api/contracts/*/*.json')) {
     // The only query of Editing has no route yet; any other query example has nothing that answers it, and fails.
-    await t.test(name, { skip: name.endsWith('/get-page-workspace.json') && 'Editing does not answer the query of the workspace of a page yet' }, () => {
+    await t.test(name, { skip: basename(name).startsWith('get-page-workspace') && 'Editing does not answer the query of the workspace of a page yet' }, () => {
       assert.ok(event, `Editing answers no query ${query?.request.method} ${query?.request.path}`);
       const same = envelopes.filter((e) => e.type === event!.type && e.version === event!.version);
       assert.ok(same.length > 0, `the scenario publishes no ${event!.type} of version ${event!.version}`);

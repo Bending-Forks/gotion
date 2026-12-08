@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import formats from 'ajv-formats';
+import { UUID } from './http.ts';
 
 // For the contract tests: each consumer keeps the examples of what it reads in the api/contracts/<consumer>/ folder of its provider, an event as it reads it or a query with the answer it expects.
 
@@ -23,10 +24,13 @@ export function examples(pattern: string): Example[] {
   });
 }
 
-const ajv = new Ajv({ allErrors: true });
-formats.default(ajv, ['uuid', 'date-time']);
-const isUUID = ajv.compile<string>({ type: 'string', format: 'uuid' });
-const isTime = ajv.compile<string>({ type: 'string', format: 'date-time' });
+const rfc3339 = new Ajv();
+formats.default(rfc3339, ['date-time']);
+const isDateTime = rfc3339.compile<string>({ type: 'string', format: 'date-time' });
+// The identities and the times as the Go services read them: a UUID in its canonical form, a date-time of RFC 3339 with an upper-case T and Z.
+const isUUID = (s: unknown): s is string => typeof s === 'string' && UUID.test(s);
+const isTime = (s: unknown): s is string => isDateTime(s) && !/[tz]/.test(s);
+const ajv = new Ajv({ allErrors: true, formats: { uuid: UUID, 'date-time': isTime } });
 
 // The identities that the scenarios of the providers seed and the examples share, Alice, Bob, Carol, Research, Archive and a page: they match only themselves.
 const SEEDED = [
