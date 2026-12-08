@@ -35,6 +35,14 @@ export function createSessionLog(pool: Pool): SessionLog {
       return rows.map(logged);
     },
 
+    // One statement, so the rows go together; the parts of the snapshot reference its row, and the foreign key is checked at the end of the statement. The claims in sub_pages stay.
+    async drop(page) {
+      await pool.query(
+        'WITH parts AS (DELETE FROM page_snapshot_parts WHERE page_id = $1), snapshot AS (DELETE FROM page_snapshots WHERE page_id = $1), numbers AS (DELETE FROM replicas WHERE page_id = $1) DELETE FROM session_log WHERE page_id = $1',
+        [page],
+      );
+    },
+
     // The expressions of the index session_log_operation_id, so the lookup uses it. No replica has a number the integer cannot hold.
     async find(page, id) {
       if (id.replica > MAX_INTEGER) return undefined;

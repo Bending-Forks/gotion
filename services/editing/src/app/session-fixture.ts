@@ -1,9 +1,10 @@
 // For the tests of the session: its ports in memory, and the operations a client makes.
 import type { Id, Operation, PageId, Seq } from '../domain/document.ts';
-import { RootPage, type PageDeleted } from '../domain/page.ts';
+import { RootPage, SubPage, type PageDeleted } from '../domain/page.ts';
 import type { BlockDeleted } from '../domain/page-block-tree.ts';
 import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
-import { PageExistsError, type PageRepository } from './page-repository.ts';
+import { cascadeDeletion } from './page-deleted.ts';
+import { PageExistsError, ParentDeletedError, type PageRepository } from './page-repository.ts';
 import { LogExtendedError, SubPageTakenError, type LoggedOperation, type SessionLog, type Snapshot, type SnapshotStore } from './session-log.ts';
 import { EditingSessions, type ReplicaRegistry, type SessionPorts } from './session.ts';
 
@@ -45,10 +46,11 @@ export const text = (replica: number, counter: number, after: Id, typed: string)
 
 /**
  * The ports of the session in memory: one root page, with the pages the policies create, which can
- * hold back or fail their creation, the accesses of Alice and Bob (change) and of the Viewer
+ * hold back or fail their creation and refuse a sub-page whose parent is gone, the accesses of Alice and Bob (change) and of the Viewer
  * (read), a session log that can hold its appends back or refuse them, the snapshots, whose writing
  * it can hold back or whose reply it can lose, the numbers of the replicas, and the events published and failures the session
- * reported.
+ * reported. `cascade` runs the policy on Page Deleted on the events published so far, as the consumer of the topic of
+ * Editing does, with the sessions of the deleted pages closed on `sessions`.
  */
 export function memoryPorts() {
   const page = new RootPage(PAGE, WORKSPACE);
@@ -86,13 +88,15 @@ export function memoryPorts() {
   };
   const pages: PageRepository = {
     get: async (id) => pageList.find((stored) => stored.id === id),
-    getRoot: async () => undefined,
+    getRoot: async (workspace) => pageList.find((stored): stored is RootPage => stored instanceof RootPage && stored.workspace === workspace),
     async add(added) {
       if (control.holdPages) await new Promise<void>((resolve) => held.push(resolve));
       if (control.pagesDown) throw new Error('the database is down');
       if (pageList.some((stored) => stored.id === added.id)) throw new PageExistsError(added);
+      if (added instanceof SubPage && !pageList.some((stored) => stored.id === added.parent)) throw new ParentDeletedError(added);
       pageList.push(added);
     },
+    subPagesOf: async (id) => pageList.filter((stored) => stored instanceof SubPage && stored.parent === id).map((stored) => stored.id),
     save: async () => true,
     async remove(id) {
       if (control.pagesDown) throw new Error('the database is down');
@@ -125,6 +129,10 @@ export function memoryPorts() {
       return logOf(page).filter((entry) => entry.seq > seq);
     },
     find: async (page, id) => logOf(page).find((entry) => entry.operation.id.replica === id.replica && entry.operation.id.counter === id.counter),
+    async drop(page) {
+      logs.delete(page);
+      stored.delete(page);
+    },
   };
 
   const stored = new Map<PageId, Snapshot>();
@@ -166,5 +174,9 @@ export function memoryPorts() {
     instances: 1,
     ordinal: 0,
   };
-  return { ports, sessions: () => new EditingSessions(ports), accesses, pageList, entries, reads, claimed, control, stored, events, deletedPages, failures, replays };
+  let cascaded = 0;
+  const cascade = async (sessions: EditingSessions) => {
+    for (; cascaded < deletedPages.length; cascaded++) await cascadeDeletion({ pages, publisher, sessions: { close: async (page) => sessions.pageDeleted(page) }, log }, deletedPages[cascaded]!.pageId);
+  };
+  return { ports, sessions: () => new EditingSessions(ports), cascade, accesses, pageList, entries, reads, claimed, control, stored, events, deletedPages, failures, replays };
 }

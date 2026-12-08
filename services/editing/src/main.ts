@@ -2,6 +2,7 @@
 import { fileURLToPath } from 'node:url';
 import { handleAccountEvents } from './adapters/account-events/consumer.ts';
 import { readConfig } from './adapters/config.ts';
+import { handleEditingEvents } from './adapters/editing-events.ts';
 import { buildServer } from './adapters/http.ts';
 import { createConsumer, createProducer, sessionPublisher } from './adapters/kafka.ts';
 import { createSessionLog } from './adapters/log-store.ts';
@@ -35,12 +36,15 @@ const pool = createPool(config.databaseUrl, app.log);
 // The writes of the snapshots wait their turn for two connections of their own, so that however many pages write one at once the edits always find a connection.
 const snapshotWrites = createPool(config.databaseUrl, app.log, { max: 2, connectionTimeoutMillis: 0 });
 const kafka = createProducer(config.kafkaBrokers, 'editing', app.log);
-// One consumer per topic, each in a group of its own, so that a handler of Account that waits to publish Page Deleted holds up neither the revocations of Membership nor a rebalance of their group.
+// One consumer per topic, each in a group of its own, so that a handler that waits to publish Page Deleted holds up neither the revocations of Membership nor a rebalance of their group.
 const accountEvents = createConsumer(config.kafkaBrokers, 'editing-account', pool, app.log);
 // Every event of Membership it applies changes the copy of the roles.
 const membershipEvents = createConsumer(config.kafkaBrokers, 'editing-membership', pool, app.log, (event) => metrics.rolesApplied(event.occurredAt));
+// Editing reads its own topic too: Page Deleted takes the deletion of a page to its sub-pages, its session and its content.
+const pageEvents = createConsumer(config.kafkaBrokers, 'editing-pages', pool, app.log);
 handleAccountEvents(accountEvents, 'account', kafka.publish);
 handleMembershipEvents(membershipEvents, 'membership');
+handleEditingEvents(pageEvents, 'editing', pool, kafka.publish);
 const pages = createPageRepository(pool);
 const access = createAccessLookup(createAccessCopy(pool), createMembershipClient(config.membershipUrl, app.log));
 registerRestApi(app, { pages, access, measured: metrics.measured });
@@ -59,12 +63,12 @@ const sessions = new EditingSessions({
   ordinal: config.ordinal,
 });
 registerSessions(app, sessions, SESSION_LIMITS, metrics.acked);
-// The members who lose the access leave the sessions of this instance, whichever instance applied the event of Membership.
+// The members who lose the access leave the sessions of this instance, and the sessions of the deleted pages close, whichever instance applied the event.
 const exits = listenSessionExits(config.databaseUrl, sessions, app.log);
 app.addHook('onClose', async () => {
   sessions.close();
   // Together, so that a handler waiting for the producer to publish gives up when it closes, and its consumer can stop.
-  await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), kafka.disconnect(), exits.close()]);
+  await Promise.all([accountEvents.disconnect(), membershipEvents.disconnect(), pageEvents.disconnect(), kafka.disconnect(), exits.close()]);
   await Promise.all([pool.end(), snapshotWrites.end()]);
 });
 
@@ -78,4 +82,4 @@ await kafka.connect();
 // The replay deletes the sub-pages a stop left behind, which publishes Page Deleted: it ends with the producer connected, before readiness and the consumers.
 await sessions.replay();
 replayed = true;
-await Promise.all([accountEvents.run(), membershipEvents.run()]);
+await Promise.all([accountEvents.run(), membershipEvents.run(), pageEvents.run()]);

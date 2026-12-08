@@ -25,6 +25,7 @@ function pages(...stored: Page[]) {
     add: async () => {},
     save: async () => true,
     remove: async () => {},
+    subPagesOf: async () => [],
   };
   return { repository, asked };
 }

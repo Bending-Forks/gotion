@@ -14,10 +14,11 @@ export type RefusalReason = 'invalid' | 'forbidden';
 
 /**
  * Why the session ends for a connection: a message out of the protocol, a page the user may not
- * read, or no longer may, a newer connection of the same replica, or a session that cannot go on
- * here for now.
+ * read, or no longer may, a newer connection of the same replica, a session that cannot go on
+ * here for now, or one closed because its page was deleted, which the connection tells with
+ * Session Closed.
  */
-export type CloseReason = 'malformed' | 'forbidden' | 'replaced' | 'unavailable';
+export type CloseReason = 'malformed' | 'forbidden' | 'replaced' | 'unavailable' | 'deleted';
 
 /** The connection of one replica to the session of its page, on which the session answers it. */
 export interface Connection {
@@ -134,8 +135,9 @@ class OpenPage implements Collaborators {
 /** A Join session under way, from before it reads the role of its user until it has its replica or is closed. */
 type Joining = {
   readonly user: UserId;
+  readonly page: PageId;
   readonly workspace: WorkspaceId;
-  /** The role it read may have been revoked since: a revocation of its user in its workspace, or one that may have been missed, came meanwhile. */
+  /** The role or the page it read may be gone since: a revocation of its user in its workspace, the deletion of its page, or one of them that may have been missed, came meanwhile. */
   stale: boolean;
 };
 
@@ -245,12 +247,17 @@ export class EditingSessions {
       return undefined;
     }
     // Under way before the role is read, so that a revocation committed after the read began finds it.
-    const joining: Joining = { user, workspace: page.workspace, stale: false };
+    const joining: Joining = { user, page: page.id, workspace: page.workspace, stale: false };
     this.#joining.add(joining);
     try {
       const readable = await allows(this.#ports.access.access(user, page.workspace), 'read');
       if (readable !== true) {
         connection.close(readable === 'unavailable' ? 'unavailable' : 'forbidden');
+        return undefined;
+      }
+      // The page may be gone, and its session would open again: the client joins again, and reads the page anew.
+      if (joining.stale) {
+        connection.close('unavailable');
         return undefined;
       }
       const open = this.#opened(page);
@@ -283,15 +290,33 @@ export class EditingSessions {
   }
 
   /**
-   * Asks again whether each user with a page open here may still read it, for when revocations may
-   * have been missed: those who may not leave as on a revocation, those whose role cannot be told are
-   * closed as unavailable and join again later, and every Join session under way takes no replica.
-   * An answer counts only for the connections open when its question was asked: one opened since
-   * then had its own role read. A role that does not come back within `deadline` milliseconds counts
-   * as one that cannot be told.
+   * Close session, by the policy on Page Deleted: the session of the page closes here, if this
+   * instance holds it, and each of its replicas gets Session Closed; none of their operations still
+   * in its queue runs. A Join session of the page under way takes no replica.
+   */
+  pageDeleted(page: PageId): void {
+    for (const joining of this.#joining) if (joining.page === page) joining.stale = true;
+    const open = this.#open.get(page);
+    if (!open) return;
+    open.session.close();
+    open.discarded = true;
+    this.#open.delete(page);
+    for (const connection of open.connections.values()) connection.close('deleted');
+    open.connections.clear();
+  }
+
+  /**
+   * Asks again whether each user with a page open here may still read it, and whether each page held
+   * here still exists, for when revocations or deletions may have been missed: those who may not
+   * leave as on a revocation, those whose role cannot be told are closed as unavailable and join
+   * again later, the session of a page that no longer exists closes as on its deletion, and every
+   * Join session under way takes no replica. An answer counts only for the connections open when its
+   * question was asked: one opened since then had its own role read. A role or a page that does not
+   * come back within `deadline` milliseconds counts as one that cannot be told.
    */
   async recheck(deadline: number): Promise<void> {
     for (const joining of this.#joining) joining.stale = true;
+    const held = [...this.#open.values()];
     const asked = new Map<string, { workspace: WorkspaceId; user: UserId; connections: Joined[] }>();
     for (const joined of this.#connections(() => true)) {
       const [open, replica] = joined;
@@ -301,15 +326,23 @@ export class EditingSessions {
       if (!asked.has(key)) asked.set(key, { workspace, user, connections: [] });
       asked.get(key)!.connections.push(joined);
     }
-    await Promise.all(
-      [...asked.values()].map(async ({ workspace, user, connections }) => {
+    await Promise.all([
+      ...[...asked.values()].map(async ({ workspace, user, connections }) => {
         const readable = await within(deadline, allows(this.#ports.access.access(user, workspace), 'read')).catch((err: unknown) => {
           this.#ports.failed(err);
           return 'unavailable' as const;
         });
         if (readable !== true) this.#exit(connections, readable === 'unavailable' ? 'unavailable' : 'forbidden');
       }),
-    );
+      ...held.map(async (open) => {
+        const { page } = open.session;
+        const exists = await within(deadline, this.#ports.pages.get(page)).then(Boolean, (err: unknown) => {
+          this.#ports.failed(err);
+          return true;
+        });
+        if (!exists && this.#open.get(page) === open) this.pageDeleted(page);
+      }),
+    ]);
   }
 
   /** The connections of the sessions held here that `chosen` picks, each with its page and its replica. */
@@ -390,6 +423,10 @@ export class EditingSessions {
   }
 
   async #join(open: OpenPage, connection: Connection, user: UserId, rejoin: Rejoin | undefined, joining: Joining): Promise<Participant | undefined> {
+    if (open.session.closed) {
+      connection.close('deleted');
+      return undefined;
+    }
     if (open.discarded) {
       connection.close('unavailable');
       return undefined;
@@ -412,6 +449,10 @@ export class EditingSessions {
       return undefined;
     }
     if (!connection.open) return undefined;
+    if (open.session.closed) {
+      connection.close('deleted');
+      return undefined;
+    }
     // The role may have been revoked after it was read: the client joins again, and its role is read anew.
     if (joining.stale) {
       connection.close('unavailable');

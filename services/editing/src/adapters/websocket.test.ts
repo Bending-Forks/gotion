@@ -10,6 +10,7 @@ import { connectionOf, registerSessions, SESSION_LIMITS } from './websocket.ts';
 let app: FastifyInstance;
 let base: string;
 let fakes: ReturnType<typeof memoryPorts>;
+let sessions: ReturnType<ReturnType<typeof memoryPorts>['sessions']>;
 // The times from reading a Submit edit to sending its ack, in seconds.
 let acked: number[];
 
@@ -18,7 +19,8 @@ beforeEach(async () => {
   fakes = memoryPorts();
   acked = [];
   app = Fastify();
-  registerSessions(app, fakes.sessions(), SESSION_LIMITS, (seconds) => void acked.push(seconds));
+  sessions = fakes.sessions();
+  registerSessions(app, sessions, SESSION_LIMITS, (seconds) => void acked.push(seconds));
   base = (await app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http/, 'ws');
 });
 afterEach(() => app.close());
@@ -229,6 +231,20 @@ test('every connection of the page is closed as unavailable when another instanc
   assert.equal(bob.closed(), CLOSE_CODES.unavailable);
   assert.equal(alice.messages.length, 1, 'no ack');
   assert.equal(bob.messages.length, 1, 'no relay');
+});
+
+test('Close collaboration when a page is deleted: each client gets Session Closed, then the end of its connection', async () => {
+  const alice = await joined(ALICE);
+  const bob = await joined(BOB);
+
+  sessions.pageDeleted(PAGE);
+  await alice.until(() => alice.closed() !== undefined);
+  await bob.until(() => bob.closed() !== undefined);
+
+  for (const each of [alice, bob]) {
+    assert.deepEqual(each.messages.at(-1), { type: 'sessionClosed' });
+    assert.equal(each.closed(), 1000);
+  }
 });
 
 test('Leave session ends the connection, and the replica gets no more operations', async () => {

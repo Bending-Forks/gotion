@@ -13,7 +13,7 @@ const app = await buildServer({ logLevel: 'silent', ready: {} });
 const metrics = createMetrics(app);
 const nothing = async () => undefined;
 const access = createAccessLookup({ get: nothing }, { access: nothing });
-registerRestApi(app, { pages: { get: nothing, getRoot: nothing, add: async () => {}, save: async () => false, remove: async () => {} }, access, measured: metrics.measured });
+registerRestApi(app, { pages: { get: nothing, getRoot: nothing, add: async () => {}, save: async () => false, remove: async () => {}, subPagesOf: async () => [] }, access, measured: metrics.measured });
 after(() => app.close());
 
 // A null user sends no X-User-Id.

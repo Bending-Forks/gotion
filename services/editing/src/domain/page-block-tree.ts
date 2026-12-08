@@ -63,9 +63,6 @@ export type BlockDeleted = { readonly type: 'BlockDeleted'; readonly pageId: Pag
 /** An event of an operation on the tree. */
 export type BlockEvent = BlockInserted | BlockMoved | BlockDeleted;
 
-/** Block Tree Deleted: the tree of a deleted page is gone, with the page blocks it still held. */
-export type BlockTreeDeleted = { readonly pageId: PageId; readonly pageBlocks: readonly PageBlock[] };
-
 /** An operation broke a rule of the Page Block Tree: the tree refuses it and stays as it was. */
 export class PageBlockTreeError extends Error {
   override name = 'PageBlockTreeError';
@@ -180,11 +177,6 @@ export class PageBlockTree {
   #pageBlocksHeld(held: boolean): PageBlock[] {
     const present = new Set(this.#replica.present().map(idKey));
     return [...this.#pageBlocks.values()].filter((pageBlock) => present.has(idKey(pageBlock.blockId)) === held);
-  }
-
-  /** Delete block tree: the tree goes with its page, and the page blocks it still holds with it. */
-  delete(): BlockTreeDeleted {
-    return { pageId: this.page, pageBlocks: this.pageBlocks() };
   }
 
   /** The rules that the replica can tell before it applies `operation`. */

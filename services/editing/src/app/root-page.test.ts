@@ -20,6 +20,7 @@ function fakes() {
     },
     save: async () => true,
     remove: async (id) => void stored.delete(id),
+    subPagesOf: async () => [],
   };
   const published: PageDeleted[] = [];
   const publisher: PagePublisher = { pageDeleted: async (event) => void published.push(event) };

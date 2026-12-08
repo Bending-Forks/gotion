@@ -3,13 +3,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { FastifyBaseLogger } from 'fastify';
 import { Client, type Pool, type PoolClient } from 'pg';
 import type { SessionExits, UserId } from '../app/access.ts';
+import type { SessionClosing } from '../app/page-deleted.ts';
 import type { EditingSessions } from '../app/session.ts';
+import type { PageId } from '../domain/document.ts';
 import type { WorkspaceId } from '../domain/page.ts';
 
-// The channel of PostgreSQL that carries the exits to every instance of Editing.
+// The channel of PostgreSQL that carries the exits to every instance of Editing: the users who lose the access to a workspace, and the sessions of the deleted pages.
 const CHANNEL = 'session_exits';
 
-type Exit = { workspace: WorkspaceId; user?: UserId };
+type Exit = { workspace: WorkspaceId; user?: UserId } | { page: PageId };
 
 /**
  * The times of the listener, in milliseconds: how often it asks PostgreSQL whether its connection
@@ -22,25 +24,27 @@ export const LISTENER_TIMING: ListenerTiming = { heartbeat: 10_000, timeout: 5_0
 
 /**
  * The session exits as a NOTIFY of PostgreSQL in the transaction of `db`, the one that takes the
- * access from the copy of the roles: PostgreSQL delivers it to every instance that listens only when
- * that transaction commits, and never if it rolls back.
+ * access from the copy of the roles, or that deletes the page: PostgreSQL delivers it to every
+ * instance that listens only when that transaction commits, and never if it rolls back. On the pool,
+ * the NOTIFY is a transaction of its own.
  */
-export function createSessionExits(db: Pool | PoolClient): SessionExits {
+export function createSessionExits(db: Pool | PoolClient): SessionExits & SessionClosing {
   const notify = async (exit: Exit) => void (await db.query('SELECT pg_notify($1, $2)', [CHANNEL, JSON.stringify(exit)]));
   return {
     leave: (user, workspace) => notify({ workspace, user }),
     leaveAll: (workspace) => notify({ workspace }),
+    close: (page) => notify({ page }),
   };
 }
 
 /**
  * Listens to the session exits on a connection of its own, and makes the sessions of this instance
  * follow them. A notification sent while the connection is down is lost, so each time the connection
- * is made, the first included, the sessions check again every user with a page open. A connection
- * that drops, or that stops answering without closing, as in a silent partition, is made again,
- * until `close`.
+ * is made, the first included, the sessions check again every user with a page open, and every page
+ * they hold. A connection that drops, or that stops answering without closing, as in a silent
+ * partition, is made again, until `close`.
  */
-export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSessions, 'revoke' | 'recheck'>, log: FastifyBaseLogger, timing: ListenerTiming = LISTENER_TIMING) {
+export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSessions, 'revoke' | 'pageDeleted' | 'recheck'>, log: FastifyBaseLogger, timing: ListenerTiming = LISTENER_TIMING) {
   const stop = new AbortController();
   const listen = async () => {
     while (!stop.signal.aborted) {
@@ -54,8 +58,9 @@ export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSe
       connection.on('end', stopped);
       connection.on('notification', ({ payload }) => {
         try {
-          const { workspace, user } = JSON.parse(payload ?? '') as Exit;
-          sessions.revoke(workspace, user);
+          const exit = JSON.parse(payload ?? '') as Exit;
+          if ('page' in exit) sessions.pageDeleted(exit.page);
+          else sessions.revoke(exit.workspace, exit.user);
         } catch (err) {
           log.error({ err, payload }, 'a session exit could not be read');
         }

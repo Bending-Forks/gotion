@@ -1,5 +1,5 @@
 import type { Pool, PoolClient } from 'pg';
-import { PageExistsError, type PageRepository } from '../app/page-repository.ts';
+import { PageExistsError, ParentDeletedError, type PageRepository } from '../app/page-repository.ts';
 import { RootPage, SubPage, type Page } from '../domain/page.ts';
 
 type Row = { id: string; workspace_id: string; parent_id: string | null; title: string; icon: string | null; cover: string | null };
@@ -24,16 +24,26 @@ export function createPageRepository(db: Pool | PoolClient): PageRepository {
       return rows[0] && (toPage(rows[0]) as RootPage);
     },
 
-    // The primary key refuses a page with the id of another, the partial unique index a second root page of a workspace.
+    async subPagesOf(parent) {
+      const { rows } = await db.query<{ id: string }>('SELECT id FROM pages WHERE parent_id = $1', [parent]);
+      return rows.map((row) => row.id);
+    },
+
+    // The primary key refuses a page with the id of another, the partial unique index a second root page of a workspace. A sub-page takes its parent from the row of the parent, which it locks as a foreign key would: a removal of the parent under way makes it wait, and then find no row and store nothing, while a removal that comes after waits for it to commit.
     async add(page) {
       const { title, icon, cover } = page.metadata;
-      const parent = page instanceof SubPage ? page.parent : null;
+      const values = [page.id, page.workspace, page instanceof SubPage ? page.parent : null, title, icon ?? null, cover ?? null];
+      let rowCount: number | null;
       try {
-        await db.query(`INSERT INTO pages (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`, [page.id, page.workspace, parent, title, icon ?? null, cover ?? null]);
+        ({ rowCount } =
+          page instanceof SubPage
+            ? await db.query(`INSERT INTO pages (${COLUMNS}) SELECT $1::uuid, $2::uuid, id, $4::text, $5::text, $6::text FROM pages WHERE id = $3 FOR KEY SHARE`, values)
+            : await db.query(`INSERT INTO pages (${COLUMNS}) VALUES ($1, $2, $3, $4, $5, $6)`, values));
       } catch (err) {
         if ((err as { code?: unknown }).code === '23505') throw new PageExistsError(page);
         throw err;
       }
+      if (rowCount === 0) throw new ParentDeletedError(page as SubPage);
     },
 
     async save(page) {

@@ -52,7 +52,14 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
   async function instance(listenTo = url, timing: ListenerTiming = LISTENER_TIMING) {
     const sessions = new EditingSessions({ ...memoryPorts().ports, access: createAccessLookup(createAccessCopy(pool!), { access: async () => undefined }) });
     let checks = 0;
-    listeners.push(listenSessionExits(listenTo, { revoke: (workspace, user) => sessions.revoke(workspace, user), recheck: (deadline) => (checks++, sessions.recheck(deadline)) }, Fastify().log, timing));
+    listeners.push(
+      listenSessionExits(
+        listenTo,
+        { revoke: (workspace, user) => sessions.revoke(workspace, user), pageDeleted: (page) => sessions.pageDeleted(page), recheck: (deadline) => (checks++, sessions.recheck(deadline)) },
+        Fastify().log,
+        timing,
+      ),
+    );
     await eventually('the listener listens', async () => checks > 0);
     const join = async (user: string) => {
       const opened = connection();
@@ -109,6 +116,27 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     await revokeInTransaction(undefined);
     await eventually('Alice leaves', async () => alice.closed !== undefined);
     assert.equal(alice.closed, 'forbidden');
+  });
+
+  test('the session of a deleted page closes on every instance that holds it, only once the transaction that deletes the page commits', async () => {
+    await createAccessCopy(pool!).grant(ALICE, WORKSPACE, 'change');
+    await createAccessCopy(pool!).grant(BOB, WORKSPACE, 'change');
+    const [one, two] = [await instance(), await instance()];
+    const [alice, bob] = [await one.join(ALICE), await two.join(BOB)];
+
+    const tx = await pool!.connect();
+    try {
+      await tx.query('BEGIN');
+      await createSessionExits(tx).close(PAGE);
+      await sleep(200);
+      assert.equal(alice.closed, undefined);
+      await tx.query('COMMIT');
+    } finally {
+      tx.release();
+    }
+
+    await eventually('both sessions close', async () => alice.closed !== undefined && bob.closed !== undefined);
+    assert.deepEqual([alice.closed, bob.closed], ['deleted', 'deleted']);
   });
 
   test('after its connection drops, the listener connects again and checks every user with a page open, since what was notified meanwhile is lost', async () => {

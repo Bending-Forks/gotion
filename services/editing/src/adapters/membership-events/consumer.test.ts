@@ -38,7 +38,7 @@ describe('the consumer of the events of Membership', { skip: (!brokers || !serve
     consumer = createConsumer(brokers!, `editing-test-${crypto.randomUUID()}`, pool, Fastify().log, (e) => void reported.push(e.eventId));
     handleMembershipEvents(consumer, topic);
     let listening = false;
-    listener = listenSessionExits(url, { revoke: (workspace, user) => void exits.push(user ? `${workspace} ${user}` : workspace), recheck: async () => void (listening = true) }, Fastify().log);
+    listener = listenSessionExits(url, { revoke: (workspace, user) => void exits.push(user ? `${workspace} ${user}` : workspace), pageDeleted: () => {}, recheck: async () => void (listening = true) }, Fastify().log);
     await eventually('the instance listens to the session exits', async () => listening);
     await consumer.run();
   });

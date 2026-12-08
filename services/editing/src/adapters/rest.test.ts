@@ -46,6 +46,7 @@ async function serve(url = membershipUrl) {
     add: async () => {},
     save: async (p) => stored.has(p.id) && (stored.set(p.id, p.metadata), true),
     remove: async (id) => void stored.delete(id),
+    subPagesOf: async () => [],
   };
   const copy = new Map<string, Access>([
     [alice, 'change'],

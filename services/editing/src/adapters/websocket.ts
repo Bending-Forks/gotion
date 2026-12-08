@@ -16,13 +16,12 @@ export type SessionLimits = { maxPayload: number; maxBuffered: number; maxWaitin
 
 export const SESSION_LIMITS: SessionLimits = { maxPayload: MAX_MESSAGE_BYTES, maxBuffered: 1024 * 1024, maxWaiting: 1000, ping: 15_000 };
 
-/** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes. `received` tells when a Submit edit was read, and `acked` takes the seconds from then to sending its ack. */
+/** The connection of a replica on its WebSocket: it writes the messages of the protocol, and closes with its codes, or after Session Closed with 1000. `received` tells when a Submit edit was read, and `acked` takes the seconds from then to sending its ack. */
 export function connectionOf(
   socket: WebSocket,
   maxBuffered: number,
   acked: (seconds: number) => void = () => {},
-): Connection & { close(reason: keyof typeof CLOSE_CODES): void; pong(): void; received(id: Id, at: number): void } {
-  const close = (reason: keyof typeof CLOSE_CODES) => socket.close(CLOSE_CODES[reason]);
+): Connection & { close(reason: keyof typeof CLOSE_CODES | 'deleted'): void; pong(): void; received(id: Id, at: number): void } {
   // The bytes of the answer to Join session not written yet: they do not count against maxBuffered.
   let answer = 0;
   const send = (message: ServerMessage, ofAnswer = false) => {
@@ -38,6 +37,12 @@ export function connectionOf(
     const waiting = socket.bufferedAmount - answer;
     if (waiting > 0 && waiting + bytes > maxBuffered) return close('unavailable');
     socket.send(text);
+  };
+  // Session Closed tells the client that the page is gone, before any other code, so the end of the connection after it is a normal one.
+  const close = (reason: keyof typeof CLOSE_CODES | 'deleted') => {
+    if (reason !== 'deleted') return socket.close(CLOSE_CODES[reason]);
+    send({ type: 'sessionClosed' });
+    socket.close(1000);
   };
   // When each operation of the replica that has neither its ack nor its refusal yet was read, by the key of its id.
   const reading = new Map<string, number>();

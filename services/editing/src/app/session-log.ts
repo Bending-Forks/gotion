@@ -18,6 +18,12 @@ export interface SessionLog {
   after(page: PageId, seq: Seq): Promise<LoggedOperation[]>;
   /** The operation of `page` with the id `id`, if the log has it. */
   find(page: PageId, id: Id): Promise<LoggedOperation | undefined>;
+  /**
+   * Delete block tree, of a deleted page: removes its log, its snapshot and the numbers of its
+   * replicas, but not the claims of the sub-pages of its page blocks, so no page block takes the id
+   * of a deleted sub-page again.
+   */
+  drop(page: PageId): Promise<void>;
 }
 
 /** An operation of the session log, at its `seq`. */

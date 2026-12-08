@@ -11,6 +11,14 @@ export function sameOperation(a: Operation, b: Operation): boolean {
   return encodeOperation(a) === encodeOperation(b);
 }
 
+/** Join session on a session that is closed: its page was deleted. */
+export class SessionClosedError extends Error {
+  constructor(page: PageId) {
+    super(`the session of page ${page} is closed: the page was deleted`);
+    this.name = 'SessionClosedError';
+  }
+}
+
 /**
  * The root of the Real-time Editing Session aggregate: the shared editing of one page, which
  * `Page.openSession` opens. It knows the replicas that joined it, each with the user it was given
@@ -26,14 +34,20 @@ export class RealTimeEditingSession {
   readonly #present = new Map<UserId, number>();
   /** The greatest counter each replica of the page used, also after it left. */
   readonly #counters = new Map<ReplicaId, number>();
+  #closed = false;
 
   constructor(page: PageId, workspace: WorkspaceId) {
     this.page = page;
     this.workspace = workspace;
   }
 
-  /** Join session: the replica `replica`, given to `user`, takes part in the session. */
+  /**
+   * Join session: the replica `replica`, given to `user`, takes part in the session.
+   *
+   * @throws {SessionClosedError} once the session is closed.
+   */
   join(replica: ReplicaId, user: UserId): void {
+    if (this.#closed) throw new SessionClosedError(this.page);
     if (this.#collaborators.get(replica) === user) return;
     this.leave(replica);
     this.#collaborators.set(replica, user);
@@ -48,6 +62,21 @@ export class RealTimeEditingSession {
     const left = this.#present.get(user)! - 1;
     if (left === 0) this.#present.delete(user);
     else this.#present.set(user, left);
+  }
+
+  /**
+   * Close session, when its page is deleted: every replica leaves, and the session takes no join any
+   * more, so no edit either, since only a replica in the session submits one.
+   */
+  close(): void {
+    this.#closed = true;
+    this.#collaborators.clear();
+    this.#present.clear();
+  }
+
+  /** Whether the session is closed. */
+  get closed(): boolean {
+    return this.#closed;
   }
 
   /** The user of a replica that takes part in the session, if it does. */

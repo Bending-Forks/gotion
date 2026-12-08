@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Operation } from '@gotion/crdt';
 import { RootPage } from './page.ts';
-import { sameOperation } from './session.ts';
+import { sameOperation, SessionClosedError } from './session.ts';
 
 const typed = (replica: number, counter: number, text: string): Operation => ({ type: 'insertText', version: 2, id: { replica, counter }, at: { parent: null, side: 'right' }, text });
 const session = () => new RootPage('1e7a3c5b-9d2f-4a6e-8c1b-3f5d7a9e2c41', '6f1c2b7e-0d4a-4c8e-9b3f-2a5d7e9c1b40').openSession();
@@ -39,6 +39,19 @@ test('the presence is the users of the replicas in the session, each once, in th
   assert.deepEqual(opened.presence(), ['bob']);
   opened.join(1, 'alice');
   assert.deepEqual(opened.presence(), ['bob', 'alice']);
+});
+
+test('a closed session lets every replica go and takes no join', () => {
+  const opened = session();
+  opened.join(1, 'alice');
+  assert.equal(opened.closed, false);
+
+  opened.close();
+  assert.equal(opened.closed, true);
+  assert.deepEqual(opened.replicas(), []);
+  assert.deepEqual(opened.presence(), []);
+  assert.throws(() => opened.join(2, 'bob'), SessionClosedError);
+  assert.throws(() => opened.join(1, 'alice'), SessionClosedError, 'not even a replica that was in it');
 });
 
 test('the next operation of a replica carries its number and a counter past every one it used, each character of a text included', () => {

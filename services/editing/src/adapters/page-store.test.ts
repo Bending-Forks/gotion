@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { Pool } from 'pg';
-import { PageExistsError, type PageRepository } from '../app/page-repository.ts';
+import { PageExistsError, ParentDeletedError, type PageRepository } from '../app/page-repository.ts';
 import { RootPage, SubPage } from '../domain/page.ts';
 import { createPageRepository } from './page-store.ts';
 import { createMigratedDatabase } from './database-fixture.ts';
@@ -73,6 +73,59 @@ describe('the pages on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not
 
     assert.equal(await pages.save(root), false);
     assert.equal(await pages.get(root.id), undefined);
+  });
+
+  test('the sub-pages of a page are the pages whose parent it is, also once the page is removed', async () => {
+    const root = new RootPage(crypto.randomUUID(), crypto.randomUUID());
+    const sub = root.createSubPage(crypto.randomUUID());
+    await pages.add(root);
+    await pages.add(sub);
+    await pages.add(sub.createSubPage(crypto.randomUUID()));
+
+    assert.deepEqual(await pages.subPagesOf(root.id), [sub.id]);
+    await pages.remove(root.id);
+    assert.deepEqual(await pages.subPagesOf(root.id), [sub.id]);
+  });
+
+  test('a sub-page whose parent is no longer stored is refused, and stores nothing', async () => {
+    const root = new RootPage(crypto.randomUUID(), crypto.randomUUID());
+    const sub = root.createSubPage(crypto.randomUUID());
+    await pages.add(root);
+    await pages.remove(root.id);
+
+    await assert.rejects(pages.add(sub), ParentDeletedError);
+    assert.equal(await pages.get(sub.id), undefined);
+  });
+
+  test('a sub-page and the removal of its parent, at the same time: the second waits for the first, so the sub-page is either found among the sub-pages after the removal or not stored', async () => {
+    const root = new RootPage(crypto.randomUUID(), crypto.randomUUID());
+    const first = root.createSubPage(crypto.randomUUID());
+    const second = root.createSubPage(crypto.randomUUID());
+    await pages.add(root);
+    const tx = await pool!.connect();
+    const settled = (promise: Promise<unknown>) => Promise.race([promise.then(() => true), new Promise((resolve) => setTimeout(resolve, 200, false))]);
+    try {
+      await tx.query('BEGIN');
+      await createPageRepository(tx).add(first);
+      const removal = pages.remove(root.id);
+      assert.equal(await settled(removal), false, 'the removal waits for the sub-page');
+      await tx.query('COMMIT');
+      await removal;
+      assert.deepEqual(await pages.subPagesOf(root.id), [first.id]);
+
+      const other = new RootPage(crypto.randomUUID(), crypto.randomUUID());
+      await pages.add(other);
+      const late = other.createSubPage(second.id);
+      await tx.query('BEGIN');
+      await createPageRepository(tx).remove(other.id);
+      const adding = pages.add(late);
+      assert.equal(await settled(adding.catch(() => {})), false, 'the sub-page waits for the removal');
+      await tx.query('COMMIT');
+      await assert.rejects(adding, ParentDeletedError);
+      assert.deepEqual(await pages.subPagesOf(other.id), []);
+    } finally {
+      tx.release();
+    }
   });
 
   test('a removed page is gone, and removing it again does nothing', async () => {

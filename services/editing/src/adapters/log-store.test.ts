@@ -6,6 +6,7 @@ import { LogExtendedError, SubPageTakenError, type SessionLog } from '../app/ses
 import type { ReplicaRegistry } from '../app/session.ts';
 import { createSessionLog } from './log-store.ts';
 import { createReplicaRegistry } from './replica-store.ts';
+import { createSnapshotStore } from './snapshot-store.ts';
 import { createMigratedDatabase } from './database-fixture.ts';
 
 // Integration test against a real PostgreSQL, with the migrations of Editing: TEST_DATABASE_URL names a server where the test may create and drop a database.
@@ -99,6 +100,33 @@ describe('the session log on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL 
 
     await assert.rejects(log.append(page, 1, pageBlock(2, subPage)), LogExtendedError);
     await log.append(page, 2, pageBlock(3, subPage));
+  });
+
+  test('dropping the log of a deleted page removes its log, its snapshot and the numbers of its replicas, and keeps the claims of its sub-pages', async () => {
+    const page = crypto.randomUUID();
+    const other = crypto.randomUUID();
+    const subPage = crypto.randomUUID();
+    const snapshots = createSnapshotStore(pool);
+    for (const each of [page, other]) {
+      await log.append(each, 1, edit(1));
+      await snapshots.extend(each, 0, 1, [edit(1)]);
+      await log.append(each, 2, edit(2));
+      await replicas.add(each, crypto.randomUUID());
+    }
+    await log.append(page, 3, pageBlock(3, subPage));
+
+    await log.drop(page);
+    await log.drop(page);
+
+    assert.equal(await log.lastSeq(page), 0);
+    assert.equal(await snapshots.last(page), undefined);
+    assert.equal(await replicas.userOf(page, 1), undefined);
+    const behind = await snapshots.behind();
+    assert.equal(behind.includes(page), false, 'the start no longer finds the page');
+    assert.equal(behind.includes(other), true);
+    await assert.rejects(log.append(other, 3, pageBlock(4, subPage)), SubPageTakenError, 'the id of a deleted sub-page is never held again');
+    assert.equal(await log.lastSeq(other), 2);
+    assert.equal((await snapshots.last(other))?.seq, 1);
   });
 
   test('gives each replica of a page the next number of the page, and tells the user it gave it to', async () => {

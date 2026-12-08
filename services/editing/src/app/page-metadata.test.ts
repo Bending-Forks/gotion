@@ -29,6 +29,7 @@ function fakePages(...pages: Page[]) {
     add: async (page) => keep(page),
     save: async (page) => rows.has(page.id) && (keep(page), true),
     remove: async (id) => void rows.delete(id),
+    subPagesOf: async () => [],
   };
   return { repository, metadataOf: (id: PageId) => rows.get(id)?.metadata };
 }
