@@ -24,6 +24,26 @@ export interface SessionLog {
 export type LoggedOperation = { readonly seq: Seq; readonly operation: Operation };
 
 /**
+ * A snapshot of a page: the operations that rebuild its Page Block Tree as the session log left it
+ * at `seq`, those of the log up to there as `compact` of the Page Block Tree makes them.
+ */
+export type Snapshot = { readonly seq: Seq; readonly operations: readonly Operation[] };
+
+/** The snapshots of the pages: a replay starts from the last one of its page and reads the session log after it. */
+export interface SnapshotStore {
+  /** The last snapshot of `page`, if it has one. */
+  last(page: PageId): Promise<Snapshot | undefined>;
+  /**
+   * Extends the snapshot of `page` from `from`, 0 when it has none, to `seq` with `operations`,
+   * which rebuild those of the log after `from` up to `seq`. Rejects, writing nothing, if the
+   * snapshot of the page is not at `from`.
+   */
+  extend(page: PageId, from: Seq, seq: Seq, operations: readonly Operation[]): Promise<void>;
+  /** The pages whose session log goes past their last snapshot. */
+  behind(): Promise<PageId[]>;
+}
+
+/**
  * The log of a page already has the `seq` of an append: another instance of Editing extended it,
  * so this one holds a stale page and may acknowledge nothing more of it. Its session cannot go on
  * here: the replicas join again later.
