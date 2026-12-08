@@ -1,0 +1,117 @@
+name: Coverage
+
+# The test coverage of every module, measured with all the tests on one commit of main, and published to Codecov with the results of the
+# tests and the size of the bundle of the web client. A pull request that changes how it is measured runs it too, so the change is tried
+# on its branch before the merge; one from a fork gets no secret, and measures without publishing. The merge waits for none of it: the
+# checks of a pull request are those of ci.yml
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [.github/workflows/coverage.yml, .github/scripts/coverage.mjs, scripts/coverage.sh, codecov.yml]
+
+permissions:
+  contents: read
+
+# As in ci.yml: a new push to a pull request cancels its older runs, those on main are never cancelled
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Every suite of every module with scripts/coverage.sh, on Linux with the Go of go.work and the Node.js of .nvmrc, against the servers
+  # of compose.yaml as the go and node jobs of ci.yml. The reports are kept as an artifact even when a suite fails
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up -d --wait --quiet-pull account-db editing-db kafka
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: scripts/coverage.sh
+      - if: ${{ !cancelled() }}
+        run: node .github/scripts/coverage.mjs coverage >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: coverage/
+
+  # Only the complete reports of a run whose tests all passed, in one upload, so a failed run leaves the figure on Codecov as it was.
+  # A failed upload fails the job, which can run again alone on the same reports
+  coverage:
+    needs: measure
+    runs-on: ubuntu-latest
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    steps:
+      # The CLI of Codecov reads the commit and the files of the repository
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage
+          path: coverage
+      - id: reports
+        run: echo "files=$(ls coverage/*/coverage.out coverage/*/lcov.info | paste -sd ,)" >> "$GITHUB_OUTPUT"
+      - if: env.CODECOV_TOKEN != ''
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ env.CODECOV_TOKEN }}
+          files: ${{ steps.reports.outputs.files }}
+          disable_search: true
+          fail_ci_if_error: true
+
+  # The results of the tests to Test Analytics, each module under a flag of its name, from every run, a failed one too, so the history keeps
+  # the failures and the durations
+  tests:
+    needs: measure
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every Go module and npm workspace, by the name of its folder: tests/coverage.test.mjs checks the list
+        module: [account, chassis, crdt, discussion, editing, gateway, membership, notification, web]
+    runs-on: ubuntu-latest
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: coverage
+          path: coverage
+      - if: env.CODECOV_TOKEN != ''
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ env.CODECOV_TOKEN }}
+          report_type: test_results
+          files: coverage/${{ matrix.module }}/junit.xml
+          flags: ${{ matrix.module }}
+          disable_search: true
+          fail_ci_if_error: true
+
+  # The size of the files of the web client, from the build of the commit, to Bundle Analysis. Only this job calls Codecov for it: the
+  # builds on our machines, in ci.yml and in the images never do
+  bundle:
+    runs-on: ubuntu-latest
+    env:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build -w client/web
+      # Without the hash Vite puts in the names of the files, so a file can be followed from one build to the next
+      - if: env.CODECOV_TOKEN != ''
+        run: npx --no bundle-analyzer client/web/dist --bundle-name=web --normalize-assets-pattern='[name]-[hash].js' --upload-token="$CODECOV_TOKEN"

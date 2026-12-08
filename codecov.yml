@@ -1,0 +1,35 @@
+# Codecov takes the reports of .github/workflows/coverage.yml. The coverage is a figure to read, not a gate: its checks never fail
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
+
+# The Go profiles name each file by its import path, the folder of the file under the path of the repository
+fixes:
+  - "github.com/Bending-Forks/gotion/::"
+
+# One component per Go module and npm workspace, beside the total: tests/coverage.test.mjs checks the list
+component_management:
+  individual_components:
+    - component_id: account
+      paths: [services/account/**]
+    - component_id: membership
+      paths: [services/membership/**]
+    - component_id: editing
+      paths: [services/editing/**]
+    - component_id: discussion
+      paths: [services/discussion/**]
+    - component_id: notification
+      paths: [services/notification/**]
+    - component_id: gateway
+      paths: [services/gateway/**]
+    - component_id: web
+      paths: [client/web/**]
+    - component_id: chassis
+      paths: [packages/chassis/**]
+    - component_id: crdt
+      paths: [packages/crdt/**]
