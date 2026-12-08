@@ -1,35 +1,47 @@
 import { idKey, lastCounter, Replica, type BlockId, type Operation, type PageId, type ShownBlock } from '@gotion/crdt';
 import { UUID } from './page.ts';
 
+/** The longest text of an insertion that compaction joins: an operation of the protocol, at most 1 MiB, is about as long. */
+export const MAX_JOINED_TEXT = 65_536;
+
 /**
- * The operations of a snapshot: `operations`, in their order, with each insertion of text that
- * starts right after the last character of an earlier one of its replica joined to that one, as
- * one insertion of both texts. They rebuild the same replica, since each character of an insertion
- * of text after the first is the right child of the one before it, with the next counter; so a
- * page typed one character per operation takes one operation per run of text.
+ * The operations of a snapshot, taken one at a time: `operations`, in their order, with each
+ * insertion of text that starts right after the last character of an earlier one of its replica
+ * joined to that one, as one insertion of both texts, while it stays within `MAX_JOINED_TEXT`.
+ * They rebuild the same replica, since each character of an insertion of text after the first is
+ * the right child of the one before it, with the next counter; so a page typed one character per
+ * operation takes one operation per run of text. One operation at a time, a caller can let other
+ * work run between them.
  */
-export function compact(operations: readonly Operation[]): Operation[] {
-  const compacted: Operation[] = [];
+export class Compaction {
+  readonly operations: Operation[] = [];
   // Where each insertion of text is among the compacted operations, by the key of its last character.
-  const ends = new Map<string, number>();
-  for (const operation of operations) {
+  readonly #ends = new Map<string, number>();
+
+  add(operation: Operation): void {
     if (operation.type !== 'insertText') {
-      compacted.push(operation);
-      continue;
+      this.operations.push(operation);
+      return;
     }
     const { id, at } = operation;
-    const continued = at.side === 'right' && at.parent?.replica === id.replica && at.parent.counter === id.counter - 1 ? ends.get(idKey(at.parent)) : undefined;
     const end = idKey({ replica: id.replica, counter: lastCounter(operation) });
-    if (continued === undefined) {
-      ends.set(end, compacted.push(operation) - 1);
-      continue;
+    const continued = at.side === 'right' && at.parent?.replica === id.replica && at.parent.counter === id.counter - 1 ? this.#ends.get(idKey(at.parent)) : undefined;
+    const before = continued === undefined ? undefined : (this.operations[continued] as typeof operation);
+    if (continued === undefined || before!.text.length + operation.text.length > MAX_JOINED_TEXT) {
+      this.#ends.set(end, this.operations.push(operation) - 1);
+      return;
     }
-    const before = compacted[continued] as typeof operation;
-    compacted[continued] = { ...before, text: before.text + operation.text };
-    ends.delete(idKey(at.parent!));
-    ends.set(end, continued);
+    this.operations[continued] = { ...before!, text: before!.text + operation.text };
+    this.#ends.delete(idKey(at.parent!));
+    this.#ends.set(end, continued);
   }
-  return compacted;
+}
+
+/** `operations` compacted in one go, as `Compaction` does. */
+export function compact(operations: readonly Operation[]): Operation[] {
+  const compaction = new Compaction();
+  for (const operation of operations) compaction.add(operation);
+  return compaction.operations;
 }
 
 /** A page block, with the sub-page it holds. */

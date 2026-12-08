@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { keyBetween, PROTOCOL_VERSION, Replica, type BlockContent, type Id, type Operation, type ShownBlock, type TreePlace } from '@gotion/crdt';
-import { compact, PageBlockTree, PageBlockTreeError, type BlockEvent } from './page-block-tree.ts';
+import { compact, MAX_JOINED_TEXT, PageBlockTree, PageBlockTreeError, type BlockEvent } from './page-block-tree.ts';
 
 const version = PROTOCOL_VERSION;
 const TEXT: BlockContent = { type: 'text' };
@@ -450,6 +450,17 @@ describe('Page Block Tree, restored from a snapshot', () => {
     const start = alice.type(block.id, 'z');
 
     assert.deepEqual(compact([block, ab, x, c, y, start]), [block, { ...ab, text: 'abc' }, x, y, start]);
+  });
+
+  test('an insertion of text takes no more once its text would pass MAX_JOINED_TEXT, so no compacted operation is much longer than an operation of the protocol', () => {
+    const alice = new Author(1);
+    const block = alice.insertBlock(null, { parent: null, key: 'a0' });
+    const first = alice.type(block.id, 'a'.repeat(MAX_JOINED_TEXT - 1));
+    const fits = alice.type({ replica: 1, counter: first.id.counter + MAX_JOINED_TEXT - 2 }, 'b');
+    const over = alice.type({ replica: 1, counter: fits.id.counter }, 'c');
+    const next = alice.type(over.id, 'd');
+
+    assert.deepEqual(compact([block, first, fits, over, next]), [block, { ...first, text: `${first.text}b` }, { ...over, text: 'cd' }]);
   });
 
   test('a tree restored from the compacted operations of its log shows the same page, holds the same page blocks, deleted ones included, and takes each next operation as the tree of the log does', () => {

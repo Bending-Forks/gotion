@@ -5,6 +5,9 @@ import type { SnapshotStore } from '../app/session-log.ts';
 // The operations a page appends between two of its snapshots: a page left open when Editing stops replays about as many from its log, more if a snapshot failed, and a snapshot compacts and encodes about as many on the thread.
 export const SNAPSHOT_EVERY = 1000;
 
+// The characters of operations the thread encodes before it lets other work run.
+const SLICE = 65_536;
+
 // The snapshots in the table `page_snapshots` of the database of Editing, one row per page, with its operations in a JSON array, each encoded as in the session log.
 export function createSnapshotStore(pool: Pool): SnapshotStore {
   return {
@@ -16,7 +19,15 @@ export function createSnapshotStore(pool: Pool): SnapshotStore {
 
     // One statement, a transaction of its own: the first snapshot of a page is inserted, a later one appends its operations to the array of the row, only if the row is still at `from`. PostgreSQL rewrites the whole array, which spares the thread of Editing encoding it again.
     async extend(page, from, seq, operations) {
-      const encoded = `[${operations.map(encodeOperation).join(',')}]`;
+      const parts: string[] = [];
+      let size = 0;
+      for (const operation of operations) {
+        size += parts[parts.push(encodeOperation(operation)) - 1]!.length;
+        if (size < SLICE) continue;
+        size = 0;
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      const encoded = `[${parts.join(',')}]`;
       const { rowCount } =
         from === 0
           ? await pool.query('INSERT INTO page_snapshots (page_id, seq, operations) VALUES ($1, $2, $3) ON CONFLICT (page_id) DO NOTHING', [page, seq, encoded])

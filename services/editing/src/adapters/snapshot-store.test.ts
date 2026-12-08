@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { setTimeout } from 'node:timers/promises';
 import type { Operation } from '@gotion/crdt';
 import type { Pool } from 'pg';
 import type { SessionLog, SnapshotStore } from '../app/session-log.ts';
@@ -44,6 +46,22 @@ describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is
     await assert.rejects(snapshots.extend(page, 1, 4, [edit(5)]));
 
     assert.deepEqual(await snapshots.last(page), { seq: 2, operations: [edit(1)] });
+  });
+
+  test('a snapshot of long insertions of text is encoded a slice at a time, so an ack of another page never waits long for the thread', async () => {
+    const page = crypto.randomUUID();
+    const size = 2 ** 19;
+    const long = Array.from({ length: 16 }, (_, i): Operation => ({ type: 'insertText', version: 2, id: { replica: 3, counter: 1 + i * size }, at: { parent: null, side: 'right' }, text: 'x'.repeat(size) }));
+    const delay = monitorEventLoopDelay({ resolution: 1 });
+
+    delay.enable();
+    // The timer of the histogram has to be running before the write starts, or a write that holds the thread from its first line goes unseen.
+    await setTimeout(20);
+    await snapshots.extend(page, 0, long.length, long);
+    delay.disable();
+
+    assert.ok(delay.max / 1e6 < 50, `the thread was held ${delay.max / 1e6} ms`);
+    assert.equal((await snapshots.last(page))?.operations.length, long.length);
   });
 
   test('a snapshot written by version 1 of the protocol is read in the current one', async () => {
