@@ -54,6 +54,8 @@ test('every example a consumer keeps in api/contracts/ is in what Editing publis
         assert.equal(answer.statusCode, query.response.status);
         assert.match(String(answer.headers['content-type']), answer.statusCode < 400 ? /^application\/json/ : /^application\/problem\+json/);
         assert.deepEqual(mismatches(query.response.body, answer.json()), []);
+        // The Problem of the specification has a title too, which no example of Discussion reads
+        if (answer.statusCode >= 400) assert.equal(typeof (answer.json() as { title?: unknown }).title, 'string');
       });
       continue;
     }

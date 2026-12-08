@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -30,14 +30,15 @@ async function user(name) {
   return { name, id: userId, email: credentials.email, cookie }
 }
 
-/** A request of `who` to the gateway: its status, content type and body as text. */
+/** A request of `who` to the gateway: its status, content type and body, as bytes in hexadecimal and as text. */
 async function call(who, method, path, body) {
   const response = await fetch(`${URL}${path}`, {
     method,
     headers: { Cookie: who.cookie, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  return { status: response.status, type: response.headers.get('Content-Type'), body: await response.text() }
+  const bytes = Buffer.from(await response.arrayBuffer())
+  return { status: response.status, type: response.headers.get('Content-Type'), bytes: bytes.toString('hex'), body: bytes.toString('utf8') }
 }
 
 async function eventually(what, check, within = 30_000) {
@@ -51,18 +52,25 @@ async function eventually(what, check, within = 30_000) {
 }
 
 // shortcut: no API gives the id of a page yet, so it is read from the database of Editing; read it from the page tree once Editing serves it
-function rootPage(workspace) {
+function editing(sql) {
   const here = dirname(fileURLToPath(import.meta.url))
-  const sql = `SELECT id FROM pages WHERE workspace_id = '${workspace}' AND parent_id IS NULL`
   return execFileSync('docker', ['compose', 'exec', '-T', 'editing-db', 'psql', '-U', 'editing', '-d', 'editing', '-tAc', sql], { cwd: `${here}/..`, encoding: 'utf8' }).trim()
 }
+const rootPage = (workspace) => editing(`SELECT id FROM pages WHERE workspace_id = '${workspace}' AND parent_id IS NULL`)
+// Editing asks Membership when its copy of the roles has no row, so a change is timed only once the copy has the member, or it would not go through the events
+const copied = (member) => eventually(`the copy of the roles of Editing has ${member.name}`, () => editing(`SELECT access FROM accesses WHERE workspace_id = '${workspace}' AND user_id = '${member.id}'`) === 'change')
 
 /** A text block at the top of the page, made by `replica` with `counter`. */
 const block = (replica, counter) => ({ type: 'insertBlock', version: VERSION, id: { replica, counter }, at: { parent: null, side: 'right' }, place: { parent: null, key: 'a0' }, content: { type: 'text' } })
 
+// Every socket closes with the test, also after a failure, so none keeps the process alive
+const sockets = []
+after(() => sockets.forEach((socket) => socket.close()))
+
 /** The session of `who` on `page`: the messages it got, how it closed, and how to send. */
 function session(who, page) {
   const socket = new WebSocket(`${URL.replace(/^http/, 'ws')}/v1/pages/${page}/session`, { headers: { Cookie: who.cookie, Origin: URL } })
+  sockets.push(socket)
   const messages = []
   const opened = { messages, closed: undefined, replica: undefined, counter: 0 }
   socket.onopen = () => socket.send(JSON.stringify({ type: 'joinSession', version: VERSION }))
@@ -178,9 +186,12 @@ test('for a user who is no member, a workspace and a page answer every command a
     const existing = await call(outsider, method, path, body)
     const [, missingPath] = missing[i]
     const none = await call(outsider, method, missingPath, body)
-    // Discussion answers the threads of a page the user may not read as those of a page with none
-    const through = existing.status < 400 && !(method === 'GET' && existing.body.trim() === '{"threads":[]}')
-    if (through || JSON.stringify(existing) !== JSON.stringify(none)) failures.push(`${method} ${path}: ${JSON.stringify(existing)} against ${JSON.stringify(none)}`)
+    // Discussion answers the threads of a page the user may not read as those of a page with none, every other command a 404 Problem
+    const listed = method === 'GET' && path.endsWith('/threads')
+    const denied = listed
+      ? existing.status === 200 && existing.body.trim() === '{"threads":[]}'
+      : existing.status === 404 && existing.type?.startsWith('application/problem+json')
+    if (!denied || existing.status !== none.status || existing.type !== none.type || existing.bytes !== none.bytes) failures.push(`${method} ${path}: ${JSON.stringify(existing)} against ${JSON.stringify(none)}`)
   }
   assert.deepEqual(failures, [])
   const real = session(outsider, page)
@@ -188,10 +199,11 @@ test('for a user who is no member, a workspace and a page answer every command a
   const [a, b] = [await real.ended(), await none.ended()]
   assert.deepEqual([a.code, a.reason], [FORBIDDEN, ''])
   assert.deepEqual([b.code, b.reason], [a.code, a.reason])
-  assert.equal(real.replica, undefined)
+  assert.deepEqual([real.messages, none.messages], [[], []])
 })
 
 test(`a member removed while editing leaves the session within ${BOUND} ms of the change in Membership, and gets no operation after`, async (t) => {
+  await copied(removed)
   const opened = session(removed, page)
   await opened.joined()
   assert.equal((await opened.submit()).type, 'ack')
@@ -205,7 +217,7 @@ test(`a member removed while editing leaves the session within ${BOUND} ms of th
   // The others go on editing, and the removed member gets none of it nor joins again
   const other = session(editor, page)
   await other.joined()
-  await other.submit()
+  assert.equal((await other.submit()).type, 'ack')
   other.close()
   assert.ok(opened.messages.every((m) => m.at <= closed.at))
   const again = session(removed, page)
@@ -214,6 +226,7 @@ test(`a member removed while editing leaves the session within ${BOUND} ms of th
 })
 
 test(`a member made a Viewer while editing is refused within ${BOUND} ms of the change in Membership`, async (t) => {
+  await copied(demoted)
   const opened = session(demoted, page)
   await opened.joined()
   assert.equal((await opened.submit()).type, 'ack')
@@ -224,7 +237,7 @@ test(`a member made a Viewer while editing is refused within ${BOUND} ms of the 
   while (answer.type === 'ack' && Date.now() - changed <= BOUND)
   const lag = answer.at - changed
   t.diagnostic(`member made a Viewer refused after ${lag} ms`)
-  assert.equal(answer.type, 'refused')
+  assert.equal(answer.type, 'refused', `still editing ${lag} ms after the change`)
   assert.equal(answer.reason, 'forbidden')
   assert.ok(lag <= BOUND, `${lag} ms`)
   assert.equal((await call(demoted, 'PUT', `/v1/pages/${page}/metadata`, { title: 'Still' })).status, 403)

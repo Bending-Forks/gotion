@@ -2,6 +2,7 @@ import type { FastifyError, FastifyInstance } from 'fastify';
 import { RolesUnavailableError, type AccessLookupService } from '../app/access.ts';
 import { PageNotFoundError, ReadOnlyError, setPageMetadata } from '../app/page-metadata.ts';
 import type { PageRepository } from '../app/page-repository.ts';
+import { workspaceOfPage } from '../app/page-workspace.ts';
 import { PageError, type PageMetadata } from '../domain/page.ts';
 import { problem, UUID } from './http.ts';
 import { CLIENT_MEASURES, type ClientMeasure } from './metrics.ts';
@@ -62,9 +63,9 @@ export function registerRestApi(
     // Only for the other services: the gateway forwards no /internal path. Any id that is no page, malformed or not, is answered as one.
     api.get<{ Params: { pageId: string } }>('/internal/v1/pages/:pageId/workspace', async (request, reply) => {
       const { pageId } = request.params;
-      const page = UUID.test(pageId) ? await pages.get(pageId.toLowerCase()) : undefined;
-      if (!page) return problem(reply, 404);
-      return { workspaceId: page.workspace };
+      const workspaceId = UUID.test(pageId) ? await workspaceOfPage(pages, pageId.toLowerCase()) : undefined;
+      if (!workspaceId) return problem(reply, 404);
+      return { workspaceId };
     });
 
     // Any signed-in user may send measures: they change no page and tell nothing of one, so the role is not asked.
