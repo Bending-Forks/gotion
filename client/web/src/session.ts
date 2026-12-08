@@ -71,11 +71,32 @@ export type View = {
   withdraw(operations: readonly Operation[]): void
 }
 
+/** The times the client measures and sends to Editing, as `sendMeasures` of its OpenAPI specification names them. */
+export type ClientMeasure = 'render' | 'ack' | 'remoteRender' | 'interactive'
+
 export type SessionOptions = {
   timing?: SessionTiming
   connect?: (url: string) => WebSocket
   random?: () => number
   inFlight?: number
+  /** Takes each time the session measures, in seconds. */
+  measure?: (measure: ClientMeasure, seconds: number) => void
+  /** The clock of the measures, in milliseconds: `performance.now`, the one the editor stamps a keystroke with. */
+  now?: () => number
+  /** Calls `then` once what the view shows now is on the screen: at the next frame of the browser. */
+  rendered?: (then: () => void) => void
+}
+
+// A tab in the background draws nothing, and would time how long it stayed there, so it measures nothing
+const nextFrame = (then: () => void) => {
+  if (typeof document !== 'undefined' && document.hidden) {
+    return
+  }
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => then())
+  } else {
+    setTimeout(then, 0)
+  }
 }
 
 const same = (a: Id, b: Id) => a.replica === b.replica && a.counter === b.counter
@@ -86,6 +107,19 @@ export class Session {
   readonly #connect: (url: string) => WebSocket
   readonly #random: () => number
   readonly #inFlight: number
+  readonly #measure: (measure: ClientMeasure, seconds: number) => void
+  readonly #now: () => number
+  readonly #rendered: (then: () => void) => void
+  /** When the session started, which the first attached view times as the page accepting input. */
+  readonly #openedAt: number
+  #interactive = false
+  /** When the user made each operation without an ack, and when it went on this connection, by `idKey`. */
+  readonly #madeAt = new Map<string, number>()
+  readonly #sentAt = new Map<string, number>()
+  /** When Join session went on this connection. */
+  #joinSentAt = 0
+  /** The last round trip timed, from Submit edit to its ack or from Join session to Session Joined, in milliseconds. */
+  #roundTrip = 0
   #state: SessionState = { status: 'connecting', page: null, collaborators: [], understood: false }
   readonly #listeners = new Set<() => void>()
   #socket: WebSocket | null = null
@@ -120,6 +154,10 @@ export class Session {
     this.#connect = options.connect ?? ((url) => new WebSocket(url))
     this.#random = options.random ?? Math.random
     this.#inFlight = options.inFlight ?? IN_FLIGHT
+    this.#measure = options.measure ?? (() => {})
+    this.#now = options.now ?? (() => performance.now())
+    this.#rendered = options.rendered ?? nextFrame
+    this.#openedAt = this.#now()
     this.#open()
   }
 
@@ -135,17 +173,29 @@ export class Session {
 
   /**
    * Shows the page of the current state in `view`, which first gets the operations that came before it. `submit` takes
-   * the operations the user made, already applied to the replica; once the page starts again, or `detach` is called,
-   * the view gets nothing more and what it submits is dropped.
+   * the operations the user made, already applied to the replica and shown, with the time of the keystroke that made
+   * them, if any, on the clock of the session; once the page starts again, or `detach` is called, the view gets nothing
+   * more and what it submits is dropped.
    */
-  readonly attach = (view: View): { submit(operations: readonly Operation[]): void; detach(): void } => {
+  readonly attach = (view: View): { submit(operations: readonly Operation[], typedAt?: number): void; detach(): void } => {
     this.#view = view
     if (this.#waiting.length > 0) {
       view.receive(this.#waiting.splice(0))
     }
+    if (!this.#interactive) {
+      this.#interactive = true
+      this.#rendered(() => this.#measured('interactive', this.#openedAt))
+    }
     return {
-      submit: (operations) => {
+      submit: (operations, typedAt) => {
         if (this.#view === view) {
+          const madeAt = typedAt ?? this.#now()
+          for (const operation of operations) {
+            this.#madeAt.set(idKey(operation.id), madeAt)
+          }
+          if (typedAt !== undefined) {
+            this.#rendered(() => this.#measured('render', typedAt))
+          }
           this.#submit(operations)
         }
       },
@@ -191,6 +241,7 @@ export class Session {
     let opened = false
     socket.onopen = () => {
       opened = true
+      this.#joinSentAt = this.#now()
       this.#send({ type: 'joinSession', version: PROTOCOL_VERSION, ...(this.#state.page !== null && { rejoin: { replica: this.#state.page.number, seq: this.#seq } }) })
       this.#ping()
     }
@@ -236,6 +287,7 @@ export class Session {
   #receive(message: ServerMessage): void {
     switch (message.type) {
       case 'sessionJoined': {
+        this.#roundTrip = this.#now() - this.#joinSentAt
         this.#attempt = 0
         this.#joined = true
         if (message.snapshot === undefined) {
@@ -254,16 +306,27 @@ export class Session {
         this.#seq = message.seq
         this.#catchUp = 0
         this.#pending = []
+        this.#madeAt.clear()
         this.#unsent = []
         this.#waiting = []
         this.#view = null
         this.#set({ status: 'joined', page: { replica, number: message.replica } })
         return
       }
-      case 'ack':
+      case 'ack': {
         this.#seq = Math.max(this.#seq, message.seq)
+        const key = idKey(message.id)
+        const sentAt = this.#sentAt.get(key)
+        if (sentAt !== undefined) {
+          this.#roundTrip = this.#now() - sentAt
+        }
+        const madeAt = this.#madeAt.get(key)
+        if (madeAt !== undefined) {
+          this.#measured('ack', madeAt)
+        }
         this.#settle([message.id])
         return
+      }
       case 'relayed': {
         this.#seq = Math.max(this.#seq, message.seq)
         const { operation } = message
@@ -273,7 +336,10 @@ export class Session {
         } else if (this.#view === null) {
           this.#waiting.push(operation)
         } else {
+          // On one clock: from its arrival to its render, plus the last round trip, which covers the way from Editing
+          const arrivedAt = this.#now() - this.#roundTrip
           this.#view.receive([operation])
+          this.#rendered(() => this.#measured('remoteRender', arrivedAt))
         }
         this.#pump()
         return
@@ -323,6 +389,7 @@ export class Session {
         return
       }
       this.#send({ type: 'submitEdit', operation })
+      this.#sentAt.set(idKey(operation.id), this.#now())
       this.#sent++
     }
     if (this.#leaving && this.#sent === this.#pending.length) {
@@ -337,6 +404,10 @@ export class Session {
       this.#stalled()
     }
     const done = (operation: Operation) => ids.some((id) => same(id, operation.id))
+    for (const id of ids) {
+      this.#madeAt.delete(idKey(id))
+      this.#sentAt.delete(idKey(id))
+    }
     this.#sent -= this.#pending.slice(0, this.#sent).filter(done).length
     this.#pending = this.#pending.filter((operation) => !done(operation))
     this.#pump()
@@ -413,12 +484,18 @@ export class Session {
     this.#socket = null
     this.#joined = false
     this.#sent = 0
+    this.#sentAt.clear()
     if (socket !== null) {
       socket.onopen = socket.onmessage = socket.onclose = null
       if (close) {
         socket.close()
       }
     }
+  }
+
+  /** Gives the measure the time from `since` to now, in seconds. */
+  #measured(measure: ClientMeasure, since: number): void {
+    this.#measure(measure, Math.max(0, this.#now() - since) / 1000)
   }
 
   #send(message: ClientMessage): void {

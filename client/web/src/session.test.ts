@@ -530,3 +530,88 @@ test('leaving sends Leave session and lets Editing close the connection, which i
   expect(last().closed).toBe(true)
   expect(last().sent).toEqual([])
 })
+
+/** A session on a clock the test moves, whose renders happen at once, and the measures it took, in milliseconds. */
+function measured() {
+  let clock = 1000
+  const measures: [string, number][] = []
+  const session = new Session(URL, {
+    connect: (url) => {
+      const socket = new FakeSocket(url)
+      sockets.push(socket)
+      return socket as unknown as WebSocket
+    },
+    random: () => random,
+    now: () => clock,
+    rendered: (then) => then(),
+    measure: (measure, seconds) => measures.push([measure, Math.round(seconds * 1000)]),
+  })
+  return { session, measures, wait: (ms: number) => (clock += ms), now: () => clock }
+}
+
+test('the page accepts input once the view of the first join is attached, timed from the start of the session', () => {
+  const { session, measures, wait } = measured()
+  wait(40)
+  last().open()
+  wait(60)
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  wait(5)
+  view(session)
+  expect(measures).toEqual([['interactive', 105]])
+  view(session)
+  expect(measures).toHaveLength(1)
+})
+
+test('a keystroke is timed to its render and to the arrival of its ack, an operation not typed only to its ack', () => {
+  const { session, measures, wait, now } = measured()
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const { handle, replica } = view(session)
+  measures.length = 0
+  const typedAt = now()
+  wait(8)
+  const typed: InsertBlock = { type: 'insertBlock', version, id: { replica: 2, counter: 1 }, at: replica.positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } }
+  replica.apply(typed)
+  handle.submit([typed], typedAt)
+  wait(30)
+  last().receive({ type: 'ack', id: typed.id, seq: 1 })
+  const pasted: InsertText = { type: 'insertText', version, id: { replica: 2, counter: 2 }, at: replica.positionAfter(typed.id), text: 'a' }
+  replica.apply(pasted)
+  handle.submit([pasted])
+  wait(20)
+  last().receive({ type: 'ack', id: pasted.id, seq: 2 })
+  expect(measures).toEqual([['render', 8], ['ack', 38], ['ack', 20]])
+})
+
+test('the operation of another collaborator is timed from its arrival to its render, plus the last round trip', () => {
+  const { session, measures, wait } = measured()
+  last().open()
+  wait(50)
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const shown = view(session)
+  measures.length = 0
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+  expect(measures).toEqual([['remoteRender', 50]])
+  // Once an operation of the user has its ack, that round trip counts instead
+  const mine = shown.block()
+  wait(30)
+  last().receive({ type: 'ack', id: mine.id, seq: 2 })
+  measures.length = 0
+  last().receive({ type: 'relayed', seq: 3, operation: theirs(2) })
+  expect(measures).toEqual([['remoteRender', 30]])
+})
+
+test('nothing is measured for the operations that came while no view was attached, or for those taken back', () => {
+  const { session, measures, wait } = measured()
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+  expect(measures).toEqual([])
+  const { block } = view(session)
+  measures.length = 0
+  const refused = block()
+  wait(10)
+  last().receive({ type: 'refused', ids: [refused.id], reason: 'invalid' })
+  last().receive({ type: 'ack', id: refused.id, seq: 2 })
+  expect(measures).toEqual([])
+})
