@@ -126,6 +126,13 @@ func (r *Router) Run(ctx context.Context) error {
 	return nil
 }
 
+// Deliver applies one record of topic with the handlers registered for it, as Run applies a record it reads from Kafka: for the tests of a consumer that run without Kafka.
+func (r *Router) Deliver(ctx context.Context, topic string, record []byte) error {
+	msg := message.NewMessage(watermill.NewUUID(), record)
+	msg.SetContext(ctx)
+	return r.apply(topic, r.handlers[topic])(msg)
+}
+
 func (r *Router) apply(topic string, handlers map[kind]Handler) message.NoPublishHandlerFunc {
 	return func(msg *message.Message) error {
 		ctx := msg.Context()

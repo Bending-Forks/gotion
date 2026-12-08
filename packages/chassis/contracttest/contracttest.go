@@ -2,9 +2,11 @@ package contracttest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,7 +32,8 @@ type Example struct {
 	Name  string
 	Event map[string]any
 	Query *Query
-	raw   []byte
+	// Raw is the JSON of the file, an event as a record of Kafka holds it.
+	Raw []byte
 }
 
 // Query is a request with the answer the consumer expects.
@@ -60,7 +63,7 @@ func Examples(t testing.TB, pattern string) []Example {
 		if err != nil {
 			t.Fatal(err)
 		}
-		examples[i] = Example{Name: file, raw: raw}
+		examples[i] = Example{Name: file, Raw: raw}
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			t.Fatalf("%s: %v", file, err)
@@ -81,7 +84,7 @@ func Examples(t testing.TB, pattern string) []Example {
 // Envelope reads an event example as the router of the chassis reads a record.
 func (e Example) Envelope(t testing.TB) event.EventEnvelope {
 	t.Helper()
-	envelope, err := event.Decode(e.raw)
+	envelope, err := event.Decode(e.Raw)
 	if err != nil {
 		t.Fatalf("%s: %v", e.Name, err)
 	}
@@ -93,6 +96,7 @@ func (e Example) Envelope(t testing.TB) event.EventEnvelope {
 func Published(t *testing.T, api string, published [][]byte, example Example) {
 	t.Helper()
 	var found []string
+	matched := false
 	for _, raw := range published {
 		var e map[string]any
 		if err := json.Unmarshal(raw, &e); err != nil {
@@ -102,17 +106,17 @@ func Published(t *testing.T, api string, published [][]byte, example Example) {
 			continue
 		}
 		validate(t, api, raw, e)
-		m := mismatches("", example.Event, e)
-		if len(m) == 0 {
-			return
-		}
+		m := mismatches("", example.Event, e, newBinding())
+		matched = matched || len(m) == 0
 		found = append(found, strings.Join(m, "; "))
 	}
 	if found == nil {
 		t.Errorf("the scenario publishes no %v of version %v", example.Event["type"], example.Event["version"])
 	}
 	for _, m := range found {
-		t.Errorf("an event of the scenario does not contain the example: %s", m)
+		if !matched {
+			t.Errorf("an event of the scenario does not contain the example: %s", m)
+		}
 	}
 }
 
@@ -174,36 +178,93 @@ func kebab(name string) string {
 	return strings.TrimPrefix(capital.ReplaceAllStringFunc(name, func(c string) string { return "-" + strings.ToLower(c) }), "-")
 }
 
-// Answered checks that the answer of handler to the request of the example contains the answer the example expects.
+// Answered checks that the answer of handler to the request of the example has its status, and contains its body as JSON of the media type of that status.
 func Answered(t *testing.T, handler http.Handler, example Example) {
 	t.Helper()
-	q := example.Query
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), q.Request.Method, q.Request.Path, nil))
-	if rec.Code != q.Response.Status {
-		t.Fatalf("%s %s: status %d with %s, want %d", q.Request.Method, q.Request.Path, rec.Code, rec.Body, q.Response.Status)
-	}
-	if q.Response.Body == nil {
-		return
-	}
-	var body any
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("%s %s: %v in %s", q.Request.Method, q.Request.Path, err, rec.Body)
-	}
-	Contains(t, q.Response.Body, body)
-}
-
-// Contains fails the test where got does not contain want: an object holds every field of the example and may hold others,
-// an array holds as many items as the example, each containing the item at its place, and any other value equals the one of the example,
-// except that an identity or a time stands for any UUID or any date-time, since the provider draws them.
-func Contains(t *testing.T, want, got any) {
-	t.Helper()
-	for _, m := range mismatches("", want, got) {
+	for _, m := range answered(t.Context(), handler, example.Query) {
 		t.Error(m)
 	}
 }
 
-func mismatches(path string, want, got any) []string {
+func answered(ctx context.Context, handler http.Handler, q *Query) []string {
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, q.Request.Method, q.Request.Path, nil))
+	asked := q.Request.Method + " " + q.Request.Path
+	if rec.Code != q.Response.Status {
+		return []string{fmt.Sprintf("%s: status %d with %s, want %d", asked, rec.Code, rec.Body, q.Response.Status)}
+	}
+	if q.Response.Body == nil {
+		return nil
+	}
+	var found []string
+	if kind, _, _ := mime.ParseMediaType(rec.Header().Get("Content-Type")); kind != mediaType(q.Response.Status) {
+		found = append(found, fmt.Sprintf("%s: Content-Type %q, want %s", asked, rec.Header().Get("Content-Type"), mediaType(q.Response.Status)))
+	}
+	var body any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		return append(found, fmt.Sprintf("%s: %v in %s", asked, err, rec.Body))
+	}
+	return append(found, mismatches("", q.Response.Body, body, newBinding())...)
+}
+
+// mediaType is the media type of an answer of a query with status: a Problem for an error.
+func mediaType(status int) string {
+	if status >= http.StatusBadRequest {
+		return "application/problem+json"
+	}
+	return "application/json"
+}
+
+// Contains fails the test where got does not contain want: an object holds every field of the example and may hold others,
+// an array holds as many items as the example, each containing the item at its place, and any other value equals the one of the example,
+// except for the values the provider draws. A time stands for any date-time, and an identity other than those of the scenarios
+// (seeded) for any UUID, the same wherever the example repeats it and another for each other identity of the example.
+func Contains(t *testing.T, want, got any) {
+	t.Helper()
+	for _, m := range mismatches("", want, got, newBinding()) {
+		t.Error(m)
+	}
+}
+
+// seeded are the identities that the scenarios of the providers seed and the examples share: Alice, Bob, Carol, Research, Archive and a page.
+// They match only themselves.
+var seeded = []string{
+	"0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10",
+	"5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81",
+	"8e9f0a1b-2c3d-4e5f-9a6b-7c8d9e0f1a2b",
+	"7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+	"1f2e3d4c-5b6a-4789-8a0b-c1d2e3f4a5b6",
+	"1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+}
+
+// binding holds, for one message, the identity of the message that each identity of the example stands for, and the way back.
+type binding struct{ to, from map[string]string }
+
+func newBinding() binding {
+	b := binding{to: map[string]string{}, from: map[string]string{}}
+	for _, id := range seeded {
+		b.to[id], b.from[id] = id, id
+	}
+	return b
+}
+
+// bind returns where the identity got of the message breaks the binding of the identity want of the example, if it does, and binds them otherwise.
+func (b binding) bind(path, want, got string) []string {
+	want, got = strings.ToLower(want), strings.ToLower(got)
+	if bound, ok := b.to[want]; ok {
+		if bound == got {
+			return nil
+		}
+		return []string{fmt.Sprintf("%s: %s, want %s", path, show(got), show(bound))}
+	}
+	if _, ok := b.from[got]; ok {
+		return []string{fmt.Sprintf("%s: %s, which the example has as another identity", path, show(got))}
+	}
+	b.to[want], b.from[got] = got, want
+	return nil
+}
+
+func mismatches(path string, want, got any, b binding) []string {
 	switch w := want.(type) {
 	case map[string]any:
 		g, ok := got.(map[string]any)
@@ -216,7 +277,7 @@ func mismatches(path string, want, got any) []string {
 				found = append(found, fmt.Sprintf("%s/%s: missing", path, k))
 				continue
 			}
-			found = append(found, mismatches(path+"/"+k, w[k], g[k])...)
+			found = append(found, mismatches(path+"/"+k, w[k], g[k], b)...)
 		}
 		return found
 	case []any:
@@ -226,11 +287,15 @@ func mismatches(path string, want, got any) []string {
 		}
 		var found []string
 		for i := range w {
-			found = append(found, mismatches(fmt.Sprintf("%s/%d", path, i), w[i], g[i])...)
+			found = append(found, mismatches(fmt.Sprintf("%s/%d", path, i), w[i], g[i], b)...)
 		}
 		return found
 	case string:
-		if g, ok := got.(string); ok && (isUUID(w) && isUUID(g) || isTime(w) && isTime(g)) {
+		g, ok := got.(string)
+		if ok && isUUID(w) && isUUID(g) {
+			return b.bind(path, w, g)
+		}
+		if ok && isTime(w) && isTime(g) {
 			return nil
 		}
 	}
@@ -265,11 +330,7 @@ func Stub(t testing.TB, examples ...Example) *httptest.Server {
 			if e.Query == nil || !asked(e.Query, r) {
 				continue
 			}
-			kind := "application/json"
-			if e.Query.Response.Status >= http.StatusBadRequest {
-				kind = "application/problem+json"
-			}
-			w.Header().Set("Content-Type", kind)
+			w.Header().Set("Content-Type", mediaType(e.Query.Response.Status))
 			w.WriteHeader(e.Query.Response.Status)
 			if e.Query.Response.Body != nil {
 				_ = json.NewEncoder(w).Encode(e.Query.Response.Body)

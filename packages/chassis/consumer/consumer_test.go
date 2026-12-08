@@ -283,6 +283,32 @@ func TestRouterSkipsTheEventsItDoesNotHandle(t *testing.T) {
 	}
 }
 
+// Deliver goes through the handlers of the router and its record of the applied events, with no Kafka.
+func TestDeliverAppliesARecordAsRunDoes(t *testing.T) {
+	pool, err := pgxpool.New(t.Context(), chassistest.Database(t, consumer.Schema+appliedSchema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	f := fixture{pool: pool}
+	router := consumer.NewRouter(nil, "test", pool, slog.New(slog.DiscardHandler))
+	router.Handle("topic", "SomethingHappened", 1, record)
+	e, otherVersion := something(watermill.NewUUID()), something(watermill.NewUUID())
+	otherVersion.Version = 2
+	for _, d := range []event.EventEnvelope{e, e, otherVersion} {
+		value, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := router.Deliver(t.Context(), "topic", value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, m := f.applied(t, e.EventId), f.applied(t, otherVersion.EventId); n != 1 || m != 0 {
+		t.Errorf("applied the event %d times and the one of another version %d, want once and never", n, m)
+	}
+}
+
 // A router stopped while it starts, as a service is when it shuts down at once, returns no error.
 func TestRunStoppedAtOnceReturnsNoError(t *testing.T) {
 	f := newFixture(t)
