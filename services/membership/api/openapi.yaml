@@ -120,6 +120,8 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Invitation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
     post:
@@ -187,6 +189,8 @@ paths:
       responses:
         '204':
           description: The invitee is a member
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NoInvitation'
   /v1/workspaces/{workspaceId}/invitations/{inviteeId}/decline:
@@ -202,6 +206,8 @@ paths:
       responses:
         '204':
           description: The invitation has ended
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NoInvitation'
   /internal/v1/workspaces/{workspaceId}/members/{memberId}/role:
