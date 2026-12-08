@@ -1,11 +1,11 @@
 import type { Id, Operation, PageId, ReplicaId, Seq } from '../domain/document.ts';
 import { PageError, type Page, type WorkspaceId } from '../domain/page.ts';
-import { PageBlockTree, PageBlockTreeError, type BlockDeleted, type BlockEvent } from '../domain/page-block-tree.ts';
+import { compact, PageBlockTree, PageBlockTreeError, type BlockDeleted, type BlockEvent } from '../domain/page-block-tree.ts';
 import { buildsOn, sameOperation, type RealTimeEditingSession } from '../domain/session.ts';
 import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
 import type { PageRepository } from './page-repository.ts';
 import type { PagePublisher } from './root-page.ts';
-import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog } from './session-log.ts';
+import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog, type SnapshotStore } from './session-log.ts';
 import { createSubPage, deleteSubPage } from './sub-page.ts';
 import { checkNewSubPage } from './submit-edit.ts';
 
@@ -80,6 +80,9 @@ export type SessionPorts = {
   replayed: (seconds: number) => void;
   /** The operations that may wait in the queue of a page: the next one closes its connection as unavailable. */
   maxWaiting: number;
+  snapshots: SnapshotStore;
+  /** The operations a page appends between two of its snapshots. */
+  snapshotEvery: number;
 };
 
 /** The state of one page whose session this instance of Editing holds. */
@@ -89,8 +92,13 @@ class OpenPage implements Collaborators {
   readonly connections = new Map<ReplicaId, Connection>();
   tree: PageBlockTree;
   log: PageLog | undefined;
+  /** The `seq` of the last snapshot of the page, and the operations of the log after it, in their order. */
+  snapshotSeq: Seq = 0;
+  unsnapshotted: Operation[] = [];
   /** The commands of the page, one at a time: each runs once the one before it has finished. */
   queue: Promise<void> = Promise.resolve();
+  /** The commands queued that have not started yet. */
+  queued = 0;
   waiting = 0;
   discarded = false;
 
@@ -150,9 +158,11 @@ async function allows(lookup: Promise<Access | undefined>, needed: Access): Prom
  */
 export class EditingSessions {
   readonly #ports: SessionPorts;
-  // ponytail: a page stays in memory until Editing stops or discards its session; evicting the pages nobody has open needs the snapshots, so a page opens again without replaying its whole log.
+  /** The pages whose session this instance holds: a page leaves once nobody has it open and its snapshot holds its whole log. */
   readonly #open = new Map<PageId, OpenPage>();
   readonly #joining = new Set<Joining>();
+  /** The snapshots being written, the last one of each page: those of a page are written one at a time, also across sessions that a failure discarded. */
+  readonly #snapshots = new Map<PageId, Promise<void>>();
   #closed = false;
 
   constructor(ports: SessionPorts) {
@@ -162,6 +172,24 @@ export class EditingSessions {
   /** Stops trying again the deletions of sub-pages that failed, when Editing stops. */
   close(): void {
     this.#closed = true;
+  }
+
+  /**
+   * The replay at start: every page whose session log goes past its last snapshot, as when Editing
+   * stopped while it was edited, is replayed from that snapshot, which then takes the rest of its
+   * log, and the sub-pages its page blocks miss, or still hold once deleted, are created and
+   * deleted. Resolves once every page is replayed; a page whose replay fails is left to its next
+   * join.
+   */
+  async replay(): Promise<void> {
+    // ponytail: every page of the log, since the prototype runs one instance (N = 1); with more, only the pages with hash(P) mod N equal to the ordinal of the instance, which needs N and the ordinal in the configuration.
+    for (const id of await this.#ports.snapshots.behind()) {
+      const page = await this.#ports.pages.get(id);
+      // A deleted page keeps its log, and nobody opens it again.
+      if (!page) continue;
+      const open = this.#opened(page);
+      await this.#enqueue(open, () => this.#evict(open));
+    }
   }
 
   /**
@@ -189,11 +217,12 @@ export class EditingSessions {
       const open = this.#opened(page);
       const { promise, resolve } = Promise.withResolvers<Participant | undefined>();
       void this.#enqueue(open, async () => {
-        // A join that fails leaves the connection with no participant.
+        // A join that fails leaves the connection with no participant, and perhaps the page with nobody.
         try {
           resolve(await this.#join(open, connection, user, rejoin, joining));
         } finally {
           resolve(undefined);
+          this.#left(open);
         }
       });
       return await promise;
@@ -261,7 +290,10 @@ export class EditingSessions {
       open.session.leave(replica);
       connection.close(reason);
     }
-    for (const [open, present] of before) this.#present(open, present);
+    for (const [open, present] of before) {
+      this.#present(open, present);
+      this.#left(open);
+    }
   }
 
   /** The session of a page, opened by the first join: it replays the log of the page before any other command of it. */
@@ -282,20 +314,32 @@ export class EditingSessions {
   }
 
   /**
-   * Rebuilds the tree of the page from its log, up to the `seq` this instance has reached, then
-   * creates the sub-page of any page block that has none, which a failure or a stop between the
-   * append of the page block and the creation of its sub-page left out, and deletes, outside the
-   * queue, the sub-page of any page block deleted since, which a failure or a stop after the append
-   * of the deletion may have left.
+   * Rebuilds the tree of the page from its last snapshot and the operations of its log after it, up
+   * to the `seq` this instance has reached, with the last counter of each replica; then creates the
+   * sub-page of any page block that has none, which a failure or a stop between the append of the
+   * page block and the creation of its sub-page left out, and deletes, outside the queue, the
+   * sub-page of any page block deleted since, which a failure or a stop after the append of the
+   * deletion may have left.
    */
   async #replay(open: OpenPage): Promise<void> {
-    const tree = new PageBlockTree(open.session.page);
-    for (const { seq, operation } of await this.#ports.log.after(open.session.page, 0)) {
+    const { page } = open.session;
+    // A snapshot still being written goes first, so the replay starts from it.
+    await this.#snapshots.get(page);
+    const snapshot = (await this.#ports.snapshots.last(page)) ?? { seq: 0, operations: [] };
+    // Another instance has extended the log since this one read its seq, so this session is stale.
+    if (snapshot.seq > open.log!.seq) throw new LogExtendedError(page, open.log!.seq + 1);
+    const tree = PageBlockTree.restore(page, snapshot.operations);
+    for (const operation of snapshot.operations) open.session.record(operation);
+    const unsnapshotted: Operation[] = [];
+    for (const { seq, operation } of await this.#ports.log.after(page, snapshot.seq)) {
       if (seq > open.log!.seq) break;
       tree.apply(operation);
       open.session.record(operation);
+      unsnapshotted.push(operation);
     }
     open.tree = tree;
+    open.snapshotSeq = snapshot.seq;
+    open.unsnapshotted = unsnapshotted;
     // ponytail: one lookup per page block, deleted ones included, each time a page opens; one query of the sub-pages of the page, on an index of the parent, if pages come to hold many page blocks.
     for (const { subPage } of tree.pageBlocks()) await createSubPage(this.#ports.pages, open.page, subPage);
     for (const { subPage } of tree.deletedPageBlocks()) void this.#deleteSubPage(subPage);
@@ -432,6 +476,8 @@ export class EditingSessions {
       await this.#replay(open);
       return refuse(operation, 'invalid');
     }
+    open.unsnapshotted.push(operation);
+    if (open.unsnapshotted.length % this.#ports.snapshotEvery === 0) void this.#snapshot(open);
     for (const [other, peer] of open.connections) if (other !== replica) peer.relayed(seq, operation);
     this.#deleted(events.filter((event): event is BlockDeleted => event.type === 'BlockDeleted'));
   }
@@ -467,6 +513,7 @@ export class EditingSessions {
     open.connections.delete(replica);
     open.session.leave(replica);
     this.#present(open, present);
+    this.#left(open);
   }
 
   /** Ends the session for a connection at once: none of its operations still in the queue runs. */
@@ -476,6 +523,51 @@ export class EditingSessions {
     open.session.leave(replica);
     connection.close(reason);
     this.#present(open, present);
+    this.#left(open);
+  }
+
+  /** A page that nobody has open any more leaves the memory, after the commands queued before. */
+  #left(open: OpenPage): void {
+    if (open.connections.size === 0 && !open.discarded) void this.#enqueue(open, () => this.#evict(open));
+  }
+
+  /**
+   * Writes the operations of the log after the snapshot into it, then takes the page from memory if
+   * nobody has opened it meanwhile and no command waits behind: its next join replays only what
+   * comes after the snapshot. A snapshot that fails keeps the page.
+   */
+  async #evict(open: OpenPage): Promise<void> {
+    if (open.connections.size > 0 || open.discarded) return;
+    await this.#snapshot(open);
+    if (open.connections.size > 0 || open.queued > 0 || open.unsnapshotted.length > 0) return;
+    if (this.#open.get(open.session.page) === open) this.#open.delete(open.session.page);
+  }
+
+  /**
+   * Extends the snapshot of the page with the operations of the log after it, compacted, beside the
+   * queue of the page, so no command waits for it: the thread compacts only the operations since
+   * the last snapshot. Resolves once it is written, or has failed and left those operations to the
+   * next one.
+   */
+  #snapshot(open: OpenPage): Promise<void> {
+    const { page } = open.session;
+    const written = (this.#snapshots.get(page) ?? Promise.resolve()).then(async () => {
+      const operations = open.unsnapshotted.slice();
+      if (operations.length === 0) return;
+      const seq = open.snapshotSeq + operations.length;
+      try {
+        await this.#ports.snapshots.extend(page, open.snapshotSeq, seq, compact(operations));
+      } catch (err) {
+        return this.#ports.failed(err);
+      }
+      open.unsnapshotted.splice(0, operations.length);
+      open.snapshotSeq = seq;
+    });
+    this.#snapshots.set(page, written);
+    void written.then(() => {
+      if (this.#snapshots.get(page) === written) this.#snapshots.delete(page);
+    });
+    return written;
   }
 
   /** Sends the presence to every replica of the page when it is no longer `before`, and to `joined` whatever it is. It goes through no log: it is not content of the page. */
@@ -487,7 +579,13 @@ export class EditingSessions {
 
   /** Runs `command` after the commands of the page queued before it; a failure discards the session. Resolves once it has run. */
   #enqueue(open: OpenPage, command: () => Promise<void>): Promise<void> {
-    open.queue = open.queue.then(command).catch((err: unknown) => this.#discard(open, err));
+    open.queued++;
+    open.queue = open.queue
+      .then(() => {
+        open.queued--;
+        return command();
+      })
+      .catch((err: unknown) => this.#discard(open, err));
     return open.queue;
   }
 

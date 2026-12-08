@@ -3,6 +3,7 @@ import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type { Id, Operation, ReplicaId, Seq } from '../domain/document.ts';
 import { SubPage } from '../domain/page.ts';
+import { PageBlockTree } from '../domain/page-block-tree.ts';
 import { setPageMetadata } from './page-metadata.ts';
 import { ALICE, BOB, block, memoryPorts, PAGE, pageBlock, STRANGER, text, VIEWER, WORKSPACE } from './session-fixture.ts';
 import type { CloseReason, Connection, Participant, RefusalReason } from './session.ts';
@@ -902,5 +903,128 @@ describe('Page tree', () => {
     assert.deepEqual(entries, []);
     assert.deepEqual(deletedPages, []);
     assert.deepEqual(pageList.map((page) => page.id), [PAGE]);
+  });
+});
+
+describe('Snapshots and the replay at start', () => {
+  const deleteBlock = (replica: number, counter: number, block: Id): Operation => ({ type: 'deleteBlock', version: 2, id: { replica, counter }, block });
+
+  test('writes a snapshot every so many operations of a page beside its queue, so an operation submitted while it is written gets its ack at once', async () => {
+    const { ports, sessions, control, stored } = memoryPorts();
+    ports.snapshotEvery = 2;
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.holdSnapshots = true;
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'a'));
+    await settled();
+
+    const submitted = performance.now();
+    await alice.participant.submit(text(1, 3, { replica: 1, counter: 2 }, 'b'));
+    await settled();
+    const ack = performance.now() - submitted;
+
+    assert.deepEqual(alice.of('ack').map((message) => message.seq), [1, 2, 3]);
+    assert.equal(stored.get(PAGE), undefined, 'the snapshot is still being written');
+    assert.ok(ack < 50, `the ack took ${ack} ms`);
+    control.release();
+    await settled();
+    assert.deepEqual(stored.get(PAGE), { seq: 2, operations: [block(1, 1), text(1, 2, { replica: 1, counter: 1 }, 'a')] });
+  });
+
+  test('restarted, Editing replays a page from its last snapshot and the log after it, and finds the tree of the whole log, the counters of its replicas included', async () => {
+    const { ports, sessions, entries, reads, stored } = memoryPorts();
+    ports.snapshotEvery = 3;
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const second = { ...block(1, 5), at: { parent: { replica: 1, counter: 4 }, side: 'right' }, place: { parent: null, key: 'a1' } } as Operation;
+    for (const operation of [block(1, 1), text(1, 2, { replica: 1, counter: 1 }, 'ab'), text(1, 4, { replica: 1, counter: 3 }, 'c'), second, deleteBlock(1, 6, second.id)]) {
+      await alice.participant.submit(operation);
+    }
+    await settled();
+    assert.deepEqual(stored.get(PAGE), { seq: 3, operations: [block(1, 1), text(1, 2, { replica: 1, counter: 1 }, 'abc')] });
+    session.close();
+
+    const restarted = sessions();
+    reads.length = 0;
+    await restarted.replay();
+
+    assert.deepEqual(reads, [3], 'the replay reads the log after the snapshot');
+    const tree = new PageBlockTree(PAGE);
+    for (const { operation } of entries) tree.apply(operation);
+    assert.equal(stored.get(PAGE)?.seq, 5);
+    assert.deepEqual(PageBlockTree.restore(PAGE, stored.get(PAGE)!.operations).blocks(), tree.blocks());
+    const bob = await joined(restarted, BOB);
+    const again = await joined(restarted, ALICE, { replica: 1, seq: 5 });
+    await again.participant.submit(text(1, 4, { replica: 1, counter: 3 }, 'c'));
+    await bob.participant.submit(text(2, 7, { replica: 1, counter: 4 }, 'd'));
+    await bob.participant.submit({ type: 'updateBlock', version: 2, id: { replica: 2, counter: 8 }, block: second.id, content: { type: 'code' } });
+    await settled();
+    assert.deepEqual(again.of('ack'), [{ type: 'ack', id: { replica: 1, counter: 4 }, seq: 3 }], 'acknowledged again, not appended twice');
+    assert.deepEqual(bob.of('ack'), [{ type: 'ack', id: { replica: 2, counter: 7 }, seq: 6 }]);
+    assert.deepEqual(bob.of('refused'), [{ type: 'refused', ids: [{ replica: 2, counter: 8 }], reason: 'invalid' }]);
+  });
+
+  test('restarted after a stop between the append of an operation and its policy, Editing creates from a snapshot the sub-page of a page block inserted and deletes that of a page block deleted', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { ports, sessions, control, pageList, stored } = memoryPorts();
+    ports.snapshotEvery = 2;
+    const other = '6a8c0e2f-5b7d-4f9a-8c1e-4d6f8a0c2e97';
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await settled();
+    control.pagesDown = true;
+    await alice.participant.submit(deleteBlock(1, 2, { replica: 1, counter: 1 }));
+    await settled();
+    control.pagesDown = false;
+    control.lostReply = true;
+    await alice.participant.submit(pageBlock(1, 3, other));
+    await settled();
+    session.close();
+    t.mock.timers.tick(1000);
+    await settled();
+    assert.equal(stored.get(PAGE)?.seq, 2, 'the deletion of the page block is in the snapshot');
+    assert.deepEqual(
+      pageList.map((page) => page.id),
+      [PAGE, SUB],
+    );
+
+    control.lostReply = false;
+    await sessions().replay();
+    await settled();
+
+    assert.deepEqual(
+      pageList.map((page) => page.id),
+      [PAGE, other],
+    );
+  });
+
+  test('a page nobody has open any more goes into its snapshot and leaves the memory: the next join replays only the log after it', async () => {
+    const { sessions, reads, stored, replays } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(block(1, 1));
+    await alice.participant.leave();
+    await settled();
+    assert.deepEqual(stored.get(PAGE), { seq: 1, operations: [block(1, 1)] });
+
+    reads.length = 0;
+    const bob = await joined(session, BOB);
+
+    assert.equal(replays.length, 2);
+    assert.deepEqual(reads, [1, 0], 'the replay reads the log after the snapshot, the join the whole log');
+    assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(1, 1)] }]);
+  });
+
+  test('the replay at start passes over a page that no longer exists, whose log stays', async () => {
+    const { sessions, entries, failures, pageList, stored } = memoryPorts();
+    entries.push({ seq: 1, operation: block(9, 1) });
+    pageList.splice(0);
+
+    await sessions().replay();
+
+    assert.deepEqual(failures, []);
+    assert.equal(stored.get(PAGE), undefined);
   });
 });

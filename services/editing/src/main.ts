@@ -14,11 +14,20 @@ import { createReplicaRegistry } from './adapters/replica-store.ts';
 import { registerRestApi } from './adapters/rest.ts';
 import { createAccessCopy, createAccessLookup } from './adapters/roles.ts';
 import { listenSessionExits } from './adapters/session-exits.ts';
+import { createSnapshotStore, SNAPSHOT_EVERY } from './adapters/snapshot-store.ts';
 import { registerSessions, SESSION_LIMITS } from './adapters/websocket.ts';
 import { EditingSessions } from './app/session.ts';
 
 const config = readConfig(process.env);
-const ready = { database: () => pool.query('SELECT 1'), kafka: () => kafka.reachable() };
+let replayed = false;
+const ready = {
+  database: () => pool.query('SELECT 1'),
+  kafka: () => kafka.reachable(),
+  // The pages that were being edited when Editing stopped are replayed first, so a page opens again from a tree that holds every operation acknowledged before the stop.
+  replay: async () => {
+    if (!replayed) throw new Error('the session logs are being replayed');
+  },
+};
 
 const app = await buildServer({ logLevel: config.logLevel, ready });
 const metrics = createMetrics(app);
@@ -42,6 +51,8 @@ const sessions = new EditingSessions({
   failed: (err) => app.log.error({ err }, 'a session of a page, or the deletion of a sub-page, failed'),
   replayed: metrics.replayed,
   maxWaiting: SESSION_LIMITS.maxWaiting,
+  snapshots: createSnapshotStore(pool),
+  snapshotEvery: SNAPSHOT_EVERY,
 });
 registerSessions(app, sessions, SESSION_LIMITS, metrics.acked);
 // The members who lose the access leave the sessions of this instance, whichever instance applied the event of Membership.
@@ -59,5 +70,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => void app.
 await migrate(config.databaseUrl, fileURLToPath(new URL('../migrations', import.meta.url)), app.log);
 // Listening before Kafka is connected keeps liveness free of Kafka; readiness answers that Kafka is down until it is.
 await app.listen({ host: '0.0.0.0', port: config.port });
+await sessions.replay();
+replayed = true;
 await kafka.connect();
 await Promise.all([accountEvents.run(), membershipEvents.run()]);
