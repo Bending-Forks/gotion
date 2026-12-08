@@ -221,6 +221,7 @@ test('a member removed while editing leaves the session, with the time from the 
   const closed = await eventually('the removed member is closed', () => opened.closed, GIVE_UP)
   report(t, `removed member closed with ${closed.code}`, closed.at - changed)
   assert.equal(closed.code, FORBIDDEN)
+  assert.ok(closed.at - changed <= GIVE_UP, `closed ${closed.at - changed} ms after the change`)
   // The others go on editing, and the removed member gets none of it nor joins again
   const other = session(editor, page)
   await other.joined()
@@ -245,6 +246,7 @@ test('a member made a Viewer while editing has their edits refused, with the tim
   const lag = answer.at - changed
   report(t, 'member made a Viewer refused', lag)
   assert.equal(answer.type, 'refused', `still editing ${lag} ms after the change`)
+  assert.ok(lag <= GIVE_UP, `refused ${lag} ms after the change`)
   assert.equal(answer.reason, 'forbidden')
   assert.equal((await call(demoted, 'PUT', `/v1/pages/${page}/metadata`, { title: 'Still' })).status, 403)
   opened.close()
