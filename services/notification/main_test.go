@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/notification/internal/adapters/kafka"
@@ -80,6 +81,41 @@ func TestNotificationsOfInvitationsAndMentions(t *testing.T) {
 			t.Fatalf("Alice was told of her own mention: %+v", got)
 		}
 	})
+}
+
+// The events that Notification expects of Membership and Discussion, in their api/contracts/notification/, applied by the router of the chassis with the handlers
+// that main.go registers, raise an invitation for the invitee and a mention for each user the comment mentions.
+func TestTheContractsWithMembershipAndDiscussion(t *testing.T) {
+	pool := postgrestest.Open(t, migrations.FS)
+	s := system{t: t, pool: pool}
+	logger := slog.New(slog.DiscardHandler)
+	router := consumer.NewRouter(nil, "notification", pool, logger)
+	kafka.Register(router, "membership", "discussion", logger)
+	invited := contracttest.Examples(t, "../membership/api/contracts/notification/member-invited.json")[0]
+	posted := contracttest.Examples(t, "../discussion/api/contracts/notification/comment-posted.json")[0]
+	for topic, e := range map[string]contracttest.Example{"membership": invited, "discussion": posted} {
+		if err := router.Deliver(t.Context(), topic, e.Raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	i := invited.Envelope(t).Data
+	id := func(data map[string]any, k string) string { v, _ := data[k].(string); return v }
+	want := notification{Recipient: id(i, "inviteeId"), Subject: "invitation", Workspace: id(i, "workspaceId"), By: id(i, "invitedBy"), Status: "raised"}
+	if got := s.notificationsOf(want.Recipient, "invitation"); !slices.Equal(got, []notification{want}) {
+		t.Errorf("Member Invited: the invitee has %+v, want %+v", got, want)
+	}
+	p := posted.Envelope(t).Data
+	mentions, _ := p["mentions"].([]any)
+	for _, m := range mentions {
+		want := notification{Recipient: m.(string), Subject: "mention", Workspace: id(p, "workspaceId"), By: id(p, "authorId"), Page: id(p, "pageId"), Thread: id(p, "threadId"), Comment: id(p, "commentId"), Status: "raised"}
+		if got := s.notificationsOf(want.Recipient, "mention"); !slices.Equal(got, []notification{want}) {
+			t.Errorf("Comment Posted: %s has %+v, want %+v", want.Recipient, got, want)
+		}
+	}
+	if len(mentions) == 0 {
+		t.Error("the example of Comment Posted mentions nobody")
+	}
 }
 
 type system struct {

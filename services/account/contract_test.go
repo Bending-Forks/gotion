@@ -10,13 +10,18 @@ import (
 // Every example a consumer keeps in api/contracts/ must be in what Account publishes or answers.
 func TestTheContractsOfTheConsumers(t *testing.T) {
 	t.Parallel()
-	// The scenario of the events: Bob creates a workspace and Alice deletes Research.
+	// The scenario of the events: Bob creates a workspace, then deletes it.
 	scenario := newAccount(t)
-	if r := scenario.do(t, http.MethodPost, "/v1/workspaces", bob, `{"name":"Lab"}`); r.status != http.StatusCreated {
+	r := scenario.do(t, http.MethodPost, "/v1/workspaces", bob, `{"name":"Lab"}`)
+	lab, _ := r.body["workspaceId"].(string)
+	if r.status != http.StatusCreated {
 		t.Fatalf("create a workspace: status %d with %v", r.status, r.body)
 	}
-	if r := scenario.do(t, http.MethodDelete, "/v1/workspaces/"+research, alice, ""); r.status != http.StatusNoContent {
-		t.Fatalf("delete Research: status %d with %v", r.status, r.body)
+	scenario.membership.mu.Lock()
+	scenario.membership.roles[[2]string{lab, bob}] = "Admin"
+	scenario.membership.mu.Unlock()
+	if r := scenario.do(t, http.MethodDelete, "/v1/workspaces/"+lab, bob, ""); r.status != http.StatusNoContent {
+		t.Fatalf("delete the workspace: status %d with %v", r.status, r.body)
 	}
 	published := contracttest.Outbox(t, scenario.pool)
 	// The queries are asked of an Account as newAccount seeds it.

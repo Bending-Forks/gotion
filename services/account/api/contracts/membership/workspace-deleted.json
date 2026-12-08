@@ -2,9 +2,9 @@
   "eventId": "101c53a5-393e-4db1-9bf4-70519f37a8da",
   "type": "WorkspaceDeleted",
   "version": 1,
-  "aggregateId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "aggregateId": "4d5e6f70-8192-4a3b-8c4d-5e6f708192a3",
   "occurredAt": "2026-12-01T09:30:00Z",
   "data": {
-    "workspaceId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+    "workspaceId": "4d5e6f70-8192-4a3b-8c4d-5e6f708192a3"
   }
 }

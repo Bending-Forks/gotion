@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"time"
 
@@ -90,12 +91,31 @@ func TestMembershipThatDoesNotAnswerIsUnavailable(t *testing.T) {
 	}
 }
 
-// The answer that Account expects of Membership, in its api/contracts/account/, reads as the role it names.
+// The answers Account expects of Membership, in its api/contracts/account/: the role of a member, and the 404 of a user who is not one.
 func TestTheContractWithMembership(t *testing.T) {
 	t.Parallel()
-	example := contracttest.Examples(t, "../../../../membership/api/contracts/account/get-role.json")[0]
-	role, err := roleOf(t, contracttest.Stub(t, example).URL)
-	if want := example.Query.Response.Body.(map[string]any)["role"]; err != nil || string(role) != want {
-		t.Errorf("RoleOf = %q, %v; want %v", role, err, want)
+	path := regexp.MustCompile(`^/internal/v1/workspaces/([^/]+)/members/([^/]+)/role$`)
+	for _, example := range contracttest.Examples(t, "../../../../membership/api/contracts/account/get-role*.json") {
+		t.Run(example.Name, func(t *testing.T) {
+			t.Parallel()
+			ids := path.FindStringSubmatch(example.Query.Request.Path)
+			if ids == nil {
+				t.Fatalf("the example asks %s, not the role of a member", example.Query.Request.Path)
+			}
+			lookup, err := membership.NewLookup(contracttest.Stub(t, example).URL, queryclient.New(time.Second, "membership"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			role, err := lookup.RoleOf(t.Context(), domain.WorkspaceID(ids[1]), domain.UserID(ids[2]))
+			if example.Query.Response.Status == http.StatusNotFound {
+				if !errors.Is(err, domain.ErrWorkspaceNotFound) {
+					t.Errorf("RoleOf = %q, %v; want %v", role, err, domain.ErrWorkspaceNotFound)
+				}
+				return
+			}
+			if want := example.Query.Response.Body.(map[string]any)["role"]; err != nil || string(role) != want {
+				t.Errorf("RoleOf = %q, %v; want %v", role, err, want)
+			}
+		})
 	}
 }

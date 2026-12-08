@@ -2,10 +2,15 @@ package main
 
 import (
 	"fmt"
+	"log/slog"
 	"net/http"
 	"testing"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/kafka"
+	pg "github.com/Bending-Forks/gotion/services/discussion/internal/adapters/postgres"
+	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
 )
 
 // Every example a consumer keeps in api/contracts/ must be in what Discussion publishes.
@@ -26,8 +31,8 @@ func TestTheContractsOfTheConsumers(t *testing.T) {
 	}
 }
 
-// The events that Discussion expects of Editing, in its api/contracts/discussion/, delete the threads of their anchor:
-// Page Deleted those of the page, Block Deleted only the one on the block.
+// The events that Discussion expects of Editing, in its api/contracts/discussion/, delete the threads of their anchor, applied by the router of the chassis
+// with the handlers that main.go registers: Page Deleted those of the page, Block Deleted only the one on the block.
 func TestTheContractWithEditing(t *testing.T) {
 	t.Parallel()
 	for _, example := range contracttest.Examples(t, "../editing/api/contracts/discussion/*.json") {
@@ -49,7 +54,10 @@ func TestTheContractWithEditing(t *testing.T) {
 			if code := s.do(http.MethodPost, "/v1/pages/"+page+"/threads", bob, fmt.Sprintf(`{"text":"And this?","blockId":{"replica":%v,"counter":%v}}`, block["replica"], block["counter"]), nil); code != http.StatusCreated {
 				t.Fatalf("open a thread on the block: status %d", code)
 			}
-			if err := s.consume(s.handlers[e.Type], e); err != nil {
+			logger := slog.New(slog.DiscardHandler)
+			router := consumer.NewRouter(nil, "discussion", s.pool, logger)
+			kafka.Register(router, app.NewDeleteThreads(pg.NewStore(s.pool)), logger)
+			if err := router.Deliver(t.Context(), kafka.Topic, example.Raw); err != nil {
 				t.Fatal(err)
 			}
 			threads := s.threads(alice)

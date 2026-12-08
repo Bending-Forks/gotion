@@ -2,10 +2,10 @@
   "eventId": "1825db50-8459-4613-8274-a1b33f9eade6",
   "type": "WorkspaceCreated",
   "version": 1,
-  "aggregateId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+  "aggregateId": "4d5e6f70-8192-4a3b-8c4d-5e6f708192a3",
   "occurredAt": "2026-12-01T09:30:00Z",
   "data": {
-    "workspaceId": "7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
-    "creatorId": "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10"
+    "workspaceId": "4d5e6f70-8192-4a3b-8c4d-5e6f708192a3",
+    "creatorId": "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
   }
 }
