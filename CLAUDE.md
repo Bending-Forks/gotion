@@ -16,7 +16,7 @@ Development: the design is written in the report, and the services are being bui
 - `compose.yaml`: Kafka and a PostgreSQL server per service, for development and the integration tests (README).
 - `deploy/compose/`: the whole system with Docker Compose, on the servers of `compose.yaml` (README).
 - `deploy/kubernetes/`: the Kubernetes manifests, built with Kustomize (README).
-- `tests/`: Node tests of the report's scripts, of `.github/scripts/`, of the script of the `task-batch` skill, of the scripts of the `pr-page` skill, of `scripts/new-worktree.sh`, of the envelope, of the validity of every `services/*/api/` specification (Redocly) and of the fitness functions of dependency-cruiser and ESLint; `npm ci` first.
+- `tests/`: Node tests of the report's scripts, of `.github/scripts/`, of the script of the `task-batch` skill, of the scripts of the `pr-page` skill, of `scripts/new-worktree.sh`, of the agent setup (every rule named in `AGENTS.md`, every skill linked in `.agents/skills/`), of the envelope, of the validity of every `services/*/api/` specification (Redocly) and of the fitness functions of dependency-cruiser and ESLint; `npm ci` first.
 - `scripts/` (`ff-merge.sh`, `new-worktree.sh`, `remove-worktree.sh`), `.github/`, `.husky/`, and the files that join the code: `go.work`, the `workspaces` of `package.json`, `tsconfig.base.json`.
 - The instructions for Claude Code: rules in `.claude/rules/` and in `<package>/.claude/rules/`, skills in the `.claude/skills/` folders, subagents in `.claude/agents/`, organized as `.claude/rules/agent-instructions.md` says.
 
