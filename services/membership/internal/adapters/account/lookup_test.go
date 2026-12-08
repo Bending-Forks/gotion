@@ -4,9 +4,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/account"
 	"github.com/Bending-Forks/gotion/services/membership/internal/app"
@@ -85,6 +87,34 @@ func TestAccountThatDoesNotAnswerIsUnavailable(t *testing.T) {
 			t.Parallel()
 			if user, err := findByEmail(t, tc.server); !errors.Is(err, app.ErrUnavailable) {
 				t.Errorf("FindByEmail = %q, %v; want ErrUnavailable", user, err)
+			}
+		})
+	}
+}
+
+// The answers Membership expects of Account, in its api/contracts/membership/: the user of a registered address, and the 404 of an address nobody registered.
+func TestTheContractWithAccount(t *testing.T) {
+	t.Parallel()
+	for _, example := range contracttest.Examples(t, "../../../../account/api/contracts/membership/find-user-by-email*.json") {
+		t.Run(example.Name, func(t *testing.T) {
+			t.Parallel()
+			path, err := url.Parse(example.Query.Request.Path)
+			if err != nil || path.Path != "/internal/v1/users" {
+				t.Fatalf("the example asks %s, not the user of an address", example.Query.Request.Path)
+			}
+			lookup, err := account.NewLookup(contracttest.Stub(t, example).URL, queryclient.New(time.Second, "account"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			user, err := lookup.FindByEmail(t.Context(), path.Query().Get("email"))
+			if example.Query.Response.Status == http.StatusNotFound {
+				if !errors.Is(err, app.ErrNotRegistered) {
+					t.Errorf("FindByEmail = %q, %v; want ErrNotRegistered", user, err)
+				}
+				return
+			}
+			if want := example.Query.Response.Body.(map[string]any)["userId"]; err != nil || string(user) != want {
+				t.Errorf("FindByEmail = %q, %v; want %v", user, err, want)
 			}
 		})
 	}

@@ -26,19 +26,16 @@ func TestTheContractsOfTheConsumers(t *testing.T) {
 
 	for _, example := range contracttest.Examples(t, "api/contracts/*/*.json") {
 		t.Run(example.Name, func(t *testing.T) {
-			switch {
-			case example.Query != nil:
+			if example.Query != nil {
 				contracttest.Answered(t, "api", queries, example)
-			case example.Event["type"] == "MemberInvited":
-				t.Skip("Membership has no invitations yet")
-			default:
-				contracttest.Published(t, "api", published, example)
+				return
 			}
+			contracttest.Published(t, "api", published, example)
 		})
 	}
 }
 
-// scenario returns the events of Membership when Alice creates archive and Account deletes it, and Alice, the Admin of research, makes Bob a Viewer and removes him, and Carol leaves.
+// scenario returns the events of Membership when Alice creates archive and Account deletes it, and Alice, the Admin of research, makes Bob a Viewer, removes him and invites him back as an Editor, and Carol leaves.
 func scenario(t *testing.T) [][]byte {
 	t.Helper()
 	pool := postgrestest.Open(t, migrations.FS)
@@ -69,12 +66,16 @@ func scenario(t *testing.T) [][]byte {
 		t.Fatal(err)
 	}
 	h := rest.NewHandler(handlers, slog.New(slog.DiscardHandler))
-	for _, c := range []struct{ method, path, user, body string }{
-		{http.MethodPut, "/v1/workspaces/" + research + "/members/" + bob + "/role", alice, `{"role":"Viewer"}`},
-		{http.MethodDelete, "/v1/workspaces/" + research + "/members/" + bob, alice, ""},
-		{http.MethodPost, "/v1/workspaces/" + research + "/leave", carol, ""},
+	for _, c := range []struct {
+		method, path, user, body string
+		status                   int
+	}{
+		{http.MethodPut, "/v1/workspaces/" + research + "/members/" + bob + "/role", alice, `{"role":"Viewer"}`, http.StatusNoContent},
+		{http.MethodDelete, "/v1/workspaces/" + research + "/members/" + bob, alice, "", http.StatusNoContent},
+		{http.MethodPost, invitations(research), alice, `{"email":"bob@example.com","role":"Editor"}`, http.StatusCreated},
+		{http.MethodPost, "/v1/workspaces/" + research + "/leave", carol, "", http.StatusNoContent},
 	} {
-		if r := call(t, h, c.method, c.path, c.user, c.body); r.status != http.StatusNoContent {
+		if r := call(t, h, c.method, c.path, c.user, c.body); r.status != c.status {
 			t.Fatalf("%s %s: status %d with %s", c.method, c.path, r.status, r.raw)
 		}
 	}

@@ -1,0 +1,13 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/users?email=nobody@example.com"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "title": "Not Found",
+      "status": 404
+    }
+  }
+}
