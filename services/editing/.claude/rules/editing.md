@@ -36,14 +36,12 @@
 
 - `src/adapters/kafka.ts` has the producer, which publishes Page Deleted and Block Deleted, and the consumers, which apply each event once.
 
-- The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover and the measures of the client.
+- The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover, the measures of the client and `GET /internal/v1/pages/{pageId}/workspace` for Discussion.
 
 - Missing: the route of the page tree of a workspace.
-
-- Missing: the route of the workspace of a page.
 
 - The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`.
 
 - The image is `Dockerfile` in this folder, and reaches ready against PostgreSQL and Kafka.
 
-- The contract tests check Page Deleted and Block Deleted against the examples of Discussion (`src/adapters/contracts.test.ts`), and skip those of the query of the workspace of a page until it has a route; the tests of the consumers and of `src/adapters/membership.ts` check what Editing expects of Account and Membership.
+- The contract tests check Page Deleted and Block Deleted against the examples of Discussion, and send the query examples of Discussion to the REST API (`src/adapters/contracts.test.ts`); the tests of the consumers and of `src/adapters/membership.ts` check what Editing expects of Account and Membership.

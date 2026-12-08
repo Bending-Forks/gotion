@@ -27,7 +27,7 @@ function measuresOf(body: unknown): Measure[] | undefined {
   return measures.every(valid) ? (measures as Measure[]) : undefined;
 }
 
-/** The REST API of Editing for the client, which the API gateway forwards with the signed-in user in `X-User-Id`: Set title, icon, cover, and the measures of the client, which go to `measured`, as `services/editing/api/openapi.yaml` describes it. */
+/** The REST API of Editing: for the client, which the API gateway forwards with the signed-in user in `X-User-Id`, Set title, icon, cover, and the measures of the client, which go to `measured`; for Discussion, the workspace of a page; as `services/editing/api/openapi.yaml` describes it. */
 export function registerRestApi(
   app: FastifyInstance,
   { pages, access, measured }: { pages: PageRepository; access: AccessLookupService; measured: (measure: ClientMeasure, seconds: number) => void },
@@ -57,6 +57,14 @@ export function registerRestApi(
         if (err instanceof RolesUnavailableError) return problem(reply, 503, 'the role of the user could not be told; try again later');
         throw err;
       }
+    });
+
+    // Only for the other services: the gateway forwards no /internal path. Any id that is no page, malformed or not, is answered as one.
+    api.get<{ Params: { pageId: string } }>('/internal/v1/pages/:pageId/workspace', async (request, reply) => {
+      const { pageId } = request.params;
+      const page = UUID.test(pageId) ? await pages.get(pageId.toLowerCase()) : undefined;
+      if (!page) return problem(reply, 404);
+      return { workspaceId: page.workspace };
     });
 
     // Any signed-in user may send measures: they change no page and tell nothing of one, so the role is not asked.

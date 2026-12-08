@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { basename } from 'node:path';
 import { test } from 'node:test';
 import Fastify from 'fastify';
 import { examples, invalid, mismatches, type EventExample } from './contract-fixture.ts';
+import { SubPage } from '../domain/page.ts';
 import { envelopeOf, sessionPublisher, type EditingEvent } from './kafka.ts';
+import { registerRestApi } from './rest.ts';
 
 const page = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
 
@@ -40,10 +41,23 @@ test('every example a consumer keeps in api/contracts/ is in what Editing publis
   // A consumer applies an identifier once, so a second event with it would be lost.
   assert.equal(new Set(envelopes.map((e) => e.eventId)).size, envelopes.length, 'two events of the scenario have one identifier');
 
+  // The pages a query finds: the page of the scenario, in a workspace.
+  const api = Fastify({ logger: false });
+  const workspace = '7c1e2d3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
+  const pages = { get: async (id: string) => (id === page ? new SubPage(page, workspace, workspace) : undefined) };
+  registerRestApi(api, { pages: pages as never, access: undefined as never, measured: () => {} });
+
   for (const { name, event, query } of examples('editing/api/contracts/*/*.json')) {
-    // The only query of Editing has no route yet; any other query example has nothing that answers it, and fails.
-    await t.test(name, { skip: basename(name).startsWith('get-page-workspace') && 'Editing does not answer the query of the workspace of a page yet' }, () => {
-      assert.ok(event, `Editing answers no query ${query?.request.method} ${query?.request.path}`);
+    if (query) {
+      await t.test(name, async () => {
+        const answer = await api.inject({ method: query.request.method as 'GET', url: query.request.path });
+        assert.equal(answer.statusCode, query.response.status);
+        assert.match(String(answer.headers['content-type']), answer.statusCode < 400 ? /^application\/json/ : /^application\/problem\+json/);
+        assert.deepEqual(mismatches(query.response.body, answer.json()), []);
+      });
+      continue;
+    }
+    await t.test(name, () => {
       const same = envelopes.filter((e) => e.type === event!.type && e.version === event!.version);
       assert.ok(same.length > 0, `the scenario publishes no ${event!.type} of version ${event!.version}`);
       for (const e of same) assert.deepEqual(invalid(e), [], `${e.type} does not validate against its schemas`);

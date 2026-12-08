@@ -57,7 +57,8 @@ async function serve(url = membershipUrl) {
   const put = (user: string | undefined, body: unknown, id = page) =>
     app.inject({ method: 'PUT', url: `/v1/pages/${id}/metadata`, headers: user === undefined ? {} : { 'x-user-id': user }, payload: body as object });
   const malformed = () => app.inject({ method: 'PUT', url: `/v1/pages/${page}/metadata`, headers: { 'x-user-id': alice, 'content-type': 'application/json' }, payload: '{"title": ' });
-  return { put, malformed, metadata: () => stored.get(page), close: () => app.close() };
+  const workspaceOf = (id: string) => app.inject({ method: 'GET', url: `/internal/v1/pages/${id}/workspace` });
+  return { put, malformed, workspaceOf, metadata: () => stored.get(page), close: () => app.close() };
 }
 
 function assertProblem(response: { statusCode: number; headers: Record<string, unknown>; json(): unknown }, status: number) {
@@ -161,6 +162,18 @@ describe('PUT /v1/pages/{pageId}/metadata', () => {
     assertProblem(await api.put(alice, { title: 'Lab' }, 'experiments'), 400);
     assertProblem(await api.malformed(), 400);
     assert.deepEqual(api.metadata(), { title: 'Experiments', icon: 'FlaskConical', cover });
+    await api.close();
+  });
+});
+
+describe('GET /internal/v1/pages/{pageId}/workspace', () => {
+  test('gives the workspace of a page, and 404 for an id that is no page', async () => {
+    const api = await serve();
+    const found = await api.workspaceOf(page.toUpperCase());
+    assert.equal(found.statusCode, 200);
+    assert.deepEqual(found.json(), { workspaceId: workspace });
+    assertProblem(await api.workspaceOf(root), 404);
+    assertProblem(await api.workspaceOf('experiments'), 404);
     await api.close();
   });
 });
