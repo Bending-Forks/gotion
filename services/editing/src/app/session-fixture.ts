@@ -47,7 +47,7 @@ export const text = (replica: number, counter: number, after: Id, typed: string)
  * The ports of the session in memory: one root page, with the pages the policies create, which can
  * hold back or fail their creation, the accesses of Alice and Bob (change) and of the Viewer
  * (read), a session log that can hold its appends back or refuse them, the snapshots, whose writing
- * it can hold back, the numbers of the replicas, and the events published and failures the session
+ * it can hold back or whose reply it can lose, the numbers of the replicas, and the events published and failures the session
  * reported.
  */
 export function memoryPorts() {
@@ -78,6 +78,8 @@ export function memoryPorts() {
     pagesDown: false,
     /** Holds the writing of every snapshot back until `release`. */
     holdSnapshots: false,
+    /** Makes the writing of a snapshot commit and then fail, as when the connection drops before the reply. */
+    lostSnapshotReply: false,
     release() {
       for (const commit of held.splice(0)) commit();
     },
@@ -133,6 +135,7 @@ export function memoryPorts() {
       const at = stored.get(page);
       if ((at?.seq ?? 0) !== from) throw new Error(`the snapshot of page ${page} is not at seq ${from}`);
       stored.set(page, { seq, operations: [...(at?.operations ?? []), ...operations] });
+      if (control.lostSnapshotReply) throw new Error('the connection dropped before the reply');
     },
     behind: async () => [...logs].filter(([page, logged]) => logged.length > (stored.get(page)?.seq ?? 0)).map(([page]) => page),
   };
@@ -159,6 +162,8 @@ export function memoryPorts() {
     maxWaiting: 1000,
     snapshots,
     snapshotEvery: 1000,
+    instances: 1,
+    ordinal: 0,
   };
   return { ports, sessions: () => new EditingSessions(ports), accesses, pageList, entries, reads, claimed, control, stored, events, deletedPages, failures, replays };
 }

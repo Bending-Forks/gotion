@@ -6,7 +6,7 @@ import { SubPage } from '../domain/page.ts';
 import { PageBlockTree } from '../domain/page-block-tree.ts';
 import { setPageMetadata } from './page-metadata.ts';
 import { ALICE, BOB, block, memoryPorts, PAGE, pageBlock, STRANGER, text, VIEWER, WORKSPACE } from './session-fixture.ts';
-import type { CloseReason, Connection, Participant, RefusalReason } from './session.ts';
+import { instanceOf, type CloseReason, type Connection, type Participant, type RefusalReason } from './session.ts';
 
 type Message =
   | { type: 'joined'; replica: ReplicaId; seq: Seq; snapshot: readonly Operation[] | undefined }
@@ -965,39 +965,78 @@ describe('Snapshots and the replay at start', () => {
     assert.deepEqual(bob.of('refused'), [{ type: 'refused', ids: [{ replica: 2, counter: 8 }], reason: 'invalid' }]);
   });
 
-  test('restarted after a stop between the append of an operation and its policy, Editing creates from a snapshot the sub-page of a page block inserted and deletes that of a page block deleted', async (t) => {
+  test('a snapshot stops before an operation whose sub-pages are still being deleted, so the replay at start deletes them after a stop, with no operation after it', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { ports, sessions, control, pageList, stored } = memoryPorts();
     ports.snapshotEvery = 2;
-    const other = '6a8c0e2f-5b7d-4f9a-8c1e-4d6f8a0c2e97';
     const session = sessions();
     const alice = await joined(session, ALICE);
     await alice.participant.submit(pageBlock(1, 1, SUB));
     await settled();
     control.pagesDown = true;
     await alice.participant.submit(deleteBlock(1, 2, { replica: 1, counter: 1 }));
-    await settled();
-    control.pagesDown = false;
-    control.lostReply = true;
-    await alice.participant.submit(pageBlock(1, 3, other));
+    await alice.participant.leave();
     await settled();
     session.close();
     t.mock.timers.tick(1000);
     await settled();
-    assert.equal(stored.get(PAGE)?.seq, 2, 'the deletion of the page block is in the snapshot');
+    assert.equal(stored.get(PAGE)?.seq, 1, 'the snapshot stops before the deletion of the page block');
     assert.deepEqual(
       pageList.map((page) => page.id),
       [PAGE, SUB],
     );
 
-    control.lostReply = false;
+    control.pagesDown = false;
     await sessions().replay();
     await settled();
 
     assert.deepEqual(
       pageList.map((page) => page.id),
-      [PAGE, other],
+      [PAGE],
     );
+  });
+
+  test('restarted after the append of a page block whose reply was lost, Editing creates its sub-page at start', async () => {
+    const { sessions, control, pageList } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.lostReply = true;
+    await alice.participant.submit(pageBlock(1, 1, SUB));
+    await settled();
+    session.close();
+    assert.deepEqual(
+      pageList.map((page) => page.id),
+      [PAGE],
+    );
+
+    control.lostReply = false;
+    await sessions().replay();
+
+    assert.deepEqual(
+      pageList.map((page) => page.id),
+      [PAGE, SUB],
+    );
+  });
+
+  test('a snapshot that was written but whose reply was lost counts as written, so the next ones go on from it and the page still leaves the memory', async () => {
+    const { ports, sessions, control, stored, reads, failures } = memoryPorts();
+    ports.snapshotEvery = 1;
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.lostSnapshotReply = true;
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    control.lostSnapshotReply = false;
+    await alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'a'));
+    await alice.participant.leave();
+    await settled();
+    assert.equal(failures.length, 1);
+    assert.equal(stored.get(PAGE)?.seq, 2);
+
+    reads.length = 0;
+    await joined(session, BOB);
+
+    assert.deepEqual(reads, [2, 0], 'the page left the memory, and its replay starts after the snapshot');
   });
 
   test('a page nobody has open any more goes into its snapshot and leaves the memory: the next join replays only the log after it', async () => {
@@ -1015,6 +1054,56 @@ describe('Snapshots and the replay at start', () => {
     assert.equal(replays.length, 2);
     assert.deepEqual(reads, [1, 0], 'the replay reads the log after the snapshot, the join the whole log');
     assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(1, 1)] }]);
+  });
+
+  test('a page leaves the memory also when an operation, whose connection closed while it waited for its role, comes into the queue while the page is leaving', async () => {
+    const { ports, sessions, control, reads } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    const lookup = ports.access.access;
+    let answer: (() => void) | undefined;
+    ports.access.access = async (user, workspace) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return lookup(user, workspace);
+    };
+    const late = alice.participant.submit(text(1, 2, { replica: 1, counter: 1 }, 'a'));
+    await settled();
+    control.holdSnapshots = true;
+    alice.participant.gone();
+    await settled();
+    answer!();
+    await late;
+    control.holdSnapshots = false;
+    control.release();
+    await settled();
+    ports.access.access = lookup;
+
+    reads.length = 0;
+    await joined(session, BOB);
+
+    assert.deepEqual(reads, [1, 0], 'the page left the memory, and its replay starts after the snapshot');
+  });
+
+  test('the replay at start takes only the pages of this instance, those whose FNV-1a hash modulo the number of instances is its ordinal', async () => {
+    const { ports, sessions, entries, stored } = memoryPorts();
+    entries.push({ seq: 1, operation: block(9, 1) });
+    ports.instances = 2;
+    ports.ordinal = 1 - instanceOf(PAGE, 2);
+
+    await sessions().replay();
+    assert.equal(stored.get(PAGE), undefined, 'the page of the other instance is left to it');
+
+    ports.ordinal = instanceOf(PAGE, 2);
+    await sessions().replay();
+    assert.equal(stored.get(PAGE)?.seq, 1);
+  });
+
+  test('the instance of a page is the 32-bit FNV-1a hash of its id in lower case modulo the number of instances, as the gateway computes it', () => {
+    assert.equal(instanceOf('foobar', 2 ** 32), 0xbf9cf968);
+    assert.equal(instanceOf('FooBar', 2 ** 32), 0xbf9cf968);
+    assert.equal(instanceOf(PAGE, 1), 0);
   });
 
   test('the replay at start passes over a page that no longer exists, whose log stays', async () => {

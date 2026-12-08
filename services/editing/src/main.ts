@@ -48,11 +48,13 @@ const sessions = new EditingSessions({
   log: createSessionLog(pool),
   replicas: createReplicaRegistry(pool),
   publisher: sessionPublisher(kafka.publish, app.log),
-  failed: (err) => app.log.error({ err }, 'a session of a page, or the deletion of a sub-page, failed'),
+  failed: (err) => app.log.error({ err }, 'a session of a page, its snapshot or the deletion of a sub-page failed'),
   replayed: metrics.replayed,
   maxWaiting: SESSION_LIMITS.maxWaiting,
   snapshots: createSnapshotStore(pool),
   snapshotEvery: SNAPSHOT_EVERY,
+  instances: config.instances,
+  ordinal: config.ordinal,
 });
 registerSessions(app, sessions, SESSION_LIMITS, metrics.acked);
 // The members who lose the access leave the sessions of this instance, whichever instance applied the event of Membership.
