@@ -1,7 +1,8 @@
 // The authorization matrix of the roles, against the whole system of this folder through the gateway: every command of
 // the table of roles for an Admin, an Editor, a Viewer and a user who is no member; for that user the answers on a
 // workspace and a page that exist, compared byte for byte with those on ones that do not; and a member removed, or made
-// a Viewer, while editing, with the time from the change in Membership until Editing refuses them.
+// a Viewer, while editing, with the time from the change in Membership until Editing refuses them. Discussion answers the
+// threads of a page a user may not read as those of a page with none, which the comparison takes as denied.
 // Run it once the system is up: GOTION_URL=http://localhost:8080 node --test tests/ from this folder (README).
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -104,9 +105,9 @@ await join(demoted, 'Editor')
 
 const members = { Admin: admin, Editor: editor, Viewer: viewer }
 // A thread on the page, which no one but a member may see
-const opened = await call(admin, 'POST', `/v1/pages/${page}/threads`, { text: 'Only for members' })
-assert.equal(opened.status, 201, opened.body)
-const thread = JSON.parse(opened.body).threadId
+const posted = await call(admin, 'POST', `/v1/pages/${page}/threads`, { text: 'Only for members' })
+assert.equal(posted.status, 201, posted.body)
+const thread = JSON.parse(posted.body).threadId
 
 test('only an Admin renames the workspace', async () => {
   for (const [role, who] of Object.entries(members)) {
@@ -178,7 +179,7 @@ test('for a user who is no member, a workspace and a page answer every command a
     const [, missingPath] = missing[i]
     const none = await call(outsider, method, missingPath, body)
     // Discussion answers the threads of a page the user may not read as those of a page with none
-    const through = existing.status < 400 && !(method === 'GET' && existing.body === '{"threads":[]}')
+    const through = existing.status < 400 && !(method === 'GET' && existing.body.trim() === '{"threads":[]}')
     if (through || JSON.stringify(existing) !== JSON.stringify(none)) failures.push(`${method} ${path}: ${JSON.stringify(existing)} against ${JSON.stringify(none)}`)
   }
   assert.deepEqual(failures, [])
