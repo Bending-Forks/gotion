@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
@@ -58,17 +59,32 @@ func TestWorkspaceOfAPageWithoutAWorkspaceIsNoAnswer(t *testing.T) {
 	}
 }
 
-// The answer that Discussion expects of Editing, in its api/contracts/discussion/, reads as the workspace it names.
+// The answers that Discussion expects of Editing, in its api/contracts/discussion/: the workspace of a page, and the 404 of a page Editing does not have.
 func TestTheContractWithEditing(t *testing.T) {
 	t.Parallel()
-	example := contracttest.Examples(t, "../../../../editing/api/contracts/discussion/get-page-workspace.json")[0]
-	stub := contracttest.Stub(t, example)
-	lookup, err := editing.NewLookup(stub.URL, stub.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := lookup.WorkspaceOf(t.Context(), "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
-	if want := example.Query.Response.Body.(map[string]any)["workspaceId"]; err != nil || string(got) != want {
-		t.Errorf("WorkspaceOf = %q, %v; want %v", got, err, want)
+	path := regexp.MustCompile(`^/internal/v1/pages/([^/]+)/workspace$`)
+	for _, example := range contracttest.Examples(t, "../../../../editing/api/contracts/discussion/get-page-workspace*.json") {
+		t.Run(example.Name, func(t *testing.T) {
+			t.Parallel()
+			page := path.FindStringSubmatch(example.Query.Request.Path)
+			if page == nil {
+				t.Fatalf("the example asks %s, not the workspace of a page", example.Query.Request.Path)
+			}
+			stub := contracttest.Stub(t, example)
+			lookup, err := editing.NewLookup(stub.URL, stub.Client())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := lookup.WorkspaceOf(t.Context(), domain.PageID(page[1]))
+			if example.Query.Response.Status == http.StatusNotFound {
+				if !errors.Is(err, domain.ErrPageNotFound) {
+					t.Errorf("WorkspaceOf = %q, %v; want %v", got, err, domain.ErrPageNotFound)
+				}
+				return
+			}
+			if want := example.Query.Response.Body.(map[string]any)["workspaceId"]; err != nil || string(got) != want {
+				t.Errorf("WorkspaceOf = %q, %v; want %v", got, err, want)
+			}
+		})
 	}
 }

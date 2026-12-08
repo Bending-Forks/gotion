@@ -60,12 +60,17 @@ func TestTheContractWithEditing(t *testing.T) {
 			if err := router.Deliver(t.Context(), kafka.Topic, example.Raw); err != nil {
 				t.Fatal(err)
 			}
-			threads := s.threads(alice)
-			if e.Type == "BlockDeleted" && (len(threads) != 1 || threads[0].ThreadID != onPage) {
-				t.Errorf("threads = %+v, want only the one on the page", threads)
-			}
-			if e.Type == "PageDeleted" && len(threads) != 0 {
-				t.Errorf("threads = %+v, want none", threads)
+			switch threads := s.threads(alice); e.Type {
+			case "BlockDeleted":
+				if len(threads) != 1 || threads[0].ThreadID != onPage {
+					t.Errorf("threads = %+v, want only the one on the page", threads)
+				}
+			case "PageDeleted":
+				if len(threads) != 0 {
+					t.Errorf("threads = %+v, want none", threads)
+				}
+			default:
+				t.Fatalf("the test does not say what %s does", e.Type)
 			}
 		})
 	}

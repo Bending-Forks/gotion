@@ -272,3 +272,23 @@ func TestTheContractsWithMembershipAndAccount(t *testing.T) {
 		t.Errorf("status %d with %+v (%v), want 200 with %+v", rec.Code, body.Workspaces, err, want)
 	}
 }
+
+// For a user with no workspace, whom Account does not know: the answers the gateway expects of Membership and Account, the 404 of Account included, make an empty directory.
+func TestTheContractsOfAUserWithNoWorkspace(t *testing.T) {
+	t.Parallel()
+	workspaces := contracttest.Examples(t, "../../../membership/api/contracts/gateway/get-user-workspaces-none.json")[0]
+	main := contracttest.Examples(t, "../../../account/api/contracts/gateway/get-main-workspace-none.json")[0]
+	dir, err := directory.New(contracttest.Stub(t, workspaces).URL, http.DefaultClient, contracttest.Stub(t, main).URL, http.DefaultClient, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/directory", nil)
+	// The user of the examples.
+	req.Header.Set("X-User-Id", "8e9f0a1b-2c3d-4e5f-9a6b-7c8d9e0f1a2b")
+	rec := httptest.NewRecorder()
+	dir.ServeHTTP(rec, req)
+	var body struct{ Workspaces []entry }
+	if err := json.NewDecoder(rec.Body).Decode(&body); rec.Code != http.StatusOK || err != nil || len(body.Workspaces) != 0 {
+		t.Errorf("status %d with %+v (%v), want 200 with no workspace", rec.Code, body.Workspaces, err)
+	}
+}

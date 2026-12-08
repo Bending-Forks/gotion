@@ -215,17 +215,6 @@ func mediaType(status int) string {
 	return "application/json"
 }
 
-// Contains fails the test where got does not contain want: an object holds every field of the example and may hold others,
-// an array holds as many items as the example, each containing the item at its place, and any other value equals the one of the example,
-// except for the values the provider draws. A time stands for any date-time, and an identity other than those of the scenarios
-// (seeded) for any UUID, the same wherever the example repeats it and another for each other identity of the example.
-func Contains(t *testing.T, want, got any) {
-	t.Helper()
-	for _, m := range mismatches("", want, got, newBinding()) {
-		t.Error(m)
-	}
-}
-
 // seeded are the identities that the scenarios of the providers seed and the examples share: Alice, Bob, Carol, Research, Archive and a page.
 // They match only themselves.
 var seeded = []string{
@@ -264,6 +253,10 @@ func (b binding) bind(path, want, got string) []string {
 	return nil
 }
 
+// mismatches returns where got does not contain want: an object holds every field of the example and may hold others,
+// an array holds as many items as the example, each containing the item at its place, and any other value equals the one of the example,
+// except for the values the provider draws. A time stands for any date-time, and an identity other than those of the scenarios
+// (seeded) for any UUID, the same wherever the example repeats it and another for each other identity of the example.
 func mismatches(path string, want, got any, b binding) []string {
 	switch w := want.(type) {
 	case map[string]any:

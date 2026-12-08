@@ -1,0 +1,10 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/internal/v1/users/8e9f0a1b-2c3d-4e5f-9a6b-7c8d9e0f1a2b/main-workspace"
+  },
+  "response": {
+    "status": 404,
+    "body": {}
+  }
+}
