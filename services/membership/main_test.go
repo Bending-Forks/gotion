@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
 	"github.com/Bending-Forks/gotion/packages/chassis/postgres/postgrestest"
 	"github.com/Bending-Forks/gotion/services/membership/internal/adapters/kafka"
@@ -86,6 +87,49 @@ func TestMembershipFollowsTheWorkspacesOfAccount(t *testing.T) {
 			t.Errorf("outbox = %v, want %v", got, want)
 		}
 	})
+}
+
+// The events that Membership expects of Account, in its api/contracts/membership/, create the membership of the workspace with its creator as Admin, then delete it.
+func TestTheContractWithAccount(t *testing.T) {
+	brokers := os.Getenv("TEST_KAFKA_BROKERS")
+	if brokers == "" {
+		t.Skip("TEST_KAFKA_BROKERS is not set")
+	}
+	pool := postgrestest.Open(t, migrations.FS)
+	s := system{t: t, brokers: strings.Split(brokers, ","), pool: pool}
+	account := s.topic()
+	logger := slog.New(slog.DiscardHandler)
+	store := pg.NewStore(pool)
+	router := consumer.NewRouter(s.brokers, account+"-membership", pool, logger)
+	kafka.Register(router, account, app.NewCreateWorkspaceMembership(store, store), app.NewDeleteWorkspaceMembership(store, store), logger)
+	s.run(router)
+
+	examples := map[string]event.EventEnvelope{}
+	for _, example := range contracttest.Examples(t, "../account/api/contracts/membership/*.json") {
+		if example.Query == nil {
+			e := example.Envelope(t)
+			examples[e.Type] = e
+		}
+	}
+	created, deleted := examples["WorkspaceCreated"], examples["WorkspaceDeleted"]
+	workspace := created.Data["workspaceId"].(string)
+	until := func(what string, done func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(60 * time.Second); !done(); time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s within 60s", what)
+			}
+		}
+	}
+
+	s.publish(account, created)
+	want := []string{created.Data["creatorId"].(string) + " Admin"}
+	until("the membership was not created with its creator as Admin", func() bool { return slices.Equal(s.members(workspace), want) })
+	if deleted.Data["workspaceId"] != workspace {
+		t.Fatalf("Workspace Deleted of %v, want the workspace created, %s", deleted.Data["workspaceId"], workspace)
+	}
+	s.publish(account, deleted)
+	until("the membership was not deleted", func() bool { return len(s.members(workspace)) == 0 })
 }
 
 type system struct {
