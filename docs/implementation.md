@@ -255,7 +255,7 @@ When the session cannot go on, Editing closes the WebSocket with a code of the r
 
 Every relation of the [Context Map](design.html#context-map) has consumer-driven contract tests, and so do the two queries of the gateway's [API Composition](design.html#api-composition). A contract is a concrete example of one interaction: an event as the consumer reads it, or a request with the response it expects. The consumer writes it, in the `api/contracts/<consumer>/` folder of the provider, next to the OpenAPI or AsyncAPI specification it refers to.
 
-The provider still owns the schema: it is its published language. The example holds only the fields the consumer reads, and must validate against that schema, so a consumer cannot invent a field. When it needs one the provider does not publish, it asks the provider to add it as an optional field, a compatible change ([Contracts](design.html#contracts)), and then adds it to its example. Discussion, for instance, reads only the identity of the deleted page from Page Deleted, besides the envelope it needs to recognize a repeated event:
+The provider still owns the schema: it is its published language. The example holds only the fields the consumer reads, and the provider must publish a message that contains it and validates against that schema, so a consumer cannot invent a field. When a consumer needs a field the provider does not publish, it asks the provider to add it as an optional field, a compatible change ([Contracts](design.html#contracts)), and then adds it to its example. Discussion, for instance, reads only the identity of the deleted page from Page Deleted, besides the envelope that its router reads before the body:
 
 ```text
 services/editing/api/
@@ -269,23 +269,29 @@ services/editing/api/
 
 ```json
 {
-  "eventId": "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10",
+  "eventId": "b87f0b77-2039-4e60-b0f0-e7ccbb649e29",
   "type": "PageDeleted",
   "version": 1,
+  "aggregateId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+  "occurredAt": "2026-12-01T09:30:00Z",
   "data": {
-    "pageId": "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
+    "pageId": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
   }
 }
 ```
 
+A query example holds the request, with its method and its path, query string included, and the answer the consumer expects, with its status and the fields of the body it reads.
+
 Each example is used twice:
 
-- **In the tests of the provider**, as the expected output. For an event, the producer builds it in the scenario of the example; the result must validate against its schema and contain the example, while any other field is ignored. For a query, the test replays the request on the handler in memory (`httptest` in Go, `fastify.inject` in Editing), with the application services stubbed, and the response must contain the one of the example.
-- **In the tests of the consumer**, as the input. An event goes into the real Kafka adapter of the consumer. A conformist checks that its application service receives the identities of the example; a consumer with an anticorruption layer checks the translated value instead, so Editing checks that a role of Membership becomes "may read" or "may also change", and Notification that Member Invited becomes an invitation `Subject`. For a query, the example serves as a stub of the provider for the HTTP client adapter.
+- **In the tests of the provider**, as the expected output. Each provider has one test that runs a scenario publishing each of its events, then checks every example in its `api/contracts/` against them: the Go services read the events from their outbox, and Editing takes them from the adapter of its producer. Every event of the type and version of an example must validate against the envelope and the schema of its body, and one of them must contain the example. For a query, the test replays the request on the handler in memory (`httptest` in Go, `fastify.inject` in Editing), over a database seeded with the data of the examples, and the response must contain the one of the example.
+- **In the tests of the consumer**, as the input. An event goes into the real Kafka adapter of the consumer, decoded as its router decodes a record. Account, Membership and Editing send it through a real Kafka, as their consumer tests already do; Discussion and Notification hand it to the adapter directly. A conformist checks that its application service receives the identities of the example; a consumer with an anticorruption layer checks the translated value instead, so Editing checks that a role of Membership becomes "may read" or "may also change", and Notification that Member Invited becomes an invitation `Subject`. For a query, the example serves as a stub of the provider for the HTTP client adapter, and the stub answers only the request of the example.
+
+A message contains an example when it holds each field of the example with the same value. Its other fields are ignored, and an array must hold as many items as the example, each containing the item at the same place. An identity or a time in the example stands for any UUID or date-time, because the provider draws those values itself, such as the identifier of an event or the identity of a new workspace. The test therefore checks the name, presence and type of each field a consumer reads, and the exact value of the other fields, such as a role.
 
 Removing or renaming a field that no consumer reads passes; removing or renaming one that a consumer reads fails in the pull request of the provider, and the path of the example names the consumer to agree the change with. Since the provider and the consumer may be written in different languages, this is the check that [ADR-04](design.html#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) requires.
 
-The tests need a JSON Schema validator in each runtime, `santhosh-tekuri/jsonschema` in Go and `ajv` in Editing, and a match of an example inside a message of a few lines. Pact would run the same checks, with its own DSL in both languages and a native library to install in the CI of Go; its broker pays off when the provider and its consumers are released from separate repositories, which [ADR-08](design.html#adr-08-contracts-are-json-schema-with-no-schema-registry) excludes. Validating each message against the schema alone would not say which fields a consumer reads.
+The tests need a JSON Schema validator in each runtime, `santhosh-tekuri/jsonschema` in Go and `ajv` in Editing, and a few lines that match an example inside a message, in the `contracttest` package of the Go chassis and in `contract-fixture.ts` of Editing. Pact would run the same checks, with its own DSL in both languages and a native library to install in the CI of Go; its broker pays off when the provider and its consumers are released from separate repositories, which [ADR-08](design.html#adr-08-contracts-are-json-schema-with-no-schema-registry) excludes. Validating each message against the schema alone would not say which fields a consumer reads.
 
 ## Multiplatform
 
