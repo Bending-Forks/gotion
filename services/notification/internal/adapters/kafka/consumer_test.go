@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
 	"github.com/Bending-Forks/gotion/services/notification/internal/domain"
 )
@@ -116,5 +117,28 @@ func TestAHandlerSkipsAnEventOutsideItsSchema(t *testing.T) {
 	e := event.EventEnvelope{Type: "MemberInvited", Version: 1, Data: with(invited(), "inviteeId", nil)}
 	if err := handler(slog.New(slog.DiscardHandler), invitation)(t.Context(), nil, e); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The events that Notification expects of Membership and Discussion, in their api/contracts/notification/, become an invitation for the invitee and a mention for the users the comment mentions.
+func TestTheContractsWithMembershipAndDiscussion(t *testing.T) {
+	t.Parallel()
+	invited := contracttest.Examples(t, "../../../../membership/api/contracts/notification/member-invited.json")[0].Envelope(t).Data
+	recipients, subject, err := invitation(invited)
+	if id := func(k string) string { return invited[k].(string) }; err != nil || !slices.Equal(recipients, []domain.UserID{domain.UserID(id("inviteeId"))}) ||
+		subject != domain.NewInvitation(domain.WorkspaceID(id("workspaceId")), domain.UserID(id("invitedBy"))) {
+		t.Errorf("Member Invited: %v about %+v, %v; want the invitee about the invitation", recipients, subject, err)
+	}
+
+	posted := contracttest.Examples(t, "../../../../discussion/api/contracts/notification/comment-posted.json")[0].Envelope(t).Data
+	recipients, subject, err = mention(posted)
+	id := func(k string) string { return posted[k].(string) }
+	var mentioned []domain.UserID
+	for _, m := range posted["mentions"].([]any) {
+		mentioned = append(mentioned, domain.UserID(m.(string)))
+	}
+	if err != nil || !slices.Equal(recipients, mentioned) ||
+		subject != domain.NewMention(domain.WorkspaceID(id("workspaceId")), domain.PageID(id("pageId")), domain.ThreadID(id("threadId")), domain.CommentID(id("commentId")), domain.UserID(id("authorId"))) {
+		t.Errorf("Comment Posted: %v about %+v, %v; want the mentioned users about the mention", recipients, subject, err)
 	}
 }
