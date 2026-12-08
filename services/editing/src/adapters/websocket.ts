@@ -38,10 +38,10 @@ export function connectionOf(
     if (waiting > 0 && waiting + bytes > maxBuffered) return close('unavailable');
     socket.send(text);
   };
-  // Session Closed tells the client that the page is gone, before any other code, so the end of the connection after it is a normal one.
+  // Session Closed tells the client that the page is gone, before any other code, so the end of the connection after it is a normal one. It is the last message, of a few bytes, so it goes whatever waits before it.
   const close = (reason: keyof typeof CLOSE_CODES | 'deleted') => {
     if (reason !== 'deleted') return socket.close(CLOSE_CODES[reason]);
-    send({ type: 'sessionClosed' });
+    if (socket.readyState === socket.OPEN) socket.send(encodeServerMessage({ type: 'sessionClosed' }));
     socket.close(1000);
   };
   // When each operation of the replica that has neither its ack nor its refusal yet was read, by the key of its id.

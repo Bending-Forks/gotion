@@ -62,15 +62,13 @@ describe('the consumer of the events of Editing', { skip: (!brokers || !server) 
     const root = (await pages.getRoot(workspace))!;
     const experiments = root.createSubPage(crypto.randomUUID());
     const trial = experiments.createSubPage(crypto.randomUUID());
-    for (const page of [experiments, trial]) {
-      await pages.add(page);
-      await log.append(page.id, 1, block(1, 1));
-    }
+    for (const page of [experiments, trial]) await pages.add(page);
+    for (const page of [root, experiments, trial]) await log.append(page.id, 1, block(1, 1));
 
     const deleted = testEvent('WorkspaceDeleted', workspace, { workspaceId: workspace });
     await testKafka.send(account, workspace, [JSON.stringify(deleted)]);
     await eventually('every page of the workspace is gone, with its log', async () => {
-      const { rowCount } = await pool!.query('SELECT FROM pages WHERE workspace_id = $1 UNION ALL SELECT FROM session_log WHERE page_id = ANY($2)', [workspace, [experiments.id, trial.id]]);
+      const { rowCount } = await pool!.query('SELECT FROM pages WHERE workspace_id = $1 UNION ALL SELECT FROM session_log WHERE page_id = ANY($2)', [workspace, [root.id, experiments.id, trial.id]]);
       return rowCount === 0;
     });
     await eventually('the session of every page is closed', async () => [root.id, experiments.id, trial.id].every((page) => closed.includes(page)));

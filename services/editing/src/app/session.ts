@@ -136,7 +136,8 @@ class OpenPage implements Collaborators {
 type Joining = {
   readonly user: UserId;
   readonly page: PageId;
-  readonly workspace: WorkspaceId;
+  /** Known once the page is read. */
+  workspace?: WorkspaceId;
   /** The role or the page it read may be gone since: a revocation of its user in its workspace, the deletion of its page, or one of them that may have been missed, came meanwhile. */
   stale: boolean;
 };
@@ -222,7 +223,7 @@ export class EditingSessions {
         this.#ports.failed(err);
         continue;
       }
-      // A deleted page keeps its log, and nobody opens it again.
+      // A deleted page is not opened again, whatever rows of it are still there.
       if (!page) continue;
       const open = this.#opened(page);
       // The replay runs in the queue of the page; the deletions it starts, which wait for Kafka, end before the page leaves.
@@ -241,15 +242,16 @@ export class EditingSessions {
    */
   async join(connection: Connection, user: UserId, pageId: PageId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
     await this.#started;
-    const page = await this.#ports.pages.get(pageId);
-    if (!page) {
-      connection.close('forbidden');
-      return undefined;
-    }
-    // Under way before the role is read, so that a revocation committed after the read began finds it.
-    const joining: Joining = { user, page: page.id, workspace: page.workspace, stale: false };
+    // Under way before the page and the role are read, so that a deletion or a revocation committed after the read began finds it.
+    const joining: Joining = { user, page: pageId, stale: false };
     this.#joining.add(joining);
     try {
+      const page = await this.#ports.pages.get(pageId);
+      if (!page) {
+        connection.close('forbidden');
+        return undefined;
+      }
+      joining.workspace = page.workspace;
       const readable = await allows(this.#ports.access.access(user, page.workspace), 'read');
       if (readable !== true) {
         connection.close(readable === 'unavailable' ? 'unavailable' : 'forbidden');
@@ -336,11 +338,11 @@ export class EditingSessions {
       }),
       ...held.map(async (open) => {
         const { page } = open.session;
-        const exists = await within(deadline, this.#ports.pages.get(page)).then(Boolean, (err: unknown) => {
-          this.#ports.failed(err);
-          return true;
-        });
-        if (!exists && this.#open.get(page) === open) this.pageDeleted(page);
+        const exists = await within(deadline, this.#ports.pages.get(page)).then(Boolean, (err: unknown) => err);
+        if (exists === true || this.#open.get(page) !== open) return;
+        // A page that cannot be read may be gone: its collaborators join again, and the join reads the page anew.
+        if (exists === false) this.pageDeleted(page);
+        else this.#discard(open, exists);
       }),
     ]);
   }
@@ -433,6 +435,13 @@ export class EditingSessions {
     }
     const { page } = open.session;
     const seq = open.log!.seq;
+    // The page may have been deleted while the log was read, or the role revoked after it was read: the client joins again, and its role is read anew.
+    const over = () => {
+      if (!connection.open) return true;
+      if (open.session.closed) connection.close('deleted');
+      else if (joining.stale) connection.close('unavailable');
+      return !connection.open;
+    };
     let resumed: boolean;
     let replica: ReplicaId;
     let logged: LoggedOperation[];
@@ -441,6 +450,8 @@ export class EditingSessions {
       logged = await this.#ports.log.after(page, resumed ? rejoin!.seq : 0);
       // The log goes past the seq of this instance: another instance has extended it, so this session is stale.
       if ((logged.at(-1)?.seq ?? 0) > seq) throw new LogExtendedError(page, seq + 1);
+      // No new number for a join that ends here; one already being given can still outlive the deletion of the page.
+      if (over()) return undefined;
       replica = resumed ? rejoin!.replica : await this.#ports.replicas.add(page, user);
     } catch (err) {
       connection.close('unavailable');
@@ -448,16 +459,7 @@ export class EditingSessions {
       else this.#ports.failed(err);
       return undefined;
     }
-    if (!connection.open) return undefined;
-    if (open.session.closed) {
-      connection.close('deleted');
-      return undefined;
-    }
-    // The role may have been revoked after it was read: the client joins again, and its role is read anew.
-    if (joining.stale) {
-      connection.close('unavailable');
-      return undefined;
-    }
+    if (over()) return undefined;
     const present = open.session.presence();
     open.connections.get(replica)?.close('replaced');
     open.connections.set(replica, connection);
@@ -677,6 +679,8 @@ export class EditingSessions {
   #snapshot(open: OpenPage): Promise<void> {
     const { page } = open.session;
     const written = (this.#snapshots.get(page) ?? Promise.resolve()).then(async () => {
+      // The page was deleted, and its content is going or gone: a snapshot would outlive it. One already being written still can.
+      if (open.session.closed) return;
       const operations = open.unsnapshotted.slice(0, Math.max(0, Math.min(...open.deleting) - 1 - open.snapshotSeq));
       if (operations.length === 0) return;
       const seq = open.snapshotSeq + operations.length;
@@ -691,6 +695,7 @@ export class EditingSessions {
         await new Promise((resolve) => setImmediate(resolve));
       }
       let reached = seq;
+      if (open.session.closed) return;
       try {
         await this.#ports.snapshots.extend(page, open.snapshotSeq, seq, compaction.operations);
       } catch (err) {

@@ -902,6 +902,85 @@ describe('Session Closed', () => {
     assert.deepEqual(alice.presences.at(-1), [ALICE], 'nobody leaves the presence of a closed session');
   });
 
+  test('a join whose read of the page spans its deletion takes no replica, and its client joins again', async () => {
+    const { sessions, ports, pageList, replays } = memoryPorts();
+    const session = sessions();
+    const get = ports.pages.get;
+    let reading: (() => void) | undefined;
+    ports.pages.get = async (id) => {
+      const found = await get(id);
+      await new Promise<void>((resolve) => (reading = resolve));
+      return found;
+    };
+
+    const late = connection();
+    const joins = session.join(late.connection, ALICE, PAGE, undefined);
+    await settled();
+    pageList.splice(0);
+    session.pageDeleted(PAGE);
+    reading!();
+
+    assert.equal(await joins, undefined);
+    assert.deepEqual(late.messages, [{ type: 'closed', reason: 'unavailable' }]);
+    assert.equal(replays.length, 0, 'the session of the deleted page does not open again');
+  });
+
+  test('a join that reads the log while its page is deleted takes no number of a replica', async () => {
+    const { sessions, ports } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const after = ports.log.after;
+    let reading: (() => void) | undefined;
+    ports.log.after = async (page, seq) => {
+      const found = await after(page, seq);
+      await new Promise<void>((resolve) => (reading = resolve));
+      return found;
+    };
+
+    const bob = connection();
+    const joins = session.join(bob.connection, BOB, PAGE, undefined);
+    await settled();
+    session.pageDeleted(PAGE);
+    reading!();
+
+    assert.equal(await joins, undefined);
+    assert.deepEqual(bob.messages, [{ type: 'closed', reason: 'deleted' }]);
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'deleted' });
+    assert.equal(await ports.replicas.userOf(PAGE, 2), undefined);
+  });
+
+  test('an append that commits after its page is deleted writes no snapshot of it', async () => {
+    const { sessions, ports, control, stored } = memoryPorts();
+    ports.snapshotEvery = 1;
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.hold = true;
+    await alice.participant.submit(block(1, 1));
+    await settled();
+
+    session.pageDeleted(PAGE);
+    control.hold = false;
+    control.release();
+    await settled();
+
+    assert.equal(stored.get(PAGE), undefined);
+  });
+
+  test('a check that cannot read a page held here closes its session as unavailable, and its collaborators join again', async () => {
+    const { sessions, ports } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const get = ports.pages.get;
+    ports.pages.get = async () => {
+      throw new Error('the database is down');
+    };
+
+    await session.recheck(1_000);
+    ports.pages.get = get;
+
+    assert.deepEqual(alice.messages.at(-1), { type: 'closed', reason: 'unavailable' });
+  });
+
   test('a check after notifications may have been lost closes the sessions of the pages that no longer exist', async () => {
     const { sessions, pageList } = memoryPorts();
     const session = sessions();
@@ -999,7 +1078,7 @@ describe('Page tree', () => {
 
   test('Delete a page and its descendants permanently: its sub-pages and the content of each go, also a sub-page whose deletion a stop cut off and the replay at start did not complete', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const { sessions, cascade, ports, control, pageList, deletedPages, stored } = memoryPorts();
+    const { sessions, cascade, ports, pageList, deletedPages, stored } = memoryPorts();
     const experiments = SUB;
     const trial = '6a8c0e2f-5b7d-4f9a-8c1e-4d6f8a0c2e97';
     const old = '7b9d1f3a-6c8e-4a0b-9d2f-5e7a9c1e3f08';
@@ -1018,12 +1097,15 @@ describe('Page tree', () => {
     await (await session.join(inTrial.connection, ALICE, trial, undefined))!.submit(block(3, 1));
     await settled();
 
-    // Editing stops after the append of the deletion of a page block, before it removes its sub-page.
-    control.pagesDown = true;
+    // Editing stops after the append of the deletion of a page block, before Kafka acknowledges the Page Deleted of its sub-page.
+    const pageDeleted = ports.publisher.pageDeleted;
+    ports.publisher.pageDeleted = async () => {
+      throw new Error('Kafka is down');
+    };
     await writer.submit(deleteBlock(2, 4, { replica: 2, counter: 3 }));
     await settled();
     session.close();
-    control.pagesDown = false;
+    ports.publisher.pageDeleted = pageDeleted;
     t.mock.timers.tick(1000);
     await settled();
     assert.ok(pageList.some((page) => page.id === old));
@@ -1040,6 +1122,7 @@ describe('Page tree', () => {
     const again = await joined(restarted, ALICE, { replica: 1, seq: 1 });
     await again.participant.submit(deleteBlock(1, 2, { replica: 1, counter: 1 }));
     await settled();
+    assert.ok(!deletedPages.some((event) => event.pageId === old), 'only the deletion of Experiments can find the sub-page');
     await cascade(restarted);
 
     assert.deepEqual(

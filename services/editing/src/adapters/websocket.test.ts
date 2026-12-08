@@ -274,6 +274,31 @@ test('Leave session closes the connection only after the ack of the operations s
   assert.equal(alice.closed(), 1000);
 });
 
+test('Session Closed goes even to a client that does not read, before the end of its connection', () => {
+  const sent: string[] = [];
+  const socket = {
+    OPEN: 1,
+    readyState: 1,
+    bufferedAmount: 0,
+    code: undefined as number | undefined,
+    send(text: string) {
+      sent.push(text);
+      this.bufferedAmount += Buffer.byteLength(text);
+    },
+    close(code: number) {
+      this.code = code;
+      this.readyState = 3;
+    },
+  };
+  const connection = connectionOf(socket as unknown as Parameters<typeof connectionOf>[0], 100);
+  connection.relayed(1, block(9, 1));
+  assert.ok(socket.bufferedAmount > 100);
+
+  connection.close('deleted');
+  assert.deepEqual(decodeServerMessage(sent.at(-1)!), { type: 'sessionClosed' });
+  assert.equal(socket.code, 1000);
+});
+
 test('the answer to a join goes whatever its size; besides it, a client that does not read is closed once 1 000 bytes more wait', () => {
   // A socket that writes only when the test says so: what it is given waits until then.
   const socket = {

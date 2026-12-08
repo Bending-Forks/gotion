@@ -5,8 +5,9 @@ info:
   description: >-
     The events Editing publishes, in the envelope of api/envelope.schema.json at the root of the
     repository, keyed on Kafka by the PageId of their page. Editing publishes them directly, with
-    no outbox, once the operation that causes them is in the session log and applied to the tree
-    (ADR-05).
+    no outbox (ADR-05): Block Deleted once the operation that causes it is in the session log and
+    applied to the tree, Page Deleted before the removal of its page commits, by the policy that
+    deletes the page on Block Deleted, on Workspace Deleted or on the Page Deleted of its parent.
 defaultContentType: application/json
 channels:
   editing:
