@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from 'react'
-import { useNavigate, useNavigation, useParams } from 'react-router'
+import { useLocation, useNavigate, useNavigation, useParams } from 'react-router'
 import { MessageSquare } from 'lucide-react'
 import { call } from '../api/client'
 import type { Directory } from '../api/types'
@@ -8,7 +8,7 @@ import { PageHeader, type PageMetadata } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
 import { User } from '../components/User'
 import { Editor } from '../editor/Editor'
-import { MeasureSender, navigation } from '../measures'
+import { MeasureSender, navigations } from '../measures'
 import { Session, sessionUrl, type SessionState } from '../session'
 import { useWorkspace } from './Workspace'
 
@@ -35,13 +35,15 @@ const NOTICES: Partial<Record<SessionState['status'] | NonNullable<SessionState[
 function useSession(pageId: string | undefined, writable: boolean): { session: Session; state: SessionState } | null {
   const [current, setCurrent] = useState<{ session: Session; state: SessionState } | null>(null)
   const accepting = useEffectEvent(() => writable)
+  const { key } = useLocation()
+  const openedAt = useEffectEvent(() => navigations.get(key))
   useEffect(() => {
     if (pageId === undefined) {
       return
     }
     const measures = new MeasureSender(pageId)
     const opened = new Session(sessionUrl(pageId, location), {
-      openedAt: navigation.startedAt,
+      openedAt: openedAt(),
       measure: (measure, seconds) => (measure !== 'interactive' || accepting()) && measures.record(measure, seconds),
     })
     const stop = opened.subscribe(() => setCurrent({ session: opened, state: opened.state }))

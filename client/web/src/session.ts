@@ -85,7 +85,7 @@ export type SessionOptions = {
   now?: () => number
   /** When the user opened the page, on that clock, which `interactive` is timed from: by default, when the session starts. */
   openedAt?: number
-  /** Calls `then` once what the view shows now is on the screen: at the next frame of the browser. */
+  /** Calls `then` once what the view shows now is on the screen: after the next paint of the browser. */
   rendered?: (then: () => void) => void
   /** When the tab was last in the background, on the clock of the measures, `Infinity` while it is: a time that overlaps it is not measured. */
   hiddenAt?: () => number
@@ -103,9 +103,10 @@ browser.document?.addEventListener('visibilitychange', () => {
   hiddenAt = browser.document!.hidden ? Infinity : performance.now()
 })
 
+// A frame runs before the browser paints it: the task after it comes once the change is on the screen
 const nextFrame = (then: () => void) => {
   if (browser.requestAnimationFrame) {
-    browser.requestAnimationFrame(() => then())
+    browser.requestAnimationFrame(() => setTimeout(then, 0))
   } else {
     setTimeout(then, 0)
   }
@@ -134,8 +135,10 @@ export class Session {
   readonly #sentAt = new Map<string, number>()
   /** When Join session went on this connection. */
   #joinSentAt = 0
-  /** The last round trip timed, from Submit edit to its ack or from Join session to Session Joined, in milliseconds. */
-  #roundTrip = 0
+  /** The last round trip timed, from Submit edit to its ack or from Join session to Session Joined, in milliseconds; none until one is. */
+  #roundTrip: number | undefined
+  /** When the message the session is reading arrived, before it was decoded. */
+  #arrivedAt = 0
   #state: SessionState = { status: 'connecting', page: null, collaborators: [], understood: false }
   readonly #listeners = new Set<() => void>()
   #socket: WebSocket | null = null
@@ -201,7 +204,7 @@ export class Session {
     }
     // Once the view is still there at the frame
     this.#rendered(() => {
-      if (!this.#interactive && this.#view === view) {
+      if (!this.#interactive && this.#view === view && this.#state.status === 'joined') {
         this.#interactive = true
         this.#measured('interactive', this.#openedAt)
       }
@@ -266,6 +269,7 @@ export class Session {
       this.#ping()
     }
     socket.onmessage = (event) => {
+      this.#arrivedAt = this.#now()
       this.#received++
       let message: ServerMessage
       try {
@@ -358,11 +362,11 @@ export class Session {
         } else {
           // On one clock: from its arrival to its render, plus the last round trip, which covers the way from Editing; the
           // relays a resumed rejoin catches up on are old
-          const arrivedAt = this.#now()
+          const arrivedAt = this.#arrivedAt
           const roundTrip = this.#roundTrip
           const view = this.#view
           view.receive([operation])
-          if (message.seq > this.#catchUp) {
+          if (message.seq > this.#catchUp && roundTrip !== undefined) {
             this.#rendered(() => this.#view === view && this.#measured('remoteRender', arrivedAt, roundTrip))
           }
         }

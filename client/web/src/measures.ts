@@ -4,11 +4,8 @@ import type { components } from './api/generated/editing.ts'
 type Measures = components['schemas']['Measures']
 type Measure = Measures['measures'][number]
 
-/**
- * When the user last started to go to another route, on `performance.now`, which `interactive` is timed from: 0, the
- * start of the document, until the router says otherwise.
- */
-export const navigation = { startedAt: 0 }
+/** When the user started to go to each of the last locations, by its key, on `performance.now`: `interactive` is timed from it. */
+export const navigations = new Map<string, number>()
 
 /** At most this many measures go in one request, and they leave as soon as this many wait. */
 const BATCH = 100
