@@ -1,5 +1,9 @@
 # gotion
 
+[![CI/CD](https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml?query=branch%3Amain)
+[![Coverage](https://codecov.io/gh/Bending-Forks/gotion/branch/main/graph/badge.svg)](https://codecov.io/gh/Bending-Forks/gotion)
+[![Report](https://img.shields.io/badge/report-GitHub%20Pages-blue)](https://bending-forks.github.io/gotion/)
+
 🗒️ Self hosted Notion clone.
 
 The report is published at <https://bending-forks.github.io/gotion/>.
@@ -70,6 +74,17 @@ TEST_DATABASE_URL=postgres://editing:editing@localhost:5435/editing TEST_KAFKA_B
 The ports listen only on 127.0.0.1 and each password equals the user name, so use this setup only on a development machine. `docker compose down` stops the containers and keeps the data in named volumes; `docker compose down -v` deletes the data too. The project is named `gotion`, so every checkout and worktree shares one instance: start it from any of them, and keep in mind that `down -v` empties it for all. To run a second instance beside it, give that one a name and a port prefix of its own: `COMPOSE_PROJECT_NAME=gotion-<task> GOTION_PORT_PREFIX=1 docker compose up -d` puts a 1 in front of every port on the host (15433, 19094), and the same variables stop it.
 
 On rootless Podman, a Compose that goes through the Podman socket does not work yet: its containers inherit `oom_score_adj` 200 from `podman.service`, every `exec` into them fails, healthchecks included, and Kafka never becomes healthy.
+
+## Test coverage
+
+`scripts/coverage.sh` measures the coverage of every Go module and npm workspace with all its tests, the integration tests included, the same way the `coverage.yml` workflow does on every push to `main`. It needs the servers of `compose.yaml` that those tests use, from the root of the repository:
+
+```sh
+docker compose up -d --wait account-db editing-db kafka
+scripts/coverage.sh
+```
+
+With a second instance, give the script the same `GOTION_PORT_PREFIX`. For each module the script prints its total and writes `coverage/<module>/`: `coverage.out` for a Go module, which `go tool cover -html=coverage/<module>/coverage.out` shows line by line, `lcov.info` for an npm workspace, and `junit.xml` with the results of its tests. It runs every suite even when one fails, and then exits with an error. The totals are those of each tool: the statements of Go, and the statements, branches, functions and lines of c8 and Vitest. Codecov counts lines for all, so its figures differ a little from these; *Test coverage* in the DevOps chapter of the report says what is measured and how to read it.
 
 ## Run the whole system
 
