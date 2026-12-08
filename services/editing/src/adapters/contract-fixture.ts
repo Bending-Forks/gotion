@@ -27,9 +27,10 @@ export function examples(pattern: string): Example[] {
 const rfc3339 = new Ajv();
 formats.default(rfc3339, ['date-time']);
 const isDateTime = rfc3339.compile<string>({ type: 'string', format: 'date-time' });
-// The identities and the times as the Go services read them: a UUID in its canonical form, a date-time of RFC 3339 with an upper-case T and Z.
+// The identities and the times as the Go services read them: a UUID in its canonical form, a date-time of RFC 3339 with a T between the date and the time and an upper-case Z.
+const GO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 const isUUID = (s: unknown): s is string => typeof s === 'string' && UUID.test(s);
-const isTime = (s: unknown): s is string => isDateTime(s) && !/[tz]/.test(s);
+const isTime = (s: unknown): s is string => isDateTime(s) && GO_TIME.test(s);
 const ajv = new Ajv({ allErrors: true, formats: { uuid: UUID, 'date-time': isTime } });
 
 // The identities that the scenarios of the providers seed and the examples share, Alice, Bob, Carol, Research, Archive and a page: they match only themselves.

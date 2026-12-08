@@ -24,7 +24,7 @@ test('a message contains an example with its fields and values, any time, and an
 
 test('an event of Editing with a time the Go services do not read does not validate', () => {
   const page = '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d';
-  for (const occurredAt of ['2026-99-99T99:99:99Z', '2026-12-01t09:30:00z']) {
+  for (const occurredAt of ['2026-99-99T99:99:99Z', '2026-12-01t09:30:00z', '2026-12-01 09:30:00Z']) {
     assert.deepEqual(invalid({ eventId: page, type: 'PageDeleted', version: 1, aggregateId: page, occurredAt, data: { pageId: page } }), ['/occurredAt must match format "date-time"'], occurredAt);
   }
 });
@@ -37,6 +37,8 @@ test('every example a consumer keeps in api/contracts/ is in what Editing publis
   await publisher.pageDeleted({ pageId: page });
   // As a consumer reads it off Kafka.
   const envelopes: EventExample[] = published.map((e) => JSON.parse(JSON.stringify(envelopeOf(e))));
+  // A consumer applies an identifier once, so a second event with it would be lost.
+  assert.equal(new Set(envelopes.map((e) => e.eventId)).size, envelopes.length, 'two events of the scenario have one identifier');
 
   for (const { name, event, query } of examples('editing/api/contracts/*/*.json')) {
     // The only query of Editing has no route yet; any other query example has nothing that answers it, and fails.
