@@ -1,6 +1,6 @@
 # Run the whole system
 
-Gotion runs on one host with Docker Compose, or on a Kubernetes cluster. The images, and how each is built, are in [Container images](../README.md#container-images); the servers the services run against during development, in [Development environment](../README.md#development-environment).
+Gotion runs on one host with Docker Compose, or from the Kubernetes manifests on a cluster. The images, and how each is built, are in [Container images](../README.md#container-images); the servers the services run against during development, in [Development environment](../README.md#development-environment).
 
 ## The whole system with Docker Compose
 

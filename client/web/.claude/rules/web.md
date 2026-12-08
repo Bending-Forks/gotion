@@ -1,7 +1,7 @@
 # Web client
 
 - From the root of the repository: `npm run build -w client/web` checks the types and builds with Vite, `npm test -w client/web` runs the tests on Vitest, `npm run dev -w client/web` starts it. `npm run fake-gateway -w client/web` serves a fake gateway, with the client API of Account and Membership, for development without the system and for the tests; `npm run check:bundle -w client/web` fails if the build would load anything from another domain (BR-01). `docker build -f client/web/Dockerfile .` builds the image: the output of Vite served by nginx, which answers every path that is no file with `index.html` (`nginx.conf`).
-- React with Vite, laid out like Notion but only for the user stories.
+- React with Vite, laid out like Notion but only for the user stories. How the editor and the session of a page work, and why, is in *Editing client* of `docs/implementation.md`.
 - The BlockNote editor with the schema of US-07 is in `src/editor/`, the only folder that imports BlockNote, together with the adapter to the CRDT of `@gotion/crdt` (`adapter.ts`). The adapter compares the editor with the replica after each change, so its tests mount a real BlockNote editor in jsdom, drive it with its commands and keyboard shortcuts (`_tiptapEditor.commands.keyboardShortcut`), and check that the replica then shows what the editor shows; a plain Backspace or Delete on a character is native input that the shortcuts do not run, so the tests delete a selection. The tests of the incoming half give the user a replica of their own (`open(writer, true)`) and deliver the operations of the writer with `receive`, which checks that the editor then shows what the replica shows and made no operation.
 - Every editor of a page, in the app and in the tests, is created with the `schema` and the `extensions` of `src/editor/schema.ts`: the extensions remove the links whose URL the CRDT refuses (`isLinkUrl`), which no operation could carry. The tests of styles turn a style on at an empty cursor with `editor.toggleStyles`, since a keyboard shortcut there loses the stored mark in jsdom.
 - `src/session.ts` holds the session of a page with Editing and imports only `@gotion/crdt`, with no React and no editor, since a test of Editing (`services/editing/src/adapters/client-session.test.ts`) runs it on Node.js against the real WebSocket adapter. Its timings are `SESSION_TIMING`, which tests replace with shorter ones; the tests of the page stub the global `WebSocket`.
@@ -12,7 +12,9 @@
 
 - Sign-in and registration, the Workspace directory, with the creation of a workspace, and the workspace with its sidebar, pages, settings and members.
 
-- Missing: the page tree in the sidebar, and the title, icon and cover of a page, which live only in its view (`src/routes/Page.tsx`).
+- Missing: the page tree in the sidebar.
+
+- Missing: the title, icon and cover of a page, which live only in its view (`src/routes/Page.tsx`).
 
 - Missing: the threads of a page: the client does not call the client API of Discussion yet, so the comments show empty.
 

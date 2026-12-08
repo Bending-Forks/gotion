@@ -38,7 +38,9 @@
 
 - The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover and the measures of the client.
 
-- Missing: the routes of the page tree of a workspace and of the workspace of a page.
+- Missing: the route of the page tree of a workspace.
+
+- Missing: the route of the workspace of a page.
 
 - The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`.
 

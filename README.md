@@ -44,7 +44,7 @@ Each image runs as a user other than root. Editing and the Go services listen on
 
 ## Development environment
 
-`compose.yaml` starts what the services run against during development and in the integration tests: Kafka in KRaft mode, with a topic for each upstream context (`account`, `membership`, `editing`, `discussion`), and one PostgreSQL server per service. The services themselves are not in it: [`deploy/README.md`](deploy/README.md) runs the whole system. From the root of the repository, with Docker Compose:
+`compose.yaml` starts what the services run against during development and in the integration tests: Kafka in KRaft mode, with a topic for each upstream context (`account`, `membership`, `editing`, `discussion`), and one PostgreSQL server per service. The services themselves are not in it: [`deploy/README.md`](deploy/README.md) says how to run them. From the root of the repository, with Docker Compose:
 
 ```sh
 docker compose up -d
@@ -73,7 +73,7 @@ On rootless Podman, a Compose that goes through the Podman socket does not work 
 
 ## Run the whole system
 
-[`deploy/README.md`](deploy/README.md) runs all of Gotion, the services, the gateway and the client: with Docker Compose on one host, next to the development environment, or on a Kubernetes cluster such as kind.
+[`deploy/README.md`](deploy/README.md) says how to run the system: with Docker Compose on one host, next to the development environment, and with the Kubernetes manifests on a cluster such as kind.
 
 ## Contributing
 

@@ -1,6 +1,6 @@
 # Membership
 
-- The integration tests need a PostgreSQL in `TEST_DATABASE_URL` and a Kafka in `TEST_KAFKA_BROKERS` (README, *Development environment*), and are skipped without them; `postgrestest` of the chassis gives each one its own database.
+- The integration tests need a PostgreSQL in `TEST_DATABASE_URL`, and `main_test.go`, which sends the events of Account through Kafka, also a Kafka in `TEST_KAFKA_BROKERS` (README, *Development environment*); each is skipped without what it needs, and `postgrestest` of the chassis gives each one its own database.
 - Members, roles and invitations (US-03), one `Workspace Membership` per workspace; how each part works is in the Membership paragraph of *Go services and API gateway* in `docs/implementation.md`.
 - Events go through the transactional outbox of the chassis, in the transaction of the command, never straight to Kafka (ADR-05).
 - A workspace that does not exist is answered as one the user is not a member of (QA-06).
