@@ -33,4 +33,4 @@ From many and fast to few and slow:
 ## In the pipeline
 
 - Fast tests run on every pull request; slower ones get their own job, so a failure says which kind broke. Each job is listed in the `needs` of `success`.
-- Coverage only shows code no test runs; it says nothing about the code it marks as covered. Don't write tests to raise it.
+- Coverage only shows code no test runs; it says nothing about the code it marks as covered. Don't write tests to raise it. `scripts/coverage.sh` measures it on every module with all its tests (README); a new test-only package or file follows the names its filters leave out (`*test` packages in Go, `*-fixture.ts`, `testing.ts`), or it counts as code.
