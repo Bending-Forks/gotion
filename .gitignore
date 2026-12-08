@@ -4,3 +4,4 @@ node_modules/
 CLAUDE.local.md
 .agents/local.env
 deploy/compose/.env*
+coverage/
