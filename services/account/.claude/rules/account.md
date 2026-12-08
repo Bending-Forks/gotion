@@ -1,7 +1,7 @@
 # Account
 
-- Check and test from the root of the repository: `go vet ./services/account/... && go test ./services/account/...`; the integration tests need a PostgreSQL in `TEST_DATABASE_URL`, and `consumer_test.go` also a Kafka in `TEST_KAFKA_BROKERS` (README); each is skipped without what it needs.
-- Users and workspaces (US-01, US-02). Sign in signs the JWT with Ed25519 through the `token/` package of the chassis and sets it in the `HttpOnly` cookie; the token carries only the identity of the user (ADR-09). Only Account and the gateway import `token/`.
+- The integration tests need a PostgreSQL in `TEST_DATABASE_URL`, and `consumer_test.go` also a Kafka in `TEST_KAFKA_BROKERS` (README, *Development environment*); each is skipped without what it needs.
+- Users and workspaces (US-01, US-02); how each part works is in the Account paragraph of *Go services and API gateway* in `docs/implementation.md`. Sign in signs the JWT with Ed25519 through the `token/` package of the chassis and sets it in the `HttpOnly` cookie; the token carries only the identity of the user (ADR-09). Only Account and the gateway import `token/`.
 - Events go through the transactional outbox of the chassis, in the transaction of the command, never straight to Kafka (ADR-05).
 - `Email` lowercases the whole address: Gotion sends no email, so the address is only the name a user signs in with, and `Alice@Example.com` and `alice@example.com` are one account.
 - Passwords are hashed with Argon2id (`adapters/password`), with the minimum parameters of the OWASP Password Storage Cheat Sheet, and kept as a PHC string, so Sign in can verify against the parameters stored in each hash and changing them needs no migration. At most two hashes are computed at a time in an instance (`derivations`), which keeps it within its memory limit.
@@ -14,4 +14,18 @@
 
 ## State
 
-Register and Sign in work end to end (US-01): `domain/` and `app/`, the PostgreSQL adapter with its migrations and the outbox, the Argon2id hasher and verifier, the client API of Register and Sign in on the strict server, with the counters of failed and throttled sign-ins, and `main.go`, which reads `TOKEN_PRIVATE_KEY`, serves the API with the health checks and `/metrics` and runs the Forwarder of the outbox. `main.go` also serves on `/internal/v1/` the three queries of the other services: the user of an email address, the names of a batch of workspaces and the main workspace of a user, which Open workspace saves. Migration 00002 adds `deleted` to `workspaces` and `main_workspace_id` to `users`, and migration 00003 adds `failed_sign_ins`. Create, Rename and Delete workspace work end to end, with Workspace Created and Workspace Deleted in the outbox, and `main_test.go`, `queries_test.go` and `workspaces_test.go` run them on a real PostgreSQL with a stub of Membership. Open workspace works end to end, and `adapters/kafka` consumes Member Removed, Member Left and Workspace Membership Deleted of Membership with the router of the chassis, in the group `account`, to clear a main workspace the user has lost; migration 00004 adds `applied_events` for it, and `consumer_test.go` runs it on a real Kafka. `api/` has the OpenAPI and AsyncAPI specifications. `contract_test.go` checks the Workspace Created and Workspace Deleted of a workspace that Bob creates and deletes, and the answers to the queries, against the examples the consumers keep in `api/contracts/`, with `contracttest` of the chassis; `consumer_test.go` also sends through Kafka the events Account expects of Membership, in `services/membership/api/contracts/account/`, and the test of `adapters/membership` serves the answers it expects of the role query as its stub, the role of a member and the 404 of a user who is not one. The image builds from `services/go.Dockerfile`.
+- Register and Sign in work end to end: `domain/` and `app/`, the PostgreSQL adapter with its migrations and the outbox, the Argon2id hasher and verifier, and the client API, with the counters of failed and throttled sign-ins.
+
+- Create, Rename, Delete and Open workspace work end to end, with Workspace Created and Workspace Deleted in the outbox.
+
+- `/internal/v1/` serves the queries of the other services: the user of an email address, the names of a batch of workspaces and the main workspace of a user.
+
+- `adapters/kafka` consumes Member Removed, Member Left and Workspace Membership Deleted in the group `account`, to clear a main workspace the user has lost.
+
+- `main.go` reads `TOKEN_PRIVATE_KEY` and `MEMBERSHIP_URL`, serves the API with the health checks and `/metrics`, and runs the Forwarder of the outbox and the consumer.
+
+- `api/` has the OpenAPI and AsyncAPI specifications.
+
+- The contract tests check Workspace Created, Workspace Deleted and the answers to the queries against the examples of the consumers in `api/contracts/` (`contract_test.go`), and what Account expects of Membership: its events (`consumer_test.go`) and the answers of the role query (the test of `adapters/membership`).
+
+- The image builds from `services/go.Dockerfile`.
