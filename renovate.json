@@ -14,6 +14,15 @@
   "lockFileMaintenance": { "enabled": true },
   "postUpdateOptions": ["npmDedupe"],
   "kubernetes": { "managerFilePatterns": ["/^deploy/kubernetes/.+\\.ya?ml$/"] },
+  "customManagers": [
+    {
+      "description": "The release of gotestsum that scripts/coverage.sh runs with go run",
+      "customType": "regex",
+      "managerFilePatterns": ["/^scripts/coverage\\.sh$/"],
+      "matchStrings": ["go run (?<depName>gotest\\.tools/gotestsum)@(?<currentValue>v[\\d.]+)"],
+      "datasourceTemplate": "go"
+    }
+  ],
   "packageRules": [
     { "matchManagers": ["github-actions"], "semanticCommitType": "ci" },
     { "matchDatasources": ["npm"], "minimumReleaseAge": "3 days" },
