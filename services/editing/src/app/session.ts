@@ -577,13 +577,16 @@ export class EditingSessions {
   }
 
   /**
-   * A page that nobody has open any more leaves memory: its snapshot takes the rest of its log,
-   * beside its queue, so a join meanwhile finds the page as it is, and then a command in the queue
-   * takes the page out, after the commands queued before. Resolves once that command has run.
+   * A page that nobody has open any more leaves memory: once the commands queued before have run,
+   * such as an append under way when the last connection closed, its snapshot takes the rest of its
+   * log, beside its queue, so a join meanwhile finds the page as it is; then a command in the queue
+   * takes the page out. Resolves once that command has run.
    */
   #left(open: OpenPage): Promise<void> {
     if (open.connections.size > 0 || open.discarded) return Promise.resolve();
-    open.leaving ??= this.#snapshot(open).then(() => this.#enqueue(open, () => this.#evict(open)));
+    open.leaving ??= this.#enqueue(open, async () => {})
+      .then(() => this.#snapshot(open))
+      .then(() => this.#enqueue(open, () => this.#evict(open)));
     return open.leaving;
   }
 

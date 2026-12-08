@@ -1195,6 +1195,27 @@ describe('Snapshots and the replay at start', () => {
     assert.equal(stored.get(PAGE)?.seq, 5);
   });
 
+  test('a page whose last connection closes while an operation waits for its append leaves memory once that operation is in the snapshot too', async () => {
+    const { sessions, control, stored, reads } = memoryPorts();
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    control.hold = true;
+    await alice.participant.submit(block(1, 1));
+    await settled();
+    alice.participant.gone();
+    await settled();
+    control.hold = false;
+    control.release();
+    await settled();
+    await settled();
+    assert.equal(stored.get(PAGE)?.seq, 1);
+
+    reads.length = 0;
+    await joined(session, BOB);
+
+    assert.deepEqual(reads, [1, 0], 'the page left the memory, and its replay starts after the snapshot');
+  });
+
   test('the replay at start passes over a page that no longer exists, whose log stays', async () => {
     const { sessions, entries, failures, pageList, stored } = memoryPorts();
     entries.push({ seq: 1, operation: block(9, 1) });
