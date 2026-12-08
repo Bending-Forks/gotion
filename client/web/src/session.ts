@@ -485,7 +485,7 @@ export class Session {
         return this.#end('unsupportedVersion')
     }
     // Any other code of Gotion, known or not, as malformed; a close without one, such as Editing stopping or the network,
-    // as unavailable, 1000 included, since Editing sends it only after Leave session
+    // as unavailable, 1000 included, since Editing sends it only after Leave session, or after Session Closed, which ends the session first
     if (code >= 4000 && code <= 4999) {
       return this.#end('malformed')
     }
