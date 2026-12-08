@@ -22,13 +22,13 @@ func TestTheContractsOfTheConsumers(t *testing.T) {
 	t.Parallel()
 	published := scenario(t)
 	// The queries are asked of a Membership where Alice is an Admin and Bob an Editor of research.
-	queries := api(t, domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}}))
+	queries := api(t, domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}, {User: carol, Role: domain.Viewer}}))
 
 	for _, example := range contracttest.Examples(t, "api/contracts/*/*.json") {
 		t.Run(example.Name, func(t *testing.T) {
 			switch {
 			case example.Query != nil:
-				contracttest.Answered(t, queries, example)
+				contracttest.Answered(t, "api", queries, example)
 			case example.Event["type"] == "MemberInvited":
 				t.Skip("Membership has no invitations yet")
 			default:

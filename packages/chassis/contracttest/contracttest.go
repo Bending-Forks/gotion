@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/goccy/go-yaml"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -131,14 +132,26 @@ func Outbox(t testing.TB, pool *pgxpool.Pool) [][]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ids := map[string]bool{}
 	for i, payload := range payloads {
 		// The Forwarder of Watermill wraps the message with the topic it goes to.
 		var forwarded struct {
 			Payload []byte `json:"payload"`
 		}
+		var e struct {
+			EventID string `json:"eventId"`
+		}
 		if err := json.Unmarshal(payload, &forwarded); err != nil {
 			t.Fatal(err)
 		}
+		if err := json.Unmarshal(forwarded.Payload, &e); err != nil {
+			t.Fatal(err)
+		}
+		// A consumer applies an identifier once, so a second event with it would be lost.
+		if ids[e.EventID] {
+			t.Errorf("two events of the scenario have the identifier %s", e.EventID)
+		}
+		ids[e.EventID] = true
 		payloads[i] = forwarded.Payload
 	}
 	return payloads
@@ -178,15 +191,16 @@ func kebab(name string) string {
 	return strings.TrimPrefix(capital.ReplaceAllStringFunc(name, func(c string) string { return "-" + strings.ToLower(c) }), "-")
 }
 
-// Answered checks that the answer of handler to the request of the example has its status, and contains its body as JSON of the media type of that status.
-func Answered(t *testing.T, handler http.Handler, example Example) {
+// Answered checks that the answer of handler to the request of the example has its status, validates against the schema of that answer
+// in api/openapi.yaml, and contains the body of the example as JSON of the media type of that status.
+func Answered(t *testing.T, api string, handler http.Handler, example Example) {
 	t.Helper()
-	for _, m := range answered(t.Context(), handler, example.Query) {
+	for _, m := range answered(t.Context(), filepath.Join(api, "openapi.yaml"), handler, example.Query) {
 		t.Error(m)
 	}
 }
 
-func answered(ctx context.Context, handler http.Handler, q *Query) []string {
+func answered(ctx context.Context, spec string, handler http.Handler, q *Query) []string {
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, q.Request.Method, q.Request.Path, nil))
 	asked := q.Request.Method + " " + q.Request.Path
@@ -204,7 +218,87 @@ func answered(ctx context.Context, handler http.Handler, q *Query) []string {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		return append(found, fmt.Sprintf("%s: %v in %s", asked, err, rec.Body))
 	}
+	if err := conforms(spec, q, rec.Body.Bytes()); err != nil {
+		found = append(found, fmt.Sprintf("%s: %v", asked, err))
+	}
 	return append(found, mismatches("", q.Response.Body, body, newBinding())...)
+}
+
+// conforms checks body against the schema of the answer with the status of q, in the media type of that status, to the operation of the OpenAPI specification in spec that serves the request of q.
+func conforms(spec string, q *Query, body []byte) error {
+	source, err := os.ReadFile(spec)
+	if err != nil {
+		return err
+	}
+	raw, err := yaml.YAMLToJSON(source)
+	if err != nil {
+		return fmt.Errorf("%s: %w", spec, err)
+	}
+	var doc struct {
+		Paths map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("%s: %w", spec, err)
+	}
+	asked, err := url.Parse(q.Request.Path)
+	if err != nil {
+		return err
+	}
+	method := strings.ToLower(q.Request.Method)
+	for template, operations := range doc.Paths {
+		if _, ok := operations[method]; !ok || !serves(template, asked.Path) {
+			continue
+		}
+		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if err != nil {
+			return err
+		}
+		location := "file:///" + filepath.ToSlash(spec)
+		compiler := jsonschema.NewCompiler()
+		compiler.AssertFormat()
+		compiler.UseRegexpEngine(ecmaRegexp)
+		if err := compiler.AddResource(location, value); err != nil {
+			return err
+		}
+		pointer := strings.Join([]string{"", "paths", escape(template), method, "responses", fmt.Sprint(q.Response.Status), "content", escape(mediaType(q.Response.Status)), "schema"}, "/")
+		schema, err := compiler.Compile(location + "#" + pointer)
+		if err != nil {
+			return fmt.Errorf("the specification has no schema at %s: %w", pointer, err)
+		}
+		answer, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		return schema.Validate(answer)
+	}
+	return fmt.Errorf("%s serves no %s %s", spec, q.Request.Method, asked.Path)
+}
+
+var ecmaEscape = regexp.MustCompile(`\\u([0-9a-fA-F]{4})`)
+
+// ecmaRegexp compiles a pattern of a specification, written for the regular expressions of ECMAScript, with those of Go, which write \u0000 as \x{0000}.
+func ecmaRegexp(pattern string) (jsonschema.Regexp, error) {
+	return regexp.Compile(ecmaEscape.ReplaceAllString(pattern, `\x{$1}`))
+}
+
+// serves tells whether the path template of a specification, such as /users/{userId}/workspaces, matches path.
+func serves(template, path string) bool {
+	want, got := strings.Split(template, "/"), strings.Split(path, "/")
+	if len(want) != len(got) {
+		return false
+	}
+	for i, w := range want {
+		parameter := strings.HasPrefix(w, "{") && strings.HasSuffix(w, "}")
+		if w != got[i] && (!parameter || got[i] == "") {
+			return false
+		}
+	}
+	return true
+}
+
+// escape writes a key as a token of a JSON pointer.
+func escape(key string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(key, "~", "~0"), "/", "~1")
 }
 
 // mediaType is the media type of an answer of a query with status: a Problem for an error.

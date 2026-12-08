@@ -87,25 +87,47 @@ func TestStubAnswersTheRequestOfAnExampleOnly(t *testing.T) {
 	}
 }
 
-func TestAnsweredWantsTheMediaTypeOfTheStatus(t *testing.T) {
+func TestAnsweredWantsTheMediaTypeAndTheSchemaOfTheStatus(t *testing.T) {
 	t.Parallel()
 	var q Query
 	if err := json.Unmarshal([]byte(`{"request":{"method":"GET","path":"/role"},"response":{"status":404,"body":{"status":404}}}`), &q); err != nil {
 		t.Fatal(err)
 	}
-	for kind, want := range map[string][]string{
-		"application/problem+json":                nil,
-		"application/problem+json; charset=utf-8": nil,
-		"application/json":                        {`GET /role: Content-Type "application/json", want application/problem+json`},
-		"text/plain":                              {`GET /role: Content-Type "text/plain", want application/problem+json`},
+	for _, tc := range []struct {
+		name, kind, body string
+		fails            bool
+	}{
+		{"a Problem", "application/problem+json", `{"title":"Not Found","status":404}`, false},
+		{"a Problem with a charset", "application/problem+json; charset=utf-8", `{"title":"Not Found","status":404}`, false},
+		{"plain JSON", "application/json", `{"title":"Not Found","status":404}`, true},
+		{"text", "text/plain", `{"title":"Not Found","status":404}`, true},
+		{"a Problem without the title the specification requires", "application/problem+json", `{"status":404}`, true},
+		{"a Problem with a title of another type", "application/problem+json", `{"title":404,"status":404}`, true},
 	} {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", kind)
+			w.Header().Set("Content-Type", tc.kind)
 			w.WriteHeader(http.StatusNotFound)
-			_, _ = w.Write([]byte(`{"title":"Not Found","status":404}`))
+			_, _ = w.Write([]byte(tc.body))
 		})
-		if got := answered(t.Context(), handler, &q); !slices.Equal(got, want) {
-			t.Errorf("Content-Type %q: %q, want %q", kind, got, want)
+		if got := answered(t.Context(), "testdata/openapi.yaml", handler, &q); (len(got) > 0) != tc.fails {
+			t.Errorf("%s: %q, want a failure %v", tc.name, got, tc.fails)
+		}
+	}
+}
+
+func TestServes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/users/a/workspaces", true},
+		{"/users//workspaces", false},
+		{"/users/a/workspaces/b", false},
+		{"/users/a/names", false},
+	} {
+		if got := serves("/users/{userId}/workspaces", tc.path); got != tc.want {
+			t.Errorf("serves(%q) = %v, want %v", tc.path, got, tc.want)
 		}
 	}
 }

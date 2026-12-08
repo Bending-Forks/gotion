@@ -30,7 +30,7 @@ func TestTheContractsOfTheConsumers(t *testing.T) {
 	for _, example := range contracttest.Examples(t, "api/contracts/*/*.json") {
 		t.Run(example.Name, func(t *testing.T) {
 			if example.Query != nil {
-				contracttest.Answered(t, queries.api, example)
+				contracttest.Answered(t, "api", queries.api, example)
 				return
 			}
 			contracttest.Published(t, "api", published, example)
