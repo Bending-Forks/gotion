@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/services/gateway/internal/directory"
 )
 
@@ -236,5 +237,38 @@ func TestUserAccountDoesNotKnowHasNoMainWorkspace(t *testing.T) {
 
 	if want := []entry{{workspaceID(1), "Alice", "Admin", false}}; code != http.StatusOK || !slices.Equal(workspaces, want) {
 		t.Fatalf("status %d, directory %+v, want %+v", code, workspaces, want)
+	}
+}
+
+// The answers that the gateway expects of Membership and Account, in their api/contracts/gateway/, compose the directory of the user they are about.
+func TestTheContractsWithMembershipAndAccount(t *testing.T) {
+	t.Parallel()
+	answer := func(pattern string) (contracttest.Example, map[string]any) {
+		example := contracttest.Examples(t, pattern)[0]
+		return example, example.Query.Response.Body.(map[string]any)
+	}
+	workspaces, memberships := answer("../../../membership/api/contracts/gateway/get-user-workspaces.json")
+	names, named := answer("../../../account/api/contracts/gateway/get-workspace-names.json")
+	main, mainOne := answer("../../../account/api/contracts/gateway/get-main-workspace.json")
+	membershipOf := memberships["workspaces"].([]any)[0].(map[string]any)
+	want := []entry{{
+		WorkspaceID: membershipOf["workspaceId"].(string),
+		Name:        named["workspaces"].([]any)[0].(map[string]any)["name"].(string),
+		Role:        membershipOf["role"].(string),
+		Main:        mainOne["workspaceId"] == membershipOf["workspaceId"],
+	}}
+
+	dir, err := directory.New(contracttest.Stub(t, workspaces).URL, http.DefaultClient, contracttest.Stub(t, names, main).URL, http.DefaultClient, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/directory", nil)
+	// The user of the examples.
+	req.Header.Set("X-User-Id", "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10")
+	rec := httptest.NewRecorder()
+	dir.ServeHTTP(rec, req)
+	var body struct{ Workspaces []entry }
+	if err := json.NewDecoder(rec.Body).Decode(&body); rec.Code != http.StatusOK || err != nil || !slices.Equal(body.Workspaces, want) {
+		t.Errorf("status %d with %+v (%v), want 200 with %+v", rec.Code, body.Workspaces, err, want)
 	}
 }
