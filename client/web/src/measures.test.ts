@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import type { Measures } from './api/types'
 import { MeasureSender } from './measures'
+
+type Measures = { measures: { measure: string; seconds: number }[] }
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())

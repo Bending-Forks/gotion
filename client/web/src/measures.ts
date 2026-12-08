@@ -1,7 +1,8 @@
-import type { Measures } from './api/types'
-import type { ClientMeasure } from './session'
+// Like the session, it imports nothing of the browser or of the generated types, since a test of Editing runs it on Node.js
+import type { ClientMeasure } from './session.ts'
 
-type Measure = Measures['measures'][number]
+type Measure = { measure: ClientMeasure; seconds: number }
+type Measures = { measures: Measure[] }
 
 /** At most this many measures go in one request, and they leave as soon as this many wait. */
 const BATCH = 100

@@ -1,6 +1,5 @@
 // The types of src/api/generated/ come from the OpenAPI specifications of the services through `npm run generate`, and are never edited by hand
 import type { components as account } from './generated/account'
-import type { components as editing } from './generated/editing'
 import type { components as gateway } from './generated/gateway'
 import type { components as membership } from './generated/membership'
 
@@ -17,8 +16,6 @@ export type Invitation = membership['schemas']['Invitation']
 export type DirectoryEntry = gateway['schemas']['DirectoryEntry']
 
 export type Directory = gateway['schemas']['Directory']
-
-export type Measures = editing['schemas']['Measures']
 
 // RFC 9457, the error body of every service
 export type Problem = account['schemas']['Problem']

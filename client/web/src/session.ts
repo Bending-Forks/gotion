@@ -89,11 +89,13 @@ export type SessionOptions = {
 
 // A tab in the background draws nothing, and would time how long it stayed there, so it measures nothing
 const nextFrame = (then: () => void) => {
-  if (typeof document !== 'undefined' && document.hidden) {
+  // The session also runs on Node.js, in a test of Editing, with neither
+  const browser = globalThis as { document?: { hidden: boolean }; requestAnimationFrame?: (callback: () => void) => number }
+  if (browser.document?.hidden) {
     return
   }
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => then())
+  if (browser.requestAnimationFrame) {
+    browser.requestAnimationFrame(() => then())
   } else {
     setTimeout(then, 0)
   }
