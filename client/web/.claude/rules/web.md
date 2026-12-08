@@ -25,7 +25,7 @@
 
 - The session of a page (`src/session.ts`) opens the editor on the snapshot, submits the operations of the user and gives the adapter those of the others, takes back a refused operation with those that build on it, keeps at most 100 operations in flight, sends a ping every 5 s and joins again with backoff, keeping the page read-only meanwhile; the avatars come from the Presence, and after a 4403 the page leaves for its workspace or the first of the directory.
 
-- The session times `render` and `ack` from the `beforeinput` the editor stamps (`timedInput` of `src/editor/Editor.tsx`), `remoteRender` and `interactive`, and the page sends them to Editing in batches with `MeasureSender` (`src/measures.ts`).
+- The session times `render` and `ack` from the `beforeinput` of a typed character that the editor stamps (`timedInput` of `src/editor/Editor.tsx`), `remoteRender`, and `interactive` from the start of the navigation that `src/main.tsx` stamps, and the page sends them to Editing in batches with `MeasureSender` (`src/measures.ts`).
 
 - Missing: the session of the root page, whose id the client learns only from the page tree: until then a page block inserted in it never reaches Editing, and its sub-page gets 4403.
 

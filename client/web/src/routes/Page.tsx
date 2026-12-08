@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { useNavigate, useNavigation, useParams } from 'react-router'
 import { MessageSquare } from 'lucide-react'
 import { call } from '../api/client'
@@ -8,7 +8,7 @@ import { PageHeader, type PageMetadata } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
 import { User } from '../components/User'
 import { Editor } from '../editor/Editor'
-import { MeasureSender } from '../measures'
+import { MeasureSender, navigation } from '../measures'
 import { Session, sessionUrl, type SessionState } from '../session'
 import { useWorkspace } from './Workspace'
 
@@ -31,16 +31,25 @@ const NOTICES: Partial<Record<SessionState['status'] | NonNullable<SessionState[
 }
 
 // The session of the page with Editing, for as long as the page is open, and its state from its first change on
-function useSession(pageId: string | undefined): { session: Session; state: SessionState } | null {
+// A Viewer's page never accepts input, so it is not timed to it
+function useSession(pageId: string | undefined, writable: boolean): { session: Session; state: SessionState } | null {
   const [current, setCurrent] = useState<{ session: Session; state: SessionState } | null>(null)
+  const accepting = useEffectEvent(() => writable)
   useEffect(() => {
     if (pageId === undefined) {
       return
     }
     const measures = new MeasureSender(pageId)
-    const opened = new Session(sessionUrl(pageId, location), { measure: measures.record })
+    const opened = new Session(sessionUrl(pageId, location), {
+      openedAt: navigation.startedAt,
+      measure: (measure, seconds) => (measure !== 'interactive' || accepting()) && measures.record(measure, seconds),
+    })
     const stop = opened.subscribe(() => setCurrent({ session: opened, state: opened.state }))
+    // A tab that goes to the background may never come back, and the cleanup does not run when it closes
+    const hidden = () => document.visibilityState === 'hidden' && measures.flush()
+    document.addEventListener('visibilitychange', hidden)
     return () => {
+      document.removeEventListener('visibilitychange', hidden)
       stop()
       opened.leave()
       measures.stop()
@@ -74,7 +83,7 @@ function PageView({ pageId }: { pageId: string | undefined }) {
   const writable = current.role !== 'Viewer'
   const [page, setPage] = useState<PageMetadata>({ title: '' })
   const [comments, setComments] = useState(false)
-  const { session, state } = useSession(pageId) ?? {}
+  const { session, state } = useSession(pageId, writable) ?? {}
   const status = state?.status
   const end = state?.end
   const understood = state?.understood

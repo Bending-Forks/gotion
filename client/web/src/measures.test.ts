@@ -38,13 +38,23 @@ test('a full batch of 100 leaves at once, and a time longer than Editing takes i
   expect(sent[0]![1].measures[0]).toEqual({ measure: 'interactive', seconds: 60 })
 })
 
-test('stop sends what waits and then nothing more, and a failed request is dropped', async () => {
+test('stop sends what waits, those that come after it leave together once, and a failed request is dropped', async () => {
   const { measures, sent } = sender(() => Promise.reject(new Error('offline')))
   measures.record('remoteRender', 0.3)
   measures.stop()
   expect(sent).toEqual([['/v1/pages/p1/measures', { measures: [{ measure: 'remoteRender', seconds: 0.3 }] }]])
-  measures.record('render', 0.01)
+  measures.record('ack', 0.2)
+  measures.record('ack', 0.3)
+  vi.advanceTimersByTime(1000)
+  expect(sent.slice(1)).toEqual([['/v1/pages/p1/measures', { measures: [{ measure: 'ack', seconds: 0.2 }, { measure: 'ack', seconds: 0.3 }] }]])
   vi.advanceTimersByTime(5000)
-  expect(sent).toHaveLength(1)
+  expect(sent).toHaveLength(2)
   await vi.runAllTimersAsync()
+})
+
+test('flush sends what waits at once', () => {
+  const { measures, sent } = sender()
+  measures.record('render', 0.01)
+  measures.flush()
+  expect(sent).toHaveLength(1)
 })

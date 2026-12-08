@@ -129,7 +129,8 @@ test('a page the user may no longer read opens the first workspace of the direct
   const socket = await joined()
   socket.drop(CLOSE_CODES.forbidden)
   await screen.findByText('Root page of w2')
-  expect(requests(fetch)).toEqual(['GET /v1/directory'])
+  // The measures of the page may leave too, as it closes
+  expect(requests(fetch).filter((request) => !request.endsWith('/measures'))).toEqual(['GET /v1/directory'])
 })
 
 test('a page the user may no longer read leaves for the root page of its workspace when the user is still in it', async () => {
