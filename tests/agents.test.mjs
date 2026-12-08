@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 // Codex and agy find the rules only through AGENTS.md, which lists them by hand, and the skills only through the links in .agents/skills/
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 
 test('AGENTS.md names every rule of .claude/rules', () => {
   const agents = readFileSync(`${root}AGENTS.md`, 'utf8');

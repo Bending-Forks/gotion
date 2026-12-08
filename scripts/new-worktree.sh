@@ -28,10 +28,12 @@ dir=$(dirname "$repo")/$(basename "$repo")-${branch#*/}
 git -C "$repo" fetch --prune origin
 # The local main only fast-forwards: the worktree starts from origin/main anyway, the main checkout from its main
 if [[ $(git -C "$repo" branch --show-current) == main ]]; then
-  git -C "$repo" merge -q --ff-only origin/main 2>/dev/null
+  git -C "$repo" merge -q --ff-only --no-autostash origin/main
 else
-  git -C "$repo" fetch -q . origin/main:main 2>/dev/null
-fi || warn "local main left as it is: it cannot fast-forward to origin/main (local commits, or changes in the way)"
+  git -C "$repo" fetch -q . origin/main:main
+fi 2>/dev/null || true
+[[ $(git -C "$repo" rev-parse main) == $(git -C "$repo" rev-parse origin/main) ]] ||
+  warn "local main left apart from origin/main: it has local commits, or changes in the main checkout are in the way"
 
 local_ref=refs/heads/$branch remote_ref=refs/remotes/origin/$branch
 [[ -z $pr ]] || has "$remote_ref" || die "the branch of pull request #$pr, $branch, is not on origin: deleted after the merge?"
@@ -49,7 +51,7 @@ if has "$local_ref"; then
   git -C "$repo" worktree add "$dir" "$branch"
 elif has "$remote_ref"; then
   warn "using existing $branch from origin, tracked by a new local branch"
-  git -C "$repo" worktree add "$dir" "$branch"
+  git -C "$repo" worktree add --track -b "$branch" "$dir" "$remote_ref"
 else
   warn "$branch not found locally or on origin: creating it from origin/main"
   git -C "$repo" worktree add --no-track "$dir" -b "$branch" origin/main
@@ -59,6 +61,9 @@ fi
 [[ ! -f $repo/CLAUDE.local.md ]] || ln -s "$repo/CLAUDE.local.md" "$dir/"
 
 echo
-echo "Ready. Now start your agent there: cd $dir && claude (or codex, or agy)"
-[[ ! -f $repo/.agents/local.env ]] ||
-  echo "Codex and agy take the variables of .agents/local.env only from the shell: set -a; . $repo/.agents/local.env; set +a"
+echo "Ready. Start Claude Code (claude), Codex (codex) or agy (agy) in the worktree:"
+printf '  cd %q\n' "$dir"
+[[ ! -f $repo/.agents/local.env ]] || {
+  echo "Codex and agy take the variables of .agents/local.env only from the shell that starts them:"
+  printf '  set -a; . %q; set +a\n' "$repo/.agents/local.env"
+}

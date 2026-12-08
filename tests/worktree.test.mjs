@@ -4,8 +4,9 @@ import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync,
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-const script = new URL('../scripts/new-worktree.sh', import.meta.url).pathname;
+const script = fileURLToPath(new URL('../scripts/new-worktree.sh', import.meta.url));
 
 // A folder with an origin, a clone of it named gotion that holds the script, as the main checkout does, and a seed clone
 // that pushes to origin. PATH has fake npm and gh, and git reads no configuration of the developer's machine.
@@ -101,4 +102,40 @@ test('warns and goes on when the local main cannot fast-forward', () => {
   assert.match(r.stderr, /warning: local main /);
   assert.equal(s.git(s.repo, 'rev-parse', 'main').out, local);
   assert.equal(s.git(join(s.dir, 'gotion-v'), 'rev-parse', 'HEAD').out, s.git(s.seed, 'rev-parse', 'main').out);
+});
+
+test('warns when the local main has commits that origin/main lacks', () => {
+  const s = sandbox();
+  s.commit(s.repo, 'local');
+  const r = s.run(['feat/u']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /warning: local main /);
+});
+
+test('leaves main and the stash alone when a change in the main checkout is in the way', () => {
+  const s = sandbox();
+  s.git(s.repo, 'config', 'merge.autostash', 'true');
+  writeFileSync(join(s.repo, 'first'), 'changed here');
+  const local = s.git(s.repo, 'rev-parse', 'main').out;
+  writeFileSync(join(s.seed, 'first'), 'changed on origin');
+  s.git(s.seed, 'commit', '-qam', 'change');
+  s.git(s.seed, 'push', '-q', 'origin', 'main');
+  const r = s.run(['feat/t']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /warning: local main /);
+  assert.equal(s.git(s.repo, 'rev-parse', 'main').out, local);
+  assert.equal(s.git(s.repo, 'stash', 'list').out, '');
+});
+
+test('takes the branch from origin when another remote has it too', () => {
+  const s = sandbox();
+  s.git(s.seed, 'checkout', '-qb', 'fix/s');
+  s.commit(s.seed, 'fix');
+  s.git(s.seed, 'push', '-q', 'origin', 'fix/s');
+  s.git(s.repo, 'remote', 'add', 'other', join(s.dir, 'origin.git'));
+  s.git(s.repo, 'fetch', '-q', 'other');
+  const r = s.run(['9'], { FAKE_PR: 'fix/s false' });
+  assert.equal(r.status, 0, r.stderr);
+  const wt = join(s.dir, 'gotion-s');
+  assert.equal(s.git(wt, 'rev-parse', '--abbrev-ref', '@{upstream}').out, 'origin/fix/s');
 });
