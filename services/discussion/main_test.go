@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Bending-Forks/gotion/packages/chassis/consumer"
 	"github.com/Bending-Forks/gotion/packages/chassis/event"
@@ -38,6 +39,7 @@ const (
 // service is Discussion on a database of its own, with a Membership where Alice is an Editor and Bob a Viewer of "Research", and an Editing where the page belongs to "Research".
 type service struct {
 	t              *testing.T
+	pool           *pgxpool.Pool
 	api            http.Handler
 	membershipDown atomic.Bool
 	countOutbox    func() int
@@ -49,7 +51,7 @@ type service struct {
 func newService(t *testing.T) *service {
 	t.Helper()
 	pool := postgrestest.Open(t, migrations.FS)
-	s := &service{t: t}
+	s := &service{t: t, pool: pool}
 	roles := map[string]string{alice: "Editor", bob: "Viewer"}
 	membershipStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.membershipDown.Load() {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/packages/chassis/queryclient"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/membership"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
@@ -90,5 +91,18 @@ func TestMembershipAnswerOutsideItsSpecificationIsUnavailable(t *testing.T) {
 				t.Errorf("Members = %v, %v; want ErrUnavailable", got, err)
 			}
 		})
+	}
+}
+
+// The answer that Discussion expects of Membership, in its api/contracts/discussion/, reads as the members it lists.
+func TestTheContractWithMembership(t *testing.T) {
+	t.Parallel()
+	example := contracttest.Examples(t, "../../../../membership/api/contracts/discussion/find-members.json")[0]
+	var want []domain.UserID
+	for _, m := range example.Query.Response.Body.(map[string]any)["members"].([]any) {
+		want = append(want, domain.UserID(m.(map[string]any)["userId"].(string)))
+	}
+	if got, err := members(t, contracttest.Stub(t, example).URL); err != nil || !slices.Equal(got, want) {
+		t.Errorf("Members = %v, %v; want %v", got, err, want)
 	}
 }

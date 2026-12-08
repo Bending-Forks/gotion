@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/Bending-Forks/gotion/packages/chassis/contracttest"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/adapters/editing"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/app"
 	"github.com/Bending-Forks/gotion/services/discussion/internal/domain"
@@ -54,5 +55,20 @@ func TestWorkspaceOfAPageWithoutAWorkspaceIsNoAnswer(t *testing.T) {
 	}
 	if got, err := lookup.WorkspaceOf(t.Context(), "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"); !errors.Is(err, app.ErrUnavailable) {
 		t.Errorf("WorkspaceOf = %q, %v; want ErrUnavailable", got, err)
+	}
+}
+
+// The answer that Discussion expects of Editing, in its api/contracts/discussion/, reads as the workspace it names.
+func TestTheContractWithEditing(t *testing.T) {
+	t.Parallel()
+	example := contracttest.Examples(t, "../../../../editing/api/contracts/discussion/get-page-workspace.json")[0]
+	stub := contracttest.Stub(t, example)
+	lookup, err := editing.NewLookup(stub.URL, stub.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := lookup.WorkspaceOf(t.Context(), "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
+	if want := example.Query.Response.Body.(map[string]any)["workspaceId"]; err != nil || string(got) != want {
+		t.Errorf("WorkspaceOf = %q, %v; want %v", got, err, want)
 	}
 }
