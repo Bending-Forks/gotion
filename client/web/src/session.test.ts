@@ -532,7 +532,7 @@ test('leaving sends Leave session and lets Editing close the connection, which i
 })
 
 /** A session on a clock the test moves, whose renders happen at once unless `rendered` says otherwise, and the measures it took, in milliseconds. */
-function measured({ rendered = (then: () => void) => then(), openedAt }: { rendered?: (then: () => void) => void; openedAt?: number } = {}) {
+function measured({ rendered = (then: () => void) => then(), openedAt, hiddenAt }: { rendered?: (then: () => void) => void; openedAt?: number; hiddenAt?: () => number } = {}) {
   let clock = 1000
   const measures: [string, number][] = []
   const session = new Session(URL, {
@@ -545,6 +545,7 @@ function measured({ rendered = (then: () => void) => then(), openedAt }: { rende
     now: () => clock,
     rendered,
     openedAt,
+    hiddenAt,
     measure: (measure, seconds) => measures.push([measure, Math.round(seconds * 1000)]),
   })
   return { session, measures, wait: (ms: number) => (clock += ms), now: () => clock }
@@ -659,4 +660,42 @@ test('the relays a resumed rejoin catches up on are not timed to their render, t
   last().receive({ type: 'relayed', seq: 2, operation: theirs(2) })
   expect(measures.map(([measure]) => measure)).toEqual(['remoteRender'])
   expect(v.received).toEqual([theirs(1), theirs(2)])
+})
+
+test('a time that overlaps the tab being in the background is not measured, nor taken as the last round trip', () => {
+  let hiddenAt = -Infinity
+  const { session, measures, wait, now } = measured({ hiddenAt: () => hiddenAt })
+  last().open()
+  wait(40)
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const { handle, replica } = view(session)
+  measures.length = 0
+  const typed: InsertBlock = { type: 'insertBlock', version, id: { replica: 2, counter: 1 }, at: replica.positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } }
+  replica.apply(typed)
+  handle.submit([typed], now())
+  hiddenAt = Infinity
+  wait(20_000)
+  last().receive({ type: 'ack', id: typed.id, seq: 1 })
+  hiddenAt = now()
+  wait(1)
+  last().receive({ type: 'relayed', seq: 2, operation: theirs(1) })
+  expect(measures).toEqual([['render', 0], ['remoteRender', 40]])
+})
+
+test('nothing is timed to a frame that comes after its view was detached', () => {
+  const frames: (() => void)[] = []
+  const { session, measures } = measured({ rendered: (then) => frames.push(then) })
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const { handle, replica } = view(session)
+  const typed: InsertBlock = { type: 'insertBlock', version, id: { replica: 2, counter: 1 }, at: replica.positionAfter(null), place: { parent: null, key: 'a0' }, content: { type: 'text' } }
+  replica.apply(typed)
+  handle.submit([typed], 1000)
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+  handle.detach()
+  frames.splice(0).forEach((then) => then())
+  expect(measures).toEqual([])
+  view(session)
+  frames.splice(0).forEach((then) => then())
+  expect(measures.map(([measure]) => measure)).toEqual(['interactive'])
 })

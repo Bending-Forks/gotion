@@ -87,6 +87,8 @@ export type SessionOptions = {
   openedAt?: number
   /** Calls `then` once what the view shows now is on the screen: at the next frame of the browser. */
   rendered?: (then: () => void) => void
+  /** When the tab was last in the background, on the clock of the measures, `Infinity` while it is: a time that overlaps it is not measured. */
+  hiddenAt?: () => number
 }
 
 // The session also runs on Node.js, in a test of Editing, with neither
@@ -94,26 +96,18 @@ const browser = globalThis as {
   document?: { hidden: boolean; addEventListener(type: 'visibilitychange', listener: () => void): void }
   requestAnimationFrame?: (callback: () => void) => number
 }
-/** How many times the tab went to the background. */
-let hidden = 0
+
+// A tab in the background draws nothing and throttles its timers, so a time that overlaps it would time how long it stayed there
+let hiddenAt = browser.document?.hidden ? Infinity : -Infinity
 browser.document?.addEventListener('visibilitychange', () => {
-  if (browser.document!.hidden) {
-    hidden++
-  }
+  hiddenAt = browser.document!.hidden ? Infinity : performance.now()
 })
 
-// A tab in the background draws nothing, and would time how long it stayed there, so it measures nothing, also when it
-// goes there before the frame
 const nextFrame = (then: () => void) => {
-  if (browser.document?.hidden) {
-    return
-  }
-  const before = hidden
-  const frame = () => before === hidden && then()
   if (browser.requestAnimationFrame) {
-    browser.requestAnimationFrame(frame)
+    browser.requestAnimationFrame(() => then())
   } else {
-    setTimeout(frame, 0)
+    setTimeout(then, 0)
   }
 }
 
@@ -131,6 +125,7 @@ export class Session {
   readonly #measure: (measure: ClientMeasure, seconds: number) => void
   readonly #now: () => number
   readonly #rendered: (then: () => void) => void
+  readonly #hiddenAt: () => number
   /** When the user opened the page, which the first attached view times as the page accepting input. */
   readonly #openedAt: number
   #interactive = false
@@ -178,6 +173,7 @@ export class Session {
     this.#measure = options.measure ?? (() => {})
     this.#now = options.now ?? (() => performance.now())
     this.#rendered = options.rendered ?? nextFrame
+    this.#hiddenAt = options.hiddenAt ?? (() => hiddenAt)
     this.#openedAt = options.openedAt ?? this.#now()
     this.#open()
   }
@@ -203,10 +199,13 @@ export class Session {
     if (this.#waiting.length > 0) {
       view.receive(this.#waiting.splice(0))
     }
-    if (!this.#interactive) {
-      this.#interactive = true
-      this.#rendered(() => this.#measured('interactive', this.#openedAt))
-    }
+    // Once the view is still there at the frame
+    this.#rendered(() => {
+      if (!this.#interactive && this.#view === view) {
+        this.#interactive = true
+        this.#measured('interactive', this.#openedAt)
+      }
+    })
     return {
       submit: (operations, typedAt) => {
         if (this.#view === view) {
@@ -215,7 +214,7 @@ export class Session {
             for (const operation of operations) {
               this.#typed.set(idKey(operation.id), typed)
             }
-            this.#rendered(() => typed.withdrawn || this.#measured('render', typedAt))
+            this.#rendered(() => typed.withdrawn || this.#view !== view || this.#measured('render', typedAt))
           }
           this.#submit(operations)
         }
@@ -308,7 +307,7 @@ export class Session {
   #receive(message: ServerMessage): void {
     switch (message.type) {
       case 'sessionJoined': {
-        this.#roundTrip = this.#now() - this.#joinSentAt
+        this.#timed(this.#joinSentAt)
         this.#attempt = 0
         this.#joined = true
         if (message.snapshot === undefined) {
@@ -339,7 +338,7 @@ export class Session {
         const key = idKey(message.id)
         const sentAt = this.#sentAt.get(key)
         if (sentAt !== undefined) {
-          this.#roundTrip = this.#now() - sentAt
+          this.#timed(sentAt)
         }
         const typed = this.#typed.get(key)
         if (typed?.last === key) {
@@ -359,10 +358,12 @@ export class Session {
         } else {
           // On one clock: from its arrival to its render, plus the last round trip, which covers the way from Editing; the
           // relays a resumed rejoin catches up on are old
-          const arrivedAt = this.#now() - this.#roundTrip
-          this.#view.receive([operation])
+          const arrivedAt = this.#now()
+          const roundTrip = this.#roundTrip
+          const view = this.#view
+          view.receive([operation])
           if (message.seq > this.#catchUp) {
-            this.#rendered(() => this.#measured('remoteRender', arrivedAt))
+            this.#rendered(() => this.#view === view && this.#measured('remoteRender', arrivedAt, roundTrip))
           }
         }
         this.#pump()
@@ -523,9 +524,18 @@ export class Session {
     }
   }
 
-  /** Gives the measure the time from `since` to now, in seconds. */
-  #measured(measure: ClientMeasure, since: number): void {
-    this.#measure(measure, Math.max(0, this.#now() - since) / 1000)
+  /** Gives the measure the time from `since` to now plus `more`, in seconds, unless the tab was in the background meanwhile. */
+  #measured(measure: ClientMeasure, since: number, more = 0): void {
+    if (this.#hiddenAt() < since) {
+      this.#measure(measure, (Math.max(0, this.#now() - since) + more) / 1000)
+    }
+  }
+
+  /** Takes the round trip from `since` to now as the last one, unless the tab was in the background meanwhile. */
+  #timed(since: number): void {
+    if (this.#hiddenAt() < since) {
+      this.#roundTrip = this.#now() - since
+    }
   }
 
   #send(message: ClientMessage): void {

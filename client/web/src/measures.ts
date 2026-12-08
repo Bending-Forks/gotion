@@ -1,8 +1,8 @@
-// Like the session, it imports nothing of the browser or of the generated types, since a test of Editing runs it on Node.js
-import type { ClientMeasure } from './session.ts'
+// Like the session, it imports nothing of the browser, since a test of Editing runs it on Node.js
+import type { components } from './api/generated/editing.ts'
 
-type Measure = { measure: ClientMeasure; seconds: number }
-type Measures = { measures: Measure[] }
+type Measures = components['schemas']['Measures']
+type Measure = Measures['measures'][number]
 
 /**
  * When the user last started to go to another route, on `performance.now`, which `interactive` is timed from: 0, the
@@ -38,7 +38,7 @@ export class MeasureSender {
     this.#timer = setInterval(() => this.flush(), every)
   }
 
-  readonly record = (measure: ClientMeasure, seconds: number): void => {
+  readonly record = (measure: Measure['measure'], seconds: number): void => {
     this.#waiting.push({ measure, seconds: Math.min(seconds, LONGEST) })
     if (this.#waiting.length >= BATCH) {
       this.flush()

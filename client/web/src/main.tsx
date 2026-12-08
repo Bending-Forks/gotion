@@ -38,15 +38,17 @@ const router = createBrowserRouter([
 ])
 
 // The page of a route times the opening from when the user started to go there, before its loaders and its code came
-// A route with no loader to run and its code already there changes the location at once, with no navigation in between
-let idle = true
-let location = router.state.location
+// A new navigation starts the time again, also one that replaces another; a route with no loader to run and its code
+// already there changes the location at once, with no navigation in between
+let going = router.state.navigation.location?.key
+let at = router.state.location.key
 router.subscribe((state) => {
-  if (idle && (state.navigation.state !== 'idle' || state.location !== location)) {
+  const next = state.navigation.location?.key
+  if ((next !== undefined && next !== going) || (next === undefined && state.location.key !== at && state.location.key !== going)) {
     navigation.startedAt = performance.now()
   }
-  idle = state.navigation.state === 'idle'
-  location = state.location
+  going = next
+  at = state.location.key
 })
 
 createRoot(document.getElementById('root')!).render(
