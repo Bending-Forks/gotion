@@ -243,13 +243,9 @@ func TestUserAccountDoesNotKnowHasNoMainWorkspace(t *testing.T) {
 // The answers that the gateway expects of Membership and Account, in their api/contracts/gateway/, compose the directory of the user they are about.
 func TestTheContractsWithMembershipAndAccount(t *testing.T) {
 	t.Parallel()
-	answer := func(pattern string) (contracttest.Example, map[string]any) {
-		example := contracttest.Examples(t, pattern)[0]
-		return example, example.Query.Response.Body.(map[string]any)
-	}
-	workspaces, memberships := answer("../../../membership/api/contracts/gateway/get-user-workspaces.json")
-	names, named := answer("../../../account/api/contracts/gateway/get-workspace-names.json")
-	main, mainOne := answer("../../../account/api/contracts/gateway/get-main-workspace.json")
+	workspaces, memberships := answer(t, "../../../membership/api/contracts/gateway/get-user-workspaces.json")
+	names, named := answer(t, "../../../account/api/contracts/gateway/get-workspace-names.json")
+	main, mainOne := answer(t, "../../../account/api/contracts/gateway/get-main-workspace.json")
 	membershipOf := memberships["workspaces"].([]any)[0].(map[string]any)
 	want := []entry{{
 		WorkspaceID: membershipOf["workspaceId"].(string),
@@ -273,12 +269,21 @@ func TestTheContractsWithMembershipAndAccount(t *testing.T) {
 	}
 }
 
-// For a user with no workspace, whom Account does not know: the answers the gateway expects of Membership and Account, the 404 of Account included, make an empty directory.
-func TestTheContractsOfAUserWithNoWorkspace(t *testing.T) {
+// For a member whom Account does not know: the 404 that the gateway expects of Account, for the main workspace, leaves every workspace of the directory not the main one.
+func TestTheContractsOfAUserAccountDoesNotKnow(t *testing.T) {
 	t.Parallel()
-	workspaces := contracttest.Examples(t, "../../../membership/api/contracts/gateway/get-user-workspaces-none.json")[0]
-	main := contracttest.Examples(t, "../../../account/api/contracts/gateway/get-main-workspace-none.json")[0]
-	dir, err := directory.New(contracttest.Stub(t, workspaces).URL, http.DefaultClient, contracttest.Stub(t, main).URL, http.DefaultClient, slog.New(slog.DiscardHandler))
+	workspaces, memberships := answer(t, "../../../membership/api/contracts/gateway/get-user-workspaces-viewer.json")
+	names, named := answer(t, "../../../account/api/contracts/gateway/get-workspace-names.json")
+	main, _ := answer(t, "../../../account/api/contracts/gateway/get-main-workspace-unknown-user.json")
+	membershipOf := memberships["workspaces"].([]any)[0].(map[string]any)
+	want := []entry{{
+		WorkspaceID: membershipOf["workspaceId"].(string),
+		Name:        named["workspaces"].([]any)[0].(map[string]any)["name"].(string),
+		Role:        membershipOf["role"].(string),
+		Main:        false,
+	}}
+
+	dir, err := directory.New(contracttest.Stub(t, workspaces).URL, http.DefaultClient, contracttest.Stub(t, names, main).URL, http.DefaultClient, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +293,14 @@ func TestTheContractsOfAUserWithNoWorkspace(t *testing.T) {
 	rec := httptest.NewRecorder()
 	dir.ServeHTTP(rec, req)
 	var body struct{ Workspaces []entry }
-	if err := json.NewDecoder(rec.Body).Decode(&body); rec.Code != http.StatusOK || err != nil || len(body.Workspaces) != 0 {
-		t.Errorf("status %d with %+v (%v), want 200 with no workspace", rec.Code, body.Workspaces, err)
+	if err := json.NewDecoder(rec.Body).Decode(&body); rec.Code != http.StatusOK || err != nil || !slices.Equal(body.Workspaces, want) {
+		t.Errorf("status %d with %+v (%v), want 200 with %+v", rec.Code, body.Workspaces, err, want)
 	}
+}
+
+// answer reads the query example of file, with the body of its answer.
+func answer(t *testing.T, file string) (contracttest.Example, map[string]any) {
+	t.Helper()
+	example := contracttest.Examples(t, file)[0]
+	return example, example.Query.Response.Body.(map[string]any)
 }

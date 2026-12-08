@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,11 +100,23 @@ func TestMembershipAnswerOutsideItsSpecificationIsUnavailable(t *testing.T) {
 func TestTheContractWithMembership(t *testing.T) {
 	t.Parallel()
 	example := contracttest.Examples(t, "../../../../membership/api/contracts/discussion/find-members.json")[0]
-	var want []domain.UserID
+	asked, err := url.Parse(example.Query.Request.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := strings.TrimSuffix(strings.TrimPrefix(asked.Path, "/internal/v1/workspaces/"), "/members")
+	var users, want []domain.UserID
+	for _, u := range asked.Query()["userId"] {
+		users = append(users, domain.UserID(u))
+	}
 	for _, m := range example.Query.Response.Body.(map[string]any)["members"].([]any) {
 		want = append(want, domain.UserID(m.(map[string]any)["userId"].(string)))
 	}
-	if got, err := members(t, contracttest.Stub(t, example).URL); err != nil || !slices.Equal(got, want) {
+	lookup, err := membership.NewLookup(contracttest.Stub(t, example).URL, queryclient.New(time.Second, "membership"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := lookup.Members(t.Context(), domain.WorkspaceID(asks), users); err != nil || !slices.Equal(got, want) {
 		t.Errorf("Members = %v, %v; want %v", got, err, want)
 	}
 }
