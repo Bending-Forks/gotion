@@ -37,7 +37,7 @@ func (l *Lookup) FindByEmail(ctx context.Context, email string) (domain.UserID, 
 	}
 	switch {
 	// Only the problem of Account says nobody registered the address: a bare 404 may come from a wrong ACCOUNT_URL.
-	case resp.StatusCode() == http.StatusNotFound && resp.ApplicationproblemJSON404 != nil && resp.ApplicationproblemJSON404.Status == http.StatusNotFound:
+	case resp.StatusCode() == http.StatusNotFound && resp.ApplicationproblemJSON404 != nil && resp.ApplicationproblemJSON404.Status == http.StatusNotFound && resp.ApplicationproblemJSON404.Title != "":
 		return "", app.ErrNotRegistered
 	// A body without userId decodes to the nil UUID, which no user has.
 	case resp.StatusCode() != http.StatusOK || resp.JSON200 == nil || resp.JSON200.UserId == uuid.Nil:

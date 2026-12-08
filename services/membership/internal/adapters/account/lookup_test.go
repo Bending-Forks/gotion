@@ -78,6 +78,7 @@ func TestAccountThatDoesNotAnswerIsUnavailable(t *testing.T) {
 		{"a user that is not a UUID", answering(t, http.StatusOK, "application/json", `{"userId":"bob"}`)},
 		{"a 404 that is not a problem, as from a wrong ACCOUNT_URL", answering(t, http.StatusNotFound, "text/plain", "404 page not found")},
 		{"a 404 whose JSON is not the problem of the specification", answering(t, http.StatusNotFound, "application/json", `{}`)},
+		{"a 404 problem without its title", answering(t, http.StatusNotFound, "application/problem+json", `{"status":404}`)},
 		{"an answer outside the specification", answering(t, http.StatusConflict, "application/problem+json", `{"title":"Conflict","status":409}`)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
