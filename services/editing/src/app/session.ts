@@ -113,6 +113,8 @@ class OpenPage implements Collaborators {
   queued = 0;
   /** The page is leaving memory: its snapshot is being written, then a command in its queue takes it out. One at a time, or each would wait for the other. */
   leaving: Promise<void> | undefined;
+  /** The page was left again while it was leaving, perhaps after operations the snapshot under way does not hold: it leaves once more after that. */
+  leftAgain = false;
   /** The deletions of sub-pages that the last replay started. */
   repairs: Promise<void> = Promise.resolve();
   waiting = 0;
@@ -180,6 +182,8 @@ export class EditingSessions {
   /** The snapshots being written, the last one of each page: those of a page are written one at a time, also across sessions that a failure discarded. */
   readonly #snapshots = new Map<PageId, Promise<void>>();
   #closed = false;
+  /** The replay at start: a join waits for it, so it finds every page repaired. */
+  #started: Promise<unknown> = Promise.resolve();
 
   constructor(ports: SessionPorts) {
     this.#ports = ports;
@@ -196,13 +200,26 @@ export class EditingSessions {
    * replayed from that snapshot, which then takes the rest of its
    * log, and the sub-pages its page blocks miss, or still hold once deleted, are created and
    * deleted. Resolves once every page is replayed and its sub-pages created and deleted, which
-   * needs Kafka; a page whose replay fails is left to its next join.
+   * needs Kafka; a page that cannot be read, or whose replay fails, is left to its next join. The
+   * joins wait for it.
    */
-  async replay(): Promise<void> {
+  replay(): Promise<void> {
+    const replayed = this.#replayPages();
+    this.#started = replayed.catch(() => {});
+    return replayed;
+  }
+
+  async #replayPages(): Promise<void> {
     for (const id of await this.#ports.snapshots.behind()) {
       // The page of another instance is replayed by that one.
       if (instanceOf(id, this.#ports.instances) !== this.#ports.ordinal) continue;
-      const page = await this.#ports.pages.get(id);
+      let page: Page | undefined;
+      try {
+        page = await this.#ports.pages.get(id);
+      } catch (err) {
+        this.#ports.failed(err);
+        continue;
+      }
       // A deleted page keeps its log, and nobody opens it again.
       if (!page) continue;
       const open = this.#opened(page);
@@ -221,6 +238,7 @@ export class EditingSessions {
    * participant, or undefined once the connection is closed.
    */
   async join(connection: Connection, user: UserId, pageId: PageId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
+    await this.#started;
     const page = await this.#ports.pages.get(pageId);
     if (!page) {
       connection.close('forbidden');
@@ -584,6 +602,7 @@ export class EditingSessions {
    */
   #left(open: OpenPage): Promise<void> {
     if (open.connections.size > 0 || open.discarded) return Promise.resolve();
+    if (open.leaving) open.leftAgain = true;
     open.leaving ??= this.#enqueue(open, async () => {})
       .then(() => this.#snapshot(open))
       .then(() => this.#enqueue(open, () => this.#evict(open)));
@@ -598,8 +617,9 @@ export class EditingSessions {
   async #evict(open: OpenPage): Promise<void> {
     open.leaving = undefined;
     if (open.connections.size > 0 || open.discarded) return;
-    // Commands queued meanwhile go first, such as an operation whose connection closed while it waited for its role: the page leaves after them.
-    if (open.queued > 0) {
+    // Commands queued meanwhile go first, such as an operation whose connection closed while it waited for its role: the page leaves after them, and after the operations of a collaborator who came and went while it was leaving.
+    if (open.queued > 0 || open.leftAgain) {
+      open.leftAgain = false;
       void this.#left(open);
       return;
     }
@@ -635,10 +655,7 @@ export class EditingSessions {
       } catch (err) {
         this.#ports.failed(err);
         // The write, or an earlier one that failed, may have committed with its reply lost: the session goes on from the seq the snapshot reached.
-        reached = await this.#ports.snapshots.last(page).then(
-          (snapshot) => snapshot?.seq ?? 0,
-          () => open.snapshotSeq,
-        );
+        reached = await this.#ports.snapshots.seq(page).catch(() => open.snapshotSeq);
         if (reached <= open.snapshotSeq || reached > seq) return;
       }
       open.unsnapshotted.splice(0, reached - open.snapshotSeq);
