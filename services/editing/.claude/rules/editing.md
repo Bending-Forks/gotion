@@ -40,7 +40,7 @@
 
 - Missing: the route of the page tree of a workspace.
 
-- The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`.
+- The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`; `src/adapters/client-measures.test.ts` runs the session and the measure sender of the web client against the WebSocket adapter and the REST API and finds the times on `/metrics`.
 
 - The image is `Dockerfile` in this folder, and reaches ready against PostgreSQL and Kafka.
 
