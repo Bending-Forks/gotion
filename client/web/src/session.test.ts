@@ -699,3 +699,17 @@ test('nothing is timed to a frame that comes after its view was detached', () =>
   frames.splice(0).forEach((then) => then())
   expect(measures.map(([measure]) => measure)).toEqual(['interactive'])
 })
+
+test('no remote render is timed before a round trip is, and the page does not accept input while it joins again', () => {
+  const frames: (() => void)[] = []
+  let hiddenAt = Infinity
+  const { session, measures } = measured({ rendered: (then) => frames.push(then), hiddenAt: () => hiddenAt })
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  hiddenAt = 0
+  view(session)
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+  last().drop()
+  frames.splice(0).forEach((then) => then())
+  expect(measures).toEqual([])
+})
