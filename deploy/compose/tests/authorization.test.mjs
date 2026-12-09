@@ -3,7 +3,7 @@
 // workspace and a page that exist, compared byte for byte with those on ones that do not; and a member removed, or made
 // a Viewer, while editing, with the time from the change in Membership until Editing refuses them. Discussion answers the
 // threads of a page a user may not read as those of a page with none, which the comparison takes as denied.
-// Run it once the system is up: GOTION_URL=http://localhost:8080 node --test --test-concurrency=1 tests/ from this folder (README).
+// Run it once the system is up: GOTION_URL=http://localhost:8080 node --test --test-concurrency=1 "tests/*.test.mjs" from this folder (README).
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'

@@ -1,6 +1,6 @@
 // Shared helpers for the tests that run against the whole system of deploy/compose/ through the gateway.
 import assert from 'node:assert/strict'
-import { execFile as execFileCallback } from 'node:child_process'
+import { execFile as execFileCallback, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 const execFile = promisify(execFileCallback)
-const COMPOSE_DIR = `${dirname(fileURLToPath(import.meta.url))}/..`
+export const COMPOSE_DIR = `${dirname(fileURLToPath(import.meta.url))}/..`
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export const URL = process.env.GOTION_URL ?? 'http://localhost:8080'
@@ -74,10 +74,49 @@ export function query(service, sql) {
 
 const stopped = new Set()
 
-/** Stops a service container of the Compose instance. */
-export async function stop(service) {
+/** Stops a service container of the Compose instance; optional `timeout` bounds the SIGTERM wait before SIGKILL. */
+export async function stop(service, timeout) {
   stopped.add(service)
-  await compose('stop', service)
+  await compose('stop', ...(timeout === undefined ? [] : ['-t', String(timeout)]), service)
+}
+
+/** Holds a PostgreSQL `FOR UPDATE` lock on a row of `pages` in `editing-db` until `release()` is called. */
+export function holdPageLock(page) {
+  const proc = spawn('docker', ['compose', 'exec', '-T', 'editing-db', 'psql', '-U', 'editing', '-d', 'editing', '-v', 'ON_ERROR_STOP=1', '-tA'], {
+    cwd: COMPOSE_DIR,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  let out = ''
+  let err = ''
+  const locked = new Promise((resolve, reject) => {
+    proc.stdout.on('data', (chunk) => {
+      out += chunk
+      if (out.includes('LOCKED')) resolve()
+    })
+    proc.stderr.on('data', (chunk) => {
+      err += chunk
+    })
+    proc.once('error', reject)
+    proc.once('exit', (code) => reject(new Error(`lock holder exited (${code}): ${err || out}`)))
+  })
+  proc.stdin.write(`BEGIN;\nSELECT 'LOCKED' FROM pages WHERE id = '${uuid(page)}' FOR UPDATE;\n`)
+  let released = false
+  const release = async () => {
+    if (released) return
+    released = true
+    if (proc.exitCode !== null) return
+    const closed = new Promise((resolve) => proc.once('exit', resolve))
+    try {
+      proc.stdin.end('ROLLBACK;\n\\q\n')
+    } catch {
+      proc.kill()
+    }
+    await Promise.race([closed, sleep(5_000).then(() => proc.kill())])
+  }
+  return locked.then(() => ({ release }), async (e) => {
+    await release()
+    throw e
+  })
 }
 
 /** Starts a service container and waits until its `/health/ready` answers 200 through the Compose network. */

@@ -4,7 +4,7 @@
 // in Editing itself through its editing-pages group, closes the session of the page with Session Closed, deletes each
 // sub-page with a Page Deleted of its own down the tree, and drops the content of the page. Each cascade is also run
 // with a consumer service stopped and restarted mid-cascade, Editing included.
-// Run once the system is up: GOTION_URL=http://localhost:8080 node --test --test-concurrency=1 tests/ from this folder.
+// Run once the system is up: GOTION_URL=http://localhost:8080 node --test --test-concurrency=1 "tests/*.test.mjs" from this folder.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { after, test } from 'node:test'
@@ -13,6 +13,7 @@ import {
   closeSessions,
   eventually,
   FORBIDDEN,
+  holdPageLock,
   joinWorkspace,
   pageTree,
   query,
@@ -29,6 +30,8 @@ import {
 } from './system.mjs'
 
 const RECOVERY = 60_000
+const UNCLEAN_RECOVERY = 90_000
+const NO_MAIN = 'none'
 
 // Always close open sockets and start any stopped service, so a failure leaves the system healthy for the next file
 after(async () => {
@@ -138,7 +141,8 @@ const threadRowsForWorkspace = (workspace) => count('discussion', `SELECT count(
 const commentRowsForThreads = (threads) => count('discussion', `SELECT count(*) FROM comments WHERE thread_id IN (${uuidList(threads)})`)
 const memberRows = (workspace) => count('membership', `SELECT count(*) FROM members WHERE workspace_id = '${uuid(workspace)}'`)
 const invitationRows = (workspace) => count('membership', `SELECT count(*) FROM invitations WHERE workspace_id = '${uuid(workspace)}'`)
-const mainWorkspaceOf = (who) => query('account', `SELECT coalesce(main_workspace_id::text, '') FROM users WHERE user_id = '${uuid(who.id)}'`)
+// Distinct sentinel for SQL NULL so a missing user row (empty output) never matches a cleared main workspace
+const mainWorkspaceOf = (who) => query('account', `SELECT coalesce(main_workspace_id::text, '${NO_MAIN}') FROM users WHERE user_id = '${uuid(who.id)}'`)
 
 /** Builds a workspace with two members whose main workspace it is, a pending invitation, three levels of pages with snapshots, and threads on every page. */
 async function buildWorkspaceForDeletion(name) {
@@ -183,13 +187,13 @@ async function buildWorkspaceForDeletion(name) {
   const beforeContent = await contentRows(pages)
   assert.ok(beforeContent.log >= 4 && beforeContent.replicas >= 4 && beforeContent.snapshots === 4 && beforeContent.parts >= 4)
 
-  return { admin, member, workspace, root, pages, threads }
+  return { admin, member, workspace, root, childA, childB, grandChild, pages, threads }
 }
 
 /** Asserts that every service cleaned up everything of a deleted workspace. */
 async function assertWorkspaceDeleted({ admin, member, workspace, pages, threads }, within = 30_000) {
   await eventually('membership and invitations deleted', async () => (await memberRows(workspace)) === 0 && (await invitationRows(workspace)) === 0, within)
-  await eventually('main workspace cleared for every member', async () => (await mainWorkspaceOf(admin)) === '' && (await mainWorkspaceOf(member)) === '', within)
+  await eventually('main workspace cleared for every member', async () => (await mainWorkspaceOf(admin)) === NO_MAIN && (await mainWorkspaceOf(member)) === NO_MAIN, within)
   await eventually('all pages and sub-pages deleted from Editing', async () => (await pageRowsForWorkspace(workspace)) === 0 && (await pageRowsById(pages)) === 0, within)
   await eventually('all page content dropped in Editing', async () => (await contentRows(pages)).total === 0, within)
   await eventually('accesses cleared in Editing', async () => (await accessRows(workspace)) === 0, within)
@@ -431,7 +435,7 @@ test('Workspace Deleted finishes after Editing is stopped and restarted mid-casc
 
     // Membership and Account finish their side while Editing is stopped
     await eventually('membership deleted while Editing is stopped', async () => (await memberRows(fixture.workspace)) === 0 && (await invitationRows(fixture.workspace)) === 0)
-    await eventually('main workspace cleared while Editing is stopped', async () => (await mainWorkspaceOf(fixture.admin)) === '' && (await mainWorkspaceOf(fixture.member)) === '')
+    await eventually('main workspace cleared while Editing is stopped', async () => (await mainWorkspaceOf(fixture.admin)) === NO_MAIN && (await mainWorkspaceOf(fixture.member)) === NO_MAIN)
 
     // Editing and Discussion have not run yet because Editing has not read Workspace Deleted
     assert.equal(await pageRowsForWorkspace(fixture.workspace), fixture.pages.length, 'Editing still holds root and sub-pages while stopped')
@@ -441,6 +445,46 @@ test('Workspace Deleted finishes after Editing is stopped and restarted mid-casc
   }
 
   await assertWorkspaceDeleted(fixture, RECOVERY)
+})
+
+test('Workspace Deleted finishes when Editing is stopped mid-cascade in editing-pages, leaving no sub-page behind', async () => {
+  const fixture = await buildWorkspaceForDeletion('wd-pages-stop')
+  const lock = await holdPageLock(fixture.childA)
+  let editingStopped = false
+  try {
+    const deleted = await call(fixture.admin, 'DELETE', `/v1/workspaces/${fixture.workspace}`)
+    assert.equal(deleted.status, 204, deleted.body)
+
+    // Wait until editing-account deleted root and published Page Deleted, and editing-pages blocked on childA
+    await eventually('editing-pages blocks on descendant deletion', async () => {
+      const rootGone = (await pageRowsById([fixture.root])) === 0
+      const blocked = await count('editing', "SELECT count(*) FROM pg_stat_activity WHERE datname = 'editing' AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM pages%'")
+      return rootGone && blocked >= 1
+    })
+
+    // Mid-cascade state: root is gone from pages, its content is still there, and descendants and their threads remain
+    assert.equal(await pageRowsById([fixture.childA, fixture.grandChild]), 2, 'descendants remain while editing-pages is blocked')
+    assert.ok((await contentRows([fixture.root])).total > 0, 'root content has not been dropped before sub-pages finish')
+    assert.equal(await threadRowsForPages([fixture.grandChild]), 2, 'grandChild threads remain before grandChild Page Deleted')
+
+    // Stop Editing while editing-pages holds the uncommitted cascade; -t 2 sends SIGKILL while blocked on the lock
+    editingStopped = true
+    await stop('editing', 2)
+    await lock.release()
+
+    // With Editing stopped and the lock released, the unfinished cascade work is still pending (PostgreSQL may commit
+    // the already-queued autocommit DELETE of childA when its dead backend wakes, but grandChild and root's content stay)
+    assert.equal(await pageRowsById([fixture.grandChild]), 1, 'grandChild remains while Editing is stopped')
+    assert.ok((await contentRows([fixture.root])).total > 0, 'root content remains while Editing is stopped')
+    assert.ok((await contentRows([fixture.grandChild])).total > 0, 'grandChild content remains while Editing is stopped')
+    assert.equal(await threadRowsForPages([fixture.grandChild]), 2, 'grandChild threads remain while Editing is stopped')
+  } finally {
+    await lock.release()
+    if (editingStopped) await start('editing')
+  }
+
+  // Allow headroom for Kafka's consumer group session timeout after the abrupt stop
+  await assertWorkspaceDeleted(fixture, UNCLEAN_RECOVERY)
 })
 
 test('Member Removed clears the main workspace after Account is stopped and restarted mid-cascade', async () => {
@@ -464,5 +508,5 @@ test('Member Removed clears the main workspace after Account is stopped and rest
     await start('account')
   }
 
-  await eventually('main workspace cleared after Account restarts', async () => (await mainWorkspaceOf(member)) === '', RECOVERY)
+  await eventually('main workspace cleared after Account restarts', async () => (await mainWorkspaceOf(member)) === NO_MAIN, RECOVERY)
 })
