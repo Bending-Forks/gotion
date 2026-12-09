@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
-import { Outlet, useLoaderData, useLocation, useNavigate, useOutletContext, useRouteLoaderData, type Params } from 'react-router'
+import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useOutletContext, useRouteLoaderData, type Params } from 'react-router'
 import { call } from '../api/client'
 import type { Directory } from '../api/types'
 import { Sidebar } from '../components/Sidebar'
@@ -60,8 +60,10 @@ export function Workspace() {
   // A user who is no longer a member, or no longer signed in, leaves; right after Workspace Created, Editing may not
   // know the user as a member yet, and the directory then keeps them here
   const navigate = useNavigate()
+  // Whether the user is going elsewhere, while the loaders of where they go run
+  const going = useNavigation().state !== 'idle'
   useEffect(() => {
-    if (!lost) {
+    if (!lost || going) {
       return
     }
     let left = false
@@ -71,7 +73,7 @@ export function Workspace() {
     return () => {
       left = true
     }
-  }, [lost, current.workspaceId, navigate])
+  }, [lost, going, current.workspaceId, navigate])
   return (
     <div className="workspace">
       <Sidebar key={current.workspaceId} workspaces={workspaces} current={current} root={root} />

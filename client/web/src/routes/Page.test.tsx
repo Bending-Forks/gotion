@@ -185,13 +185,20 @@ const rootPage = 'f00d0000-0000-4000-8000-000000000000'
 const subPage = 'cafe0000-0000-4000-8000-000000000001'
 const tree = { pages: [{ pageId: subPage, parentId: rootPage, title: 'Experiments' }, { pageId: rootPage, title: '' }] }
 
-/** Opens `path` in the layout of the workspace Research, which reads its page tree. */
-function openWorkspace(path = '/workspaces/w1') {
+const archive = { workspaceId: 'w3', name: 'Archive', role: 'Editor' as const, main: false }
+
+/** Opens `path` in the layout of the workspace Research, which reads its page tree; the loader of Teaching waits for `teachingLoaded`. */
+function openWorkspace(path = '/workspaces/w1', teachingLoaded: Promise<unknown> = Promise.resolve()) {
   const Stub = createRoutesStub([
     {
       id: 'workspace',
       path: '/workspaces/:workspaceId',
-      loader: ({ params }) => ({ workspaces: [research, teaching], current: params.workspaceId === 'w2' ? teaching : research }),
+      loader: async ({ params }) => {
+        if (params.workspaceId === 'w2') {
+          await teachingLoaded
+        }
+        return { workspaces: [research, teaching, archive], current: [research, teaching, archive].find((w) => w.workspaceId === params.workspaceId)! }
+      },
       Component: Workspace,
       children: [
         { index: true, Component: Page },
@@ -262,6 +269,28 @@ test('a workspace whose page tree Editing no longer shows the user, since they l
   openWorkspace()
   await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
   expect(requests(fetch)).toContain('GET /v1/directory')
+})
+
+test('a workspace the user opens while the layout looks for where to go after a 404 of the page tree opens, even while its loader still runs', async () => {
+  const directory = Promise.withResolvers<Response>()
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) => {
+    if (path !== '/v1/directory') {
+      return Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
+    }
+    return fetch.mock.calls.filter(([called]) => called === '/v1/directory').length === 1 ? directory.promise : Response.json({ workspaces: [archive, teaching] })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const loaded = Promise.withResolvers<void>()
+  openWorkspace('/workspaces/w1', loaded.promise)
+  await waitFor(() => expect(requests(fetch)).toContain('GET /v1/directory'))
+
+  act(() => screen.getByRole('link', { name: 'Teaching Viewer', hidden: true }).click())
+  // Research is no longer in the directory: without the user, the layout would leave for Archive
+  await act(async () => directory.resolve(Response.json({ workspaces: [archive, teaching] })))
+  await act(async () => loaded.resolve())
+  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching')
 })
 
 const withPageBlock = (block: string): ServerMessage => ({

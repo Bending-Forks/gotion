@@ -1,5 +1,5 @@
 // A fake API gateway for development and the tests of the client, until the real one exists: `npm run fake-gateway`, then `npm run dev`.
-// Sign in as alice@example.com with the password "password123", or register. Whoever signs in sees the workspaces of Alice. It serves the client API of Account and Membership as their specifications describe it: Open workspace saves the main workspace, a workspace the user is not a member of answers 404, the commands of an Admin answer 403 to the other roles, and a workspace keeps at least one Admin (409).
+// Sign in as alice@example.com with the password "password123", or register. Whoever signs in sees the workspaces of Alice. It serves the client API of Account and Membership as their specifications describe it: Open workspace saves the main workspace, a workspace the user is not a member of answers 404, the commands of an Admin answer 403 to the other roles, and a workspace keeps at least one Admin (409). It has no Editing: the page tree answers 404, so a page waits for its id, and the editor opens only on the whole system (deploy/compose/).
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 
