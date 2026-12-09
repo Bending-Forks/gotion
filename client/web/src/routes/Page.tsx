@@ -80,7 +80,7 @@ function PageView({ pageId }: { pageId: string | undefined }) {
   const going = useNavigation().state !== 'idle'
   const writable = current.role !== 'Viewer'
   const stored = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.page(pageId) : undefined))
-  const [draft, setDraft] = useState<PageMetadata | undefined>(undefined)
+  const pending = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.pending(pageId) : undefined))
   const [problem, setProblem] = useState<string | undefined>(undefined)
   const edit = useRef(0)
   useEffect(
@@ -89,30 +89,19 @@ function PageView({ pageId }: { pageId: string | undefined }) {
     },
     [],
   )
-  const page = draft ?? (stored ? metadataOf(stored) : { title: '' })
+  const page = pending ?? (stored ? metadataOf(stored) : { title: '' })
   const saveMetadata = (next: PageMetadata) => {
     if (tree === undefined || pageId === undefined) {
       return
     }
     const version = ++edit.current
-    setDraft(next)
     setProblem(undefined)
-    void tree.setMetadata(pageId, next).then(
-      () => {
-        if (edit.current === version) {
-          setDraft(undefined)
-        }
-      },
-      (e: unknown) => {
-        if (edit.current !== version) {
-          return
-        }
-        setDraft(undefined)
-        if (!(e instanceof Response)) {
-          setProblem(e instanceof ApiError ? e.message : 'Could not save the page metadata.')
-        }
-      },
-    )
+    void tree.setMetadata(pageId, next).catch((e: unknown) => {
+      if (edit.current !== version || e instanceof Response) {
+        return
+      }
+      setProblem(e instanceof ApiError ? e.message : 'Could not save the page metadata.')
+    })
   }
   const [comments, setComments] = useState(false)
   const { session, state } = useSession(pageId, writable) ?? {}

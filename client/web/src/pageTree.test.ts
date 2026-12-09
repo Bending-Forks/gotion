@@ -133,22 +133,24 @@ test('setMetadata saves the metadata, updates the copy once Editing answers, and
   // Read started before the change is answered
   const stale = tree.refresh()
   const saving = tree.setMetadata('s', { title: 'Lab notebook', icon: 'FlaskConical', cover })
-  // Not written into the copy before Editing answers
+  // Not written into the copy before Editing answers, while pending exposes the in-flight draft
   expect(tree.page('s')).toEqual(sub)
-  expect(changed).not.toHaveBeenCalled()
+  expect(tree.pending('s')).toEqual({ title: 'Lab notebook', icon: 'FlaskConical', cover })
+  expect(changed).toHaveBeenCalledTimes(1)
 
   save.resolve(new Response(null, { status: 204 }))
   await saving
   const updated = { pageId: 's', parentId: 'r', title: 'Lab notebook', icon: 'FlaskConical', cover }
   expect(tree.page('s')).toEqual(updated)
+  expect(tree.pending('s')).toBeUndefined()
   expect(tree.pages).toEqual([root, updated])
-  expect(changed).toHaveBeenCalledTimes(1)
+  expect(changed).toHaveBeenCalledTimes(2)
 
   // The earlier read answers with the old title and is dropped
   firstRead.resolve(Response.json({ pages: [root, sub] }))
   await stale
   expect(tree.page('s')).toEqual(updated)
-  expect(changed).toHaveBeenCalledTimes(1)
+  expect(changed).toHaveBeenCalledTimes(2)
 
   // A read started after the answer replaces the copy
   const newer = { pageId: 's', parentId: 'r', title: 'Renamed by Bob' }
@@ -156,7 +158,7 @@ test('setMetadata saves the metadata, updates the copy once Editing answers, and
   secondRead.resolve(Response.json({ pages: [root, newer] }))
   await fresh
   expect(tree.page('s')).toEqual(newer)
-  expect(changed).toHaveBeenCalledTimes(2)
+  expect(changed).toHaveBeenCalledTimes(3)
   expect(calls).toEqual([
     ['GET', '/v1/workspaces/w1/pages', undefined],
     ['GET', '/v1/workspaces/w1/pages', undefined],
@@ -282,4 +284,90 @@ test('a failed save leaves the copy unchanged and lets a queued change go on; a 
   expect((await expired) instanceof Response).toBe(true)
   expect(tree.lost).toBe(true)
   expect(tree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'Lab notebook' })
+})
+
+test('a delayed 204 from setMetadata neither clears access loss reported by a newer read nor drops a 404 from an in-flight read', async () => {
+  const sub = { pageId: 's', parentId: 'r', title: 'Experiments' }
+  const firstPut = Promise.withResolvers<Response>()
+  const secondPut = Promise.withResolvers<Response>()
+  const late404 = Promise.withResolvers<Response>()
+  let reads = 0
+  let puts = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        puts++
+        return puts === 1 ? firstPut.promise : secondPut.promise
+      }
+      reads++
+      if (reads === 1 || reads === 3) return Promise.resolve(Response.json({ pages: [root, sub] }))
+      if (reads === 2) return Promise.resolve(Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } }))
+      return late404.promise
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  await tree.refresh()
+  const saving1 = tree.setMetadata('s', { title: 'Before revocation' })
+  // Newer read reports 404 (access lost) before the earlier PUT answers
+  await tree.refresh()
+  expect(tree.lost).toBe(true)
+
+  firstPut.resolve(new Response(null, { status: 204 }))
+  await saving1
+  expect(tree.lost).toBe(true)
+
+  // A successful read clears lost
+  await tree.refresh()
+  expect(tree.lost).toBe(false)
+
+  // Delayed 204 arrives just before an in-flight read returns 404
+  const saving2 = tree.setMetadata('s', { title: 'Before second revocation' })
+  const failingRead = tree.refresh()
+  secondPut.resolve(new Response(null, { status: 204 }))
+  await saving2
+  late404.resolve(Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } }))
+  await failingRead
+  expect(tree.lost).toBe(true)
+})
+
+test('reopening a workspace shares the per-page write queue, pending draft and acknowledgements with the new PageTree', async () => {
+  const sub = { pageId: 's', parentId: 'r', title: 'Initial' }
+  const firstPut = Promise.withResolvers<Response>()
+  const secondPut = Promise.withResolvers<Response>()
+  const sent: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        sent.push(JSON.parse(String(init.body)))
+        return sent.length === 1 ? firstPut.promise : secondPut.promise
+      }
+      return Promise.resolve(Response.json({ pages: [root, sub] }))
+    }),
+  )
+
+  const firstTree = new PageTree('w1')
+  await firstTree.refresh()
+  const firstSave = firstTree.setMetadata('s', { title: 'Older edit' })
+
+  // User switches away and returns to w1 with a fresh PageTree while firstSave is still in flight
+  const secondTree = new PageTree('w1')
+  await secondTree.refresh()
+  expect(secondTree.pending('s')).toEqual({ title: 'Older edit' })
+
+  const secondSave = secondTree.setMetadata('s', { title: 'Newer edit' })
+  // Second PUT waits behind firstSave instead of racing it
+  expect(sent).toEqual([{ title: 'Older edit' }])
+
+  firstPut.resolve(new Response(null, { status: 204 }))
+  await firstSave
+  expect(secondTree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'Older edit' })
+  expect(sent).toEqual([{ title: 'Older edit' }, { title: 'Newer edit' }])
+
+  secondPut.resolve(new Response(null, { status: 204 }))
+  await secondSave
+  expect(secondTree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'Newer edit' })
+  expect(secondTree.pending('s')).toBeUndefined()
 })

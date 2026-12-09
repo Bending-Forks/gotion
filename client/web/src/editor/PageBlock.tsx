@@ -39,7 +39,7 @@ function PageLink({ pageId }: { pageId: string }) {
       contentEditable={false}
       onClick={(event) => opens(pageId) || event.preventDefault()}
     >
-      {page?.cover && <img className="page-block-cover" src={page.cover} alt="" />}
+      {page?.cover && <img className="page-block-cover" src={page.cover} alt="" referrerPolicy="no-referrer" />}
       <span className="page-block-title">
         <PageIcon icon={page?.icon} size={18} /> {page?.title || 'Untitled'}
       </span>

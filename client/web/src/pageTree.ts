@@ -40,6 +40,31 @@ type MetadataWrite = {
   waiters: { resolve: () => void; reject: (error: unknown) => void }[]
 }
 
+type PageWriteState = {
+  workspace: string
+  inFlight: MetadataWrite
+  pending?: MetadataWrite
+}
+
+/** Active metadata writes across PageTree instances, keyed by pageId only while a request is in flight. */
+const activeWrites = new Map<string, PageWriteState>()
+
+/** Live PageTree instances, held weakly so discarded trees are collected. */
+const liveTrees = new Set<WeakRef<PageTree>>()
+
+function treesFor(workspace: string): PageTree[] {
+  const result: PageTree[] = []
+  for (const ref of liveTrees) {
+    const tree = ref.deref()
+    if (tree === undefined) {
+      liveTrees.delete(ref)
+    } else if (tree.workspace === workspace) {
+      result.push(tree)
+    }
+  }
+  return result
+}
+
 function cleanMetadata({ title, icon, cover }: PageMetadata): PageMetadata {
   return {
     title,
@@ -51,21 +76,24 @@ function cleanMetadata({ title, icon, cover }: PageMetadata): PageMetadata {
 /**
  * The page tree of a workspace, as Editing gave it at the latest read that answered and after the user's own answered
  * metadata changes: none before the first read. An answer to a read started before a later read or before an answered
- * metadata change is dropped, so an older tree never replaces a newer one.
+ * metadata change does not replace newer metadata, and access loss is tracked separately from metadata writes so a
+ * delayed write acknowledgement never clears a loss of access.
  */
 export class PageTree {
-  readonly #workspace: string
+  readonly workspace: string
   readonly #listeners = new Set<() => void>()
-  readonly #writes = new Map<string, { pending?: MetadataWrite }>()
   #pages: readonly PageTreeEntry[] | undefined
   #byId: ReadonlyMap<string, PageTreeEntry> = new Map()
   #lost = false
-  /** Monotonic ticket for reads and answered metadata changes; `#shown` is the latest one applied. */
+  #refreshing = 0
+  /** Monotonic ticket for reads and answered metadata writes; `#readShown` governs `#lost`, `#pagesShown` governs `#pages`. */
   #started = 0
-  #shown = 0
+  #readShown = 0
+  #pagesShown = 0
 
   constructor(workspace: string) {
-    this.#workspace = workspace
+    this.workspace = workspace
+    liveTrees.add(new WeakRef(this))
   }
 
   get pages(): readonly PageTreeEntry[] | undefined {
@@ -77,7 +105,16 @@ export class PageTree {
     return this.#byId.get(pageId)
   }
 
-  /** Whether the latest read or write that answered found that the user may not read the tree: no member, or no longer signed in. */
+  /** The latest unsaved metadata queued or in flight for a page in this workspace, or undefined when none is pending. */
+  pending(pageId: string): PageMetadata | undefined {
+    const state = activeWrites.get(pageId)
+    if (state === undefined || state.workspace !== this.workspace) {
+      return undefined
+    }
+    return (state.pending ?? state.inFlight).metadata
+  }
+
+  /** Whether the latest read or 401 write that answered found that the user may not read the tree: no member, or no longer signed in. */
   get lost(): boolean {
     return this.#lost
   }
@@ -91,54 +128,105 @@ export class PageTree {
   /** Reads the tree again. A read that fails otherwise leaves the tree as it was, and the next one tries again. */
   async refresh(): Promise<void> {
     const read = ++this.#started
+    this.#refreshing++
     let pages: readonly PageTreeEntry[] | undefined
     try {
-      pages = (await call<Answer>('GET', `/v1/workspaces/${this.#workspace}/pages`)).pages
+      pages = (await call<Answer>('GET', `/v1/workspaces/${this.workspace}/pages`)).pages
     } catch (e) {
       // A 404, as for a workspace that does not exist, or the redirect to the sign-in
       if (!(e instanceof Response || (e instanceof ApiError && e.problem.status === 404))) {
         return
       }
+    } finally {
+      this.#refreshing--
     }
-    if (read < this.#shown) {
-      return
+    let changed = false
+    if (read >= this.#readShown) {
+      this.#readShown = read
+      const nextLost = pages === undefined
+      if (this.#lost !== nextLost) {
+        this.#lost = nextLost
+        changed = true
+      }
     }
-    this.#shown = read
-    this.#lost = pages === undefined
-    if (pages !== undefined) {
+    if (pages !== undefined && read >= this.#pagesShown) {
+      this.#pagesShown = read
       this.#pages = pages
       this.#byId = new Map(pages.map((page) => [page.pageId, page]))
+      changed = true
     }
-    this.#emit()
+    if (changed) {
+      this.#emit()
+    }
   }
 
   /**
-   * Saves the metadata of a page with Set title, icon, cover, and once Editing answers writes it into this copy and
-   * drops any read started before that answer. Calls on the same page go one at a time, coalescing intermediate
-   * changes while a request is in flight so an older change never overwrites a newer one in Editing.
+   * Saves the metadata of a page with Set title, icon, cover, and once Editing answers writes it into every live copy
+   * of this workspace and drops any read started before that answer. Calls on the same page go one at a time across
+   * workspace navigations, coalescing intermediate changes while a request is in flight so an older change never
+   * overwrites a newer one in Editing.
    */
   setMetadata(pageId: string, metadata: PageMetadata): Promise<void> {
     const clean = cleanMetadata(metadata)
     return new Promise<void>((resolve, reject) => {
-      const state = this.#writes.get(pageId)
-      if (state !== undefined) {
-        if (state.pending !== undefined) {
-          state.pending.metadata = clean
-          state.pending.waiters.push({ resolve, reject })
+      const existing = activeWrites.get(pageId)
+      if (existing !== undefined) {
+        if (existing.pending !== undefined) {
+          existing.pending.metadata = clean
+          existing.pending.waiters.push({ resolve, reject })
         } else {
-          state.pending = { metadata: clean, waiters: [{ resolve, reject }] }
+          existing.pending = { metadata: clean, waiters: [{ resolve, reject }] }
+        }
+        for (const tree of treesFor(existing.workspace)) {
+          tree.#emit()
         }
         return
       }
-      const next: { pending?: MetadataWrite } = {}
-      this.#writes.set(pageId, next)
-      void this.#drain(pageId, next, { metadata: clean, waiters: [{ resolve, reject }] })
+      const state: PageWriteState = {
+        workspace: this.workspace,
+        inFlight: { metadata: clean, waiters: [{ resolve, reject }] },
+      }
+      activeWrites.set(pageId, state)
+      for (const tree of treesFor(this.workspace)) {
+        tree.#emit()
+      }
+      void PageTree.#drainWrites(pageId, state)
     })
   }
 
-  async #drain(pageId: string, state: { pending?: MetadataWrite }, current: MetadataWrite): Promise<void> {
-    let batch: MetadataWrite | undefined = current
-    while (batch !== undefined) {
+  #applySaved(pageId: string, saved: PageMetadata) {
+    this.#pagesShown = ++this.#started
+    if (this.#pages !== undefined && this.#byId.has(pageId)) {
+      const pages = this.#pages.map((entry) =>
+        entry.pageId === pageId
+          ? { pageId: entry.pageId, ...(entry.parentId !== undefined && { parentId: entry.parentId }), ...saved }
+          : entry,
+      )
+      this.#pages = pages
+      this.#byId = new Map(pages.map((page) => [page.pageId, page]))
+      this.#emit()
+      return
+    }
+    this.#emit()
+    // If an initial read was in flight and will now be dropped, start a fresh one past this save
+    if (this.#listeners.size > 0 && this.#pages === undefined && this.#refreshing > 0) {
+      void this.refresh()
+    }
+  }
+
+  #markLost() {
+    this.#readShown = ++this.#started
+    this.#lost = true
+    this.#emit()
+  }
+
+  #emit() {
+    this.#listeners.forEach((listener) => listener())
+  }
+
+  static async #drainWrites(pageId: string, state: PageWriteState): Promise<void> {
+    while (true) {
+      const batch = state.inFlight
       let failed: unknown
       let ok = false
       try {
@@ -146,44 +234,38 @@ export class PageTree {
         ok = true
       } catch (e) {
         failed = e
-        if (e instanceof Response) {
-          this.#shown = ++this.#started
-          this.#lost = true
-          this.#emit()
-        }
+      }
+      const next = state.pending
+      state.pending = undefined
+      if (next !== undefined) {
+        state.inFlight = next
+      } else {
+        activeWrites.delete(pageId)
       }
       if (ok) {
-        const saved = batch.metadata
-        const wasLost = this.#lost
-        this.#shown = ++this.#started
-        this.#lost = false
-        if (this.#pages !== undefined && this.#byId.has(pageId)) {
-          const pages = this.#pages.map((entry) =>
-            entry.pageId === pageId
-              ? { pageId: entry.pageId, ...(entry.parentId !== undefined && { parentId: entry.parentId }), ...saved }
-              : entry,
-          )
-          this.#pages = pages
-          this.#byId = new Map(pages.map((page) => [page.pageId, page]))
-          this.#emit()
-        } else if (wasLost) {
-          this.#emit()
+        for (const tree of treesFor(state.workspace)) {
+          tree.#applySaved(pageId, batch.metadata)
         }
         for (const waiter of batch.waiters) {
           waiter.resolve()
         }
       } else {
+        if (failed instanceof Response) {
+          for (const tree of treesFor(state.workspace)) {
+            tree.#markLost()
+          }
+        } else if (next === undefined) {
+          for (const tree of treesFor(state.workspace)) {
+            tree.#emit()
+          }
+        }
         for (const waiter of batch.waiters) {
           waiter.reject(failed)
         }
       }
-      batch = state.pending
-      state.pending = undefined
+      if (next === undefined) {
+        return
+      }
     }
-    this.#writes.delete(pageId)
-  }
-
-  #emit() {
-    this.#listeners.forEach((listener) => listener())
   }
 }

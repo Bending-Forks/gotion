@@ -15,7 +15,7 @@ export function PageHeader({ page, onChange }: Props) {
   }
   return (
     <header className="page-header">
-      {page.cover && <img className="cover" src={page.cover} alt="" />}
+      {page.cover && <img className="cover" src={page.cover} alt="" referrerPolicy="no-referrer" />}
       <div className="page-title">
         {isIconName(page.icon) && <PageIcon icon={page.icon} size={64} />}
         {onChange && (

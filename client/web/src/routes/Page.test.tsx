@@ -620,3 +620,138 @@ test('a page header stays read-only until the page tree loads its metadata', asy
     expect(screen.getByRole('button', { name: 'Add icon' })).toBeTruthy()
   })
 })
+
+test('leaving and reopening a page while a rename is still in flight keeps the pending title when an icon is chosen', async () => {
+  const puts = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()]
+  const saved: PageMetadata[] = []
+  const initial: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments' },
+  ]
+  let current = initial
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as PageMetadata
+        saved.push(body)
+        const pending = puts[saved.length - 1]!.promise
+        return pending.then((response) => {
+          current = [initial[0]!, { pageId: subPage, parentId: rootPage, ...body }]
+          return response
+        })
+      }
+      return Promise.resolve(Response.json({ pages: current }))
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+
+  fireEvent.change(titleInput(), { target: { value: 'Lab notebook' } })
+  expect(saved).toEqual([{ title: 'Lab notebook' }])
+
+  // Leave for root and immediately come back before the first PUT answers
+  act(() => pageTree().getByRole('link', { name: 'Research' }).click())
+  await waitFor(() => expect(titleInput().value).toBe('Research'))
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(titleInput().value).toBe('Lab notebook'))
+
+  // Pick an icon while the rename PUT is still in flight
+  fireEvent.click(screen.getByRole('button', { name: 'FlaskConical', hidden: true }))
+  expect(saved).toEqual([{ title: 'Lab notebook' }])
+
+  await act(async () => puts[0]!.resolve(new Response(null, { status: 204 })))
+  await waitFor(() => expect(saved).toEqual([{ title: 'Lab notebook' }, { title: 'Lab notebook', icon: 'FlaskConical' }]))
+  await act(async () => puts[1]!.resolve(new Response(null, { status: 204 })))
+
+  await waitFor(() => {
+    const sidebarLink = pageTree().getByRole('link', { name: 'Lab notebook' })
+    expect(sidebarLink.querySelector('svg.lucide-flask-conical')).not.toBeNull()
+  })
+  expect(titleInput().value).toBe('Lab notebook')
+})
+
+test('a delayed 204 from a metadata save does not cancel leaving a workspace after a 404 tree read', async () => {
+  const put = Promise.withResolvers<Response>()
+  const directory = Promise.withResolvers<Response>()
+  let treeReads = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (path === '/v1/directory') return directory.promise
+      if (init?.method === 'PUT') return put.promise
+      treeReads++
+      if (path === '/v1/workspaces/w1/pages' && treeReads === 1) return Promise.resolve(Response.json(tree))
+      if (path === '/v1/workspaces/w1/pages') {
+        return Promise.resolve(Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } }))
+      }
+      return Promise.resolve(Response.json({ pages: [{ pageId: rootPage, title: 'Teaching' }] }))
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+
+  fireEvent.change(titleInput(), { target: { value: 'Before removal' } })
+  // Reopen the page to trigger a tree read that returns 404 (membership revoked)
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(treeReads).toBe(2))
+
+  // Delayed 204 arrives before the directory check finishes
+  await act(async () => put.resolve(new Response(null, { status: 204 })))
+  await act(async () => directory.resolve(Response.json({ workspaces: [teaching] })))
+  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+})
+
+test('switching workspaces and returning while a metadata save is in flight keeps writes ordered on Editing', async () => {
+  const puts = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()]
+  const sent: PageMetadata[] = []
+  let w1Title = 'Experiments'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body)) as PageMetadata
+        sent.push(body)
+        return puts[sent.length - 1]!.promise.then((response) => {
+          w1Title = body.title
+          return response
+        })
+      }
+      if (path === '/v1/workspaces/w2/pages') return Promise.resolve(Response.json({ pages: [{ pageId: rootPage, title: 'Teaching' }] }))
+      return Promise.resolve(Response.json({ pages: [{ pageId: rootPage, title: 'Research' }, { pageId: subPage, parentId: rootPage, title: w1Title }] }))
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+
+  fireEvent.change(titleInput(), { target: { value: 'Older edit' } })
+  expect(sent).toEqual([{ title: 'Older edit' }])
+
+  // Switch to Teaching and back to Research while the first PUT is still in flight
+  act(() => screen.getByRole('link', { name: 'Teaching Viewer', hidden: true }).click())
+  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+  act(() => screen.getByRole('link', { name: 'Research Editor', hidden: true }).click())
+  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('RResearch'))
+
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(titleInput().value).toBe('Older edit'))
+
+  fireEvent.change(titleInput(), { target: { value: 'Newer edit' } })
+  expect(sent).toEqual([{ title: 'Older edit' }])
+
+  await act(async () => puts[0]!.resolve(new Response(null, { status: 204 })))
+  await waitFor(() => expect(sent).toEqual([{ title: 'Older edit' }, { title: 'Newer edit' }]))
+  await act(async () => puts[1]!.resolve(new Response(null, { status: 204 })))
+
+  await waitFor(() => expect(pageTree().getByRole('link', { name: 'Newer edit' })).toBeTruthy())
+  expect(w1Title).toBe('Newer edit')
+})
