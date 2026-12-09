@@ -84,7 +84,7 @@ docker compose up -d --wait account-db editing-db kafka
 scripts/coverage.sh
 ```
 
-With a second instance, give the script the same `GOTION_PORT_PREFIX`. For each module the script prints its total and writes `coverage/<module>/`: `coverage.out` for a Go module, which `go tool cover -html=coverage/<module>/coverage.out` shows line by line, `lcov.info` for an npm workspace, and `junit.xml` with the results of its tests. It runs every suite even when one fails, and then exits with an error. The totals are those of each tool: the statements of Go, and the statements, branches, functions and lines of c8 and Vitest. Codecov counts lines for all, so its figures differ a little from these; *Test coverage* in the DevOps chapter of the report says what is measured and how to read it.
+With a second instance, give the script the same `GOTION_PORT_PREFIX`. For each module the script prints its total and writes `coverage/<module>/`: `coverage.out` for a Go module, which `go tool cover -html=coverage/<module>/coverage.out` shows line by line, `lcov.info` for an npm workspace, and `junit.xml` with the results of its tests. It runs every suite even when one fails, and then exits with an error, as it does when it cannot write a report. The totals are those of each tool: the statements of Go, and the statements, branches, functions and lines of c8 and Vitest. Codecov counts lines for all, so its figures differ a little from these; *Test coverage* in the DevOps chapter of the report says what is measured and how to read it.
 
 ## Run the whole system
 
