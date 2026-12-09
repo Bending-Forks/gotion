@@ -100,7 +100,7 @@ export class Adapter {
    * nor the editor yet, and what to call once they show.
    */
   #held: Operation[] = []
-  #shownLater: (() => void)[] = []
+  #done: ((error?: unknown) => void)[] = []
   /**
    * During a change, the content and the text of each block read from the replica, by its key, until an operation of
    * the change may have changed them: the page is read once, then only the blocks the operations touch.
@@ -123,8 +123,9 @@ export class Adapter {
    *   blocks selected move rather than the others, as `moveBlocksUp` and `moveBlocksDown` move them.
    * @param moved the ids of the blocks the editor reports as moved: when moving them or others would keep as many
    *   blocks in place, those are the ones moved.
+   * @param pasted whether the change is a paste, which replaces what was selected also with the same text.
    */
-  edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null = null, moved: ReadonlySet<string> = new Set()): Operation[] {
+  edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null = null, moved: ReadonlySet<string> = new Set(), pasted = false): Operation[] {
     if (this.#receiving) {
       return []
     }
@@ -132,13 +133,13 @@ export class Adapter {
     this.#view = null
     this.#read = new Map()
     try {
-      return this.#edit(document, cursor, before, moved)
+      return this.#edit(document, cursor, before, moved, pasted)
     } finally {
       this.#read = null
     }
   }
 
-  #edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null, moved: ReadonlySet<string>): Operation[] {
+  #edit(document: readonly EditorBlock[], cursor: Cursor | null, before: Selection | null, moved: ReadonlySet<string>, pasted: boolean): Operation[] {
     // BlockNote shows an empty page as one empty paragraph of its own, also when the last block was just removed: the
     // page gets that paragraph only once something is written in it
     if (document.length === 1 && blank(document[0] as EditorBlock) && this.#shownOf(document[0]) === undefined) {
@@ -153,7 +154,7 @@ export class Adapter {
     const rank = (id: string) => (selected.has(id) ? 0 : moved.has(id) ? 1 : 2)
     this.#place(document, null, editorText, cursor, rank)
     for (const block of flatten(document)) {
-      this.#write(block, cursor, replaced)
+      this.#write(block, cursor, replaced, pasted)
     }
     this.#delete(new Set(flatten(document).map((block) => this.#key(block))))
     for (const block of flatten(document)) {
@@ -179,24 +180,30 @@ export class Adapter {
    * shows; the start of a selection goes first right before the nearest selected character that still shows.
    *
    * While the user composes text with an input method, the operations wait, applied to neither, and go with the first
-   * call after the composition ends, which `track` makes. `shown` is called once the editor shows them.
+   * call after the composition ends, which `track` makes. `done` is called once the editor shows them, or with the
+   * error the replica threw applying them, which by default is thrown.
    */
-  receive(editor: Editor, operations: readonly Operation[], shown: () => void = () => {}): void {
+  receive(editor: Editor, operations: readonly Operation[], done: (error?: unknown) => void = rethrow): void {
     this.#held.push(...operations)
-    this.#shownLater.push(shown)
+    this.#done.push(done)
     // A step in the text an input method is composing would end the composition or make it write its text twice
     if (editor.prosemirrorView?.composing === true) {
       return
     }
     const held = this.#held.splice(0)
-    const callbacks = this.#shownLater.splice(0)
-    this.#update(editor, () => {
-      for (const operation of held) {
-        this.#replica.apply(operation)
-      }
-    })
+    const callbacks = this.#done.splice(0)
+    let error: unknown
+    try {
+      this.#update(editor, () => {
+        for (const operation of held) {
+          this.#replica.apply(operation)
+        }
+      })
+    } catch (thrown) {
+      error = thrown
+    }
     for (const callback of callbacks) {
-      callback()
+      callback(error)
     }
   }
 
@@ -525,11 +532,21 @@ export class Adapter {
       rest = joined === undefined ? [] : textOfShown(joined)
     }
     const kept = host === undefined ? undefined : present.get(idKey(host.block))
-    if (host === undefined || joined === undefined || kept === undefined || present.has(idKey(joined.block)) || host.content.type === 'pageBlock' || joined.content.type === 'pageBlock') {
+    if (host === undefined || joined === undefined || kept === undefined || host.content.type === 'pageBlock' || joined.content.type === 'pageBlock') {
       return
     }
     const atCursor = blocks.find((block) => block.id === cursor?.block)
-    if (from !== to && atCursor !== undefined && cursor !== null && this.#shownOf(atCursor) === undefined && equal((editorText.get(atCursor.id) ?? []).slice(cursor.offset), rest)) {
+    const endsWithRest = from !== to && atCursor !== undefined && cursor !== null && this.#shownOf(atCursor) === undefined && equal((editorText.get(atCursor.id) ?? []).slice(cursor.offset), rest)
+    const left = present.get(idKey(joined.block))
+    if (left !== undefined) {
+      // BlockNote keeps the block the selection ended in, empty, for the blocks nested in it: the new block that ends
+      // with the rest of its text is its second part
+      if (endsWithRest && (editorText.get(left.id) ?? []).length === 0) {
+        this.#made.set(atCursor.id, idKey(this.#divide(joined, before.to.offset, contentOf(atCursor))))
+      }
+      return
+    }
+    if (endsWithRest) {
       this.#made.set(atCursor.id, idKey(joined.block))
       return
     }
@@ -702,9 +719,10 @@ export class Adapter {
 
   /**
    * Updates the content of the block of `block` and edits its text, if they differ from those of the editor.
-   * `replaced` are the characters selected before the change, which it deletes all if it replaced them with other text.
+   * `replaced` are the characters selected before the change, which it deletes all if it replaced them with other text,
+   * or with any text if `pasted`.
    */
-  #write(block: EditorBlock, cursor: Cursor | null, replaced: ReadonlySet<string>): void {
+  #write(block: EditorBlock, cursor: Cursor | null, replaced: ReadonlySet<string>, pasted: boolean): void {
     const shown = this.#shownOf(block)
     if (shown === undefined) {
       return
@@ -716,7 +734,7 @@ export class Adapter {
     const before = characters(shown.elements)
     const text = before.map((character) => character.character)
     const change =
-      replacement(text, textOf(block), before.map((character) => replaced.has(idKey(character.id)))) ??
+      replacement(text, textOf(block), before.map((character) => replaced.has(idKey(character.id))), pasted) ??
       diff(text, textOf(block), cursor?.block === block.id ? cursor.offset : null)
     // An operation longer than a Submit edit Editing reads, as for a long paste or one over a long selection, goes in
     // several: a deletion with part of the ranges each, an insertion with part of the text each, right after the last
@@ -961,15 +979,17 @@ export function track(editor: Editor, adapter: Adapter, submit: (operations: Ope
   // A composition does not always end with compositionend: a key pressed outside it ends it, and Android drops one after
   // 5 s of inactivity, so the operations that wait are checked on a timer, which runs after ProseMirror reads what the
   // input method wrote last
-  const composed = setInterval(() => adapter.waiting && adapter.receive(editor, []), 50)
+  const composed = setInterval(() => adapter.waiting && adapter.receive(editor, [], () => {}), 50)
   let before: Selection | null = null
+  let pasted = false
   // Called while the editor still shows what it showed before the change
-  const remember = editor.onBeforeChange(() => {
+  const remember = editor.onBeforeChange(({ tr }) => {
     before = selectionOf(editor)
+    pasted = tr.getMeta('uiEvent') === 'paste'
   })
   const stop = editor.onChange((editor, { getChanges }) => {
     const moved = new Set(getChanges().flatMap((change) => (change.type === 'move' ? [change.block.id] : [])))
-    const operations = adapter.edit(editor.document, cursorOf(editor), before, moved)
+    const operations = adapter.edit(editor.document, cursorOf(editor), before, moved, pasted)
     if (operations.length > 0) {
       submit(operations)
     }
@@ -1530,19 +1550,24 @@ function diff(
   return { deleted, inserted }
 }
 
+/** Throws `error`, if there is one. */
+function rethrow(error?: unknown): void {
+  if (error !== undefined) {
+    throw error
+  }
+}
+
 /** The indexes of the characters of a text deleted, and the runs of characters inserted, each right after the character at `after`. */
 type TextChange = { readonly deleted: readonly number[]; readonly inserted: readonly { readonly after: number; readonly text: readonly string[] }[] }
 
 /**
- * When `after` is `before` with the run of characters `selected` replaced by other text, the change that deletes the
- * whole run and inserts that text in its place, as `diff` gives it: text pasted or typed over a selection keeps none of
- * the characters selected, even one equal to a character it brings, whose deletion by someone else would take it away.
+ * When `after` is `before` with the run of characters `selected` replaced by other text, or by any text if `pasted`,
+ * the change that deletes the whole run and inserts that text in its place, as `diff` gives it: text pasted or typed
+ * over a selection keeps none of the characters selected, even one equal to a character it brings, whose deletion by
+ * someone else would take it away. Text equal to the selection that no paste brought is no change of the text, as when
+ * a style is put on it.
  */
-function replacement(
-  before: readonly string[],
-  after: readonly string[],
-  selected: readonly boolean[],
-): TextChange | null {
+function replacement(before: readonly string[], after: readonly string[], selected: readonly boolean[], pasted: boolean): TextChange | null {
   const start = selected.indexOf(true)
   const next = selected.indexOf(false, start)
   const end = next < 0 ? before.length : next
@@ -1551,7 +1576,7 @@ function replacement(
     return null
   }
   const text = after.slice(start, after.length - rest)
-  if (equal(text, before.slice(start, end))) {
+  if (!pasted && equal(text, before.slice(start, end))) {
     return null
   }
   return { deleted: Array.from({ length: end - start }, (_, index) => start + index), inserted: text.length === 0 ? [] : [{ after: start - 1, text }] }

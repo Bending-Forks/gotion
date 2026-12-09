@@ -621,7 +621,7 @@ test('the operation of another collaborator that the view shows later, as after 
   last().open()
   wait(50)
   last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
-  let show = () => {}
+  let show: () => void = () => {}
   session.attach({ receive: (_, shown) => (show = shown), withdraw: () => {} })
   measures.length = 0
   last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
@@ -630,6 +630,17 @@ test('the operation of another collaborator that the view shows later, as after 
   wait(200)
   show()
   expect(measures).toEqual([['remoteRender', 250]])
+})
+
+test('an operation of another collaborator that the view fails to apply later ends the session, to reload', () => {
+  const session = joined()
+  let done: (error?: unknown) => void = () => {}
+  session.attach({ receive: (_, then) => (done = then), withdraw: () => {} })
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+  expect(session.state.status).toBe('joined')
+
+  done(new Error('not in the sequence'))
+  expect(session.state).toMatchObject({ status: 'ended', end: 'malformed' })
 })
 
 test('nothing is measured for the operations that came while no view was attached, or for those taken back', () => {

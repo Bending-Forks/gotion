@@ -1560,3 +1560,63 @@ test('text pasted or dropped without the blocks around it takes line feeds for i
   e.made()
   expect(texts(e.editor.document)).toEqual(['ab', 'cx\nyd'])
 })
+
+test('a paste of a nested list in a block with nested blocks divides it, and the blocks nested in it stay under a block of their own', () => {
+  const p = page('Hello world', 'child')
+  const w = p.writer
+  w.move(p.block('child'), { parent: p.block('Hello world'), key: 'a0' })
+  const e = open(w, true)
+  w.type(p.char('Hello world', 7), 'X')
+  e.cursor(p.block('Hello world'), 6)
+  e.paste({ 'text/html': '<ul><li>A<ul><li>B</li></ul></li></ul>' })
+
+  e.made()
+  e.receive()
+  expect(texts(e.replica.blocks())).toEqual(['Hello A', ['BwoXrld'], '', ['child']])
+  expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+})
+
+test('a paste of several blocks over a selection that ends in a block with nested blocks divides that block, which stays for them', () => {
+  const p = page('ABC', 'DEF', 'IJKL', 'xyz')
+  const w = p.writer
+  w.move(p.block('IJKL'), { parent: p.block('DEF'), key: 'a0' })
+  w.move(p.block('xyz'), { parent: p.block('IJKL'), key: 'a0' })
+  const e = open(w, true)
+  w.type(p.char('IJKL', 2), '!')
+  e.select(p.block('ABC'), 1, p.block('IJKL'), 1)
+  e.paste({ 'text/html': '<p>1</p><p>3</p>' })
+
+  e.made()
+  e.receive()
+  expect(texts(e.replica.blocks())).toEqual(['A1', '3JK!L', ['', ['xyz']]])
+  expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+})
+
+test('a styled paste over the same text replaces its characters, so it stays when someone deletes one of them meanwhile', () => {
+  const p = page('abc')
+  const w = p.writer
+  const e = open(w, true)
+  w.erase(p.char('abc', 1))
+  e.cursor(p.block('abc'), 1, 2)
+  e.paste({ 'text/html': '<strong>b</strong>' })
+
+  e.made()
+  e.receive()
+  expect(texts(w.replica.blocks())).toEqual(['abc'])
+  expect(styled(w.replica.blocks())).toEqual(styled(e.replica.blocks()))
+})
+
+test('a remote operation the replica cannot apply after a composition is reported to who gave it', async () => {
+  const p = page('Hello world')
+  const w = p.writer
+  const e = open(w, true)
+  e.cursor(p.block('Hello world'), 6)
+  const composition = e.compose()
+  composition.write('に')
+  const shown = vi.fn()
+  e.adapter.receive(e.editor, [{ type: 'insertText', version, id: { replica: 9, counter: 1 }, at: { parent: { replica: 8, counter: 1 }, side: 'right' }, text: 'x' }], shown)
+  await composition.end()
+
+  expect(shown).toHaveBeenCalledWith(expect.any(Error))
+})
+

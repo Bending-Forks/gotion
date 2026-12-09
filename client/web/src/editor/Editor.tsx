@@ -74,7 +74,7 @@ export function Editor({ editable, session }: { editable: boolean; session: Sess
   const frame = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const adapter = new Adapter(replica, number)
-    const attached = attach({ receive: (operations, shown) => adapter.receive(editor, operations, shown), withdraw: (operations) => adapter.withdraw(editor, operations) })
+    const attached = attach({ receive: (operations, done) => adapter.receive(editor, operations, done), withdraw: (operations) => adapter.withdraw(editor, operations) })
     const timed = timedInput(frame.current!, attached.submit)
     const stop = track(editor, adapter, timed.submit)
     return () => {

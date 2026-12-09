@@ -67,11 +67,11 @@ export type SessionState = {
 
 /**
  * What shows the page, the adapter of the editor: it applies to the replica, then shows, the operations of the others,
- * calling `shown` once it shows them, which may be later, as after the composition of an input method; and takes back
- * those of the user Editing refused.
+ * calling `done` once it shows them, which may be later, as after the composition of an input method, or with the
+ * error the replica threw applying them; and takes back those of the user Editing refused.
  */
 export type View = {
-  receive(operations: readonly Operation[], shown: () => void): void
+  receive(operations: readonly Operation[], done: (error?: unknown) => void): void
   withdraw(operations: readonly Operation[]): void
 }
 
@@ -389,8 +389,11 @@ export class Session {
           const arrivedAt = this.#arrivedAt
           const roundTrip = message.seq > this.#catchUp ? this.#roundTrip : undefined
           const view = this.#view
-          view.receive([operation], () => {
-            if (roundTrip !== undefined) {
+          view.receive([operation], (error) => {
+            if (error !== undefined) {
+              // Applied later, out of the handler of the message
+              this.#end('malformed')
+            } else if (roundTrip !== undefined) {
               this.#rendered(() => this.#view === view && this.#measured('remoteRender', arrivedAt, roundTrip))
             }
           })
