@@ -1479,11 +1479,13 @@ test('a paste over a selection replaces every character selected, so what it pas
   }
 })
 
+// A paste of a million bytes takes seconds in jsdom, more than the timeout of a test
 test('a paste whose insertion Editing would not read in one Submit edit goes in several, each right after the last character of the one before', () => {
   const p = page('ab')
   const w = p.writer
   const e = open(w, true)
-  const long = 'é'.repeat(MAX_MESSAGE_BYTES / 2)
+  // Four bytes each, so few characters pass the limit
+  const long = '\u{1F600}'.repeat(MAX_MESSAGE_BYTES / 4)
   e.cursor(p.block('ab'), 1)
   e.editor.pasteText(long)
 
@@ -1497,7 +1499,7 @@ test('a paste whose insertion Editing would not read in one Submit edit goes in 
     }
   })
   expect(texts(w.replica.blocks())).toEqual([`a${long}b`])
-})
+}, 20_000)
 
 test('the operations of others that come during the composition of an input method wait for its end, however it ends, so it goes on in its text node', async () => {
   for (const by of ['compositionend', 'keydown'] as const) {
@@ -1526,6 +1528,7 @@ test('the operations of others that come during the composition of an input meth
   }
 })
 
+// A paste of a million bytes takes seconds in jsdom, more than the timeout of a test
 test('a paste over a selection whose deletion Editing would not read in one Submit edit deletes it in several', () => {
   const p = page('x'.repeat(60_001))
   const w = p.writer
@@ -1541,7 +1544,7 @@ test('a paste over a selection whose deletion Editing would not read in one Subm
     expect(new TextEncoder().encode(encodeClientMessage({ type: 'submitEdit', operation })).length).toBeLessThanOrEqual(MAX_MESSAGE_BYTES)
   }
   expect(texts(w.replica.blocks())).toEqual(['y'])
-})
+}, 20_000)
 
 test('text pasted or dropped without the blocks around it takes line feeds for its separators, which hold in any block it goes into', () => {
   const p = page('ab', 'cd')
