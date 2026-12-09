@@ -125,19 +125,18 @@ test('a client whose Editing stops while operations wait for their ack joins aga
 });
 
 test('a client that joins a session already under way converges with the others, also once it takes back its refused deletion of text deleted before it joined', async () => {
-  fakes.ports.snapshotEvery = 3;
+  fakes.ports.snapshotEvery = 4;
   const alice = await client(ALICE);
   alice.block();
   alice.type('Hello');
   alice.type(' world');
-  await until('the page is in a snapshot', () => fakes.stored.get(PAGE)?.seq === 3);
   const author = alice.session.state.page!.number;
   // "o w", typed with the counters 6 to 8
   alice.erase({ replica: author, counter: 6, length: 3 });
-  await until('the deletion is in the log', () => fakes.entries.length === 4);
+  await until('the deletion is in the snapshot', () => fakes.stored.get(PAGE)?.seq === 4);
 
   const late = await client(VIEWER);
-  assert.equal(fakes.reads.at(-1), 3, 'the join starts from the snapshot');
+  assert.equal(fakes.reads.at(-1), 4, 'the join reads only the snapshot, deletion included');
   assert.deepEqual(late.text(), ['Hellorld']);
   // "llo wo", over the characters Alice deleted: Editing refuses it, since a Viewer may not change the content
   late.erase({ replica: author, counter: 4, length: 6 });

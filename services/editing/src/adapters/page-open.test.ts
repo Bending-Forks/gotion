@@ -21,6 +21,8 @@ const BLOCKS = 500;
 const RUNS = 20;
 // From opening the page to the page accepting input, at the 95th percentile; the rendering of the editor comes on top.
 const BOUND_MS = 1500;
+// How long one open may take before the test gives it up
+const DEADLINE_MS = 10_000;
 
 /** A page of `BLOCKS` blocks of text, each with a line of about a hundred characters, made as a client makes it. */
 function longPage(): Operation[] {
@@ -67,11 +69,17 @@ describe('the open of a page of 500 blocks', { skip: !server && 'TEST_DATABASE_U
       const session = new Session(`ws://127.0.0.1:${(app.server.address() as { port: number }).port}/v1/pages/${PAGE}/session`, {
         connect: (url) => new WebSocket(url, { headers: { 'x-user-id': ALICE } } as unknown as string[]),
       });
-      await new Promise<void>((resolve) => session.subscribe(() => session.state.status === 'joined' && resolve()));
-      times.push(performance.now() - start);
-      assert.equal(session.state.page!.replica.blocks().length, BLOCKS);
-      session.leave();
-      await app.close();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const late = setTimeout(() => reject(new Error(`the page did not open within ${DEADLINE_MS} ms`)), DEADLINE_MS);
+          session.subscribe(() => session.state.status === 'joined' && (clearTimeout(late), resolve()));
+        });
+        times.push(performance.now() - start);
+        assert.equal(session.state.page!.replica.blocks().length, BLOCKS);
+      } finally {
+        session.leave();
+        await app.close();
+      }
     }
 
     times.sort((a, b) => a - b);
