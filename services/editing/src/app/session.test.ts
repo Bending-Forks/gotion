@@ -62,6 +62,25 @@ describe('Join session', () => {
     assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(9, 1)] }]);
   });
 
+  test('a first join gets the operations of the last snapshot, compacted, then those of the log after it, each deletion with the characters it deleted', async () => {
+    const { ports, sessions, reads, stored } = memoryPorts();
+    ports.snapshotEvery = 3;
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const deletion: Operation = { type: 'deleteText', version: 2, id: { replica: 1, counter: 4 }, ranges: [{ replica: 1, counter: 2, length: 1 }] };
+    for (const operation of [block(1, 1), text(1, 2, { replica: 1, counter: 1 }, 'a'), text(1, 3, { replica: 1, counter: 2 }, 'b'), deletion]) {
+      await alice.participant.submit(operation);
+    }
+    await settled();
+    assert.equal(stored.get(PAGE)?.seq, 3);
+
+    reads.length = 0;
+    const bob = await joined(session, BOB);
+
+    assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 4, snapshot: [block(1, 1), text(1, 2, { replica: 1, counter: 1 }, 'ab'), deletion] }]);
+    assert.deepEqual(reads, [3], 'the join reads the log after the snapshot');
+  });
+
   test('replays the log once, when the first join opens the page, and tells how long it took', async () => {
     const { sessions, entries, replays } = memoryPorts();
     entries.push({ seq: 1, operation: block(9, 1) });
@@ -1319,7 +1338,7 @@ describe('Snapshots and the replay at start', () => {
     reads.length = 0;
     await joined(session, BOB);
 
-    assert.deepEqual(reads, [2, 0], 'the page left the memory, and its replay starts after the snapshot');
+    assert.deepEqual(reads, [2, 2], 'the page left the memory: its replay and the join start after the snapshot');
   });
 
   test('a page nobody has open any more goes into its snapshot and leaves the memory: the next join replays only the log after it', async () => {
@@ -1335,7 +1354,7 @@ describe('Snapshots and the replay at start', () => {
     const bob = await joined(session, BOB);
 
     assert.equal(replays.length, 2);
-    assert.deepEqual(reads, [1, 0], 'the replay reads the log after the snapshot, the join the whole log');
+    assert.deepEqual(reads, [1, 1], 'the replay and the join read the log after the snapshot');
     assert.deepEqual(bob.messages, [{ type: 'joined', replica: 2, seq: 1, snapshot: [block(1, 1)] }]);
   });
 
@@ -1366,7 +1385,7 @@ describe('Snapshots and the replay at start', () => {
     reads.length = 0;
     await joined(session, BOB);
 
-    assert.deepEqual(reads, [1, 0], 'the page left the memory, and its replay starts after the snapshot');
+    assert.deepEqual(reads, [1, 1], 'the page left the memory: its replay and the join start after the snapshot');
   });
 
   test('the replay at start takes only the pages of this instance, those whose FNV-1a hash modulo the number of instances is its ordinal', async () => {
@@ -1448,7 +1467,7 @@ describe('Snapshots and the replay at start', () => {
     assert.equal(stored.get(PAGE)?.seq, 1);
     reads.length = 0;
     await joined(session, VIEWER);
-    assert.deepEqual(reads, [0], 'the page stays in memory while Bob has it open: the join reads the log, with no replay');
+    assert.deepEqual(reads, [1], 'the page stays in memory while Bob has it open: the join reads the log after the snapshot, with no replay');
   });
 
   test('the operations a deletion of sub-pages held out of the snapshot go into it once the deletion ends, while the page stays open', async (t) => {
@@ -1493,7 +1512,7 @@ describe('Snapshots and the replay at start', () => {
     reads.length = 0;
     await joined(session, BOB);
 
-    assert.deepEqual(reads, [1, 0], 'the page left the memory, and its replay starts after the snapshot');
+    assert.deepEqual(reads, [1, 1], 'the page left the memory: its replay and the join start after the snapshot');
   });
 
   test('a page whose snapshot was being written as it left memory leaves it once the operations of a collaborator who came and went meanwhile are in the snapshot too', async () => {
@@ -1517,7 +1536,7 @@ describe('Snapshots and the replay at start', () => {
     reads.length = 0;
     await joined(session, VIEWER);
 
-    assert.deepEqual(reads, [2, 0], 'the page left the memory, and its replay starts after the snapshot');
+    assert.deepEqual(reads, [2, 2], 'the page left the memory: its replay and the join start after the snapshot');
   });
 
   test('the replay at start goes on when a page cannot be read, and leaves that page to its next join', async () => {

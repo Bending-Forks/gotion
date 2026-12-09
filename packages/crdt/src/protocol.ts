@@ -247,10 +247,11 @@ export type ClientMessage = JoinSession | LeaveSession | SubmitEdit | Ping;
 export const MAX_MESSAGE_BYTES = 1024 * 1024;
 
 /**
- * The state of a page that a replica starts from. For now it is the operations accepted up to the
- * `seq` of {@link SessionJoined}, in the order of the log. A long page needs the state of the
- * sequence and of the tree instead, for the page open of QA-03; those parts of the CRDT will
- * replace it.
+ * The state of a page that a replica starts from: operations that rebuild the page as the session
+ * log left it at the `seq` of {@link SessionJoined}, each after those it builds on, with the
+ * insertions of text that one replica typed in a row joined into one. Every deletion comes with the
+ * characters it deleted, so a replica that takes back a refused deletion of its own keeps deleted
+ * what another deletion deleted too.
  */
 export type Snapshot = { readonly operations: readonly Operation[] };
 

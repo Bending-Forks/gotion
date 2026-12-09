@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { idKey, type Id, type Operation } from '@gotion/crdt';
+import { idKey, type Id, type IdRange, type Operation } from '@gotion/crdt';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Session, type SessionState } from '../../../../client/web/src/session.ts';
-import { ALICE, BOB, memoryPorts, PAGE } from '../app/session-fixture.ts';
+import { ALICE, BOB, memoryPorts, PAGE, VIEWER } from '../app/session-fixture.ts';
 import { proxy } from './proxy-fixture.ts';
 import { registerSessions } from './websocket.ts';
 
@@ -83,6 +83,8 @@ async function client(user: string, at = base, inFlight?: number) {
       const after = first!.elements.at(-1)?.id ?? first!.block;
       return make((id) => ({ type: 'insertText', version: 2, id, at: replica().positionAfter(after), text }));
     },
+    /** Deletes the characters of `ranges`, which may hold characters deleted already. */
+    erase: (...ranges: IdRange[]) => make((id) => ({ type: 'deleteText', version: 2, id, ranges })),
     /** Attaches the view again, after the page started again. */
     reattach: () => (handle = attach()),
   };
@@ -120,6 +122,31 @@ test('a client whose Editing stops while operations wait for their ack joins aga
   await until('Alice sees what Bob typed', () => alice.text()[0] === 'Hello world!');
   assert.deepEqual(bob.text(), ['Hello world!']);
   inTheLog(alice.made, bob.made);
+});
+
+test('a client that joins a session already under way converges with the others, also once it takes back its refused deletion of text deleted before it joined', async () => {
+  fakes.ports.snapshotEvery = 3;
+  const alice = await client(ALICE);
+  alice.block();
+  alice.type('Hello');
+  alice.type(' world');
+  await until('the page is in a snapshot', () => fakes.stored.get(PAGE)?.seq === 3);
+  const author = alice.session.state.page!.number;
+  // "o w", typed with the counters 6 to 8
+  alice.erase({ replica: author, counter: 6, length: 3 });
+  await until('the deletion is in the log', () => fakes.entries.length === 4);
+
+  const late = await client(VIEWER);
+  assert.equal(fakes.reads.at(-1), 3, 'the join starts from the snapshot');
+  assert.deepEqual(late.text(), ['Hellorld']);
+  // "llo wo", over the characters Alice deleted: Editing refuses it, since a Viewer may not change the content
+  late.erase({ replica: author, counter: 4, length: 6 });
+  assert.deepEqual(late.text(), ['Herld']);
+  await until('the late client takes its deletion back', () => late.text()[0] === 'Hellorld');
+
+  alice.type('!');
+  await until('the late client sees what Alice typed', () => late.text()[0] === 'Hellorld!');
+  assert.deepEqual(alice.text(), late.text());
 });
 
 test('a client behind a connection that goes silent notices within its deadline, stays read-only, and joins again once the network is back, converging with what it missed', async () => {

@@ -5,7 +5,7 @@ import { buildsOn, sameOperation, type RealTimeEditingSession } from '../domain/
 import { RolesUnavailableError, type Access, type AccessLookupService, type UserId } from './access.ts';
 import type { PageRepository } from './page-repository.ts';
 import type { PagePublisher } from './root-page.ts';
-import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog, type SnapshotStore } from './session-log.ts';
+import { LogExtendedError, PageLog, SubPageTakenError, type Collaborators, type LoggedOperation, type SessionLog, type Snapshot, type SnapshotStore } from './session-log.ts';
 import { createSubPage, deleteSubPage } from './sub-page.ts';
 import { checkNewSubPage } from './submit-edit.ts';
 
@@ -26,7 +26,8 @@ export interface Connection {
   readonly open: boolean;
   /**
    * Join session succeeded: the number of the replica and the last `seq` of the page, with the
-   * operations up to it on a first join (`snapshot`), or those after the `seq` of a rejoin, which
+   * operations that rebuild the page up to it on a first join (`snapshot`), those of the last
+   * snapshot of the page then those of the log after it, or those after the `seq` of a rejoin, which
    * the replica missed and gets as relays (`missed`).
    */
   joined(replica: ReplicaId, seq: Seq, snapshot: readonly Operation[] | undefined, missed: readonly LoggedOperation[]): void;
@@ -444,12 +445,15 @@ export class EditingSessions {
     };
     let resumed: boolean;
     let replica: ReplicaId;
+    let snapshot: Snapshot | undefined;
     let logged: LoggedOperation[];
     try {
       resumed = rejoin !== undefined && rejoin.seq <= seq && (await this.#ports.replicas.userOf(page, rejoin.replica)) === user;
-      logged = await this.#ports.log.after(page, resumed ? rejoin!.seq : 0);
-      // The log goes past the seq of this instance: another instance has extended it, so this session is stale.
-      if ((logged.at(-1)?.seq ?? 0) > seq) throw new LogExtendedError(page, seq + 1);
+      // A first join starts from the last snapshot, whose operations keep each deletion with what it deleted, as the log does.
+      snapshot = resumed ? undefined : ((await this.#ports.snapshots.last(page)) ?? { seq: 0, operations: [] });
+      logged = await this.#ports.log.after(page, resumed ? rejoin!.seq : snapshot!.seq);
+      // The snapshot or the log goes past the seq of this instance: another instance has extended the log, so this session is stale.
+      if (Math.max(snapshot?.seq ?? 0, logged.at(-1)?.seq ?? 0) > seq) throw new LogExtendedError(page, seq + 1);
       // No new number for a join that ends here; one already being given can still outlive the deletion of the page.
       if (over()) return undefined;
       replica = resumed ? rejoin!.replica : await this.#ports.replicas.add(page, user);
@@ -465,7 +469,7 @@ export class EditingSessions {
     open.connections.set(replica, connection);
     open.session.join(replica, user);
     // A first join gets the operations as its snapshot, a resumed one as relays.
-    connection.joined(replica, seq, resumed ? undefined : logged.map((entry) => entry.operation), resumed ? logged : []);
+    connection.joined(replica, seq, snapshot && [...snapshot.operations, ...logged.map((entry) => entry.operation)], resumed ? logged : []);
     this.#present(open, present, connection);
     return this.#participant(open, connection, replica, user);
   }
