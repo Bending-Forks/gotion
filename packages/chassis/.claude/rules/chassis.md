@@ -1,7 +1,7 @@
 # Go chassis
 
 - The integration tests need a PostgreSQL in `TEST_DATABASE_URL` and a Kafka in `TEST_KAFKA_BROKERS` (README, *Development environment*), and each is skipped without the one it needs; `internal/chassistest` gives each test its own database and topic. `postgres/postgrestest` gives the integration test of a service its own database, with the migrations of the service applied, and `contracttest` runs its contract tests.
-- One package per concern (`server`, `health`, `metrics`, `config`, `logging`, `postgres`, `event`, `consumer`, `outbox`, `queryclient`, `token`, `contracttest`); a service imports only the ones it needs, and each package has its own tests.
+- One package per concern (`server`, `health`, `metrics`, `config`, `logging`, `postgres`, `event`, `consumer`, `outbox`, `queryclient`, `token`, `contracttest`); a service imports only the ones it needs, and each package has its own tests. `scripts/coverage.sh` leaves out of the coverage the packages whose name ends in `test` (`contracttest`, `internal/chassistest`, `postgres/postgrestest`), so a new package that only tests use takes such a name.
 - It never imports a service and holds no rule of any bounded context.
 - It is a thin chassis assembled from the libraries ADR-07 chose, one per concern, not a framework and not written from scratch: the table of *Go services and API gateway* in `docs/implementation.md` lists them, and each `doc.go` names its library.
 - Only the glue is ours: the wiring of each library, the task that deletes the old rows of the outbox and the metrics of the pending ones, the deduplication on the identifier of the envelope. Don't hand-write what a chosen library covers, and don't replace one, without a new decision.
