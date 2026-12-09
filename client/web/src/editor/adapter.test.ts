@@ -1562,18 +1562,35 @@ test('text pasted or dropped without the blocks around it takes line feeds for i
 })
 
 test('a paste of a nested list in a block with nested blocks divides it, and the blocks nested in it stay under a block of their own', () => {
-  const p = page('Hello world', 'child')
-  const w = p.writer
-  w.move(p.block('child'), { parent: p.block('Hello world'), key: 'a0' })
-  const e = open(w, true)
-  w.type(p.char('Hello world', 7), 'X')
-  e.cursor(p.block('Hello world'), 6)
-  e.paste({ 'text/html': '<ul><li>A<ul><li>B</li></ul></li></ul>' })
+  const cases = [
+    ['<ul><li>A<ul><li>B</li></ul></li></ul>', ['Hello A', ['BwoXrld'], '', ['child']]],
+    // BlockNote gives the id of the block to both of its parts
+    ['<p>A</p><ul><li>B<ul><li>C</li></ul></li></ul>', ['Hello A', 'B', ['CwoXrld'], '', ['child']]],
+  ] as const
+  for (const [html, result] of cases) {
+    const p = page('Hello world', 'child')
+    const w = p.writer
+    w.move(p.block('child'), { parent: p.block('Hello world'), key: 'a0' })
+    const e = open(w, true)
+    w.type(p.char('Hello world', 7), 'X')
+    e.cursor(p.block('Hello world'), 6)
+    e.paste({ 'text/html': html })
+
+    e.made()
+    e.receive()
+    expect(texts(e.replica.blocks())).toEqual(result)
+    expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+  }
+})
+
+test('plain text pasted with control characters shows each as U+FFFD, before the parser of the editor turns one into a space', () => {
+  const p = page('ab')
+  const e = open(p.writer)
+  e.cursor(p.block('ab'), 1)
+  e.paste({ 'text/plain': 'x\u000Cy\u0001z' })
 
   e.made()
-  e.receive()
-  expect(texts(e.replica.blocks())).toEqual(['Hello A', ['BwoXrld'], '', ['child']])
-  expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+  expect(texts(e.editor.document)).toEqual(['ax\uFFFDy\uFFFDzb'])
 })
 
 test('a paste of several blocks over a selection that ends in a block with nested blocks divides that block, which stays for them', () => {

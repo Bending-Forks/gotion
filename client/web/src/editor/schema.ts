@@ -56,15 +56,44 @@ export const schema = BlockNoteSchema.create({
 /**
  * The extensions every editor of a page needs: a link keeps only a URL the CRDT takes, http or https. BlockNote also
  * links mailto:, tel: and other schemes, and its link toolbar checks none, so the editor drops those links, however
- * they came, rather than show one that no operation could carry. And pasted or dropped text holds no character a text
- * of the CRDT refuses: it shows each as the adapter reads it, so the editor shows what the replica does.
+ * they came, rather than show one that no operation could carry. Pasted or dropped text holds no character a text
+ * of the CRDT refuses: it shows each as the adapter reads it, so the editor shows what the replica does. A control
+ * character is replaced already in the HTML, which ProseMirror parses turning some into spaces, and which BlockNote
+ * makes of plain text too, read as Markdown. And no two blocks have the same id, which the adapter reads as one block:
+ * BlockNote gives a block divided by a paste of nested blocks its id on both parts, and the later one takes a new id.
  */
 export const extensions = [
   createExtension({
     key: 'pastedText',
     prosemirrorPlugins: [
       new Plugin({
-        props: { transformPasted: (slice) => new Slice(clean(slice.content, null), slice.openStart, slice.openEnd) },
+        props: {
+          transformPastedHTML: (html) => html.replace(/(?![\t\n\r])[\p{Cc}\p{Cs}]/gu, '\uFFFD'),
+          transformPasted: (slice) => new Slice(clean(slice.content, null), slice.openStart, slice.openEnd),
+        },
+      }),
+    ],
+  }),
+  createExtension({
+    key: 'blockIds',
+    prosemirrorPlugins: [
+      new Plugin({
+        appendTransaction: (transactions, _, state) => {
+          if (!transactions.some((transaction) => transaction.docChanged)) {
+            return null
+          }
+          const tr = state.tr
+          const seen = new Set<unknown>()
+          state.doc.descendants((node, position) => {
+            if (node.type.name === 'blockContainer') {
+              if (seen.has(node.attrs['id'])) {
+                tr.setNodeMarkup(position, undefined, { ...node.attrs, id: `${String(node.attrs['id'])}-${++renumbered}` })
+              }
+              seen.add(node.attrs['id'])
+            }
+          })
+          return tr.docChanged ? tr : null
+        },
       }),
     ],
   }),
@@ -89,6 +118,9 @@ export const extensions = [
     ],
   }),
 ]
+
+/** How many blocks took a new id, which makes each new id unique. */
+let renumbered = 0
 
 /**
  * `fragment`, the content of a node of the type `parent`, with each character a text of the CRDT refuses as the adapter
