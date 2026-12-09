@@ -13,9 +13,7 @@
 
 - Sign-in and registration, the Workspace directory, with the creation of a workspace, and the workspace with its sidebar, pages, settings and members.
 
-- The page tree (`src/pageTree.ts`): the layout of the workspace (`src/routes/Workspace.tsx`) reads it at every page the user opens, and again every second while it has no root page, draws the sidebar from it, gives the pages the id of the root page, and leaves the workspace when the tree answers 404 or the sign-in expired.
-
-- Missing: the title, icon and cover of a page from the page tree in its view (`src/routes/Page.tsx`), where they live only in the view, and in its page block (`src/editor/PageBlock.tsx`), which shows Untitled.
+- The page tree (`src/pageTree.ts`): the layout of the workspace (`src/routes/Workspace.tsx`) reads it at every page the user opens, and again every second while it has no root page, draws the sidebar from it, gives the pages the id of the root page and the tree itself, and leaves the workspace when the tree answers 404 or the sign-in expired. The page view (`src/routes/Page.tsx`) reads its title, icon and cover from the tree and saves changes through Set title, icon, cover, which updates the local copy once Editing answers and drops reads started before that answer; each page block (`src/editor/PageBlock.tsx`) shows the title, icon and cover of its sub-page from the tree, or Untitled when the tree does not hold it.
 
 - Missing: the threads of a page: the client does not call the client API of Discussion yet, so the comments show empty.
 
