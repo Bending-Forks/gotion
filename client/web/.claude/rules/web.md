@@ -13,7 +13,7 @@
 
 - Sign-in and registration, the Workspace directory, with the creation of a workspace, and the workspace with its sidebar, pages, settings and members.
 
-- The page tree (`src/pageTree.ts`): the layout of the workspace (`src/routes/Workspace.tsx`) reads it at every page the user opens, and again every second while it has no root page, draws the sidebar from it and gives the pages the id of the root page.
+- The page tree (`src/pageTree.ts`): the layout of the workspace (`src/routes/Workspace.tsx`) reads it at every page the user opens, and again every second while it has no root page, draws the sidebar from it, gives the pages the id of the root page, and leaves the workspace when the tree answers 404 or the sign-in expired.
 
 - Missing: the title, icon and cover of a page from the page tree in its view (`src/routes/Page.tsx`), where they live only in the view, and in its page block (`src/editor/PageBlock.tsx`), which shows Untitled.
 

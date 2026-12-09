@@ -15,9 +15,10 @@ export const pageBlock = createReactBlockSpec(
   { render: ({ block }) => <PageLink pageId={block.props.subPage} /> },
 )
 
-// shortcut: shows every sub-page as Untitled; show its title and icon (US-05) from the page tree
+// shortcut: shows every sub-page as Untitled; show its title and icon from the page tree
 // Opened before Editing has created the sub-page, or after another collaborator deleted its page block, the sub-page
-// would close its session with 4403, so the link opens it only when the session says it may
+// would close its session with 4403, so the link opens it only when the session says it may; a link opened in another
+// tab skips the check, and that tab leaves the sub-page on its 4403
 function PageLink({ pageId }: { pageId: string }) {
   const { workspaceId } = useParams()
   const opens = useContext(SubPageOpens)

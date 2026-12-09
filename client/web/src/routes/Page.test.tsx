@@ -191,7 +191,7 @@ function openWorkspace(path = '/workspaces/w1') {
     {
       id: 'workspace',
       path: '/workspaces/:workspaceId',
-      loader: () => ({ workspaces: [research, teaching], current: research }),
+      loader: ({ params }) => ({ workspaces: [research, teaching], current: params.workspaceId === 'w2' ? teaching : research }),
       Component: Workspace,
       children: [
         { index: true, Component: Page },
@@ -239,6 +239,8 @@ test('a workspace whose page tree has no root page yet asks again until it has o
     await waitFor(() => expect(requests(fetch)).toEqual(['GET /v1/workspaces/w1/pages']))
     expect(screen.getByRole('status').textContent).toBe('Opening the page…')
     expect(sockets).toHaveLength(0)
+    // What the user would set meanwhile would be lost once the page has its id
+    expect(screen.queryByRole('button', { name: 'Add icon' })).toBeNull()
 
     stubFetch(200, tree)
     await act(async () => vi.advanceTimersByTime(1000))
@@ -250,6 +252,18 @@ test('a workspace whose page tree has no root page yet asks again until it has o
 })
 
 /** Session Joined on a page that holds the page block of `block`. */
+test('a workspace whose page tree Editing no longer shows the user, since they left it, leaves for the first workspace of the directory', async () => {
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) =>
+    path === '/v1/directory'
+      ? Response.json({ workspaces: [teaching] })
+      : Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } }),
+  )
+  vi.stubGlobal('fetch', fetch)
+  openWorkspace()
+  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+  expect(requests(fetch)).toContain('GET /v1/directory')
+})
+
 const withPageBlock = (block: string): ServerMessage => ({
   type: 'sessionJoined',
   replica: 2,

@@ -1,8 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useLocation, useNavigate, useNavigation, useParams } from 'react-router'
 import { MessageSquare } from 'lucide-react'
-import { call } from '../api/client'
-import type { Directory } from '../api/types'
 import { Comments } from '../components/Comments'
 import { PageHeader, type PageMetadata } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
@@ -10,7 +8,7 @@ import { User } from '../components/User'
 import { Editor } from '../editor/Editor'
 import { MeasureSender, navigations } from '../measures'
 import { Session, sessionUrl, type SessionState } from '../session'
-import { useRootPage, useWorkspace } from './Workspace'
+import { leavingFor, useRootPage, useWorkspace } from './Workspace'
 
 // A new view for each page, so that nothing of one page stays in the next; the root page waits for its id from the page tree
 export function Page() {
@@ -59,22 +57,6 @@ function useSession(pageId: string | undefined, writable: boolean): { session: S
     }
   }, [pageId])
   return current
-}
-
-/**
- * Where a user goes when Editing closes the session of a page they may not read: the root page of its workspace if they
- * are still a member, otherwise the first workspace of the directory, which becomes the main one once open, or the
- * directory when there is none.
- */
-export async function leavingFor(workspaceId: string): Promise<string> {
-  try {
-    const { workspaces } = await call<Directory>('GET', '/v1/directory')
-    const open = workspaces.find((w) => w.workspaceId === workspaceId) ?? workspaces[0]
-    return open ? `/workspaces/${open.workspaceId}` : '/'
-  } catch (e) {
-    // The sign-in, when the token expired
-    return e instanceof Response ? (e.headers.get('Location') ?? '/') : '/'
-  }
 }
 
 // shortcut: the title lives only in this view, and there is no thread, since the client reads neither the metadata from the page tree nor the threads from Discussion yet; load them here once it does
@@ -130,7 +112,8 @@ function PageView({ pageId }: { pageId: string | undefined }) {
             <MessageSquare aria-hidden size={16} /> Comments
           </button>
         </header>
-        <PageHeader page={page} onChange={writable ? setPage : undefined} />
+        {/* Read-only while the root page waits for its id, since the view starts again once it has it */}
+        <PageHeader page={page} onChange={writable && pageId !== undefined ? setPage : undefined} />
         {session && state?.page && (
           <Editor key={state.page.number} editable={writable && status === 'joined'} session={{ ...state.page, attach: session.attach, opens: session.opens }} />
         )}
