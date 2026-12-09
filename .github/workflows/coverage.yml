@@ -118,6 +118,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build -w client/web
-      # Without the hash Vite puts in the names of the files, so a file can be followed from one build to the next
+      # Without the hash Vite puts in the names of the files, so a file can be followed from one build to the next. The analyzer is no
+      # dependency of the repository, since only this job runs it: npx installs the release named here, which Renovate keeps up to date
       - if: env.CODECOV_TOKEN != ''
-        run: npx --no bundle-analyzer client/web/dist --bundle-name=web --normalize-assets-pattern='[name]-[hash].js' --upload-token="$CODECOV_TOKEN"
+        run: npx --yes @codecov/bundle-analyzer@2.0.1 client/web/dist --bundle-name=web --normalize-assets-pattern='[name]-[hash].js' --upload-token="$CODECOV_TOKEN"

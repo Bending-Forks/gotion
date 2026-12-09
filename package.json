@@ -27,8 +27,5 @@
   },
   "engines": {
     "node": "^24.15.0"
-  },
-  "optionalDependencies": {
-    "@codecov/bundle-analyzer": "2.0.1"
   }
 }

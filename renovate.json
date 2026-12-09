@@ -21,6 +21,13 @@
       "managerFilePatterns": ["/^scripts/coverage\\.sh$/"],
       "matchStrings": ["go run (?<depName>gotest\\.tools/gotestsum)@(?<currentValue>v[\\d.]+)"],
       "datasourceTemplate": "go"
+    },
+    {
+      "description": "The release of the bundle analyzer of Codecov that coverage.yml runs with npx",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/coverage\\.yml$/"],
+      "matchStrings": ["npx --yes (?<depName>@codecov/bundle-analyzer)@(?<currentValue>[\\d.]+)"],
+      "datasourceTemplate": "npm"
     }
   ],
   "packageRules": [
