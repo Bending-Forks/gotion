@@ -231,6 +231,26 @@ export class Session {
   }
 
   /**
+   * Whether the sub-page `subPage` can be opened from its page block: only while the replica, with every operation it
+   * missed applied, shows the page block, and once Editing acknowledged a page block of the user, since Editing creates
+   * the sub-page before the ack. Opened earlier, Join session may not find it, and closes with 4403.
+   */
+  readonly opens = (subPage: string): boolean => {
+    const replica = this.#state.page?.replica
+    if (this.#state.status !== 'joined' || replica === undefined || this.#seq < this.#catchUp || this.#waiting.length > 0) {
+      return false
+    }
+    const holds = (operation: Operation) => operation.type === 'insertBlock' && operation.content.type === 'pageBlock' && operation.content.subPage === subPage
+    if (this.#pending.some(holds)) {
+      return false
+    }
+    return replica.present().some((block) => {
+      const { content } = replica.block(block)
+      return content.type === 'pageBlock' && content.subPage === subPage
+    })
+  }
+
+  /**
    * Leaves the session: the operations still waiting for their turn go as the acks come, then Leave session, and Editing
    * closes the connection once they all have their ack. The session ends at once; if the connection fails meanwhile, it
    * is not joined again, and what has no ack is lost.

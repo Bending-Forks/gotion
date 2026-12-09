@@ -13,9 +13,9 @@
 
 - Sign-in and registration, the Workspace directory, with the creation of a workspace, and the workspace with its sidebar, pages, settings and members.
 
-- Missing: the page tree in the sidebar.
+- The page tree (`src/pageTree.ts`): the layout of the workspace (`src/routes/Workspace.tsx`) reads it at every page the user opens, and again every second while it has no root page, draws the sidebar from it and gives the pages the id of the root page.
 
-- Missing: the title, icon and cover of a page, which live only in its view (`src/routes/Page.tsx`).
+- Missing: the title, icon and cover of a page from the page tree in its view (`src/routes/Page.tsx`), where they live only in the view, and in its page block (`src/editor/PageBlock.tsx`), which shows Untitled.
 
 - Missing: the threads of a page: the client does not call the client API of Discussion yet, so the comments show empty.
 
@@ -23,10 +23,8 @@
 
 - The adapter (`src/editor/adapter.ts`) turns the changes of the editor into operations applied first to the replica of the page, applies the remote operations to the replica and then to the editor, outside the undo history and with the cursor anchored to the characters of the CRDT, takes back the operations Editing refuses, and carries the styles both ways.
 
-- The session of a page (`src/session.ts`) opens the editor on the snapshot, submits the operations of the user and gives the adapter those of the others, takes back a refused operation with those that build on it, keeps at most 100 operations in flight, sends a ping every 5 s and joins again with backoff, keeping the page read-only meanwhile; the avatars come from the Presence, and after a 4403 the page leaves for its workspace or the first of the directory.
+- The session of a page (`src/session.ts`) opens the editor on the snapshot, submits the operations of the user and gives the adapter those of the others, takes back a refused operation with those that build on it, keeps at most 100 operations in flight, sends a ping every 5 s and joins again with backoff, keeping the page read-only meanwhile, and tells whether a page block may open its sub-page (`opens`); the avatars come from the Presence, and after a 4403 the page leaves for its workspace or the first of the directory.
 
 - The session times `render` and `ack` from the `beforeinput` of a typed character that the editor stamps (`timedInput` of `src/editor/Editor.tsx`), `remoteRender`, and `interactive` from the start of the navigation that `src/main.tsx` stamps, and the page sends them to Editing in batches with `MeasureSender` (`src/measures.ts`).
-
-- Missing: the session of the root page, whose id the client learns only from the page tree: until then a page block inserted in it never reaches Editing, and its sub-page gets 4403.
 
 - The image, `Dockerfile` in this folder, serves the build with nginx.

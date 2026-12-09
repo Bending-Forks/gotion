@@ -713,3 +713,29 @@ test('no remote render is timed before a round trip is, and the page does not ac
   frames.splice(0).forEach((then) => then())
   expect(measures).toEqual([])
 })
+
+test('the sub-page of a page block opens only while the replica shows the page block, once Editing acknowledged it, and not before a rejoin caught up with what it missed', () => {
+  const sub = '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85'
+  const theirSub = '6a8c0e2f-5b7d-4f9a-8c4e-4d6f8b0a2e96'
+  const theirPage: InsertBlock = { ...theirs(1), content: { type: 'pageBlock', subPage: theirSub } }
+  const session = joined([theirPage])
+  const v = view(session)
+  expect(session.opens(theirSub)).toBe(true)
+  expect(session.opens(sub)).toBe(false)
+
+  const [mine] = v.change((id) => ({ type: 'insertBlock', version, id, at: v.replica.positionAfter(null), place: { parent: null, key: 'a1' }, content: { type: 'pageBlock', subPage: sub } }))
+  expect(session.opens(sub)).toBe(false)
+  last().receive({ type: 'ack', id: mine!.id, seq: 2 })
+  expect(session.opens(sub)).toBe(true)
+
+  // Another collaborator deletes their page block while the connection is down
+  last().drop()
+  expect(session.opens(theirSub)).toBe(false)
+  vi.advanceTimersByTime(500)
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 3 })
+  expect(session.opens(theirSub)).toBe(false)
+  last().receive({ type: 'relayed', seq: 3, operation: { type: 'deleteBlock', version, id: { replica: 9, counter: 2 }, block: theirPage.id } })
+  expect(session.opens(theirSub)).toBe(false)
+  expect(session.opens(sub)).toBe(true)
+})

@@ -5,6 +5,7 @@ import { createRoutesStub, Link, Outlet, useParams } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { requests, stubFetch } from '../testing'
 import { Page } from './Page'
+import { Workspace } from './Workspace'
 
 /** The WebSocket of the browser, driven by the test. */
 class FakeSocket {
@@ -178,4 +179,108 @@ test('a workspace the user opens while the page looks for where to go after a 44
   await act(async () => loaded())
   await screen.findByText('Root page of w2')
   expect(screen.queryByText('Root page of w1')).toBeNull()
+})
+
+const rootPage = 'f00d0000-0000-4000-8000-000000000000'
+const subPage = 'cafe0000-0000-4000-8000-000000000001'
+const tree = { pages: [{ pageId: subPage, parentId: rootPage, title: 'Experiments' }, { pageId: rootPage, title: '' }] }
+
+/** Opens `path` in the layout of the workspace Research, which reads its page tree. */
+function openWorkspace(path = '/workspaces/w1') {
+  const Stub = createRoutesStub([
+    {
+      id: 'workspace',
+      path: '/workspaces/:workspaceId',
+      loader: () => ({ workspaces: [research, teaching], current: research }),
+      Component: Workspace,
+      children: [
+        { index: true, Component: Page },
+        { path: 'pages/:pageId', Component: Page },
+      ],
+    },
+  ])
+  render(<Stub initialEntries={[path]} />)
+}
+
+const pageTree = () => within(document.querySelector('.page-tree') as HTMLElement)
+
+test('a workspace opens on its root page, which joins its session once the page tree gives its id, and the sidebar shows the tree', async () => {
+  const fetch = stubFetch(200, tree)
+  openWorkspace()
+  const socket = await joined()
+  expect(socket.url).toBe(`ws://${location.host}/v1/pages/${rootPage}/session`)
+  await screen.findByText('Hello')
+  expect(editable()).toBe('true')
+  expect(pageTree().getAllByRole('link').map((a) => [a.textContent?.trim(), a.getAttribute('href')])).toEqual([
+    ['Untitled', '/workspaces/w1'],
+    ['Experiments', `/workspaces/w1/pages/${subPage}`],
+  ])
+  expect(requests(fetch)).toContain('GET /v1/workspaces/w1/pages')
+})
+
+test('opening a page reads the page tree again, while the page joins its session', async () => {
+  const fetch = stubFetch(200, tree)
+  openWorkspace()
+  await joined()
+  const reads = () => requests(fetch).filter((request) => request === 'GET /v1/workspaces/w1/pages').length
+  await waitFor(() => expect(reads()).toBe(1))
+
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(sockets).toHaveLength(2))
+  expect(sockets[1]!.url).toMatch(new RegExp(`pages/${subPage}/session$`))
+  await waitFor(() => expect(reads()).toBe(2))
+})
+
+test('a workspace whose page tree has no root page yet asks again until it has one', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const fetch = stubFetch(200, { pages: [] })
+    openWorkspace()
+    await waitFor(() => expect(requests(fetch)).toEqual(['GET /v1/workspaces/w1/pages']))
+    expect(screen.getByRole('status').textContent).toBe('Opening the page…')
+    expect(sockets).toHaveLength(0)
+
+    stubFetch(200, tree)
+    await act(async () => vi.advanceTimersByTime(1000))
+    await waitFor(() => expect(sockets).toHaveLength(1))
+    expect(sockets[0]!.url).toMatch(new RegExp(`pages/${rootPage}/session$`))
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+/** Session Joined on a page that holds the page block of `block`. */
+const withPageBlock = (block: string): ServerMessage => ({
+  type: 'sessionJoined',
+  replica: 2,
+  seq: 1,
+  snapshot: {
+    operations: [
+      { type: 'insertBlock', version, id: { replica: 1, counter: 1 }, at: { parent: null, side: 'right' }, place: { parent: null, key: 'a0' }, content: { type: 'pageBlock', subPage: block } },
+    ],
+  },
+})
+
+test('a page block opens its sub-page while the session is joined, and not while it waits to join again', async () => {
+  stubFetch(200, tree)
+  openWorkspace()
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  act(() => sockets[0]!.onopen?.())
+  sockets[0]!.receive(withPageBlock(subPage))
+  const link = () => document.querySelector<HTMLAnchorElement>('a.page-block')!
+  await waitFor(() => expect(link()).not.toBeNull())
+  const opened = () => sockets.filter((socket) => socket.url.endsWith(`/pages/${subPage}/session`))
+
+  sockets[0]!.drop()
+  act(() => link().click())
+  expect(opened()).toHaveLength(0)
+
+  // The session joins again, and Editing resumes it
+  await waitFor(() => expect(sockets).toHaveLength(2))
+  act(() => sockets[1]!.onopen?.())
+  sockets[1]!.receive({ type: 'sessionJoined', replica: 2, seq: 1 })
+  // The editor draws its blocks again once it can be edited
+  await waitFor(() => expect(link()).not.toBeNull())
+  act(() => link().click())
+  await waitFor(() => expect(opened()).toHaveLength(1))
 })

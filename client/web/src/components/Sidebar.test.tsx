@@ -2,19 +2,22 @@
 import { cleanup, render, within } from '@testing-library/react'
 import { createRoutesStub } from 'react-router'
 import { afterEach, expect, test } from 'vitest'
-import { Sidebar, type PageNode } from './Sidebar'
+import type { PageNode } from '../pageTree'
+import { Sidebar } from './Sidebar'
 
 afterEach(cleanup)
 
 const research = { workspaceId: 'w1', name: 'Research', role: 'Admin' as const, main: true }
 const teaching = { workspaceId: 'w2', name: 'Teaching', role: 'Viewer' as const, main: false }
-const pages: PageNode[] = [
-  { title: '', children: [{ pageId: 'p1', title: 'Experiments', icon: 'FlaskConical', children: [{ pageId: 'p2', title: 'Trial 1', children: [] }] }] },
-]
+const root: PageNode = {
+  pageId: 'p0',
+  title: '',
+  children: [{ pageId: 'p1', title: 'Experiments', icon: 'FlaskConical', children: [{ pageId: 'p2', title: 'Trial 1', children: [] }] }],
+}
 
 function sidebar() {
   const Stub = createRoutesStub([
-    { path: '/workspaces/:workspaceId', Component: () => <Sidebar workspaces={[research, teaching]} current={research} pages={pages} /> },
+    { path: '/workspaces/:workspaceId', Component: () => <Sidebar workspaces={[research, teaching]} current={research} root={root} /> },
   ])
   render(<Stub initialEntries={['/workspaces/w1']} />)
 }

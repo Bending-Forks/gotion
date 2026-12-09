@@ -3,15 +3,14 @@ import { Check, ChevronsUpDown, Inbox as InboxIcon, Settings } from 'lucide-reac
 import type { DirectoryEntry } from '../api/types'
 import { CreateWorkspace } from '../routes/Directory'
 import { Inbox } from './Inbox'
-import { PageIcon, type IconName } from './PageIcon'
+import type { PageNode } from '../pageTree'
+import { PageIcon } from './PageIcon'
 
-// A page of the page tree: the root page has no id, since it opens with its workspace
-export type PageNode = { pageId?: string; title: string; icon?: IconName; children: PageNode[] }
-
-type Props = { workspaces: DirectoryEntry[]; current: DirectoryEntry; pages: PageNode[] }
+// The outline of the page tree, none until Editing gives it
+type Props = { workspaces: DirectoryEntry[]; current: DirectoryEntry; root: PageNode | undefined }
 
 // The workspace switcher (US-02), the inbox (US-10), the settings and members (US-03) and the page tree (US-04)
-export function Sidebar({ workspaces, current, pages }: Props) {
+export function Sidebar({ workspaces, current, root }: Props) {
   return (
     <nav className="sidebar" aria-label="Workspace">
       <button type="button" className="switcher" popoverTarget="workspaces">
@@ -46,22 +45,23 @@ export function Sidebar({ workspaces, current, pages }: Props) {
       </NavLink>
 
       <h2>Pages</h2>
-      <PageTree pages={pages} />
+      {root && <PageTree pages={[root]} root />}
     </nav>
   )
 }
 
-export function PageTree({ pages }: { pages: PageNode[] }) {
+// The root page opens with its workspace
+function PageTree({ pages, root = false }: { pages: PageNode[]; root?: boolean }) {
   return (
     <ul className="page-tree">
       {pages.map((page) => {
         const link = (
-          <NavLink to={page.pageId ? `pages/${page.pageId}` : '.'} end>
+          <NavLink to={root ? '.' : `pages/${page.pageId}`} end>
             <PageIcon icon={page.icon} /> {page.title || 'Untitled'}
           </NavLink>
         )
         return (
-          <li key={page.pageId ?? 'root'}>
+          <li key={page.pageId}>
             {page.children.length ? (
               <details open>
                 <summary>{link}</summary>

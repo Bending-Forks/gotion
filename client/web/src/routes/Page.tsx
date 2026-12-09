@@ -10,11 +10,12 @@ import { User } from '../components/User'
 import { Editor } from '../editor/Editor'
 import { MeasureSender, navigations } from '../measures'
 import { Session, sessionUrl, type SessionState } from '../session'
-import { useWorkspace } from './Workspace'
+import { useRootPage, useWorkspace } from './Workspace'
 
-// A new view for each page, so that nothing of one page stays in the next
+// A new view for each page, so that nothing of one page stays in the next; the root page waits for its id from the page tree
 export function Page() {
-  const { pageId } = useParams()
+  const root = useRootPage()
+  const pageId = useParams().pageId ?? root
   return <PageView key={pageId ?? 'root'} pageId={pageId} />
 }
 
@@ -76,7 +77,7 @@ export async function leavingFor(workspaceId: string): Promise<string> {
   }
 }
 
-// shortcut: Editing has no client API for the metadata and the page tree yet, and Discussion none for the threads, so the title lives only in this view, the root page has no session, and there is no thread; load them here once they have
+// shortcut: the title lives only in this view, and there is no thread, since the client reads neither the metadata from the page tree nor the threads from Discussion yet; load them here once it does
 function PageView({ pageId }: { pageId: string | undefined }) {
   const { current } = useWorkspace()
   const navigate = useNavigate()
@@ -109,7 +110,7 @@ function PageView({ pageId }: { pageId: string | undefined }) {
     }
   }, [understood, end, going, current.workspaceId, navigate])
 
-  const notice = pageId === undefined ? undefined : NOTICES[end ?? status ?? 'connecting']
+  const notice = NOTICES[end ?? status ?? 'connecting']
   return (
     <div className="page-view">
       <main className="page">
@@ -130,11 +131,8 @@ function PageView({ pageId }: { pageId: string | undefined }) {
           </button>
         </header>
         <PageHeader page={page} onChange={writable ? setPage : undefined} />
-        {pageId === undefined ? (
-          <Editor editable={writable} />
-        ) : (
-          session &&
-          state?.page && <Editor key={state.page.number} editable={writable && status === 'joined'} session={{ ...state.page, attach: session.attach }} />
+        {session && state?.page && (
+          <Editor key={state.page.number} editable={writable && status === 'joined'} session={{ ...state.page, attach: session.attach, opens: session.opens }} />
         )}
       </main>
       {comments && <Comments threads={[]} />}
