@@ -82,11 +82,12 @@ function cleanMetadata({ title, icon, cover }: PageMetadata): PageMetadata {
 export class PageTree {
   readonly workspace: string
   readonly #listeners = new Set<() => void>()
+  readonly #errors = new Map<string, string>()
   #pages: readonly PageTreeEntry[] | undefined
   #byId: ReadonlyMap<string, PageTreeEntry> = new Map()
   #lost = false
   #refreshing = 0
-  /** Monotonic ticket for reads and answered metadata writes; `#readShown` governs `#lost`, `#pagesShown` governs `#pages`. */
+  /** Monotonic ticket for reads and answered metadata writes; `#readShown` governs reads and `#lost`, `#pagesShown` is the save barrier for `#pages`. */
   #started = 0
   #readShown = 0
   #pagesShown = 0
@@ -114,6 +115,11 @@ export class PageTree {
     return (state.pending ?? state.inFlight).metadata
   }
 
+  /** The message of the last failed metadata save on a page, or undefined when none failed since the last edit or read. */
+  error(pageId: string): string | undefined {
+    return this.#errors.get(pageId)
+  }
+
   /** Whether the latest read or 401 write that answered found that the user may not read the tree: no member, or no longer signed in. */
   get lost(): boolean {
     return this.#lost
@@ -125,8 +131,16 @@ export class PageTree {
     return () => void this.#listeners.delete(listener)
   }
 
-  /** Reads the tree again. A read that fails otherwise leaves the tree as it was, and the next one tries again. */
-  async refresh(): Promise<void> {
+  /**
+   * Reads the tree again. Returns true once this read gets a 200 answer that is not older than a read already applied,
+   * false on failure, access loss or if a newer read already superseded it. A read that fails otherwise leaves the tree
+   * as it was, and the next one tries again.
+   */
+  async refresh(): Promise<boolean> {
+    if (this.#errors.size > 0) {
+      this.#errors.clear()
+      this.#emit()
+    }
     const read = ++this.#started
     this.#refreshing++
     let pages: readonly PageTreeEntry[] | undefined
@@ -135,20 +149,18 @@ export class PageTree {
     } catch (e) {
       // A 404, as for a workspace that does not exist, or the redirect to the sign-in
       if (!(e instanceof Response || (e instanceof ApiError && e.problem.status === 404))) {
-        return
+        return false
       }
     } finally {
       this.#refreshing--
     }
-    let changed = false
-    if (read >= this.#readShown) {
-      this.#readShown = read
-      const nextLost = pages === undefined
-      if (this.#lost !== nextLost) {
-        this.#lost = nextLost
-        changed = true
-      }
+    if (read < this.#readShown) {
+      return false
     }
+    this.#readShown = read
+    const nextLost = pages === undefined
+    let changed = this.#lost !== nextLost
+    this.#lost = nextLost
     if (pages !== undefined && read >= this.#pagesShown) {
       this.#pagesShown = read
       this.#pages = pages
@@ -158,6 +170,7 @@ export class PageTree {
     if (changed) {
       this.#emit()
     }
+    return pages !== undefined
   }
 
   /**
@@ -178,6 +191,7 @@ export class PageTree {
           existing.pending = { metadata: clean, waiters: [{ resolve, reject }] }
         }
         for (const tree of treesFor(existing.workspace)) {
+          tree.#errors.delete(pageId)
           tree.#emit()
         }
         return
@@ -188,6 +202,7 @@ export class PageTree {
       }
       activeWrites.set(pageId, state)
       for (const tree of treesFor(this.workspace)) {
+        tree.#errors.delete(pageId)
         tree.#emit()
       }
       void PageTree.#drainWrites(pageId, state)
@@ -196,6 +211,7 @@ export class PageTree {
 
   #applySaved(pageId: string, saved: PageMetadata) {
     this.#pagesShown = ++this.#started
+    this.#errors.delete(pageId)
     if (this.#pages !== undefined && this.#byId.has(pageId)) {
       const pages = this.#pages.map((entry) =>
         entry.pageId === pageId
@@ -214,7 +230,13 @@ export class PageTree {
     }
   }
 
-  #markLost() {
+  #setError(pageId: string, message: string) {
+    this.#errors.set(pageId, message)
+    this.#emit()
+  }
+
+  #markLost(pageId: string) {
+    this.#errors.delete(pageId)
     this.#readShown = ++this.#started
     this.#lost = true
     this.#emit()
@@ -252,11 +274,12 @@ export class PageTree {
       } else {
         if (failed instanceof Response) {
           for (const tree of treesFor(state.workspace)) {
-            tree.#markLost()
+            tree.#markLost(pageId)
           }
         } else if (next === undefined) {
+          const message = failed instanceof ApiError ? failed.message : 'Could not save the page metadata.'
           for (const tree of treesFor(state.workspace)) {
-            tree.#emit()
+            tree.#setError(pageId, message)
           }
         }
         for (const waiter of batch.waiters) {

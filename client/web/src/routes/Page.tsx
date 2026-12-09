@@ -1,7 +1,6 @@
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useLocation, useNavigate, useNavigation, useParams } from 'react-router'
 import { MessageSquare } from 'lucide-react'
-import { ApiError } from '../api/client'
 import type { PageMetadata, PageTreeEntry } from '../api/types'
 import { Comments } from '../components/Comments'
 import { PageHeader } from '../components/PageHeader'
@@ -10,7 +9,7 @@ import { User } from '../components/User'
 import { Editor } from '../editor/Editor'
 import { MeasureSender, navigations } from '../measures'
 import { Session, sessionUrl, type SessionState } from '../session'
-import { leavingFor, usePageTree, useRootPage, useWorkspace } from './Workspace'
+import { leavingFor, usePageTree, usePageTreeFresh, useRootPage, useWorkspace } from './Workspace'
 
 const noopSubscribe = () => () => {}
 
@@ -75,33 +74,19 @@ function useSession(pageId: string | undefined, writable: boolean): { session: S
 function PageView({ pageId }: { pageId: string | undefined }) {
   const { current } = useWorkspace()
   const tree = usePageTree()
+  const fresh = usePageTreeFresh()
   const navigate = useNavigate()
   // Whether the user is going elsewhere, while the loaders of where they go run
   const going = useNavigation().state !== 'idle'
   const writable = current.role !== 'Viewer'
   const stored = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.page(pageId) : undefined))
   const pending = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.pending(pageId) : undefined))
-  const [problem, setProblem] = useState<string | undefined>(undefined)
-  const edit = useRef(0)
-  useEffect(
-    () => () => {
-      edit.current++
-    },
-    [],
-  )
+  const problem = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.error(pageId) : undefined))
   const page = pending ?? (stored ? metadataOf(stored) : { title: '' })
   const saveMetadata = (next: PageMetadata) => {
-    if (tree === undefined || pageId === undefined) {
-      return
+    if (tree !== undefined && pageId !== undefined) {
+      void tree.setMetadata(pageId, next).catch(() => {})
     }
-    const version = ++edit.current
-    setProblem(undefined)
-    void tree.setMetadata(pageId, next).catch((e: unknown) => {
-      if (edit.current !== version || e instanceof Response) {
-        return
-      }
-      setProblem(e instanceof ApiError ? e.message : 'Could not save the page metadata.')
-    })
   }
   const [comments, setComments] = useState(false)
   const { session, state } = useSession(pageId, writable) ?? {}
@@ -149,8 +134,8 @@ function PageView({ pageId }: { pageId: string | undefined }) {
             <MessageSquare aria-hidden size={16} /> Comments
           </button>
         </header>
-        {/* Read-only while the page waits for its metadata from the page tree */}
-        <PageHeader page={page} onChange={writable && stored !== undefined ? saveMetadata : undefined} />
+        {/* Read-only until the page tree answers for this opening with the page's metadata */}
+        <PageHeader page={page} onChange={writable && fresh && stored !== undefined ? saveMetadata : undefined} />
         {session && state?.page && (
           <Editor key={state.page.number} editable={writable && status === 'joined'} session={{ ...state.page, attach: session.attach, opens: session.opens }} pageTree={tree} />
         )}

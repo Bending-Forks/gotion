@@ -371,3 +371,68 @@ test('reopening a workspace shares the per-page write queue, pending draft and a
   expect(secondTree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'Newer edit' })
   expect(secondTree.pending('s')).toBeUndefined()
 })
+
+test('an older 200 read arriving after a newer 404 read is dropped whole and does not overwrite the cached tree', async () => {
+  const stale = Promise.withResolvers<Response>()
+  const sub = { pageId: 's', parentId: 'r', title: 'Current' }
+  const older = { pageId: 's', parentId: 'r', title: 'Older' }
+  let reads = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => {
+      reads++
+      if (reads === 1) return Promise.resolve(Response.json({ pages: [root, sub] }))
+      if (reads === 2) return stale.promise
+      return Promise.resolve(Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } }))
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  expect(await tree.refresh()).toBe(true)
+
+  const second = tree.refresh()
+  const third = tree.refresh()
+  expect(await third).toBe(false)
+  expect(tree.lost).toBe(true)
+
+  stale.resolve(Response.json({ pages: [root, older] }))
+  expect(await second).toBe(false)
+  expect(tree.lost).toBe(true)
+  expect(tree.page('s')).toEqual(sub)
+})
+
+test('a failed save exposes its error on the tree until the next edit or refresh, and a superseded failure sets none', async () => {
+  const sub = { pageId: 's', parentId: 'r', title: 'Experiments' }
+  const firstPut = Promise.withResolvers<Response>()
+  const secondPut = Promise.withResolvers<Response>()
+  let puts = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') return Promise.resolve(Response.json({ pages: [root, sub] }))
+      puts++
+      if (puts === 1) return firstPut.promise
+      if (puts === 2) return secondPut.promise
+      return Promise.resolve(Response.json({ title: 'Forbidden', status: 403, detail: 'read-only' }, { status: 403, headers: { 'Content-Type': 'application/problem+json' } }))
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  await tree.refresh()
+  const bad = tree.setMetadata('s', { title: 'Bad' })
+  const good = tree.setMetadata('s', { title: 'Good' })
+  firstPut.resolve(Response.json({ title: 'Bad Request', status: 400, detail: 'invalid' }, { status: 400, headers: { 'Content-Type': 'application/problem+json' } }))
+  await expect(bad).rejects.toThrow('invalid')
+  // Superseded by queued good save: no error recorded
+  expect(tree.error('s')).toBeUndefined()
+
+  secondPut.resolve(new Response(null, { status: 204 }))
+  await good
+  expect(tree.error('s')).toBeUndefined()
+
+  await expect(tree.setMetadata('s', { title: 'Refused' })).rejects.toThrow('read-only')
+  expect(tree.error('s')).toBe('read-only')
+
+  await tree.refresh()
+  expect(tree.error('s')).toBeUndefined()
+})

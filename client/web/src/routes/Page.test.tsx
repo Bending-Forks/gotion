@@ -517,6 +517,7 @@ test('a page block whose sub-page is not in the page tree shows as Untitled unti
 })
 
 test('a read of the page tree started before a metadata change answered does not overwrite the new metadata', async () => {
+  const put = Promise.withResolvers<Response>()
   const staleRead = Promise.withResolvers<Response>()
   let reads = 0
   const initial: PageTreeEntry[] = [
@@ -527,7 +528,7 @@ test('a read of the page tree started before a metadata change answered does not
     'fetch',
     vi.fn((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
-      if (init?.method === 'PUT') return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') return put.promise
       reads++
       if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
       return staleRead.promise
@@ -535,18 +536,23 @@ test('a read of the page tree started before a metadata change answered does not
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
-  await waitFor(() => expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Old title'))
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Old title')
+    expect(titleInput().readOnly).toBe(false)
+  })
 
-  // Start a read (reopening the same page) that will lag behind the PUT
+  // Start the save, then trigger a read (reopening the same page) before Editing answers the PUT
+  fireEvent.change(titleInput(), { target: { value: 'New title' } })
   act(() => pageTree().getByRole('link', { name: 'Old title' }).click())
   await waitFor(() => expect(reads).toBe(2))
 
-  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'New title' } })
+  await act(async () => put.resolve(new Response(null, { status: 204 })))
   await waitFor(() => expect(pageTree().getByRole('link', { name: 'New title' })).toBeTruthy())
 
   // The earlier read now arrives with Old title and must be dropped
   await act(async () => staleRead.resolve(Response.json({ pages: initial })))
-  expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('New title')
+  expect(titleInput().value).toBe('New title')
   expect(pageTree().getByRole('link', { name: 'New title' })).toBeTruthy()
 })
 
@@ -754,4 +760,89 @@ test('switching workspaces and returning while a metadata save is in flight keep
 
   await waitFor(() => expect(pageTree().getByRole('link', { name: 'Newer edit' })).toBeTruthy())
   expect(w1Title).toBe('Newer edit')
+})
+
+test('reopening a page keeps metadata controls read-only until the fresh read answers so another member icon change is not overwritten', async () => {
+  const reopenRead = Promise.withResolvers<Response>()
+  const puts: PageMetadata[] = []
+  let reads = 0
+  const initial: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments', icon: 'Star' },
+  ]
+  const updatedByBob: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments', icon: 'Rocket' },
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') {
+        puts.push(JSON.parse(String(init.body)) as PageMetadata)
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      reads++
+      if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
+      return reopenRead.promise
+    }),
+  )
+
+  openWorkspace('/workspaces/w1')
+  await waitFor(() => expect(pageTree().getByRole('link', { name: 'Experiments' })).toBeTruthy())
+
+  // Navigate to subPage while its fresh read is pending
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(reads).toBe(2))
+  expect(titleInput().readOnly).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Change icon' })).toBeNull()
+
+  // Fresh read answers with Bob's Rocket icon
+  await act(async () => reopenRead.resolve(Response.json({ pages: updatedByBob })))
+  await waitFor(() => {
+    expect(titleInput().readOnly).toBe(false)
+    expect(document.querySelector('.page-title > svg.lucide-rocket')).not.toBeNull()
+  })
+
+  fireEvent.change(titleInput(), { target: { value: 'Lab notebook' } })
+  await waitFor(() => expect(puts).toEqual([{ title: 'Lab notebook', icon: 'Rocket' }]))
+})
+
+test('a reopened page shows the alert when a pending rename started before leaving is refused by Editing', async () => {
+  const put = Promise.withResolvers<Response>()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') return put.promise
+      return Promise.resolve(Response.json(tree))
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
+
+  fireEvent.change(titleInput(), { target: { value: 'Refused rename' } })
+  act(() => pageTree().getByRole('link', { name: 'Untitled' }).click())
+  await waitFor(() => expect(titleInput().value).toBe(''))
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(titleInput().value).toBe('Refused rename'))
+
+  await act(async () =>
+    put.resolve(
+      Response.json(
+        { title: 'Forbidden', status: 403, detail: 'your role may only read the content of this workspace' },
+        { status: 403, headers: { 'Content-Type': 'application/problem+json' } },
+      ),
+    ),
+  )
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(screen.getByRole('alert').textContent).toBe('your role may only read the content of this workspace')
+  })
 })

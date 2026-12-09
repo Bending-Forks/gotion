@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useOutletContext, useRouteLoaderData, type Params } from 'react-router'
 import { call } from '../api/client'
 import type { Directory } from '../api/types'
@@ -33,13 +33,16 @@ export async function leavingFor(workspaceId: string): Promise<string> {
 }
 
 
-type WorkspaceOutlet = { root: string | undefined; tree: PageTree }
+type WorkspaceOutlet = { root: string | undefined; tree: PageTree; fresh: boolean }
 
 // The id of the root page of the workspace, for the routes inside; none until the page tree gives it
 export const useRootPage = () => useOutletContext<WorkspaceOutlet | undefined>()?.root
 
 // The page tree of the workspace, for the routes inside
 export const usePageTree = () => useOutletContext<WorkspaceOutlet | undefined>()?.tree
+
+// Whether the page tree has answered for the current navigation, so metadata edits start from a fresh base
+export const usePageTreeFresh = () => useOutletContext<WorkspaceOutlet | undefined>()?.fresh ?? false
 
 /** How often the page tree is read again while it has no root page. */
 const ROOT_PAGE_RETRY = 1000
@@ -51,18 +54,29 @@ export function Workspace() {
   const lost = useSyncExternalStore(tree.subscribe, () => tree.lost)
   const root = useMemo(() => pages && outline(pages), [pages])
   // Read again at every page the user opens, the open one included, while the page joins its session, so the sidebar
-  // shows the sub-pages of the others
+  // shows the sub-pages of the others and metadata edits wait for a fresh base
   const { key } = useLocation()
-  useEffect(() => void tree.refresh(), [tree, key])
+  const [freshKey, setFreshKey] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    let active = true
+    void tree.refresh().then((ok) => active && ok && setFreshKey(key))
+    return () => {
+      active = false
+    }
+  }, [tree, key])
   // Right after Workspace Created, Editing may not have created the root page yet; Editing may also not answer
   const rootless = root === undefined
   useEffect(() => {
     if (!rootless) {
       return
     }
-    const retry = setInterval(() => void tree.refresh(), ROOT_PAGE_RETRY)
-    return () => clearInterval(retry)
-  }, [tree, rootless])
+    let active = true
+    const retry = setInterval(() => void tree.refresh().then((ok) => active && ok && setFreshKey(key)), ROOT_PAGE_RETRY)
+    return () => {
+      active = false
+      clearInterval(retry)
+    }
+  }, [tree, rootless, key])
   // A user who is no longer a member, or no longer signed in, leaves; right after Workspace Created, Editing may not
   // know the user as a member yet, and the directory then keeps them here
   const navigate = useNavigate()
@@ -80,7 +94,7 @@ export function Workspace() {
       left = true
     }
   }, [lost, going, key, current.workspaceId, navigate])
-  const outlet = useMemo(() => ({ root: root?.pageId, tree }), [root?.pageId, tree])
+  const outlet = useMemo(() => ({ root: root?.pageId, tree, fresh: freshKey === key }), [root?.pageId, tree, freshKey, key])
   return (
     <div className="workspace">
       <Sidebar key={current.workspaceId} workspaces={workspaces} current={current} root={root} />
