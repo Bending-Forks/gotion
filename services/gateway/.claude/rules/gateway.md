@@ -10,7 +10,7 @@
 
 - `main.go` serves `/health/live`, `/health/ready` and `/metrics`, puts `internal/auth/` in front of `/v1/` (`routes`), measures the requests as the adapter `client` and the sessions of the pages as `session`, and reads `PORT`, `TOKEN_PUBLIC_KEY`, `PUBLIC_ORIGIN`, `ACCOUNT_URL`, `MEMBERSHIP_URL`, `EDITING_URL`, `DISCUSSION_URL`, `NOTIFICATION_URL` and `EDITING_INSTANCES`.
 
-- `internal/proxy/` forwards the REST requests, and the session of each page to its instance of Editing.
+- `internal/proxy/` forwards the REST requests, the page tree of a workspace included, and the session of each page to its instance of Editing.
 
 - `internal/directory/` answers `GET /v1/directory`; its contract tests compose the directory from the answers the gateway expects, in the `api/contracts/gateway/` of Membership and Account.
 

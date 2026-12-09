@@ -154,7 +154,7 @@ On the bad side:
 
 - The log grows with every keystroke: it needs snapshots of the tree and a compaction of the
   operations before them.
-- The tree lags behind the log for a moment, so anything that reads the stored tree may miss the last operations. The page open of QA-03 does not read it: the answer to Join session carries a snapshot up to a sequence number of the log, and the operations after it follow in the order of the log ([Components and Connectors](#components-and-connectors)).
+- The tree lags behind the log for a moment, so anything that reads the stored tree may miss the last operations. The page open of QA-03 misses none of them: the answer to Join session carries the last snapshot of the tree and then the operations of the log after it, up to the sequence number it gives, and the operations after that follow in the order of the log ([Components and Connectors](#components-and-connectors)).
 - The store of the log must make an append durable before it returns, and refuse an append whose sequence number is not the next one of its page, so that two instances of Editing can never both extend the log of the same page. [ADR-06](#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own) chooses it and meets both.
 - The operations in the log outlive the version of the protocol that wrote them: a change to the
   operations needs a version on each one and a way to replay the older ones.

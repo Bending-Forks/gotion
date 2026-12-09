@@ -8,4 +8,4 @@
 
 ## State
 
-- Every service, the gateway and the client are in it, and the `system` job of the CI starts them, checks the client, the gateway and the probes of every service, and runs the authorization matrix of `tests/`.
+- Every service, the gateway and the client are in it, and the `system` job of the CI starts them, checks the client, the gateway and the probes of every service, and runs the authorization matrix of `tests/`, which finds the root page in the page tree of the workspace.
