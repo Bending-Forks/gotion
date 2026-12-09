@@ -295,11 +295,11 @@ jobs:
           for service in account membership editing discussion notification gateway; do
             timeout 300 sh -c "until docker compose exec -T web wget -qO /dev/null http://$service:8080/health/ready; do sleep 5; done"
           done
-      # The authorization matrix of the roles, through the gateway, on the Node.js of the repository; it reports the time a removed member or a new Viewer still edits
+      # The authorization matrix and the cross-service cascades, through the gateway, on the Node.js of the repository; one file at a time since cascades stops and restarts services
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - run: node --test "tests/*.test.mjs"
+      - run: node --test --test-concurrency=1 "tests/*.test.mjs"
       - if: failure()
         run: |
           docker compose ps --all

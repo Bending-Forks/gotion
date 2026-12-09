@@ -3,16 +3,12 @@
 // workspace and a page that exist, compared byte for byte with those on ones that do not; and a member removed, or made
 // a Viewer, while editing, with the time from the change in Membership until Editing refuses them. Discussion answers the
 // threads of a page a user may not read as those of a page with none, which the comparison takes as denied.
-// Run it once the system is up: GOTION_URL=http://localhost:8080 node --test tests/ from this folder (README).
+// Run it once the system is up: GOTION_URL=http://localhost:8080 node --test --test-concurrency=1 tests/ from this folder (README).
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { dirname } from 'node:path'
 import { after, test } from 'node:test'
-import { setTimeout as sleep } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
+import { call, closeSessions, eventually, FORBIDDEN, joinWorkspace, query, rootPage, session, user, uuid } from './system.mjs'
 
-const URL = process.env.GOTION_URL ?? 'http://localhost:8080'
 /**
  * How long a member who is removed or made a Viewer may still edit, in milliseconds, at the 99th percentile: one run
  * gives one sample, so the test reports the time and flags it past the bound, and fails only past `GIVE_UP`, when the
@@ -24,88 +20,12 @@ const GIVE_UP = 30_000
 function report(t, what, lag) {
   t.diagnostic(`${what} after ${lag} ms${lag > BOUND ? `, past the ${BOUND} ms of the scenario` : ''}`)
 }
-const FORBIDDEN = 4403
-const VERSION = 2
 
-/** Registers and signs in a new user: their id and their sign-in cookie. */
-async function user(name) {
-  const credentials = { email: `${name}-${randomUUID()}@example.com`, password: 'a long enough password' }
-  const registered = await fetch(`${URL}/v1/users`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials) })
-  assert.equal(registered.status, 201, `register ${name}`)
-  const { userId } = await registered.json()
-  const signedIn = await fetch(`${URL}/v1/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials) })
-  assert.equal(signedIn.status, 204, `sign in ${name}`)
-  const cookie = signedIn.headers.getSetCookie().map((set) => set.split(';')[0]).join('; ')
-  return { name, id: userId, email: credentials.email, cookie }
-}
-
-/** A request of `who` to the gateway: its status, content type and body, as bytes in hexadecimal and as text. */
-async function call(who, method, path, body) {
-  const response = await fetch(`${URL}${path}`, {
-    method,
-    headers: { Cookie: who.cookie, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const bytes = Buffer.from(await response.arrayBuffer())
-  return { status: response.status, type: response.headers.get('Content-Type'), bytes: bytes.toString('hex'), body: bytes.toString('utf8') }
-}
-
-async function eventually(what, check, within = 30_000) {
-  const until = Date.now() + within
-  for (;;) {
-    const found = await check()
-    if (found) return found
-    if (Date.now() > until) assert.fail(`${what} within ${within} ms`)
-    await sleep(100)
-  }
-}
-
-// The copy of the roles of Editing, which no API shows, is read from its database
-function editing(sql) {
-  const here = dirname(fileURLToPath(import.meta.url))
-  return execFileSync('docker', ['compose', 'exec', '-T', 'editing-db', 'psql', '-U', 'editing', '-d', 'editing', '-tAc', sql], { cwd: `${here}/..`, encoding: 'utf8' }).trim()
-}
-/** The root page of `workspace` in its page tree, as `who` reads it: the page with no parent. */
-async function rootPage(who, workspace) {
-  const tree = await call(who, 'GET', `/v1/workspaces/${workspace}/pages`)
-  return tree.status === 200 ? JSON.parse(tree.body).pages.find((p) => p.parentId === undefined)?.pageId : undefined
-}
 // Editing asks Membership when its copy of the roles has no row, so a change is timed only once the copy has the member, or it would not go through the events
-const copied = (member) => eventually(`the copy of the roles of Editing has ${member.name}`, () => editing(`SELECT access FROM accesses WHERE workspace_id = '${workspace}' AND user_id = '${member.id}'`) === 'change')
-
-/** A text block at the top of the page, made by `replica` with `counter`. */
-const block = (replica, counter) => ({ type: 'insertBlock', version: VERSION, id: { replica, counter }, at: { parent: null, side: 'right' }, place: { parent: null, key: 'a0' }, content: { type: 'text' } })
+const copied = (member) => eventually(`the copy of the roles of Editing has ${member.name}`, async () => (await query('editing', `SELECT access FROM accesses WHERE workspace_id = '${uuid(workspace)}' AND user_id = '${uuid(member.id)}'`)) === 'change')
 
 // Every socket closes with the test, also after a failure, so none keeps the process alive
-const sockets = []
-after(() => sockets.forEach((socket) => socket.close()))
-
-/** The session of `who` on `page`: the messages it got, how it closed, and how to send. */
-function session(who, page) {
-  const socket = new WebSocket(`${URL.replace(/^http/, 'ws')}/v1/pages/${page}/session`, { headers: { Cookie: who.cookie, Origin: URL } })
-  sockets.push(socket)
-  const messages = []
-  const opened = { messages, closed: undefined, replica: undefined, counter: 0 }
-  socket.onopen = () => socket.send(JSON.stringify({ type: 'joinSession', version: VERSION }))
-  socket.onmessage = (event) => {
-    const message = JSON.parse(String(event.data))
-    message.at = Date.now()
-    messages.push(message)
-    if (message.type === 'sessionJoined') opened.replica = message.replica
-  }
-  socket.onclose = (event) => (opened.closed = { code: event.code, reason: event.reason, at: Date.now() })
-  opened.joined = () => eventually(`${who.name} joins`, () => opened.replica !== undefined || opened.closed)
-  opened.ended = () => eventually(`${who.name} is closed`, () => opened.closed)
-  /** Submits a new block and resolves with its ack or its refusal. */
-  opened.submit = () => {
-    const operation = block(opened.replica, ++opened.counter)
-    socket.send(JSON.stringify({ type: 'submitEdit', operation }))
-    const same = (id) => id.replica === operation.id.replica && id.counter === operation.id.counter
-    return eventually(`an answer to ${who.name}`, () => opened.closed ?? messages.find((m) => (m.type === 'ack' && same(m.id)) || (m.type === 'refused' && m.ids.some(same))))
-  }
-  opened.close = () => socket.close()
-  return opened
-}
+after(closeSessions)
 
 const admin = await user('admin')
 const [editor, viewer, outsider, extra, removed, demoted] = await Promise.all(['editor', 'viewer', 'outsider', 'extra', 'removed', 'demoted'].map(user))
@@ -114,12 +34,7 @@ const workspace = await eventually('the first workspace', async () => JSON.parse
 // A policy creates the root page once Workspace Created reaches Editing
 const page = await eventually('the root page', () => rootPage(admin, workspace))
 
-async function join(member, role) {
-  const invited = await call(admin, 'POST', `/v1/workspaces/${workspace}/invitations`, { email: member.email, role })
-  assert.equal(invited.status, 201, invited.body)
-  const accepted = await call(member, 'POST', `/v1/workspaces/${workspace}/invitations/${member.id}/accept`)
-  assert.equal(accepted.status, 204, accepted.body)
-}
+const join = (member, role) => joinWorkspace(admin, workspace, member, role)
 await join(editor, 'Editor')
 await join(viewer, 'Viewer')
 await join(removed, 'Editor')
