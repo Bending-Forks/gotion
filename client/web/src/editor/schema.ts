@@ -14,6 +14,7 @@ import {
   type PropSchema,
 } from '@blocknote/core'
 import { isLinkUrl } from '@gotion/crdt'
+import { Fragment, Slice, type Node, type NodeType } from 'prosemirror-model'
 import { Plugin } from 'prosemirror-state'
 import { pageBlock } from './PageBlock'
 
@@ -55,9 +56,19 @@ export const schema = BlockNoteSchema.create({
 /**
  * The extensions every editor of a page needs: a link keeps only a URL the CRDT takes, http or https. BlockNote also
  * links mailto:, tel: and other schemes, and its link toolbar checks none, so the editor drops those links, however
- * they came, rather than show one that no operation could carry.
+ * they came, rather than show one that no operation could carry. And pasted or dropped text holds no character a text
+ * of the CRDT refuses: it shows each as the adapter reads it, so the editor shows what the replica does.
  */
 export const extensions = [
+  createExtension({
+    key: 'pastedText',
+    prosemirrorPlugins: [
+      new Plugin({
+        // Text at the top of the slice goes into the block where it is pasted
+        props: { transformPasted: (slice, view) => new Slice(clean(slice.content, view.state.selection.$from.parent.type), slice.openStart, slice.openEnd) },
+      }),
+    ],
+  }),
   createExtension({
     key: 'linkUrls',
     prosemirrorPlugins: [
@@ -79,3 +90,34 @@ export const extensions = [
     ],
   }),
 ]
+
+/**
+ * `fragment`, the content of a node of the type `parent`, with each character a text of the CRDT refuses as the adapter
+ * reads it: a line or paragraph separator as a line break, which in a code block is a line feed, and any other, a
+ * control character other than a tab or a line feed or half of a surrogate pair, as U+FFFD.
+ */
+function clean(fragment: Fragment, parent: NodeType): Fragment {
+  const nodes: Node[] = []
+  const { schema } = parent
+  fragment.forEach((node) => {
+    if (!node.isText) {
+      nodes.push(node.copy(clean(node.content, node.type)))
+      return
+    }
+    const text = (node.text ?? '').replace(/(?![\t\n])[\p{Cc}\p{Cs}]/gu, '\uFFFD')
+    const lineBreak = parent.spec.code === true ? null : schema.linebreakReplacement
+    if (lineBreak === null) {
+      nodes.push(schema.text(text.replace(/[\u2028\u2029]/gu, '\n'), node.marks))
+      return
+    }
+    for (const [index, line] of text.split(/[\u2028\u2029]/u).entries()) {
+      if (index > 0) {
+        nodes.push(lineBreak.create(null, null, node.marks))
+      }
+      if (line !== '') {
+        nodes.push(schema.text(line, node.marks))
+      }
+    }
+  })
+  return Fragment.from(nodes)
+}

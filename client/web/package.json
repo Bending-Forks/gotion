@@ -16,6 +16,7 @@
     "@blocknote/react": "0.57.0",
     "@gotion/crdt": "0.0.0",
     "lucide-react": "1.75.0",
+    "prosemirror-model": "1.25.13",
     "prosemirror-state": "1.4.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",

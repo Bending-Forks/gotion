@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { BlockNoteEditor } from '@blocknote/core'
 import {
+  characterCount,
+  encodeClientMessage,
   encodeOperation,
   GROWING_MARKS,
   idKey,
   keyBetween,
+  MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION as version,
   Replica,
   type Id,
@@ -24,6 +27,9 @@ import {
 import { expect, test, vi } from 'vitest'
 import { Adapter, cursorOf, editorBlocks, selectionOf, track, type Editor } from './adapter'
 import { extensions, schema } from './schema'
+
+// ProseMirror creates one for a paste that comes without an event, as BlockNote makes it, and jsdom has none
+globalThis.ClipboardEvent ??= class extends Event {} as unknown as typeof ClipboardEvent
 
 /** Another collaborator, replica 1, who makes the page the tests start from; the user of the editor is replica 2. */
 class Writer {
@@ -180,6 +186,36 @@ function open(writer: Writer, own = false) {
       const typed = () => view.state.tr.insertText(text, from, to)
       if (view.someProp('handleTextInput', (handle) => handle(view, from, to, text, typed)) !== true) {
         view.dispatch(typed())
+      }
+    },
+    /** Pastes `data`, the content of the clipboard by its type, as the paste event of a browser does. */
+    paste: (data: Readonly<Record<string, string>>) => {
+      const clipboardData = { types: Object.keys(data), getData: (type: string) => data[type] ?? '' }
+      tiptap.view.dom.dispatchEvent(Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData }))
+    },
+    /**
+     * Starts the composition of an input method at the cursor, which must be inside a text, as a browser does: the input
+     * method writes into the text node of the DOM where the cursor is, and ProseMirror reads what it wrote.
+     */
+    compose: () => {
+      const view = tiptap.view
+      const observer = (view as unknown as { domObserver: { flush(): void } }).domObserver
+      view.dom.dispatchEvent(new CompositionEvent('compositionstart'))
+      const { node, offset } = view.domAtPos(view.state.selection.from)
+      let written = ''
+      return {
+        /** Writes `text` in place of what the composition wrote so far, into the same text node. */
+        write: (text: string) => {
+          ;(node as Text).replaceData(offset, written.length, text)
+          written = text
+          document.getSelection()?.collapse(node, offset + text.length)
+          observer.flush()
+        },
+        /** Ends the composition, and waits for ProseMirror to end it as well, 20 ms after the event. */
+        end: async () => {
+          view.dom.dispatchEvent(new CompositionEvent('compositionend', { data: written }))
+          await new Promise((resolve) => setTimeout(resolve, 30))
+        },
       }
     },
   }
@@ -1352,4 +1388,110 @@ test('a style on a selection across a join point, after the joined block moved, 
     const joinedText = [[host[0], {}], [`${host[1]}${joined[0]}`, { bold: true }], [joined[1], {}]]
     expect(styled(e.replica.blocks())).toEqual(backward ? [[['cd', {}]], joinedText] : [joinedText, [['cd', {}]]])
   }
+})
+
+test('a paste of several blocks in a block divides it at the cursor, so the text after it keeps its characters and what someone else types in it', () => {
+  const p = page('Hello world')
+  const w = p.writer
+  const e = open(w, true)
+  w.type(p.char('Hello world', 7), 'X')
+  e.cursor(p.block('Hello world'), 6)
+  e.paste({ 'text/plain': 'A\n\nB' })
+
+  expect(e.made()).not.toContainEqual(expect.objectContaining({ type: 'deleteText' }))
+  e.receive()
+  expect(texts(e.replica.blocks())).toEqual(['Hello A', 'BwoXrld'])
+  expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+})
+
+test('a paste of several blocks over a selection in a block deletes only the selection, and the blocks between go between the two parts', () => {
+  const p = page('Hello world')
+  const e = open(p.writer)
+  e.cursor(p.block('Hello world'), 3, 7)
+  e.paste({ 'text/html': '<p>A</p><p>M</p><p>B</p>' })
+
+  const deleted = e.made().flatMap((operation) => (operation.type === 'deleteText' ? operation.ranges : []))
+  expect(deleted).toEqual([{ ...p.char('Hello world', 3), length: 4 }])
+  expect(texts(e.replica.blocks())).toEqual(['HelA', 'M', 'Borld'])
+})
+
+test('a paste of several blocks over a selection across blocks keeps the block where it ended, with the rest of its text', () => {
+  const p = page('Hello', 'world')
+  const w = p.writer
+  const e = open(w, true)
+  w.type(p.char('world', 2), 'X')
+  e.select(p.block('Hello'), 2, p.block('world'), 2)
+  e.paste({ 'text/html': '<p>A</p><p>B</p>' })
+
+  e.made()
+  e.receive()
+  expect(texts(e.replica.blocks())).toEqual(['HeA', 'BrXld'])
+  expect(e.replica.blocks()[1]?.block).toEqual(p.block('world'))
+  expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+})
+
+test('pasted text keeps its styles and links, but not a link to a URL the protocol refuses, and the others get them', () => {
+  const p = page('Hello world')
+  const w = p.writer
+  const e = open(w, true)
+  e.cursor(p.block('Hello world'), 6)
+  e.paste({ 'text/html': '<p><strong>bold</strong> <a href="https://example.com">web</a> <a href="mailto:someone@example.com">mail</a></p>' })
+
+  e.made()
+  expect(styled(w.replica.blocks())).toEqual([[['Hello ', {}], ['bold', { bold: true }], [' ', {}], ['web', { link: 'https://example.com' }], [' mailworld', {}]]])
+})
+
+test('pasted characters the protocol refuses show as the replica takes them: a line or paragraph separator as a line break, any other as U+FFFD', () => {
+  const p = page('ab', 'cd')
+  p.writer.update(p.block('cd'), { type: 'code' })
+  const e = open(p.writer)
+  e.cursor(p.block('ab'), 1)
+  e.editor.pasteText('\u2028x\u0001y\uD800z\u2029')
+  e.cursor(p.block('cd'), 1)
+  e.editor.pasteText('\u2028')
+
+  e.made()
+  expect(texts(e.editor.document)).toEqual(['a\nx\uFFFDy\uFFFDz\nb', 'c\nd'])
+})
+
+test('a paste whose insertion Editing would not read in one Submit edit goes in several, each right after the last character of the one before', () => {
+  const p = page('ab')
+  const w = p.writer
+  const e = open(w, true)
+  const long = 'é'.repeat(MAX_MESSAGE_BYTES / 2)
+  e.cursor(p.block('ab'), 1)
+  e.editor.pasteText(long)
+
+  const made = e.made() as InsertText[]
+  expect(made.length).toBeGreaterThan(1)
+  made.forEach((operation, index) => {
+    expect(new TextEncoder().encode(encodeClientMessage({ type: 'submitEdit', operation })).length).toBeLessThanOrEqual(MAX_MESSAGE_BYTES)
+    const previous = made[index - 1]
+    if (previous !== undefined) {
+      expect(operation.id.counter).toBe(previous.id.counter + characterCount(previous.text))
+    }
+  })
+  expect(texts(w.replica.blocks())).toEqual([`a${long}b`])
+})
+
+test('the operations of others that come during the composition of an input method wait for its end, so it goes on in its text node', async () => {
+  const p = page('Hello world')
+  const w = p.writer
+  const e = open(w, true)
+  e.cursor(p.block('Hello world'), 6)
+  const composition = e.compose()
+  composition.write('に')
+  w.type(p.char('Hello world', 7), 'X')
+  e.receive()
+
+  expect(texts(e.editor.document)).toEqual(['Hello にworld'])
+  composition.write('日本')
+  await composition.end()
+  expect(e.made()).toMatchObject([
+    { type: 'insertText', id: { replica: 2 }, text: 'に' },
+    { type: 'deleteText', ranges: [{ replica: 2 }] },
+    { type: 'insertText', id: { replica: 2 }, text: '日本' },
+  ])
+  expect(texts(e.editor.document)).toEqual(['Hello 日本woXrld'])
+  expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
 })

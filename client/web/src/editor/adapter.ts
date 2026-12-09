@@ -1,8 +1,11 @@
 import { getNodeById, inlineContentToNodes, type Block, type BlockNoteEditor, type PartialBlock, type StyledText } from '@blocknote/core'
 import {
+  characterCount,
+  encodeClientMessage,
   idKey,
   insertionKeys,
   MARKS,
+  MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION as version,
   type BlockContent,
   type BlockId,
@@ -92,6 +95,8 @@ export class Adapter {
   #view: View | null = null
   /** Whether it is applying remote operations to the editor, whose changes then are no edit of the user. */
   #receiving = false
+  /** The remote operations that came while the user composes text with an input method, applied to neither the replica nor the editor yet. */
+  #held: Operation[] = []
   /**
    * During a change, the content and the text of each block read from the replica, by its key, until an operation of
    * the change may have changed them: the page is read once, then only the blocks the operations touch.
@@ -138,6 +143,7 @@ export class Adapter {
     }
     const editorText = new Map(flatten(document).map((block) => [block.id, textOf(block)]))
     this.#join(document, editorText, cursor, before)
+    this.#divideAtSelection(document, editorText, cursor, before)
     const selected = new Set(before === null ? [] : [before.from.block, before.to.block])
     const rank = (id: string) => (selected.has(id) ? 0 : moved.has(id) ? 1 : 2)
     this.#place(document, null, editorText, cursor, rank)
@@ -166,10 +172,21 @@ export class Adapter {
    * when its block is moved, divided or joined. When that character no longer shows, the cursor goes right after the
    * nearest character on its left that the editor showed and still shows, or to the start of its block if that still
    * shows; the start of a selection goes first right before the nearest selected character that still shows.
+   *
+   * While the user composes text with an input method, the operations wait, applied to neither, and go with the first
+   * call after the composition ends.
    */
   receive(editor: Editor, operations: readonly Operation[]): void {
+    this.#held.push(...operations)
+    // A step in the text an input method is composing would end the composition or make it write its text twice: the
+    // operations wait for its end, when `track` calls this again
+    // ponytail: a composition Android drops after 5 s of inactivity has no compositionend, so they wait for the next remote operation
+    if (editor.prosemirrorView?.composing === true) {
+      return
+    }
+    const held = this.#held.splice(0)
     this.#update(editor, () => {
-      for (const operation of operations) {
+      for (const operation of held) {
         this.#replica.apply(operation)
       }
     })
@@ -451,8 +468,9 @@ export class Adapter {
    * selection across blocks, deleted or replaced, joins the block it ended in to the one it started in; with nothing
    * selected, Backspace at the start of a block joins it to the block before it in the page, and Delete at the end of
    * a block joins the block after it. A block gone some other way was deleted, and so is a page block, which is never
-   * joined. When Enter replaced a selection across blocks, the rest of the block it ended in is a new block that holds
-   * the cursor at its start: that new block is the block it ended in, which keeps its text.
+   * joined. When Enter, or a paste of several blocks, replaced a selection across blocks, the rest of the block it ended
+   * in ends a new block that holds the cursor right before it: that new block is the block it ended in, which keeps its
+   * text.
    */
   #join(document: readonly EditorBlock[], editorText: ReadonlyMap<string, readonly string[]>, cursor: Cursor | null, before: Selection | null): void {
     if (before === null) {
@@ -498,7 +516,7 @@ export class Adapter {
       return
     }
     const atCursor = blocks.find((block) => block.id === cursor?.block)
-    if (from !== to && atCursor !== undefined && cursor?.offset === 0 && this.#shownOf(atCursor) === undefined) {
+    if (from !== to && atCursor !== undefined && cursor !== null && this.#shownOf(atCursor) === undefined && equal((editorText.get(atCursor.id) ?? []).slice(cursor.offset), rest)) {
       this.#made.set(atCursor.id, idKey(joined.block))
       return
     }
@@ -506,6 +524,31 @@ export class Adapter {
     if (rest.length <= edited.length && equal(edited.slice(edited.length - rest.length), rest)) {
       const at = this.#replica.positionAfter(this.#end(host.elements, host.block))
       this.#make((id) => ({ type: 'joinBlock', version, id, block: joined.block, at }))
+    }
+  }
+
+  /**
+   * Divides the block the selection before the change was in, at its end, when the change left the cursor in a new block
+   * after it, with only new blocks between, whose text from the cursor on is the rest of that block: Enter, or a paste of
+   * several blocks, whose last one ends with that rest and the others go between the two parts. The new block is the
+   * second part, so the rest keeps its characters, and what someone else types in it meanwhile stays there.
+   */
+  #divideAtSelection(document: readonly EditorBlock[], editorText: ReadonlyMap<string, readonly string[]>, cursor: Cursor | null, before: Selection | null): void {
+    if (before === null || cursor === null || before.from.block !== before.to.block) {
+      return
+    }
+    const blocks = flatten(document)
+    const first = blocks.findIndex((block) => block.id === before.from.block)
+    const last = blocks.findIndex((block) => block.id === cursor.block)
+    const divided = this.#shownOf(blocks[first])
+    if (divided === undefined || divided.content.type === 'pageBlock' || last <= first || blocks.slice(first + 1, last + 1).some((block) => this.#shownOf(block) !== undefined)) {
+      return
+    }
+    const had = characters(divided.elements).map((character) => character.character)
+    const kept = editorText.get(before.from.block) ?? []
+    const rest = editorText.get(cursor.block) ?? []
+    if (equal(kept.slice(0, before.from.offset), had.slice(0, before.from.offset)) && equal(rest.slice(cursor.offset), had.slice(before.to.offset))) {
+      this.#made.set(cursor.block, idKey(this.#divide(divided, before.to.offset, contentOf(blocks[last] as EditorBlock))))
     }
   }
 
@@ -653,9 +696,16 @@ export class Adapter {
     }
     for (const run of change.inserted) {
       // At the end of the text, after its last element, where a block joined to it goes too
-      const after = run.after === before.length - 1 ? this.#end(shown.elements, shown.block) : run.after < 0 ? shown.block : (before[run.after] as Character).id
-      const at = this.#replica.positionAfter(after)
-      this.#make((id) => ({ type: 'insertText', version, id, at, text: run.text.join('') }))
+      let after = run.after === before.length - 1 ? this.#end(shown.elements, shown.block) : run.after < 0 ? shown.block : (before[run.after] as Character).id
+      // A run longer than a Submit edit Editing reads, as a long paste, goes in several insertions, each right after the
+      // last character of the one before
+      for (let left = run.text; left.length > 0; ) {
+        const at = this.#replica.positionAfter(after)
+        const inserted = this.#make((id) => fitting(left, (text) => ({ type: 'insertText', version, id, at, text: text.join('') })))
+        const length = characterCount(inserted.text)
+        left = left.slice(length)
+        after = { replica: inserted.id.replica, counter: inserted.id.counter + length - 1 }
+      }
     }
   }
 
@@ -871,13 +921,19 @@ export class Adapter {
 type Slot = { readonly parent: BlockId | null; readonly siblings: readonly TreeChild[]; readonly index: number }
 
 /**
- * Calls `submit` with the operations of every change of `editor`, applied to the replica of `adapter`.
+ * Calls `submit` with the operations of every change of `editor`, applied to the replica of `adapter`, and shows the
+ * remote operations that waited for a composition once it ends.
  *
  * @returns the function that stops it.
  */
 export function track(editor: Editor, adapter: Adapter, submit: (operations: Operation[]) => void): () => void {
   // An editor opened on `editorBlocks` shows no style on its line breaks, since BlockNote gives them none
   adapter.receive(editor, [])
+  // After ProseMirror reads what the input method wrote last, which it does right after the event; the element stays
+  // when BlockNote mounts the editor again, as when it becomes read-only
+  const element = editor.domElement
+  const composed = () => setTimeout(() => adapter.receive(editor, []))
+  element?.addEventListener('compositionend', composed)
   let before: Selection | null = null
   // Called while the editor still shows what it showed before the change
   const remember = editor.onBeforeChange(() => {
@@ -893,6 +949,7 @@ export function track(editor: Editor, adapter: Adapter, submit: (operations: Ope
   return () => {
     remember()
     stop()
+    element?.removeEventListener('compositionend', composed)
   }
 }
 
@@ -1456,6 +1513,27 @@ function commonFrom(a: readonly string[], b: readonly string[]): number[][] {
     }
   }
   return table
+}
+
+/**
+ * The operation `build` makes of the longest start of `items`, of one item at least, whose Submit edit is no longer than
+ * the messages Editing reads.
+ */
+function fitting<T, O extends Operation>(items: readonly T[], build: (items: readonly T[]) => O): O {
+  const fits = (count: number) => new TextEncoder().encode(encodeClientMessage({ type: 'submitEdit', operation: build(items.slice(0, count)) })).length <= MAX_MESSAGE_BYTES
+  if (fits(items.length)) {
+    return build(items)
+  }
+  let [low, high] = [1, items.length - 1]
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (fits(middle)) {
+      low = middle
+    } else {
+      high = middle - 1
+    }
+  }
+  return build(items.slice(0, low))
 }
 
 /** The ids as ranges of consecutive counters of one replica, in their order. */
