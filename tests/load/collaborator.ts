@@ -1,4 +1,4 @@
-// Headless collaborator built on the real web client Session, adding ack/relay/lifecycle instrumentation.
+// Headless collaborator built on the real web client Session, adding ack/relay/catch-up/lifecycle instrumentation.
 import {
   decodeServerMessage,
   idKey,
@@ -69,20 +69,29 @@ export interface Collaborator {
   readonly joinMs: number;
   readonly replica: Replica;
   readonly replicaId: ReplicaId;
+  /** Operations from the initial snapshot received on the first join. */
+  readonly initialSnapshot: readonly Operation[];
+  /** Highest sequence number whose operation has actually been applied to the local Replica. */
   readonly seq: Seq;
+  /** Target sequence number advertised by the server on a resumed rejoin until missed relays catch up. */
+  readonly catchUpSeq: Seq;
+  /** True when the Replica has applied every operation through `catchUpSeq` with no pending remote relay. */
+  readonly caughtUp: boolean;
   readonly status: SessionState['status'];
   readonly pendingCount: number;
   readonly acked: readonly AckRecord[];
   readonly refusedCount: number;
+  /** Operations dropped unacknowledged when a non-resumed rejoin reset the Replica to a fresh snapshot. */
+  readonly droppedCount: number;
   readonly reconnects: number;
   readonly lifecycle: readonly LifecycleEvent[];
   /** Applies `operations` locally (by default) and submits them through the Session. */
   submit(operations: readonly Operation[], options?: { readonly applyLocal?: boolean; readonly typedAt?: number }): void;
   /** Waits until all submitted operations have been acknowledged or settled. */
   drain(timeoutMs?: number, signal?: AbortSignal): Promise<void>;
-  /** Waits until the session is joined (for instance after a reconnection). */
+  /** Waits until the session is joined and has caught up through its resumed replay target. */
   waitForJoined(timeoutMs?: number, signal?: AbortSignal): Promise<void>;
-  /** Waits until the session has observed at least `targetSeq`. */
+  /** Waits until the session is joined, caught up, and has applied at least `targetSeq`. */
   waitForSeq(targetSeq: Seq, timeoutMs?: number, signal?: AbortSignal): Promise<void>;
   /** Leaves the session and waits for the underlying WebSocket to close. */
   leave(timeoutMs?: number): Promise<void>;
@@ -111,17 +120,25 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
   const acked: AckRecord[] = [];
   const lifecycle: LifecycleEvent[] = [];
   const waiters = new Set<Waiter>();
+  // Coordinates `view.receive` (Replica apply) and the passive `relayed` listener regardless of delivery order.
+  const appliedRemoteAt = new Map<string, number>();
+  const pendingRelayed = new Map<string, { readonly seq: Seq; readonly operation: Operation }>();
 
   let currentPage: SessionState['page'] = null;
   let handle: ReturnType<Session['attach']> | null = null;
-  let lastSeq: Seq = 0;
+  let initialSnapshot: Operation[] = [];
+  let appliedSeq: Seq = 0;
+  let catchUpSeq: Seq = 0;
   let joinMs = 0;
   let initialJoined = false;
   let refusedCount = 0;
+  let droppedCount = 0;
   let reconnects = 0;
   let lastCloseCode: number | undefined;
   let activeSocket: WebSocket | null = null;
   let activeSocketClosed: Promise<void> = Promise.resolve();
+
+  const isCaughtUp = (): boolean => appliedSeq >= catchUpSeq && pendingRelayed.size === 0;
 
   const emitLifecycle = (event: LifecycleEvent) => {
     lifecycle.push(event);
@@ -168,7 +185,11 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
       const timer = setTimeout(() => {
         waiter.cleanup();
         waiters.delete(waiter);
-        reject(new Error(`timed out waiting for ${what} after ${timeoutMs} ms (status=${session.state.status}, pending=${pendingByKey.size}, seq=${lastSeq})`));
+        reject(
+          new Error(
+            `timed out waiting for ${what} after ${timeoutMs} ms (status=${session.state.status}, pending=${pendingByKey.size}, appliedSeq=${appliedSeq}, catchUpSeq=${catchUpSeq})`,
+          ),
+        );
       }, timeoutMs);
       const cleanup = () => {
         clearTimeout(timer);
@@ -204,10 +225,20 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
   const handleServerMessage = (message: ServerMessage, at: number) => {
     switch (message.type) {
       case 'sessionJoined': {
-        lastSeq = message.seq;
-        if (!initialJoined) {
-          initialJoined = true;
-          joinMs = Math.max(0, at - startedAt);
+        if (message.snapshot !== undefined) {
+          // Full snapshot: Session has already applied all snapshot operations up to `message.seq`.
+          if (!initialJoined) {
+            initialSnapshot = [...message.snapshot.operations];
+            joinMs = Math.max(0, at - startedAt);
+            initialJoined = true;
+          }
+          appliedSeq = message.seq;
+          catchUpSeq = 0;
+          appliedRemoteAt.clear();
+          pendingRelayed.clear();
+        } else {
+          // Resumed rejoin: missed operations follow as `relayed` messages; keep `appliedSeq` at what Replica holds.
+          catchUpSeq = message.seq;
         }
         emitLifecycle({
           at,
@@ -220,15 +251,26 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
         return;
       }
       case 'ack': {
-        lastSeq = Math.max(lastSeq, message.seq);
+        appliedSeq = Math.max(appliedSeq, message.seq);
         settleAck(message.id, message.seq, false, at);
         wakeWaiters();
         return;
       }
       case 'relayed': {
-        lastSeq = Math.max(lastSeq, message.seq);
+        const key = idKey(message.operation.id);
         if (currentPage !== null && message.operation.id.replica === currentPage.number) {
+          // Own operation replayed on a resumed rejoin: already present in the local Replica.
+          appliedSeq = Math.max(appliedSeq, message.seq);
           settleAck(message.operation.id, message.seq, true, at);
+        } else {
+          const appliedAt = appliedRemoteAt.get(key);
+          if (appliedAt !== undefined) {
+            appliedRemoteAt.delete(key);
+            appliedSeq = Math.max(appliedSeq, message.seq);
+            options.onRelayed?.({ seq: message.seq, operation: message.operation, idKey: key, appliedAt });
+          } else {
+            pendingRelayed.set(key, { seq: message.seq, operation: message.operation });
+          }
         }
         wakeWaiters();
         return;
@@ -263,7 +305,7 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
       handleServerMessage(message, at);
     };
     // Registering the message listener on `open` ensures Session's `onmessage` (assigned synchronously
-    // right after `connect` returns) always runs first and updates Replica/state before our observer runs.
+    // right after `connect` returns) runs first and updates Replica/state before our observer runs.
     socket.addEventListener('open', () => {
       socket.addEventListener('message', onMessage);
     });
@@ -288,7 +330,10 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
   const attachCurrentPage = (page: NonNullable<SessionState['page']>) => {
     if (currentPage !== null && currentPage !== page) {
       // Non-resumed rejoin: Session dropped unacknowledged ops and reset the Replica to the snapshot.
+      droppedCount += pendingByKey.size;
       pendingByKey.clear();
+      appliedRemoteAt.clear();
+      pendingRelayed.clear();
     }
     currentPage = page;
     handle = session.attach({
@@ -300,7 +345,15 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
           done();
           const appliedAt = now();
           for (const operation of operations) {
-            options.onRelayed?.({ seq: lastSeq, operation, idKey: idKey(operation.id), appliedAt });
+            const key = idKey(operation.id);
+            const queued = pendingRelayed.get(key);
+            if (queued !== undefined) {
+              pendingRelayed.delete(key);
+              appliedSeq = Math.max(appliedSeq, queued.seq);
+              options.onRelayed?.({ seq: queued.seq, operation: queued.operation, idKey: key, appliedAt });
+            } else {
+              appliedRemoteAt.set(key, appliedAt);
+            }
           }
           wakeWaiters();
         } catch (err) {
@@ -360,8 +413,17 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
       }
       return session.state.page.number;
     },
+    get initialSnapshot() {
+      return initialSnapshot;
+    },
     get seq() {
-      return lastSeq;
+      return appliedSeq;
+    },
+    get catchUpSeq() {
+      return catchUpSeq;
+    },
+    get caughtUp() {
+      return isCaughtUp();
     },
     get status() {
       return session.state.status;
@@ -372,6 +434,9 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
     acked,
     get refusedCount() {
       return refusedCount;
+    },
+    get droppedCount() {
+      return droppedCount;
     },
     get reconnects() {
       return reconnects;
@@ -398,11 +463,17 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
     },
 
     waitForJoined(timeoutMs = 30_000, signal) {
-      return waitUntil('session to be joined', () => session.state.status === 'joined', timeoutMs, true, signal);
+      return waitUntil('session to be joined and caught up', () => session.state.status === 'joined' && isCaughtUp(), timeoutMs, true, signal);
     },
 
     waitForSeq(targetSeq, timeoutMs = 30_000, signal) {
-      return waitUntil(`seq >= ${targetSeq}`, () => lastSeq >= targetSeq, timeoutMs, true, signal);
+      return waitUntil(
+        `applied seq >= ${targetSeq}`,
+        () => session.state.status === 'joined' && isCaughtUp() && appliedSeq >= targetSeq,
+        timeoutMs,
+        true,
+        signal,
+      );
     },
 
     async leave(timeoutMs = 10_000) {

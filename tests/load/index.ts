@@ -40,11 +40,14 @@ export {
 } from './seeder.ts';
 export {
   canonicalPageState,
+  createEditorSchedule,
   generateEdit,
   runWorkload,
   type EditMode,
   type EditorHandle,
   type EditorReport,
+  type EditorSchedule,
+  type HeadlessTimings,
   type PageWorkloadReport,
   type WorkloadActor,
   type WorkloadOptions,

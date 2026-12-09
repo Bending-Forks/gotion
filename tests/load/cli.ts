@@ -31,7 +31,7 @@ Dataset options (plan, seed, run):
   --hot-pages <n>             Designated benchmark pages (default: ${REFERENCE_DATASET.hotPages}, clamped for smaller datasets)
   --hot-page-blocks <n>       Blocks per hot page (default: ${REFERENCE_DATASET.hotPageBlocks}, clamped for smaller datasets)
   --max-fanout <n>            Maximum sub-pages per parent page (default: ${REFERENCE_DATASET.maxFanout})
-  --shards <n>                Editing instances for hot-page shard balancing (default: ${REFERENCE_DATASET.shards})
+  --shards <n>                Editing instances for hot-page shard balancing; match deployment (1 for Compose, 2 for Kubernetes; default: ${REFERENCE_DATASET.shards})
   --concurrency <n>           Concurrent page sessions while seeding (default: 8)
   --auth-concurrency <n>      Concurrent register/sign-in calls (default: 2)
   --invite-concurrency <n>    Concurrent invite/accept pairs (default: 4)
@@ -47,7 +47,7 @@ Workload options (load, run):
   --duration <seconds>        Wall-clock workload duration in seconds (default: 15 when --ops is unset)
   --ops <n>                   Exact edit actions per editor (overrides default duration)
   --edit-mode <mode>          'mixed' or 'keystroke' (default: mixed)
-  --send-measures             Forward client latency measures to Editing /v1/pages/{pageId}/measures
+  --send-measures             Forward headless server 'ack' measures to Editing /v1/pages/{pageId}/measures (excludes browser paint metrics)
   --no-verify-convergence     Skip post-run cross-replica convergence check
 `;
 
@@ -80,14 +80,16 @@ function numberOption(name: string, raw: string | undefined, min: number): numbe
   return value;
 }
 
-function writeJsonOutput(path: string | undefined, payload: unknown, stdout: NodeJS.WritableStream): void {
+async function writeJsonOutput(path: string | undefined, payload: unknown, stdout: NodeJS.WritableStream): Promise<void> {
   const json = `${JSON.stringify(payload, null, 2)}\n`;
   if (path !== undefined) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, json, 'utf8');
-  } else {
-    stdout.write(json);
+    return;
   }
+  await new Promise<void>((resolve, reject) => {
+    stdout.write(json, (err) => (err ? reject(err) : resolve()));
+  });
 }
 
 function makeProgressLogger(stderr: NodeJS.WritableStream, quiet: boolean): (progress: SeedProgress) => void {
@@ -264,7 +266,7 @@ export async function runCli(
           return { index: p.index, pageId: p.pageId, blocks: p.totalBlocks, shard: p.shard, title: p.title };
         }),
       };
-      writeJsonOutput(outPath, summary, io.stdout);
+      await writeJsonOutput(outPath, summary, io.stdout);
       return 0;
     }
 
@@ -278,7 +280,7 @@ export async function runCli(
         inviteConcurrency: intOption('invite-concurrency', values['invite-concurrency'] as string | undefined, 1) ?? 4,
         onProgress: makeProgressLogger(io.stderr, quiet),
       });
-      writeJsonOutput(outPath, manifest, io.stdout);
+      await writeJsonOutput(outPath, manifest, io.stdout);
       return 0;
     }
 
@@ -331,7 +333,7 @@ export async function runCli(
         verifyConvergence: flags.verifyConvergence,
         shards: manifest.counts.shards,
       });
-      writeJsonOutput(outPath, report, io.stdout);
+      await writeJsonOutput(outPath, report, io.stdout);
       return flags.verifyConvergence && report.converged !== true ? 1 : 0;
     }
 
@@ -348,7 +350,7 @@ export async function runCli(
       });
       const manifestOut = values['manifest-out'] as string | undefined;
       if (manifestOut !== undefined) {
-        writeJsonOutput(manifestOut, manifest, io.stdout);
+        await writeJsonOutput(manifestOut, manifest, io.stdout);
       }
       const targetPages = pickTargetPages(manifest, flags.explicitPageIds, flags.pageCount, flags.shardFilter);
       const actors = await signInWritableActors(url, manifest, targetPages.length * flags.editors, authConcurrency, cookies);
@@ -366,7 +368,7 @@ export async function runCli(
         verifyConvergence: flags.verifyConvergence,
         shards: manifest.counts.shards,
       });
-      writeJsonOutput(outPath, { dataset: { workspace: manifest.workspace, counts: manifest.counts, elapsedMs: manifest.elapsedMs, hotPages: manifest.hotPages }, workload: report }, io.stdout);
+      await writeJsonOutput(outPath, { dataset: { workspace: manifest.workspace, counts: manifest.counts, elapsedMs: manifest.elapsedMs, hotPages: manifest.hotPages }, workload: report }, io.stdout);
       return flags.verifyConvergence && report.converged !== true ? 1 : 0;
     }
 
@@ -382,6 +384,5 @@ export async function runCli(
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const code = await runCli(process.argv.slice(2));
-  process.exit(code);
+  process.exitCode = await runCli(process.argv.slice(2));
 }

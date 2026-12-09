@@ -4,11 +4,11 @@ import {
   characterCount,
   insertionKeys,
   PROTOCOL_VERSION,
+  Replica,
   type BlockContent,
   type Id,
   type IdRange,
   type Operation,
-  type Replica,
   type ReplicaId,
   type Seq,
   type ShownBlock,
@@ -48,6 +48,18 @@ export type EditorHandle = {
   readonly collaborator: Collaborator;
 };
 
+/**
+ * Headless timings recorded by `Session` without a browser DOM paint cycle:
+ * `localApply` and `joinReady` exclude browser rendering; `remoteApplyWithRtt` adds the last measured RTT to
+ * receive-to-apply on one clock; `ack` measures submit-to-ack over the network and server commit.
+ */
+export type HeadlessTimings = {
+  readonly localApply: LatencySummary;
+  readonly ack: LatencySummary;
+  readonly remoteApplyWithRtt: LatencySummary;
+  readonly joinReady: LatencySummary;
+};
+
 export type WorkloadOptions = {
   /** Base HTTP/HTTPS URL of the gateway; required unless `connect` is provided. */
   readonly url?: string;
@@ -65,6 +77,7 @@ export type WorkloadOptions = {
   readonly opsPerEditor?: number;
   readonly editMode?: EditMode;
   readonly verifyConvergence?: boolean;
+  /** When true, forwards only network `ack` measures to Editing `/v1/pages/{pageId}/measures`, keeping browser paint histograms clean. */
   readonly sendMeasures?: boolean;
   readonly timing?: SessionTiming;
   readonly inFlight?: number;
@@ -85,6 +98,7 @@ export type EditorReport = {
   readonly submitted: number;
   readonly acked: number;
   readonly refused: number;
+  readonly dropped: number;
   readonly reconnects: number;
   readonly joinMs: number;
   readonly maxAckGapMs: number | null;
@@ -99,6 +113,7 @@ export type PageWorkloadReport = {
   readonly submitted: number;
   readonly acked: number;
   readonly refused: number;
+  readonly dropped: number;
   readonly reconnects: number;
   readonly converged: boolean | null;
   readonly finalBlocks: number;
@@ -106,7 +121,9 @@ export type PageWorkloadReport = {
   readonly maxAckGapMs: number | null;
   readonly joinLatency: LatencySummary;
   readonly ackLatency: LatencySummary;
-  readonly propagationLatency: LatencySummary;
+  /** Client-side arrival comparison (`max(0, peerApplyAt - authorAckAt)`), informative only; use `headlessTimings.remoteApplyWithRtt` or browser measurements for propagation bounds. */
+  readonly ackToRemoteApplyDelta: LatencySummary;
+  /** End-to-end duration from author submit to peer CRDT apply on one monotonic clock. */
   readonly sendToRemoteLatency: LatencySummary;
 };
 
@@ -126,15 +143,17 @@ export type WorkloadReport = {
     readonly submitted: number;
     readonly acked: number;
     readonly refused: number;
+    readonly dropped: number;
     readonly reconnects: number;
     readonly operationsPerSecond: number;
   };
   readonly converged: boolean | null;
   readonly joinLatency: LatencySummary;
   readonly ackLatency: LatencySummary;
-  readonly propagationLatency: LatencySummary;
+  /** Client-side arrival comparison (`max(0, peerApplyAt - authorAckAt)`), informative only. */
+  readonly ackToRemoteApplyDelta: LatencySummary;
   readonly sendToRemoteLatency: LatencySummary;
-  readonly clientMeasures: Readonly<Record<ClientMeasure, LatencySummary>>;
+  readonly headlessTimings: HeadlessTimings;
   readonly pages: readonly PageWorkloadReport[];
   readonly editors: readonly EditorReport[];
 };
@@ -144,6 +163,11 @@ export type WorkloadResult = {
   /** Full acknowledged operation records per page, for post-crash zero-loss verification. */
   readonly acknowledgedByPage: ReadonlyMap<string, readonly AckRecord[]>;
 };
+
+export interface EditorSchedule {
+  /** Emits the next deterministic edit against the editor's isolated shadow state (invariant to remote relay order). */
+  nextEdit(): Operation[];
+}
 
 const KEYSTROKE_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789 ';
 const MIXED_WORDS = ['alpha', 'beta', 'delta', 'sync', 'block', 'note', 'edit', 'draft', 'check', 'merge'] as const;
@@ -206,11 +230,17 @@ function countShownBlocks(blocks: readonly ShownBlock[]): number {
 }
 
 /**
- * Generates one deterministic, valid CRDT edit action (1 or 2 operations) against `replica`'s current state.
+ * Generates one deterministic, valid CRDT edit action (1 or 2 operations) against `replica`.
  * Never deletes or modifies page blocks, keeping the workspace's page hierarchy intact across repeated runs.
  */
-export function generateEdit(replica: Replica, replicaId: ReplicaId, rng: SeededRng, mode: EditMode): Operation[] {
-  let nextCounter = replica.counter + 1;
+export function generateEdit(
+  replica: Replica,
+  replicaId: ReplicaId,
+  rng: SeededRng,
+  mode: EditMode,
+  startCounter = replica.counter + 1,
+): Operation[] {
+  let nextCounter = startCounter;
   const allocId = (span = 1): Id => {
     const id: Id = { replica: replicaId, counter: nextCounter };
     nextCounter += span;
@@ -374,6 +404,32 @@ export function generateEdit(replica: Replica, replicaId: ReplicaId, rng: Seeded
   }
 }
 
+/**
+ * Creates a deterministic edit schedule from `initialSnapshot` alone.
+ * Each emitted operation references only elements from `initialSnapshot` or this editor's own earlier operations,
+ * so the sequence of operations, anchors, and counters stays identical regardless of when remote relays arrive.
+ */
+export function createEditorSchedule(
+  initialSnapshot: readonly Operation[],
+  replicaId: ReplicaId,
+  rng: SeededRng,
+  mode: EditMode,
+): EditorSchedule {
+  const shadow = new Replica();
+  for (const operation of initialSnapshot) {
+    shadow.apply(operation);
+  }
+  return {
+    nextEdit() {
+      const operations = generateEdit(shadow, replicaId, rng, mode, shadow.counter + 1);
+      for (const operation of operations) {
+        shadow.apply(operation);
+      }
+      return operations;
+    },
+  };
+}
+
 function roundMs(value: number): number {
   return Math.round(value * 1000) / 1000;
 }
@@ -447,24 +503,30 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
       readonly editorIndex: number;
       readonly actor: WorkloadActor;
       readonly collaborator: Collaborator;
-      readonly rng: SeededRng;
+      readonly delayRng: SeededRng;
+      schedule: EditorSchedule;
       submitted: number;
     }[];
   };
 
-  const clientMeasuresByKind: Record<ClientMeasure, number[]> = {
+  const headlessByKind: Record<ClientMeasure, number[]> = {
     render: [],
     ack: [],
     remoteRender: [],
     interactive: [],
   };
-  const pendingMeasuresByPage = new Map<string, { readonly actor: WorkloadActor; readonly list: { measure: ClientMeasure; seconds: number }[] }>();
+  const pendingAckMeasuresByPage = new Map<string, { readonly actor: WorkloadActor; readonly list: { measure: 'ack'; seconds: number }[] }>();
 
   const pageTrackers: PageTracker[] = [];
+  const openedCollaborators: Collaborator[] = [];
   const allHandles: EditorHandle[] = [];
 
   try {
-    // 1. Open all collaborator sessions on every target page.
+    // 1. Open all collaborator sessions; register each immediately so a sibling failure never leaks an open socket.
+    const joinController = new AbortController();
+    const joinSignal = options.signal ? AbortSignal.any([options.signal, joinController.signal]) : joinController.signal;
+    let firstJoinError: unknown;
+
     for (let pagePos = 0; pagePos < options.pages.length; pagePos++) {
       const pageId = options.pages[pagePos]!;
       const shard = editingShard(pageId, shards);
@@ -478,44 +540,64 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
       };
       pageTrackers.push(tracker);
 
-      const opened = await Promise.all(
+      const joinResults = await Promise.allSettled(
         Array.from({ length: editorsPerPage }, async (_, editorIndex) => {
           const actor = options.actors[(pagePos * editorsPerPage + editorIndex) % options.actors.length]!;
           const editorRng = rootRng.fork(`page:${pageId}:editor:${editorIndex}`);
           const backoffRng = editorRng.fork('backoff');
+          const delayRng = editorRng.fork('delay');
           const wsUrl = client !== null ? client.sessionUrl(pageId) : `ws://local/v1/pages/${pageId}/session`;
-          const collaborator = await openCollaborator({
-            url: wsUrl,
-            connect: (url) => (options.connect ? options.connect(actor, pageId, url) : client!.openWebSocket(actor.cookie, pageId, url)),
-            timing,
-            inFlight,
-            random: () => backoffRng.next(),
-            joinTimeoutMs,
-            signal: options.signal,
-            onAck: (record) => {
-              tracker.ackedAtByOp.set(record.idKey, record.ackedAt);
-              tracker.sentAtByOp.set(record.idKey, record.sentAt);
-            },
-            onRelayed: (record) => {
-              tracker.remoteApplies.push({ opKey: record.idKey, appliedAt: record.appliedAt });
-            },
-            onMeasure: (measure, seconds) => {
-              clientMeasuresByKind[measure].push(seconds * 1000);
-              if (sendMeasures && client !== null) {
-                let bucket = pendingMeasuresByPage.get(pageId);
-                if (bucket === undefined) {
-                  bucket = { actor, list: [] };
-                  pendingMeasuresByPage.set(pageId, bucket);
+          try {
+            const collaborator = await openCollaborator({
+              url: wsUrl,
+              connect: (url) => (options.connect ? options.connect(actor, pageId, url) : client!.openWebSocket(actor.cookie, pageId, url)),
+              timing,
+              inFlight,
+              random: () => backoffRng.next(),
+              joinTimeoutMs,
+              signal: joinSignal,
+              onAck: (record) => {
+                tracker.ackedAtByOp.set(record.idKey, record.ackedAt);
+                tracker.sentAtByOp.set(record.idKey, record.sentAt);
+              },
+              onRelayed: (record) => {
+                tracker.remoteApplies.push({ opKey: record.idKey, appliedAt: record.appliedAt });
+              },
+              onMeasure: (measure, seconds) => {
+                headlessByKind[measure].push(seconds * 1000);
+                // Forward only `ack` from headless runs: `render`, `remoteRender` and `interactive` require browser paint.
+                if (sendMeasures && client !== null && measure === 'ack') {
+                  let bucket = pendingAckMeasuresByPage.get(pageId);
+                  if (bucket === undefined) {
+                    bucket = { actor, list: [] };
+                    pendingAckMeasuresByPage.set(pageId, bucket);
+                  }
+                  bucket.list.push({ measure: 'ack', seconds });
                 }
-                bucket.list.push({ measure, seconds });
-              }
-            },
-          });
-          return { editorIndex, actor, collaborator, rng: editorRng, submitted: 0 };
+              },
+            });
+            openedCollaborators.push(collaborator);
+            const schedule = createEditorSchedule(collaborator.initialSnapshot, collaborator.replicaId, editorRng, editMode);
+            return { editorIndex, actor, collaborator, delayRng, schedule, submitted: 0 };
+          } catch (err) {
+            if (firstJoinError === undefined) {
+              firstJoinError = err;
+            }
+            joinController.abort(err);
+            throw err;
+          }
         }),
       );
 
-      for (const entry of opened) {
+      if (firstJoinError !== undefined) {
+        throw firstJoinError;
+      }
+
+      for (const result of joinResults) {
+        if (result.status === 'rejected') {
+          throw result.reason;
+        }
+        const entry = result.value;
         tracker.editors.push(entry);
         allHandles.push({
           pageId,
@@ -528,7 +610,33 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
     }
 
     if (options.onReady !== undefined) {
+      const seqBeforeReady = new Map<string, Seq>(
+        pageTrackers.map((tracker) => [tracker.pageId, Math.max(0, ...tracker.editors.map((e) => e.collaborator.seq))]),
+      );
       await options.onReady(allHandles);
+      // If onReady mutated any page, wait for every editor on that page to apply those edits and align its schedule baseline.
+      for (const tracker of pageTrackers) {
+        const before = seqBeforeReady.get(tracker.pageId) ?? 0;
+        const after = Math.max(0, ...tracker.editors.map((e) => e.collaborator.seq));
+        if (after <= before) {
+          continue;
+        }
+        await Promise.all(tracker.editors.map((e) => e.collaborator.waitForSeq(after, drainTimeoutMs)));
+        const readyOps = tracker.editors
+          .flatMap((e) => e.collaborator.acked)
+          .filter((record) => record.seq > before)
+          .sort((a, b) => a.seq - b.seq)
+          .map((record) => record.operation);
+        for (const entry of tracker.editors) {
+          const editorRng = rootRng.fork(`page:${tracker.pageId}:editor:${entry.editorIndex}`);
+          entry.schedule = createEditorSchedule(
+            [...entry.collaborator.initialSnapshot, ...readyOps],
+            entry.collaborator.replicaId,
+            editorRng,
+            editMode,
+          );
+        }
+      }
     }
 
     // 2. Run all collaborator edit loops concurrently until opsPerEditor, durationMs or AbortSignal triggers.
@@ -561,7 +669,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
           continue;
         }
 
-        const operations = generateEdit(entry.collaborator.replica, entry.collaborator.replicaId, entry.rng, editMode);
+        const operations = entry.schedule.nextEdit();
         entry.collaborator.submit(operations, { typedAt: performance.now() });
         entry.submitted += operations.length;
         actionsDone++;
@@ -570,7 +678,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
           return;
         }
         if (meanIntervalMs > 0) {
-          const waitMs = meanIntervalMs * (0.5 + entry.rng.next());
+          const waitMs = meanIntervalMs * (0.5 + entry.delayRng.next());
           const remainingMs = loopEndAt - performance.now();
           if (remainingMs <= 0) {
             return;
@@ -588,13 +696,13 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
 
     await Promise.all(pageTrackers.flatMap((tracker) => tracker.editors.map((entry) => runEditorLoop(entry))));
 
-    // 3. Drain all submitted operations and verify cross-replica convergence per page.
+    // 3. Wait for rejoin catch-up, drain all submitted operations, and verify cross-replica convergence per page.
     const pageReports: PageWorkloadReport[] = [];
     const editorReports: EditorReport[] = [];
     const acknowledgedByPage = new Map<string, readonly AckRecord[]>();
     const allJoinSamples: number[] = [];
     const allAckSamples: number[] = [];
-    const allPropagationSamples: number[] = [];
+    const allAckToRemoteSamples: number[] = [];
     const allSendToRemoteSamples: number[] = [];
 
     for (const tracker of pageTrackers) {
@@ -616,6 +724,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
       let pageSubmitted = 0;
       let pageAcked = 0;
       let pageRefused = 0;
+      let pageDropped = 0;
       let pageReconnects = 0;
 
       for (const entry of tracker.editors) {
@@ -630,6 +739,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
         pageSubmitted += entry.submitted;
         pageAcked += entry.collaborator.acked.length;
         pageRefused += entry.collaborator.refusedCount;
+        pageDropped += entry.collaborator.droppedCount;
         pageReconnects += entry.collaborator.reconnects;
 
         editorReports.push({
@@ -640,6 +750,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
           submitted: entry.submitted,
           acked: entry.collaborator.acked.length,
           refused: entry.collaborator.refusedCount,
+          dropped: entry.collaborator.droppedCount,
           reconnects: entry.collaborator.reconnects,
           joinMs: roundMs(entry.collaborator.joinMs),
           maxAckGapMs: maxGapMs(ackTimes),
@@ -649,14 +760,14 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
       }
       acknowledgedByPage.set(tracker.pageId, pageAckRecords);
 
-      const pagePropagationSamples: number[] = [];
+      const pageAckToRemoteSamples: number[] = [];
       const pageSendToRemoteSamples: number[] = [];
       for (const relay of tracker.remoteApplies) {
         const ackedAt = tracker.ackedAtByOp.get(relay.opKey);
         if (ackedAt !== undefined) {
-          const prop = Math.max(0, relay.appliedAt - ackedAt);
-          pagePropagationSamples.push(prop);
-          allPropagationSamples.push(prop);
+          const delta = Math.max(0, relay.appliedAt - ackedAt);
+          pageAckToRemoteSamples.push(delta);
+          allAckToRemoteSamples.push(delta);
         }
         const sentAt = tracker.sentAtByOp.get(relay.opKey);
         if (sentAt !== undefined) {
@@ -682,6 +793,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
         submitted: pageSubmitted,
         acked: pageAcked,
         refused: pageRefused,
+        dropped: pageDropped,
         reconnects: pageReconnects,
         converged: pageConverged,
         finalBlocks,
@@ -689,14 +801,14 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
         maxAckGapMs: maxGapMs(pageAckTimes),
         joinLatency: summarizeLatencies(pageJoinSamples),
         ackLatency: summarizeLatencies(pageAckSamples),
-        propagationLatency: summarizeLatencies(pagePropagationSamples),
+        ackToRemoteApplyDelta: summarizeLatencies(pageAckToRemoteSamples),
         sendToRemoteLatency: summarizeLatencies(pageSendToRemoteSamples),
       });
     }
 
     if (sendMeasures && client !== null) {
       await Promise.all(
-        [...pendingMeasuresByPage.entries()].map(([pageId, { actor, list }]) =>
+        [...pendingAckMeasuresByPage.entries()].map(([pageId, { actor, list }]) =>
           list.length > 0 ? client.sendMeasures(actor.cookie, pageId, list) : Promise.resolve(),
         ),
       );
@@ -706,6 +818,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
     const totalSubmitted = pageReports.reduce((sum, p) => sum + p.submitted, 0);
     const totalAcked = pageReports.reduce((sum, p) => sum + p.acked, 0);
     const totalRefused = pageReports.reduce((sum, p) => sum + p.refused, 0);
+    const totalDropped = pageReports.reduce((sum, p) => sum + p.dropped, 0);
     const totalReconnects = pageReports.reduce((sum, p) => sum + p.reconnects, 0);
     const converged = verifyConvergence ? pageReports.every((p) => p.converged === true) : null;
 
@@ -725,19 +838,20 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
         submitted: totalSubmitted,
         acked: totalAcked,
         refused: totalRefused,
+        dropped: totalDropped,
         reconnects: totalReconnects,
         operationsPerSecond: elapsedMs > 0 ? Math.round((totalAcked / (elapsedMs / 1000)) * 10) / 10 : 0,
       },
       converged,
       joinLatency: summarizeLatencies(allJoinSamples),
       ackLatency: summarizeLatencies(allAckSamples),
-      propagationLatency: summarizeLatencies(allPropagationSamples),
+      ackToRemoteApplyDelta: summarizeLatencies(allAckToRemoteSamples),
       sendToRemoteLatency: summarizeLatencies(allSendToRemoteSamples),
-      clientMeasures: {
-        render: summarizeLatencies(clientMeasuresByKind.render),
-        ack: summarizeLatencies(clientMeasuresByKind.ack),
-        remoteRender: summarizeLatencies(clientMeasuresByKind.remoteRender),
-        interactive: summarizeLatencies(clientMeasuresByKind.interactive),
+      headlessTimings: {
+        localApply: summarizeLatencies(headlessByKind.render),
+        ack: summarizeLatencies(headlessByKind.ack),
+        remoteApplyWithRtt: summarizeLatencies(headlessByKind.remoteRender),
+        joinReady: summarizeLatencies(headlessByKind.interactive),
       },
       pages: pageReports,
       editors: editorReports,
@@ -745,8 +859,6 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
 
     return { report, acknowledgedByPage };
   } finally {
-    await Promise.allSettled(
-      pageTrackers.flatMap((tracker) => tracker.editors.map((entry) => entry.collaborator.leave())),
-    );
+    await Promise.allSettled(openedCollaborators.map((collaborator) => collaborator.leave()));
   }
 }

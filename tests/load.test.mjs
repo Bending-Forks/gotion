@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { encodeClientMessage, idKey, MAX_MESSAGE_BYTES, Replica } from '@gotion/crdt';
+import { fileURLToPath } from 'node:url';
+import { encodeClientMessage, encodeOperation, encodeServerMessage, idKey, MAX_MESSAGE_BYTES, PROTOCOL_VERSION, Replica } from '@gotion/crdt';
+import websocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { ALICE, BOB, memoryPorts, PAGE } from '../services/editing/src/app/session-fixture.ts';
 import { registerSessions } from '../services/editing/src/adapters/websocket.ts';
@@ -10,6 +13,7 @@ import { PageBlockTree } from '../services/editing/src/domain/page-block-tree.ts
 import {
   buildPageOperations,
   canonicalPageState,
+  createEditorSchedule,
   createRng,
   editingShard,
   generateEdit,
@@ -24,17 +28,31 @@ import {
 
 const LOWERCASE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const FAST_TIMING = { ping: 50, deadline: 150, retry: 20, maxRetry: 100 };
+const CLI_PATH = fileURLToPath(new URL('./load/cli.ts', import.meta.url));
 
 function countBlocks(blocks) {
   return blocks.reduce((total, block) => total + 1 + countBlocks(block.children), 0);
 }
 
-async function startEditingServer(fakes, port = 0) {
+async function startEditingServer(fakes, port = 0, options = {}) {
   const app = Fastify();
+  const activeSockets = new Set();
+  if (options.onMeasures) {
+    app.post('/v1/pages/:pageId/measures', async (request, reply) => {
+      options.onMeasures(request.params.pageId, request.body);
+      return reply.code(204).send();
+    });
+  }
   registerSessions(app, fakes.sessions());
+  app.addHook('onReady', async () => {
+    app.websocketServer.on('connection', (socket) => {
+      activeSockets.add(socket);
+      socket.on('close', () => activeSockets.delete(socket));
+    });
+  });
   await app.listen({ host: '127.0.0.1', port });
   const boundPort = app.server.address().port;
-  return { app, port: boundPort, wsBase: `ws://127.0.0.1:${boundPort}` };
+  return { app, port: boundPort, httpBase: `http://127.0.0.1:${boundPort}`, wsBase: `ws://127.0.0.1:${boundPort}`, activeSockets };
 }
 
 function connectDirect(wsBase) {
@@ -196,6 +214,79 @@ test('generateEdit is deterministic from a seed and preserves page blocks', () =
   assert.ok(keystrokeA.emitted.every((op) => op.type === 'insertText' && op.text.length === 1));
 });
 
+test('editor schedules emit byte-identical operations and converge regardless of remote relay interleaving', () => {
+  const plan = planDataset({ seed: 'interleave-init', members: 2, pages: 1, blocks: 1 });
+  const initialOps = buildPageOperations(plan.pages[0], 1, plan.seed);
+
+  const simulate = (relayPeerBeforeEachStep, mode) => {
+    const repA = new Replica();
+    const repB = new Replica();
+    const tree = new PageBlockTree(PAGE);
+    for (const op of initialOps) {
+      repA.apply(op);
+      repB.apply(op);
+      tree.apply(op);
+    }
+    const schedA = createEditorSchedule(initialOps, 2, createRng('sched-seed').fork('a'), mode);
+    const schedB = createEditorSchedule(initialOps, 3, createRng('sched-seed').fork('b'), mode);
+    const emittedA = [];
+    const emittedB = [];
+
+    for (let step = 0; step < 25; step++) {
+      const opsB = schedB.nextEdit();
+      for (const op of opsB) {
+        repB.apply(op);
+        emittedB.push(op);
+      }
+      if (relayPeerBeforeEachStep) {
+        // Deliver B's operations to A and the server BEFORE A generates its next edit.
+        for (const op of opsB) {
+          repA.apply(op);
+          tree.apply(op);
+        }
+      }
+      const opsA = schedA.nextEdit();
+      for (const op of opsA) {
+        repA.apply(op);
+        tree.apply(op);
+        emittedA.push(op);
+      }
+      if (relayPeerBeforeEachStep) {
+        for (const op of opsA) {
+          repB.apply(op);
+        }
+      }
+    }
+
+    if (!relayPeerBeforeEachStep) {
+      // Deliver all of B's operations AFTER A finished all its edits.
+      for (const op of emittedB) {
+        repA.apply(op);
+        tree.apply(op);
+      }
+      for (const op of emittedA) {
+        repB.apply(op);
+      }
+    }
+
+    assert.equal(canonicalPageState(repA), canonicalPageState(repB));
+    assert.deepEqual(repA.blocks(), tree.blocks());
+    return {
+      aJson: emittedA.map(encodeOperation),
+      bJson: emittedB.map(encodeOperation),
+      state: canonicalPageState(repA),
+    };
+  };
+
+  for (const mode of ['keystroke', 'mixed']) {
+    const eager = simulate(true, mode);
+    const deferred = simulate(false, mode);
+    assert.deepEqual(eager.aJson, deferred.aJson, `${mode}: editor A emits identical operations under both schedules`);
+    assert.deepEqual(eager.bJson, deferred.bJson, `${mode}: editor B emits identical operations under both schedules`);
+    assert.equal(eager.state, deferred.state, `${mode}: final converged state matches under both schedules`);
+  }
+});
+
 test('summarizeLatencies computes min, mean, p50, p95, p99 and max accurately', () => {
   assert.deepEqual(summarizeLatencies([]), {
     count: 0,
@@ -224,9 +315,12 @@ test('summarizeLatencies computes min, mean, p50, p95, p99 and max accurately', 
   assert.throws(() => percentile([1, 2], 0));
 });
 
-test('five concurrent collaborators edit a 500-block page over WebSocket and converge with zero refused edits', async () => {
+test('five concurrent collaborators edit a 500-block page over WebSocket, converge, and only forward ack measures', async () => {
   const fakes = memoryPorts();
-  const server = await startEditingServer(fakes);
+  const postedMeasures = [];
+  const server = await startEditingServer(fakes, 0, {
+    onMeasures: (pageId, body) => postedMeasures.push({ pageId, body }),
+  });
   try {
     // Seed a 500-block page first using the collaborator helper.
     const plan = planDataset({ seed: 'hot-500', members: 5, pages: 1, blocks: 500 });
@@ -239,12 +333,15 @@ test('five concurrent collaborators edit a 500-block page over WebSocket and con
     seeder.submit(seedOps);
     await seeder.drain(15_000);
     assert.equal(seeder.refusedCount, 0);
+    assert.equal(seeder.droppedCount, 0);
+    assert.equal(seeder.acked.length, seedOps.length);
     assert.equal(countBlocks(seeder.replica.blocks()), 500);
     await seeder.leave();
 
-    // Run 5 concurrent collaborators over the seeded 500-block page.
-    const actors = [ALICE, BOB, ALICE, BOB, ALICE].map((userId, index) => ({ index, userId, cookie: '' }));
+    // Run 5 concurrent collaborators over the seeded 500-block page with sendMeasures enabled.
+    const actors = [ALICE, BOB, ALICE, BOB, ALICE].map((userId, index) => ({ index, userId, cookie: 'session=test' }));
     const { report, acknowledgedByPage } = await runWorkload({
+      url: server.httpBase,
       connect: connectDirect(server.wsBase),
       pages: [PAGE],
       actors,
@@ -253,21 +350,189 @@ test('five concurrent collaborators edit a 500-block page over WebSocket and con
       opsPerEditor: 15,
       ratePerEditor: 0,
       editMode: 'mixed',
+      sendMeasures: true,
       timing: FAST_TIMING,
     });
 
     assert.equal(report.converged, true);
     assert.equal(report.totals.refused, 0);
+    assert.equal(report.totals.dropped, 0);
     assert.equal(report.totals.reconnects, 0);
     assert.ok(report.totals.acked >= 75, `expected at least 75 acked ops, got ${report.totals.acked}`);
     assert.equal(report.totals.acked, report.totals.submitted);
     assert.equal(report.joinLatency.count, 5);
     assert.equal(report.ackLatency.count, report.totals.acked);
-    assert.ok(report.propagationLatency.count >= report.totals.acked * 4);
+    assert.ok(report.ackToRemoteApplyDelta.count >= report.totals.acked * 4);
+    assert.ok(report.headlessTimings.remoteApplyWithRtt.count >= report.totals.acked * 4);
     assert.equal(acknowledgedByPage.get(PAGE).length, report.totals.acked);
     assert.ok(report.pages[0].finalBlocks >= 500);
+
+    // Only `ack` is forwarded to Editing's Prometheus endpoint; browser paint metrics are excluded.
+    const allForwarded = postedMeasures.flatMap((call) => call.body.measures);
+    assert.ok(allForwarded.length > 0, 'forwarded ack measures');
+    assert.ok(
+      allForwarded.every((m) => m.measure === 'ack'),
+      `expected only ack measures, got ${[...new Set(allForwarded.map((m) => m.measure))].join(', ')}`,
+    );
   } finally {
     await server.app.close();
+  }
+});
+
+test('partial join failure closes sibling sockets immediately without leaking open connections', async () => {
+  const fakes = memoryPorts();
+  const server = await startEditingServer(fakes);
+  try {
+    const outsider = createRng('outsider').uuid();
+    const actors = [
+      { index: 0, userId: ALICE, cookie: '' },
+      { index: 1, userId: outsider, cookie: '' },
+      { index: 2, userId: BOB, cookie: '' },
+    ];
+    await assert.rejects(
+      runWorkload({
+        connect: connectDirect(server.wsBase),
+        pages: [PAGE],
+        actors,
+        editorsPerPage: 3,
+        seed: 'forbidden-join',
+        opsPerEditor: 5,
+        timing: FAST_TIMING,
+      }),
+      /forbidden|ended/,
+    );
+    // Allow close frames to finish processing on the server, then verify zero sockets remain open.
+    for (let waited = 0; server.activeSockets.size > 0 && waited < 1000; waited += 20) {
+      await sleep(20);
+    }
+    assert.equal(server.activeSockets.size, 0, 'all sibling WebSockets closed after join failure');
+  } finally {
+    await server.app.close();
+  }
+});
+
+test('waitForSeq on a resumed rejoin waits until delayed missed relays are actually applied to Replica', async () => {
+  const app = Fastify();
+  await app.register(websocket);
+  let connections = 0;
+  let releaseMissed;
+  const missedGate = new Promise((resolve) => (releaseMissed = resolve));
+  const remoteBlockOp = {
+    type: 'insertBlock',
+    version: PROTOCOL_VERSION,
+    id: { replica: 2, counter: 1 },
+    at: { parent: null, side: 'right' },
+    place: { parent: null, key: 'a0' },
+    content: { type: 'text' },
+  };
+  const remoteTextOp = {
+    type: 'insertText',
+    version: PROTOCOL_VERSION,
+    id: { replica: 2, counter: 2 },
+    at: { parent: { replica: 2, counter: 1 }, side: 'right' },
+    text: 'missed',
+  };
+
+  app.get('/ws', { websocket: true }, (socket) => {
+    const conn = ++connections;
+    socket.on('message', async () => {
+      if (conn === 1) {
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq: 0, snapshot: { operations: [] } }));
+        // Drop the first connection shortly after join so Session reconnects with `rejoin`.
+        setTimeout(() => socket.close(4503), 30);
+      } else {
+        // Advertise seq 2 on resumed rejoin, then hold back the two missed relays until `missedGate` opens.
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq: 2 }));
+        await missedGate;
+        socket.send(encodeServerMessage({ type: 'relayed', seq: 1, operation: remoteBlockOp }));
+        socket.send(encodeServerMessage({ type: 'relayed', seq: 2, operation: remoteTextOp }));
+      }
+    });
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const port = app.server.address().port;
+  try {
+    const collaborator = await openCollaborator({
+      url: `ws://127.0.0.1:${port}/ws`,
+      connect: (url) => new WebSocket(url),
+      timing: FAST_TIMING,
+    });
+    // Wait until the resumed `sessionJoined` has arrived while missed relays are still gated.
+    for (let waited = 0; collaborator.catchUpSeq < 2 && waited < 3000; waited += 10) {
+      await sleep(10);
+    }
+    assert.equal(collaborator.catchUpSeq, 2);
+    assert.equal(collaborator.seq, 0, 'applied seq has not jumped ahead of missed relays');
+    assert.equal(collaborator.caughtUp, false);
+
+    let resolvedEarly = false;
+    const waitPromise = collaborator.waitForSeq(2, 5_000).then(() => {
+      resolvedEarly = true;
+    });
+    await sleep(60);
+    assert.equal(resolvedEarly, false, 'waitForSeq must not resolve before missed relays arrive');
+    assert.equal(collaborator.replica.blocks().length, 0);
+
+    releaseMissed();
+    await waitPromise;
+    assert.equal(collaborator.caughtUp, true);
+    assert.equal(collaborator.seq, 2);
+    assert.equal(collaborator.replica.blocks().length, 1);
+    assert.equal(collaborator.replica.blocks()[0].text.map((s) => s.text).join(''), 'missed');
+    await collaborator.leave();
+  } finally {
+    await app.close();
+  }
+});
+
+test('non-resumed rejoin records dropped unacknowledged operations instead of silently succeeding', async () => {
+  const app = Fastify();
+  await app.register(websocket);
+  let connections = 0;
+
+  app.get('/ws', { websocket: true }, (socket) => {
+    const conn = ++connections;
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'joinSession') {
+        if (conn === 1) {
+          socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq: 0, snapshot: { operations: [] } }));
+        } else {
+          // Non-resumed rejoin: fresh empty snapshot and a new replica id.
+          socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } }));
+        }
+      } else if (msg.type === 'submitEdit' && conn === 1) {
+        // Drop before acking the submitted operation.
+        socket.close(4503);
+      }
+    });
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const port = app.server.address().port;
+  try {
+    const collaborator = await openCollaborator({
+      url: `ws://127.0.0.1:${port}/ws`,
+      connect: (url) => new WebSocket(url),
+      timing: FAST_TIMING,
+    });
+    collaborator.submit([
+      {
+        type: 'insertBlock',
+        version: PROTOCOL_VERSION,
+        id: { replica: collaborator.replicaId, counter: 1 },
+        at: { parent: null, side: 'right' },
+        place: { parent: null, key: 'a0' },
+        content: { type: 'text' },
+      },
+    ]);
+    await collaborator.drain(5_000);
+    assert.equal(collaborator.acked.length, 0);
+    assert.equal(collaborator.droppedCount, 1, 'dropped unacknowledged op is explicitly counted');
+    await collaborator.leave();
+  } finally {
+    await app.close();
   }
 });
 
@@ -309,6 +574,7 @@ test('collaborative workload recovers from an Editing restart with zero loss of 
 
     const { report, acknowledgedByPage } = await workloadPromise;
     assert.equal(report.converged, true);
+    assert.equal(report.totals.dropped, 0);
     assert.ok(report.totals.reconnects >= 2, `expected reconnects on both editors, got ${report.totals.reconnects}`);
     assert.ok(report.totals.acked > 0, 'acknowledged operations recorded');
 
@@ -323,7 +589,7 @@ test('collaborative workload recovers from an Editing restart with zero loss of 
   }
 });
 
-test('CLI plan prints deterministic summary JSON and rejects invalid flags', async () => {
+test('CLI plan prints deterministic summary JSON, flushes >64 KiB over a pipe, and rejects invalid flags', async () => {
   const run = async (args) => {
     const stdout = new PassThrough();
     const stderr = new PassThrough();
@@ -342,6 +608,25 @@ test('CLI plan prints deterministic summary JSON and rejects invalid flags', asy
   assert.equal(summary.counts.pages, 10_000);
   assert.equal(summary.counts.blocks, 1_000_000);
   assert.equal(summary.hotPages.length, 10);
+
+  // Subprocess pipe test: output exceeds the 64 KiB Linux pipe buffer and must still flush complete valid JSON.
+  const piped = await new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      [CLI_PATH, 'plan', '--seed', 'pipe-large', '--pages', '2000', '--blocks', '200000', '--hot-pages', '600', '--hot-page-blocks', '100'],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const chunks = [];
+    let stderr = '';
+    child.stdout.on('data', (chunk) => chunks.push(chunk));
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout: Buffer.concat(chunks).toString('utf8'), stderr }));
+  });
+  assert.equal(piped.code, 0, piped.stderr);
+  assert.ok(Buffer.byteLength(piped.stdout) > 65_536, `expected > 64 KiB output, got ${Buffer.byteLength(piped.stdout)} bytes`);
+  const parsedPiped = JSON.parse(piped.stdout);
+  assert.equal(parsedPiped.hotPages.length, 600);
 
   const helpRes = await run(['--help']);
   assert.equal(helpRes.code, 0);

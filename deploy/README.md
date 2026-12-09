@@ -46,17 +46,17 @@ The images are those the CI publishes for a commit of `main`, all with the tag `
 
 ## Load generator and reference dataset
 
-`tests/load/cli.ts` populates a clean deployment (Docker Compose or Kubernetes) with the reference workspace (50 members, 10 000 pages and 1 000 000 blocks, including 10 hot pages of 500 blocks balanced across the Editing shards) and runs repeatable collaborative WebSocket workloads from a seed. From the root of the repository, after `npm install`:
+`tests/load/cli.ts` populates a clean deployment (Docker Compose or Kubernetes) with the reference workspace (50 members, 10 000 pages and 1 000 000 blocks, including 10 hot pages of 500 blocks balanced across the Editing shards) and runs repeatable collaborative WebSocket workloads from a seed. Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes, the default). From the root of the repository, after `npm install`:
 
 ```sh
 # Inspect the deterministic plan without contacting a server
-node tests/load/cli.ts plan --seed 1
+node tests/load/cli.ts plan --seed 1 --shards 2
 
-# Seed a clean deployment and save the manifest JSON
-node tests/load/cli.ts seed --url http://localhost:8080 --seed 1 --out dataset.json
+# Seed a clean Docker Compose deployment (1 Editing instance) and save the manifest JSON
+node tests/load/cli.ts seed --url http://localhost:8080 --seed 1 --shards 1 --out dataset.json
 
 # Run 5 concurrent editors on a 500-block hot page from the manifest
 node tests/load/cli.ts load --manifest dataset.json --editors 5 --duration 30 --seed 1
 ```
 
-Pass `--members`, `--pages` and `--blocks` to scale down for smoke tests, `--ops <n>` instead of `--duration` for fixed-count runs, `--edit-mode keystroke` for single-character typing, `--page-count <n>` or `--shard <n>` to target multiple pages or one Editing instance, and `--send-measures` to forward client latency measures to Editing. On Kubernetes with the self-signed Ingress certificate (`gotion.crt` above), point `--url` at `https://localhost` with `NODE_EXTRA_CA_CERTS=gotion.crt`. The modules under `tests/load/` also export `planDataset`, `seedDataset`, `runWorkload` and `openCollaborator` from `tests/load/index.ts` for the chaos and benchmark scripts.
+Pass `--members`, `--pages` and `--blocks` to scale down for smoke tests, `--ops <n>` instead of `--duration` for fixed-count runs, `--edit-mode keystroke` for single-character typing, `--page-count <n>` or `--shard <n>` to target multiple pages or one Editing instance, and `--send-measures` to forward headless server `ack` latencies to Editing (browser paint metrics `render`, `remoteRender` and `interactive` are never forwarded from headless runs). On Kubernetes with the self-signed Ingress certificate (`gotion.crt` above), point `--url` at `https://localhost` with `--shards 2` and `NODE_EXTRA_CA_CERTS=gotion.crt`. The modules under `tests/load/` also export `planDataset`, `seedDataset`, `runWorkload` and `openCollaborator` from `tests/load/index.ts` for the chaos and benchmark scripts.

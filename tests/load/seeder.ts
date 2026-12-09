@@ -240,8 +240,10 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
           collaborator.submit(operations);
           await collaborator.drain(pageTimeoutMs, options.signal);
         }
-        if (collaborator.refusedCount > 0) {
-          throw new Error(`Editing refused ${collaborator.refusedCount} operations while seeding page ${page.index} (${pageId})`);
+        if (collaborator.refusedCount > 0 || collaborator.droppedCount > 0 || collaborator.acked.length !== operations.length) {
+          throw new Error(
+            `page ${page.index} (${pageId}) did not persist all seeded operations: expected ${operations.length} acks, got ${collaborator.acked.length} (refused=${collaborator.refusedCount}, dropped=${collaborator.droppedCount})`,
+          );
         }
       })();
       await Promise.all([contentTask, metadataTask]);
