@@ -85,9 +85,10 @@ function view(session: Session) {
   const received: Operation[] = []
   const withdrawn: Operation[][] = []
   const shown: View = {
-    receive: (operations) => {
+    receive: (operations, show) => {
       operations.forEach((operation) => replica.apply(operation))
       received.push(...operations)
+      show()
     },
     withdraw: (operations) => {
       replica.withdraw(operations)
@@ -613,6 +614,22 @@ test('the operation of another collaborator is timed from its arrival to its ren
   measures.length = 0
   last().receive({ type: 'relayed', seq: 3, operation: theirs(2) })
   expect(measures).toEqual([['remoteRender', 30]])
+})
+
+test('the operation of another collaborator that the view shows later, as after a composition, is timed to when it shows', () => {
+  const { session, measures, wait } = measured()
+  last().open()
+  wait(50)
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  let show = () => {}
+  session.attach({ receive: (_, shown) => (show = shown), withdraw: () => {} })
+  measures.length = 0
+  last().receive({ type: 'relayed', seq: 1, operation: theirs(1) })
+
+  expect(measures).toEqual([])
+  wait(200)
+  show()
+  expect(measures).toEqual([['remoteRender', 250]])
 })
 
 test('nothing is measured for the operations that came while no view was attached, or for those taken back', () => {

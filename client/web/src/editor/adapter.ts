@@ -95,8 +95,12 @@ export class Adapter {
   #view: View | null = null
   /** Whether it is applying remote operations to the editor, whose changes then are no edit of the user. */
   #receiving = false
-  /** The remote operations that came while the user composes text with an input method, applied to neither the replica nor the editor yet. */
+  /**
+   * The remote operations that came while the user composes text with an input method, applied to neither the replica
+   * nor the editor yet, and what to call once they show.
+   */
   #held: Operation[] = []
+  #shownLater: (() => void)[] = []
   /**
    * During a change, the content and the text of each block read from the replica, by its key, until an operation of
    * the change may have changed them: the page is read once, then only the blocks the operations touch.
@@ -142,13 +146,14 @@ export class Adapter {
       return this.#operations.splice(0)
     }
     const editorText = new Map(flatten(document).map((block) => [block.id, textOf(block)]))
+    const replaced = this.#selectedCharacters(before)
     this.#join(document, editorText, cursor, before)
     this.#divideAtSelection(document, editorText, cursor, before)
     const selected = new Set(before === null ? [] : [before.from.block, before.to.block])
     const rank = (id: string) => (selected.has(id) ? 0 : moved.has(id) ? 1 : 2)
     this.#place(document, null, editorText, cursor, rank)
     for (const block of flatten(document)) {
-      this.#write(block, cursor)
+      this.#write(block, cursor, replaced)
     }
     this.#delete(new Set(flatten(document).map((block) => this.#key(block))))
     for (const block of flatten(document)) {
@@ -174,22 +179,30 @@ export class Adapter {
    * shows; the start of a selection goes first right before the nearest selected character that still shows.
    *
    * While the user composes text with an input method, the operations wait, applied to neither, and go with the first
-   * call after the composition ends.
+   * call after the composition ends, which `track` makes. `shown` is called once the editor shows them.
    */
-  receive(editor: Editor, operations: readonly Operation[]): void {
+  receive(editor: Editor, operations: readonly Operation[], shown: () => void = () => {}): void {
     this.#held.push(...operations)
-    // A step in the text an input method is composing would end the composition or make it write its text twice: the
-    // operations wait for its end, when `track` calls this again
-    // ponytail: a composition Android drops after 5 s of inactivity has no compositionend, so they wait for the next remote operation
+    this.#shownLater.push(shown)
+    // A step in the text an input method is composing would end the composition or make it write its text twice
     if (editor.prosemirrorView?.composing === true) {
       return
     }
     const held = this.#held.splice(0)
+    const callbacks = this.#shownLater.splice(0)
     this.#update(editor, () => {
       for (const operation of held) {
         this.#replica.apply(operation)
       }
     })
+    for (const callback of callbacks) {
+      callback()
+    }
+  }
+
+  /** Whether remote operations wait for the end of a composition. */
+  get waiting(): boolean {
+    return this.#held.length > 0
   }
 
   /**
@@ -674,8 +687,24 @@ export class Adapter {
     return block
   }
 
-  /** Updates the content of the block of `block` and edits its text, if they differ from those of the editor. */
-  #write(block: EditorBlock, cursor: Cursor | null): void {
+  /** The keys of the ids of the characters `before` selected, read before the change touches the replica. */
+  #selectedCharacters(before: Selection | null): ReadonlySet<string> {
+    if (before === null) {
+      return new Set()
+    }
+    const of = (block: string) => characters(this.#shown().byKey.get(this.#made.get(block) ?? block)?.block.elements ?? [])
+    const selected =
+      before.from.block === before.to.block
+        ? of(before.from.block).slice(before.from.offset, before.to.offset)
+        : [...of(before.from.block).slice(before.from.offset), ...of(before.to.block).slice(0, before.to.offset)]
+    return new Set(selected.map((character) => idKey(character.id)))
+  }
+
+  /**
+   * Updates the content of the block of `block` and edits its text, if they differ from those of the editor.
+   * `replaced` are the characters selected before the change, which it deletes all if it replaced them with other text.
+   */
+  #write(block: EditorBlock, cursor: Cursor | null, replaced: ReadonlySet<string>): void {
     const shown = this.#shownOf(block)
     if (shown === undefined) {
       return
@@ -685,20 +714,20 @@ export class Adapter {
       this.#make((id) => ({ type: 'updateBlock', version, id, block: shown.block, content }))
     }
     const before = characters(shown.elements)
-    const change = diff(
-      before.map((character) => character.character),
-      textOf(block),
-      cursor?.block === block.id ? cursor.offset : null,
-    )
-    if (change.deleted.length > 0) {
-      const ranges = rangesOf(change.deleted.map((index) => (before[index] as Character).id))
-      this.#make((id) => ({ type: 'deleteText', version, id, ranges }))
+    const text = before.map((character) => character.character)
+    const change =
+      replacement(text, textOf(block), before.map((character) => replaced.has(idKey(character.id)))) ??
+      diff(text, textOf(block), cursor?.block === block.id ? cursor.offset : null)
+    // An operation longer than a Submit edit Editing reads, as for a long paste or one over a long selection, goes in
+    // several: a deletion with part of the ranges each, an insertion with part of the text each, right after the last
+    // character of the one before
+    for (let ranges = rangesOf(change.deleted.map((index) => (before[index] as Character).id)); ranges.length > 0; ) {
+      const deleted = this.#make((id) => fitting(ranges, (part) => ({ type: 'deleteText', version, id, ranges: part })))
+      ranges = ranges.slice(deleted.ranges.length)
     }
     for (const run of change.inserted) {
       // At the end of the text, after its last element, where a block joined to it goes too
       let after = run.after === before.length - 1 ? this.#end(shown.elements, shown.block) : run.after < 0 ? shown.block : (before[run.after] as Character).id
-      // A run longer than a Submit edit Editing reads, as a long paste, goes in several insertions, each right after the
-      // last character of the one before
       for (let left = run.text; left.length > 0; ) {
         const at = this.#replica.positionAfter(after)
         const inserted = this.#make((id) => fitting(left, (text) => ({ type: 'insertText', version, id, at, text: text.join('') })))
@@ -929,11 +958,10 @@ type Slot = { readonly parent: BlockId | null; readonly siblings: readonly TreeC
 export function track(editor: Editor, adapter: Adapter, submit: (operations: Operation[]) => void): () => void {
   // An editor opened on `editorBlocks` shows no style on its line breaks, since BlockNote gives them none
   adapter.receive(editor, [])
-  // After ProseMirror reads what the input method wrote last, which it does right after the event; the element stays
-  // when BlockNote mounts the editor again, as when it becomes read-only
-  const element = editor.domElement
-  const composed = () => setTimeout(() => adapter.receive(editor, []))
-  element?.addEventListener('compositionend', composed)
+  // A composition does not always end with compositionend: a key pressed outside it ends it, and Android drops one after
+  // 5 s of inactivity, so the operations that wait are checked on a timer, which runs after ProseMirror reads what the
+  // input method wrote last
+  const composed = setInterval(() => adapter.waiting && adapter.receive(editor, []), 50)
   let before: Selection | null = null
   // Called while the editor still shows what it showed before the change
   const remember = editor.onBeforeChange(() => {
@@ -949,7 +977,7 @@ export function track(editor: Editor, adapter: Adapter, submit: (operations: Ope
   return () => {
     remember()
     stop()
-    element?.removeEventListener('compositionend', composed)
+    clearInterval(composed)
   }
 }
 
@@ -1456,7 +1484,7 @@ function diff(
   before: readonly string[],
   after: readonly string[],
   cursor: number | null,
-): { readonly deleted: readonly number[]; readonly inserted: readonly { readonly after: number; readonly text: readonly string[] }[] } {
+): TextChange {
   const length = Math.min(before.length, after.length)
   const same = (index: number) => before[index] === after[index]
   let prefix = 0
@@ -1500,6 +1528,33 @@ function diff(
     }
   }
   return { deleted, inserted }
+}
+
+/** The indexes of the characters of a text deleted, and the runs of characters inserted, each right after the character at `after`. */
+type TextChange = { readonly deleted: readonly number[]; readonly inserted: readonly { readonly after: number; readonly text: readonly string[] }[] }
+
+/**
+ * When `after` is `before` with the run of characters `selected` replaced by other text, the change that deletes the
+ * whole run and inserts that text in its place, as `diff` gives it: text pasted or typed over a selection keeps none of
+ * the characters selected, even one equal to a character it brings, whose deletion by someone else would take it away.
+ */
+function replacement(
+  before: readonly string[],
+  after: readonly string[],
+  selected: readonly boolean[],
+): TextChange | null {
+  const start = selected.indexOf(true)
+  const next = selected.indexOf(false, start)
+  const end = next < 0 ? before.length : next
+  const rest = before.length - end
+  if (start < 0 || after.length < start + rest || !equal(after.slice(0, start), before.slice(0, start)) || !equal(after.slice(after.length - rest), before.slice(end))) {
+    return null
+  }
+  const text = after.slice(start, after.length - rest)
+  if (equal(text, before.slice(start, end))) {
+    return null
+  }
+  return { deleted: Array.from({ length: end - start }, (_, index) => start + index), inserted: text.length === 0 ? [] : [{ after: start - 1, text }] }
 }
 
 /** For each pair of places in `a` and `b`, the length of the longest common subsequence of what follows them. */

@@ -53,7 +53,13 @@ async function client(user: string) {
   opened.push({ session, sender });
   await until(`${user} joins`, () => session.state.status === 'joined');
   const replica = session.state.page!.replica;
-  const handle = session.attach({ receive: (operations) => operations.forEach((operation) => replica.apply(operation)), withdraw: (operations) => replica.withdraw(operations) });
+  const handle = session.attach({
+    receive: (operations, shown) => {
+      operations.forEach((operation) => replica.apply(operation));
+      shown();
+    },
+    withdraw: (operations) => replica.withdraw(operations),
+  });
   return { session, replica, handle };
 }
 

@@ -65,9 +65,13 @@ export type SessionState = {
   readonly understood: boolean
 }
 
-/** What shows the page, the adapter of the editor: it applies to the replica, then shows, the operations of the others, and takes back those of the user Editing refused. */
+/**
+ * What shows the page, the adapter of the editor: it applies to the replica, then shows, the operations of the others,
+ * calling `shown` once it shows them, which may be later, as after the composition of an input method; and takes back
+ * those of the user Editing refused.
+ */
 export type View = {
-  receive(operations: readonly Operation[]): void
+  receive(operations: readonly Operation[], shown: () => void): void
   withdraw(operations: readonly Operation[]): void
 }
 
@@ -200,7 +204,7 @@ export class Session {
   readonly attach = (view: View): { submit(operations: readonly Operation[], typedAt?: number): void; detach(): void } => {
     this.#view = view
     if (this.#waiting.length > 0) {
-      view.receive(this.#waiting.splice(0))
+      view.receive(this.#waiting.splice(0), () => {})
     }
     // Once the view is still there at the frame
     this.#rendered(() => {
@@ -380,15 +384,16 @@ export class Session {
         } else if (this.#view === null) {
           this.#waiting.push(operation)
         } else {
-          // On one clock: from its arrival to its render, plus the last round trip, which covers the way from Editing; the
-          // relays a resumed rejoin catches up on are old
+          // On one clock: from its arrival to its render, once the view shows it, plus the last round trip, which covers
+          // the way from Editing; the relays a resumed rejoin catches up on are old
           const arrivedAt = this.#arrivedAt
-          const roundTrip = this.#roundTrip
+          const roundTrip = message.seq > this.#catchUp ? this.#roundTrip : undefined
           const view = this.#view
-          view.receive([operation])
-          if (message.seq > this.#catchUp && roundTrip !== undefined) {
-            this.#rendered(() => this.#view === view && this.#measured('remoteRender', arrivedAt, roundTrip))
-          }
+          view.receive([operation], () => {
+            if (roundTrip !== undefined) {
+              this.#rendered(() => this.#view === view && this.#measured('remoteRender', arrivedAt, roundTrip))
+            }
+          })
         }
         this.#pump()
         return

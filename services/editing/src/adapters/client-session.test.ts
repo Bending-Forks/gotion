@@ -58,7 +58,10 @@ async function client(user: string, at = base, inFlight?: number) {
   let handle = attach();
   function attach() {
     return session.attach({
-      receive: (operations) => operations.forEach((operation) => replica().apply(operation)),
+      receive: (operations, shown) => {
+        operations.forEach((operation) => replica().apply(operation));
+        shown();
+      },
       withdraw: (operations) => replica().withdraw(operations),
     });
   }

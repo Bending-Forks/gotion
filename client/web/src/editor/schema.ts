@@ -64,8 +64,7 @@ export const extensions = [
     key: 'pastedText',
     prosemirrorPlugins: [
       new Plugin({
-        // Text at the top of the slice goes into the block where it is pasted
-        props: { transformPasted: (slice, view) => new Slice(clean(slice.content, view.state.selection.$from.parent.type), slice.openStart, slice.openEnd) },
+        props: { transformPasted: (slice) => new Slice(clean(slice.content, null), slice.openStart, slice.openEnd) },
       }),
     ],
   }),
@@ -93,19 +92,21 @@ export const extensions = [
 
 /**
  * `fragment`, the content of a node of the type `parent`, with each character a text of the CRDT refuses as the adapter
- * reads it: a line or paragraph separator as a line break, which in a code block is a line feed, and any other, a
- * control character other than a tab or a line feed or half of a surrogate pair, as U+FFFD.
+ * reads it: a line or paragraph separator as a line break, and any other, a control character other than a tab or a
+ * line feed or half of a surrogate pair, as U+FFFD. The line break is a line feed in a code block, and in text with no
+ * parent, as ProseMirror gives text pasted or dropped into a code block, wherever the cursor is: a line feed holds in a
+ * code block and shows as a line break elsewhere.
  */
-function clean(fragment: Fragment, parent: NodeType): Fragment {
+function clean(fragment: Fragment, parent: NodeType | null): Fragment {
   const nodes: Node[] = []
-  const { schema } = parent
   fragment.forEach((node) => {
     if (!node.isText) {
       nodes.push(node.copy(clean(node.content, node.type)))
       return
     }
+    const { schema } = node.type
     const text = (node.text ?? '').replace(/(?![\t\n])[\p{Cc}\p{Cs}]/gu, '\uFFFD')
-    const lineBreak = parent.spec.code === true ? null : schema.linebreakReplacement
+    const lineBreak = parent === null || parent.spec.code === true ? null : schema.linebreakReplacement
     if (lineBreak === null) {
       nodes.push(schema.text(text.replace(/[\u2028\u2029]/gu, '\n'), node.marks))
       return

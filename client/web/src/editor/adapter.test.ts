@@ -24,6 +24,7 @@ import {
   type Styles,
   type TreePlace,
 } from '@gotion/crdt'
+import { Fragment, Slice } from 'prosemirror-model'
 import { expect, test, vi } from 'vitest'
 import { Adapter, cursorOf, editorBlocks, selectionOf, track, type Editor } from './adapter'
 import { extensions, schema } from './schema'
@@ -211,10 +212,13 @@ function open(writer: Writer, own = false) {
           document.getSelection()?.collapse(node, offset + text.length)
           observer.flush()
         },
-        /** Ends the composition, and waits for ProseMirror to end it as well, 20 ms after the event. */
-        end: async () => {
-          view.dom.dispatchEvent(new CompositionEvent('compositionend', { data: written }))
-          await new Promise((resolve) => setTimeout(resolve, 30))
+        /**
+         * Ends the composition with `compositionend`, or with a key pressed outside it, which ends it with no such event,
+         * and waits for ProseMirror to end it as well, 20 ms after the event, and for the adapter to see it.
+         */
+        end: async (by: 'compositionend' | 'keydown' = 'compositionend') => {
+          view.dom.dispatchEvent(by === 'compositionend' ? new CompositionEvent(by, { data: written }) : new KeyboardEvent(by, { isComposing: false }))
+          await new Promise((resolve) => setTimeout(resolve, 100))
         },
       }
     },
@@ -1454,6 +1458,27 @@ test('pasted characters the protocol refuses show as the replica takes them: a l
   expect(texts(e.editor.document)).toEqual(['a\nx\uFFFDy\uFFFDz\nb', 'c\nd'])
 })
 
+test('a paste over a selection replaces every character selected, so what it pastes stays when someone deletes one of them meanwhile', () => {
+  const cases = [
+    { blocks: ['abbbcd'], from: ['abbbcd', 1], to: ['abbbcd', 3], pasted: { 'text/html': '<p>b</p><p>C</p>' }, result: ['ab', 'Cbcd'] },
+    { blocks: ['ab', 'bc'], from: ['ab', 1], to: ['bc', 1], pasted: { 'text/html': '<p>bb</p><p>C</p>' }, result: ['abb', 'Cc'] },
+    { blocks: ['abbbcd'], from: ['abbbcd', 1], to: ['abbbcd', 3], pasted: { 'text/plain': 'b' }, result: ['abbcd'] },
+  ] as const
+  for (const { blocks, from, to, pasted, result } of cases) {
+    const p = page(...blocks)
+    const w = p.writer
+    const e = open(w, true)
+    w.erase(p.char(from[0], from[1]))
+    e.select(p.block(from[0]), from[1], p.block(to[0]), to[1])
+    e.paste(pasted)
+
+    e.made()
+    e.receive()
+    expect(texts(e.replica.blocks())).toEqual(result)
+    expect(texts(w.replica.blocks())).toEqual(result)
+  }
+})
+
 test('a paste whose insertion Editing would not read in one Submit edit goes in several, each right after the last character of the one before', () => {
   const p = page('ab')
   const w = p.writer
@@ -1474,24 +1499,64 @@ test('a paste whose insertion Editing would not read in one Submit edit goes in 
   expect(texts(w.replica.blocks())).toEqual([`a${long}b`])
 })
 
-test('the operations of others that come during the composition of an input method wait for its end, so it goes on in its text node', async () => {
-  const p = page('Hello world')
-  const w = p.writer
-  const e = open(w, true)
-  e.cursor(p.block('Hello world'), 6)
-  const composition = e.compose()
-  composition.write('に')
-  w.type(p.char('Hello world', 7), 'X')
-  e.receive()
+test('the operations of others that come during the composition of an input method wait for its end, however it ends, so it goes on in its text node', async () => {
+  for (const by of ['compositionend', 'keydown'] as const) {
+    const p = page('Hello world')
+    const w = p.writer
+    const e = open(w, true)
+    e.cursor(p.block('Hello world'), 6)
+    const composition = e.compose()
+    composition.write('に')
+    const shown = vi.fn()
+    e.adapter.receive(e.editor, [w.type(p.char('Hello world', 7), 'X')], shown)
 
-  expect(texts(e.editor.document)).toEqual(['Hello にworld'])
-  composition.write('日本')
-  await composition.end()
-  expect(e.made()).toMatchObject([
-    { type: 'insertText', id: { replica: 2 }, text: 'に' },
-    { type: 'deleteText', ranges: [{ replica: 2 }] },
-    { type: 'insertText', id: { replica: 2 }, text: '日本' },
-  ])
-  expect(texts(e.editor.document)).toEqual(['Hello 日本woXrld'])
-  expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+    expect(texts(e.editor.document)).toEqual(['Hello にworld'])
+    expect(texts(e.replica.blocks())).toEqual(['Hello にworld'])
+    composition.write('日本')
+    expect(shown).not.toHaveBeenCalled()
+    await composition.end(by)
+    expect(shown).toHaveBeenCalledOnce()
+    expect(e.made()).toMatchObject([
+      { type: 'insertText', id: { replica: 2 }, text: 'に' },
+      { type: 'deleteText', ranges: [{ replica: 2 }] },
+      { type: 'insertText', id: { replica: 2 }, text: '日本' },
+    ])
+    expect(texts(e.editor.document)).toEqual(['Hello 日本woXrld'])
+    expect(texts(w.replica.blocks())).toEqual(texts(e.replica.blocks()))
+  }
+})
+
+test('a paste over a selection whose deletion Editing would not read in one Submit edit deletes it in several', () => {
+  const p = page('x'.repeat(60_001))
+  const w = p.writer
+  // Every other character deleted, so the ids of those left make a range each
+  w.erase(...Array.from({ length: 30_000 }, (_, index) => p.char('x'.repeat(60_001), 2 * index + 1)))
+  const e = open(w, true)
+  e.cursor(p.block('x'.repeat(60_001)), 0, 30_001)
+  e.editor.pasteText('y')
+
+  const deleted = e.made().filter((operation) => operation.type === 'deleteText')
+  expect(deleted.length).toBeGreaterThan(1)
+  for (const operation of deleted) {
+    expect(new TextEncoder().encode(encodeClientMessage({ type: 'submitEdit', operation })).length).toBeLessThanOrEqual(MAX_MESSAGE_BYTES)
+  }
+  expect(texts(w.replica.blocks())).toEqual(['y'])
+})
+
+test('text pasted or dropped without the blocks around it takes line feeds for its separators, which hold in any block it goes into', () => {
+  const p = page('ab', 'cd')
+  p.writer.update(p.block('cd'), { type: 'code' })
+  const e = open(p.writer)
+  // Dropped into the code block while the cursor is in the paragraph: ProseMirror gives the text alone
+  e.cursor(p.block('ab'), 1)
+  const view = e.editor._tiptapEditor.view
+  let slice = new Slice(Fragment.from(view.state.schema.text('x\u2028y')), 0, 0)
+  view.someProp('transformPasted', (transform) => {
+    slice = transform(slice, view, false)
+  })
+  e.cursor(p.block('cd'), 1)
+  view.dispatch(view.state.tr.replaceSelection(slice))
+
+  e.made()
+  expect(texts(e.editor.document)).toEqual(['ab', 'cx\nyd'])
 })
