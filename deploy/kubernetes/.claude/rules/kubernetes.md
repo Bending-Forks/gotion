@@ -8,7 +8,7 @@
 
 ## State
 
-- Kafka with its topics, the five PostgreSQL servers, Account, Membership, Editing (as a StatefulSet of two replicas behind a headless Service), Discussion, Notification, the gateway, the client and the Ingress are in place, and the `kubernetes` job of the CI starts them on kind with the images of the pull request and checks that `editing-0` recovers under the same identity while `editing-1` stays ready.
+- Kafka with its topics, the five PostgreSQL servers, Account, Membership, Editing (as a StatefulSet of two replicas behind a headless Service), Discussion, Notification, the gateway, the client and the Ingress are in place, and the `kubernetes` job of the CI starts them on kind with the images of the pull request.
 
 - Missing: the NetworkPolicies that restrict the traffic between pods.
 
