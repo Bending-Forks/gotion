@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { CLOSE_CODES, decodeServerMessage, encodeClientMessage, type ClientMessage, type Operation, type ServerMessage } from '@gotion/crdt';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ALICE, BOB, block, memoryPorts, PAGE, STRANGER, text, VIEWER } from '../app/session-fixture.ts';
+import { instanceOf } from '../app/session.ts';
 import { proxy } from './proxy-fixture.ts';
 import { connectionOf, registerSessions, SESSION_LIMITS } from './websocket.ts';
 
@@ -410,4 +411,17 @@ test('the upgrade of a request without a user or with a page that is no UUID is 
   assert.equal(anonymous.headers['content-type'], 'application/problem+json; charset=utf-8');
   assert.equal(nowhere.statusCode, 400);
   await assert.rejects(client('not-a-user'), 'no WebSocket opens');
+});
+
+test('Join session for a page that belongs to another instance closes with 4503', async () => {
+  await app.close();
+  fakes.ports.instances = 2;
+  fakes.ports.ordinal = 1 - instanceOf(PAGE, 2);
+  app = Fastify();
+  registerSessions(app, fakes.sessions());
+  base = (await app.listen({ host: '127.0.0.1', port: 0 })).replace(/^http/, 'ws');
+
+  const alice = await joined(ALICE);
+  assert.equal(alice.closed(), CLOSE_CODES.unavailable);
+  assert.deepEqual(alice.messages, []);
 });

@@ -110,6 +110,37 @@ describe('Join session', () => {
     assert.deepEqual(bob.messages, [{ type: 'closed', reason: 'unavailable' }]);
   });
 
+  test('closes the connection as unavailable without reading the page or the role when the page belongs to another instance, and accepts it on its own', async () => {
+    const { ports, sessions } = memoryPorts();
+    ports.instances = 2;
+    ports.ordinal = 1 - instanceOf(PAGE, 2);
+    let lookedUp = 0;
+    const getPage = ports.pages.get;
+    ports.pages.get = async (id) => {
+      lookedUp++;
+      return getPage(id);
+    };
+    const lookupAccess = ports.access.access;
+    ports.access.access = async (user, workspace) => {
+      lookedUp++;
+      return lookupAccess(user, workspace);
+    };
+    const wrong = sessions();
+
+    const lower = connection();
+    assert.equal(await wrong.join(lower.connection, ALICE, PAGE, undefined), undefined);
+    const upper = connection();
+    assert.equal(await wrong.join(upper.connection, ALICE, PAGE.toUpperCase(), undefined), undefined);
+    assert.deepEqual(lower.messages, [{ type: 'closed', reason: 'unavailable' }]);
+    assert.deepEqual(upper.messages, [{ type: 'closed', reason: 'unavailable' }]);
+    assert.equal(lookedUp, 0, 'a foreign page touches neither the pages nor the roles');
+
+    ports.ordinal = instanceOf(PAGE, 2);
+    const owner = sessions();
+    const alice = await joined(owner, ALICE);
+    assert.equal(alice.messages[0]?.type, 'joined');
+  });
+
   test('a rejoin of the same user resumes its number, closes its older connection as replaced and relays every operation after its seq, its own included', async () => {
     const { sessions } = memoryPorts();
     const session = sessions();
@@ -1406,6 +1437,22 @@ describe('Snapshots and the replay at start', () => {
     assert.equal(instanceOf('foobar', 2 ** 32), 0xbf9cf968);
     assert.equal(instanceOf('FooBar', 2 ** 32), 0xbf9cf968);
     assert.equal(instanceOf(PAGE, 1), 0);
+    // Same page ids as services/gateway/internal/proxy/websocket_test.go, with their expected ordinals for N = 2 and N = 3.
+    const vectors: [string, number, number][] = [
+      ['7a9e0000-0000-4000-8000-000000000001', 0, 0],
+      ['7a9e0000-0000-4000-8000-000000000002', 1, 0],
+      ['7a9e0000-0000-4000-8000-000000000003', 0, 1],
+      ['7a9e0000-0000-4000-8000-000000000004', 1, 1],
+      ['7a9e0000-0000-4000-8000-000000000005', 0, 2],
+      ['7a9e0000-0000-4000-8000-000000000006', 1, 2],
+      ['6a8c0e2f-5b7d-4f9a-8c1e-4d6f8a0c2e97', 0, 2],
+    ];
+    for (const [id, mod2, mod3] of vectors) {
+      assert.equal(instanceOf(id, 2), mod2);
+      assert.equal(instanceOf(id.toUpperCase(), 2), mod2);
+      assert.equal(instanceOf(id, 3), mod3);
+      assert.equal(instanceOf(id.toUpperCase(), 3), mod3);
+    }
   });
 
   test('the replay at start ends once the deletions of sub-pages it started are done, Page Deleted published included, and a join waits for it', async (t) => {

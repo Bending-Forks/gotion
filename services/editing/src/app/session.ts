@@ -237,11 +237,15 @@ export class EditingSessions {
   /**
    * Join session: the user joins the session of the page with a new replica, or with the replica of
    * `rejoin` if Editing gave it to the same user for this page and it holds no `seq` past the log.
-   * The connection gets the answer, or is closed: `forbidden` when the page does not exist or the
-   * user may not read it, `unavailable` when the role could not be told. Resolves with the
-   * participant, or undefined once the connection is closed.
+   * The connection gets the answer, or is closed: `unavailable` when the page belongs to another
+   * instance or the role could not be told, `forbidden` when the page does not exist or the user
+   * may not read it. Resolves with the participant, or undefined once the connection is closed.
    */
   async join(connection: Connection, user: UserId, pageId: PageId, rejoin: Rejoin | undefined): Promise<Participant | undefined> {
+    if (instanceOf(pageId, this.#ports.instances) !== this.#ports.ordinal) {
+      connection.close('unavailable');
+      return undefined;
+    }
     await this.#started;
     // Under way before the page and the role are read, so that a deletion or a revocation committed after the read began finds it.
     const joining: Joining = { user, page: pageId, stale: false };
