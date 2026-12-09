@@ -6,7 +6,7 @@ import Fastify from 'fastify';
 import type { Access } from '../app/access.ts';
 import type { PageRepository } from '../app/page-repository.ts';
 import type { PageId } from '../domain/document.ts';
-import { SubPage, type PageMetadata } from '../domain/page.ts';
+import { RootPage, SubPage, type PageMetadata } from '../domain/page.ts';
 import { createMembershipClient } from './membership.ts';
 import { registerRestApi } from './rest.ts';
 import { createAccessLookup } from './roles.ts';
@@ -47,6 +47,7 @@ async function serve(url = membershipUrl) {
     save: async (p) => stored.has(p.id) && (stored.set(p.id, p.metadata), true),
     remove: async (id) => void stored.delete(id),
     subPagesOf: async () => [],
+    inWorkspace: async (w) => (w === workspace ? [new RootPage(root, workspace, { title: 'Research' }), ...[...stored].map(([id, metadata]) => new SubPage(id, workspace, root, metadata))] : []),
   };
   const copy = new Map<string, Access>([
     [alice, 'change'],
@@ -59,7 +60,8 @@ async function serve(url = membershipUrl) {
     app.inject({ method: 'PUT', url: `/v1/pages/${id}/metadata`, headers: user === undefined ? {} : { 'x-user-id': user }, payload: body as object });
   const malformed = () => app.inject({ method: 'PUT', url: `/v1/pages/${page}/metadata`, headers: { 'x-user-id': alice, 'content-type': 'application/json' }, payload: '{"title": ' });
   const workspaceOf = (id: string) => app.inject({ method: 'GET', url: `/internal/v1/pages/${id}/workspace` });
-  return { put, malformed, workspaceOf, metadata: () => stored.get(page), close: () => app.close() };
+  const tree = (user: string | undefined, id = workspace) => app.inject({ method: 'GET', url: `/v1/workspaces/${id}/pages`, headers: user === undefined ? {} : { 'x-user-id': user } });
+  return { put, malformed, workspaceOf, tree, metadata: () => stored.get(page), close: () => app.close() };
 }
 
 function assertProblem(response: { statusCode: number; headers: Record<string, unknown>; json(): unknown }, status: number) {
@@ -163,6 +165,48 @@ describe('PUT /v1/pages/{pageId}/metadata', () => {
     assertProblem(await api.put(alice, { title: 'Lab' }, 'experiments'), 400);
     assertProblem(await api.malformed(), 400);
     assert.deepEqual(api.metadata(), { title: 'Experiments', icon: 'FlaskConical', cover });
+    await api.close();
+  });
+});
+
+describe('GET /v1/workspaces/{workspaceId}/pages', () => {
+  test('a member reads every page of the workspace, whatever the role, the root page with no parent', async () => {
+    const api = await serve();
+    for (const member of [alice, bob.toUpperCase()]) {
+      const response = await api.tree(member, workspace.toUpperCase());
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), {
+        pages: [
+          { pageId: root, title: 'Research' },
+          { pageId: page, parentId: root, title: 'Experiments', icon: 'FlaskConical', cover },
+        ],
+      });
+    }
+    await api.close();
+  });
+
+  test('with no row in the copy of the roles, a user Membership denies gets the same 404 as for a workspace that does not exist', async () => {
+    answer = denies;
+    const api = await serve();
+    const denied = await api.tree(carol);
+    const missing = await api.tree(carol, '4e6a8c0d-3f5b-4d7e-9a2c-2b4d6f8a0c74');
+    assertProblem(denied, 404);
+    assert.deepEqual([denied.statusCode, denied.headers['content-type'], denied.body], [missing.statusCode, missing.headers['content-type'], missing.body]);
+    await api.close();
+  });
+
+  test('with no row in the copy of the roles, a Membership that is slow gives 503', async () => {
+    answer = (req, res) => void setTimeout(() => denies(req, res), 2000);
+    const api = await serve();
+    assertProblem(await api.tree(carol), 503);
+    await api.close();
+  });
+
+  test('a request outside the contract gets 400', async () => {
+    const api = await serve();
+    assertProblem(await api.tree(undefined), 400);
+    assertProblem(await api.tree('alice'), 400);
+    assertProblem(await api.tree(alice, 'research'), 400);
     await api.close();
   });
 });

@@ -72,6 +72,45 @@ paths:
           $ref: '#/components/responses/NotFound'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /v1/workspaces/{workspaceId}/pages:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+      - name: workspaceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [client]
+      operationId: getPageTree
+      summary: The page tree of a workspace
+      description: >-
+        Every page of the workspace, in no order, each with its parent, title, icon and cover; the root
+        page is the one with no parent, and it gives the client its PageId. Any member reads it,
+        whatever the role: Editing reads its local copy of the roles, and asks Membership only when the
+        copy has no row for the user (ADR-03). Right after Workspace Created the root page may not be
+        there yet, since a policy creates it: the client asks again. The tree does not keep the order of
+        the sub-pages of a page.
+      responses:
+        '200':
+          description: The pages of the workspace
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PageTree'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          description: >-
+            The workspace does not exist or the user is not a member of it; the two are answered alike
+            (QA-06)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /v1/pages/{pageId}/measures:
     parameters:
       - $ref: '#/components/parameters/XUserId'
@@ -165,6 +204,26 @@ components:
           format: uri
           maxLength: 2048
           pattern: '^https?://'
+    PageTree:
+      type: object
+      required: [pages]
+      properties:
+        pages:
+          type: array
+          items:
+            $ref: '#/components/schemas/PageTreeEntry'
+    PageTreeEntry:
+      description: A page of the tree, with its metadata
+      allOf:
+        - $ref: '#/components/schemas/PageMetadata'
+        - type: object
+          required: [pageId]
+          properties:
+            pageId:
+              $ref: '#/components/schemas/PageId'
+            parentId:
+              $ref: '#/components/schemas/PageId'
+              description: The page whose page block holds this one; the root page has none
     Measures:
       type: object
       required: [measures]

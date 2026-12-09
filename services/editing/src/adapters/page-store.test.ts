@@ -87,6 +87,26 @@ describe('the pages on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is not
     assert.deepEqual(await pages.subPagesOf(root.id), [sub.id]);
   });
 
+  test('the pages of a workspace are its root page and every page under it, with their parents and metadata, and none of another workspace', async () => {
+    const root = new RootPage(crypto.randomUUID(), crypto.randomUUID());
+    const sub = root.createSubPage(crypto.randomUUID());
+    sub.setMetadata({ title: 'Lab notes', icon: 'FlaskConical' });
+    const nested = sub.createSubPage(crypto.randomUUID());
+    for (const page of [root, sub, nested, new RootPage(crypto.randomUUID(), crypto.randomUUID())]) await pages.add(page);
+
+    // A Map, since the pages come in no order
+    const tree = new Map((await pages.inWorkspace(root.workspace)).map((page) => [page.id, [page instanceof SubPage ? page.parent : null, page.metadata]]));
+    assert.deepEqual(
+      tree,
+      new Map([
+        [root.id, [null, { title: '' }]],
+        [sub.id, [root.id, sub.metadata]],
+        [nested.id, [sub.id, { title: '' }]],
+      ]),
+    );
+    assert.deepEqual(await pages.inWorkspace(crypto.randomUUID()), []);
+  });
+
   test('a sub-page whose parent is no longer stored is refused, and stores nothing', async () => {
     const root = new RootPage(crypto.randomUUID(), crypto.randomUUID());
     const sub = root.createSubPage(crypto.randomUUID());

@@ -30,6 +30,7 @@ function fakePages(...pages: Page[]) {
     save: async (page) => rows.has(page.id) && (keep(page), true),
     remove: async (id) => void rows.delete(id),
     subPagesOf: async () => [],
+    inWorkspace: async () => [],
   };
   return { repository, metadataOf: (id: PageId) => rows.get(id)?.metadata };
 }

@@ -22,7 +22,7 @@
 
 - The session log, the numbers of the replicas and the snapshots are in PostgreSQL, behind the ports of `src/app/session-log.ts`, in `src/adapters/log-store.ts`, `replica-store.ts` and `snapshot-store.ts`; the snapshots are written on a pool of connections of their own.
 
-- `EditingSessions` (`src/app/session.ts`) runs Join session, Submit edit and Leave session in one queue per page, sends the presence, writes the snapshot of a page every `SNAPSHOT_EVERY` operations and when the page leaves memory, and at start replays the pages of this instance whose log goes past their snapshot, holding Join session until it ends. The WebSocket adapter (`src/adapters/websocket.ts`) serves it at `/v1/pages/{pageId}/session`.
+- `EditingSessions` (`src/app/session.ts`) runs Join session, Submit edit and Leave session in one queue per page, answers a first Join session from the last snapshot of the page and the log after it, sends the presence, writes the snapshot of a page every `SNAPSHOT_EVERY` operations and when the page leaves memory, and at start replays the pages of this instance whose log goes past their snapshot, holding Join session until it ends. The WebSocket adapter (`src/adapters/websocket.ts`) serves it at `/v1/pages/{pageId}/session`.
 
 - Session Closed: `pageDeleted` of `EditingSessions` closes the session of a deleted page, which the `NOTIFY` of `src/adapters/session-exits.ts` brings to every instance, and the WebSocket adapter sends Session Closed and then closes with 1000.
 
@@ -36,11 +36,9 @@
 
 - `src/adapters/kafka.ts` has the producer, which publishes Page Deleted and Block Deleted, and the consumers, which apply each event once.
 
-- The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover, the measures of the client and `GET /internal/v1/pages/{pageId}/workspace` for Discussion (`src/app/page-workspace.ts`).
+- The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover, the page tree of a workspace (`src/app/page-tree.ts`), the measures of the client and `GET /internal/v1/pages/{pageId}/workspace` for Discussion (`src/app/page-workspace.ts`).
 
-- Missing: the route of the page tree of a workspace.
-
-- The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`; `src/adapters/client-measures.test.ts` runs the session and the measure sender of the web client against the WebSocket adapter and the REST API and finds the times on `/metrics`.
+- The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`; `src/adapters/client-measures.test.ts` runs the session and the measure sender of the web client against the WebSocket adapter and the REST API and finds the times on `/metrics`, and `src/adapters/page-open.test.ts` times the open of a page of 500 blocks from PostgreSQL.
 
 - The image is `Dockerfile` in this folder, and reaches ready against PostgreSQL and Kafka.
 

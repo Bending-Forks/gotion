@@ -44,7 +44,7 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 			"/v1/workspaces/{workspaceId}/invitations", "/v1/workspaces/{workspaceId}/invitations/",
 			"/v1/workspaces/{workspaceId}/leave",
 		}},
-		{s.Editing, []string{"/v1/pages/"}},
+		{s.Editing, []string{"/v1/pages/", "/v1/workspaces/{workspaceId}/pages"}},
 		{s.Discussion, []string{"/v1/pages/{pageId}/threads", "/v1/pages/{pageId}/threads/", "/v1/threads/"}},
 		{s.Notification, []string{"/v1/notifications", "/v1/notifications/"}},
 	} {

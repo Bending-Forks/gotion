@@ -9,6 +9,8 @@ export interface PageRepository {
   getRoot(workspace: WorkspaceId): Promise<RootPage | undefined>;
   /** The ids of the sub-pages of `parent`, also when `parent` itself is no longer stored. */
   subPagesOf(parent: PageId): Promise<PageId[]>;
+  /** The pages of `workspace`, its root page and its sub-pages, in no order. */
+  inWorkspace(workspace: WorkspaceId): Promise<Page[]>;
   /**
    * Stores a new page. Rejects with {@link PageExistsError} if a page has its id or, for a root
    * page, if its workspace already has one, as when Workspace Created is delivered again, and with

@@ -2,8 +2,9 @@ import type { FastifyError, FastifyInstance } from 'fastify';
 import { RolesUnavailableError, type AccessLookupService } from '../app/access.ts';
 import { PageNotFoundError, ReadOnlyError, setPageMetadata } from '../app/page-metadata.ts';
 import type { PageRepository } from '../app/page-repository.ts';
+import { pageTree } from '../app/page-tree.ts';
 import { workspaceOfPage } from '../app/page-workspace.ts';
-import { PageError, type PageMetadata } from '../domain/page.ts';
+import { PageError, SubPage, type PageMetadata } from '../domain/page.ts';
 import { problem, UUID } from './http.ts';
 import { CLIENT_MEASURES, type ClientMeasure } from './metrics.ts';
 
@@ -28,7 +29,7 @@ function measuresOf(body: unknown): Measure[] | undefined {
   return measures.every(valid) ? (measures as Measure[]) : undefined;
 }
 
-/** The REST API of Editing: for the client, which the API gateway forwards with the signed-in user in `X-User-Id`, Set title, icon, cover, and the measures of the client, which go to `measured`; for Discussion, the workspace of a page; as `services/editing/api/openapi.yaml` describes it. */
+/** The REST API of Editing: for the client, which the API gateway forwards with the signed-in user in `X-User-Id`, Set title, icon, cover, the page tree of a workspace, and the measures of the client, which go to `measured`; for Discussion, the workspace of a page; as `services/editing/api/openapi.yaml` describes it. */
 export function registerRestApi(
   app: FastifyInstance,
   { pages, access, measured }: { pages: PageRepository; access: AccessLookupService; measured: (measure: ClientMeasure, seconds: number) => void },
@@ -55,6 +56,22 @@ export function registerRestApi(
         if (err instanceof PageError) return problem(reply, 400, err.message);
         if (err instanceof ReadOnlyError) return problem(reply, 403, 'your role may only read the content of this workspace');
         if (err instanceof PageNotFoundError) return problem(reply, 404);
+        if (err instanceof RolesUnavailableError) return problem(reply, 503, 'the role of the user could not be told; try again later');
+        throw err;
+      }
+    });
+
+    // Any role reads the tree; a non-member gets the 404 of a workspace that does not exist, which Editing cannot tell apart anyway.
+    api.get<{ Params: { workspaceId: string } }>('/v1/workspaces/:workspaceId/pages', async (request, reply) => {
+      const user = request.headers['x-user-id'];
+      const { workspaceId } = request.params;
+      if (typeof user !== 'string' || !UUID.test(user)) return problem(reply, 400, 'X-User-Id must be a UUID');
+      if (!UUID.test(workspaceId)) return problem(reply, 400, 'the workspace id must be a UUID');
+      try {
+        const tree = await pageTree(pages, access, user.toLowerCase(), workspaceId.toLowerCase());
+        if (!tree) return problem(reply, 404);
+        return { pages: tree.map((page) => ({ pageId: page.id, ...(page instanceof SubPage && { parentId: page.parent }), ...page.metadata })) };
+      } catch (err) {
         if (err instanceof RolesUnavailableError) return problem(reply, 503, 'the role of the user could not be told; try again later');
         throw err;
       }

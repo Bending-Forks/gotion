@@ -18,7 +18,7 @@ const metrics = createMetrics(app);
 const nothing = async () => undefined;
 registerSessions(app, memoryPorts().sessions(), SESSION_LIMITS, metrics.acked);
 registerRestApi(app, {
-  pages: { get: nothing, getRoot: nothing, add: async () => {}, save: async () => false, remove: async () => {}, subPagesOf: async () => [] },
+  pages: { get: nothing, getRoot: nothing, add: async () => {}, save: async () => false, remove: async () => {}, subPagesOf: async () => [], inWorkspace: async () => [] },
   access: createAccessLookup({ get: nothing }, { access: nothing }),
   measured: metrics.measured,
 });

@@ -23,6 +23,7 @@ function fakes() {
       stored.set(page.id, page);
     },
     subPagesOf: async (id) => [...stored.values()].filter((page) => page instanceof SubPage && page.parent === id).map((page) => page.id),
+    inWorkspace: async () => [],
     save: async () => true,
     remove: async (id) => void stored.delete(id),
   };

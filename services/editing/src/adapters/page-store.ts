@@ -29,6 +29,11 @@ export function createPageRepository(db: Pool | PoolClient): PageRepository {
       return rows.map((row) => row.id);
     },
 
+    async inWorkspace(workspace) {
+      const { rows } = await db.query<Row>(`SELECT ${COLUMNS} FROM pages WHERE workspace_id = $1`, [workspace]);
+      return rows.map(toPage);
+    },
+
     // The primary key refuses a page with the id of another, the partial unique index a second root page of a workspace. A sub-page takes its parent from the row of the parent, which it locks as a foreign key would: a removal of the parent under way makes it wait, and then find no row and store nothing, while a removal that comes after waits for it to commit.
     async add(page) {
       const { title, icon, cover } = page.metadata;

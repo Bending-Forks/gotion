@@ -46,6 +46,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspaceId}/pages": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * The page tree of a workspace
+         * @description Every page of the workspace, in no order, each with its parent, title, icon and cover; the root page is the one with no parent, and it gives the client its PageId. Any member reads it, whatever the role: Editing reads its local copy of the roles, and asks Membership only when the copy has no row for the user (ADR-03). Right after Workspace Created the root page may not be there yet, since a policy creates it: the client asks again. The tree does not keep the order of the sub-pages of a page.
+         */
+        get: operations["getPageTree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pages/{pageId}/measures": {
         parameters: {
             query?: never;
@@ -90,6 +115,15 @@ export interface components {
              * @description A link to an image; no user story uploads files
              */
             cover?: string;
+        };
+        PageTree: {
+            pages: components["schemas"]["PageTreeEntry"][];
+        };
+        /** @description A page of the tree, with its metadata */
+        PageTreeEntry: components["schemas"]["PageMetadata"] & {
+            pageId: components["schemas"]["PageId"];
+            /** @description The page whose page block holds this one; the root page has none */
+            parentId?: components["schemas"]["PageId"];
         };
         Measures: {
             measures: {
@@ -221,6 +255,42 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             403: components["responses"]["ReadOnly"];
             404: components["responses"]["NotFound"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getPageTree: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pages of the workspace */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageTree"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description The workspace does not exist or the user is not a member of it; the two are answered alike (QA-06) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             503: components["responses"]["Unavailable"];
         };
     };

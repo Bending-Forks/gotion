@@ -32,6 +32,7 @@ function fakes() {
         done.push(`look for the sub-pages of ${id}`);
         return [...stored.values()].filter((page) => page instanceof SubPage && page.parent === id).map((page) => page.id);
       },
+      inWorkspace: async () => [],
     },
     publisher: { pageDeleted: async ({ pageId }: PageDeleted) => void done.push(`publish Page Deleted of ${pageId}`) },
     sessions: { close: async (page) => void done.push(`close the session of ${page}`) },

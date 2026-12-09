@@ -60,12 +60,16 @@ async function eventually(what, check, within = 30_000) {
   }
 }
 
-// shortcut: no API gives the id of a page yet, so it is read from the database of Editing; read it from the page tree once Editing serves it
+// The copy of the roles of Editing, which no API shows, is read from its database
 function editing(sql) {
   const here = dirname(fileURLToPath(import.meta.url))
   return execFileSync('docker', ['compose', 'exec', '-T', 'editing-db', 'psql', '-U', 'editing', '-d', 'editing', '-tAc', sql], { cwd: `${here}/..`, encoding: 'utf8' }).trim()
 }
-const rootPage = (workspace) => editing(`SELECT id FROM pages WHERE workspace_id = '${workspace}' AND parent_id IS NULL`)
+/** The root page of `workspace` in its page tree, as `who` reads it: the page with no parent. */
+async function rootPage(who, workspace) {
+  const tree = await call(who, 'GET', `/v1/workspaces/${workspace}/pages`)
+  return tree.status === 200 ? JSON.parse(tree.body).pages.find((p) => p.parentId === undefined)?.pageId : undefined
+}
 // Editing asks Membership when its copy of the roles has no row, so a change is timed only once the copy has the member, or it would not go through the events
 const copied = (member) => eventually(`the copy of the roles of Editing has ${member.name}`, () => editing(`SELECT access FROM accesses WHERE workspace_id = '${workspace}' AND user_id = '${member.id}'`) === 'change')
 
@@ -107,7 +111,8 @@ const admin = await user('admin')
 const [editor, viewer, outsider, extra, removed, demoted] = await Promise.all(['editor', 'viewer', 'outsider', 'extra', 'removed', 'demoted'].map(user))
 // The first workspace of the Admin, which a policy creates on registration
 const workspace = await eventually('the first workspace', async () => JSON.parse((await call(admin, 'GET', '/v1/directory')).body).workspaces[0]?.workspaceId)
-const page = await eventually('the root page', () => rootPage(workspace))
+// A policy creates the root page once Workspace Created reaches Editing
+const page = await eventually('the root page', () => rootPage(admin, workspace))
 
 async function join(member, role) {
   const invited = await call(admin, 'POST', `/v1/workspaces/${workspace}/invitations`, { email: member.email, role })
@@ -153,6 +158,10 @@ test('only an Admin invites, changes a role and removes a member', async () => {
   assert.equal((await call(admin, 'DELETE', `/v1/workspaces/${workspace}/members/${extra.id}`)).status, 204)
 })
 
+test('every role reads the page tree of the workspace, with its root page', async () => {
+  for (const [role, who] of Object.entries(members)) assert.equal(await rootPage(who, workspace), page, role)
+})
+
 test('an Admin and an Editor set the metadata of a page, a Viewer does not', async () => {
   for (const [role, who] of Object.entries(members)) {
     const answer = await call(who, 'PUT', `/v1/pages/${page}/metadata`, { title: `Titled by ${role}` })
@@ -183,6 +192,7 @@ test('for a user who is no member, a workspace and a page answer every command a
     ['PUT', `/v1/workspaces/${w}/members/${admin.id}/role`, { role: 'Viewer' }],
     ['DELETE', `/v1/workspaces/${w}/members/${admin.id}`],
     ['POST', `/v1/workspaces/${w}/leave`],
+    ['GET', `/v1/workspaces/${w}/pages`],
     ['PUT', `/v1/pages/${p}/metadata`, { title: 'Taken' }],
     ['GET', `/v1/pages/${p}/threads`],
     ['POST', `/v1/pages/${p}/threads`, { text: 'Taken' }],

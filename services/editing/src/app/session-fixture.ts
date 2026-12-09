@@ -97,6 +97,7 @@ export function memoryPorts() {
       pageList.push(added);
     },
     subPagesOf: async (id) => pageList.filter((stored) => stored instanceof SubPage && stored.parent === id).map((stored) => stored.id),
+    inWorkspace: async (workspace) => pageList.filter((stored) => stored.workspace === workspace),
     save: async () => true,
     async remove(id) {
       if (control.pagesDown) throw new Error('the database is down');
