@@ -649,3 +649,15 @@ Deterministic tests on the CRDT module check that the rows of the table of ADR-0
 | "red", "green", "pink", with "blue" nested in "green" | Joins "green" to "red" | Moves "green" after "pink" | "redgreen", "pink" and "blue" |
 | "red", "green", with "blue" nested in "green" | Joins "green" to "red" | Deletes the block "green" | "red" |
 | "pink", "red", "green" | Joins "green" to "red" | Deletes the block "red" | "pink" |
+
+### ADR-12: Godog runs the report's acceptance scenarios
+
+**Status:** Accepted.
+
+**Context.** The functional requirements already give the acceptance scenarios in Gherkin. US-03 exercises Membership, Account, Editing and Discussion, including effects delivered through Kafka. The report and CI need to agree on which behavior the system verifies when a story or one of its examples changes.
+
+**Decision.** Keep the report as the single source of the acceptance scenarios. A standalone Go 1.26 module loads each registered story's Gherkin block by feature ID into Godog's in-memory filesystem. Strict mode makes undefined, ambiguous and pending steps fail. The CI runs the suite against the whole system in Compose after readiness. The steps use `net/http` through the gateway and `coder/websocket` for Editing, which lets them check the acknowledgement of a block edit. They query Account inside the Compose network to observe its stored main workspace. [Godog](https://pkg.go.dev/github.com/cucumber/godog) · [coder/websocket](https://pkg.go.dev/github.com/coder/websocket)
+
+**Consequences.** Changes to the functional requirements can fail the same system job as changes to the services. Each case needs fresh users and workspaces, and event-driven assertions have to allow bounded time for propagation. To confirm that Account handled a removal before asserting that another workspace remains the main one, the test observes the effect of a later removal on the same Kafka partition.
+
+**Compliance.** A change to the functional requirements selects the `system` job. The runner rejects missing, duplicate, malformed or empty feature blocks. It executes every case of each registered feature in an uncached test run. [Acceptance scenarios](implementation.html#acceptance-scenarios)

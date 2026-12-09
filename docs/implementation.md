@@ -267,6 +267,21 @@ When the session cannot go on, Editing closes the WebSocket with a code of the r
 
 <!-- TODO SLO: the scenarios whose target is 100 % are invariants, verified by tests and not by an SLO: QA-04 zero loss of acknowledged edits (chaos test: kill the process under load, then check every acknowledged edit after the restart), QA-05 convergence and preservation of acknowledged edits (property-based test over 1 000 randomized interleavings, plus the deterministic tests of ADR-01), QA-06 (authorization matrix per role and operation; for a non-member, "forbidden" and "non-existent" responses compared byte by byte), QA-07 (after 5 failed logins the 6th attempt gets 429). -->
 
+### Acceptance scenarios
+
+The `system` job runs the eight US-03 scenarios as 18 cases after every service is ready. Each case registers fresh users and prepares its workspaces through the gateway. The steps check pending invitations, accepted memberships, refused commands, and the effects of role and membership changes on pages, WebSocket edits, discussions and the main workspace stored by Account. [Membership and roles](analysis.html#membership-and-roles) · [ADR-12](design.html#adr-12-godog-runs-the-reports-acceptance-scenarios)
+
+To automate another feature, put its story ID after `Feature:` in the Gherkin block in `docs/_includes/functional-requirements.md`. Add the ID and its step initializer to `TestAcceptance` in `deploy/compose/tests/gherkin/gherkin_test.go`. Register the step patterns and Go functions in that initializer. Capture values from steps and example rows, initialize fixture state per case, and assert the effects through the running system. Poll asynchronous effects with a deadline so a failure reports the scenario and the last observation.
+
+Start the whole system in Compose. Once it is ready, run the suite from the repository root with Go 1.26 or later. [Compose instructions](https://github.com/Bending-Forks/gotion/blob/main/deploy/README.md#the-whole-system-with-docker-compose)
+
+```sh
+cd deploy/compose/tests/gherkin
+GOWORK=off go test -count=1 -v ./...
+```
+
+For a named Compose instance, pass its `COMPOSE_PROJECT_NAME` and set `GOTION_URL` to its published origin. Account's internal query runs from the `web` container in that project. To run one registered feature, add `-run 'TestAcceptance/US-03'`.
+
 ### Authorization matrix
 
 `deploy/compose/tests/authorization.test.mjs` checks the table of roles ([Roles](design.html#roles)) against the whole system, through the gateway, in the `system` job of the CI once every service is ready. It signs up an Admin, who gets the first workspace, and members with each role, and runs every command of the table as each of them: renaming and deleting a workspace, inviting, changing a role, removing a member and leaving, reading the page tree, setting the metadata of the root page, joining its session and submitting an edit there. A user who is no member gets, on the workspace, the page and a thread of the page, the same status, content type and body, byte for byte, as on ones that do not exist, for those commands and for reading the page tree and reading, opening, commenting and resolving threads, and a session of theirs closes with the same 4403; Discussion answers the threads of their page as those of a page with none. A member removed while their session is open is closed with 4403 and gets nothing after it, and a member made a Viewer has their next edit refused; the test first waits for the member to be in the copy of the roles of Editing, so the change goes through the events, then measures both from the request to Membership, so the wait in its outbox counts. It prints the time and flags it past the 5 s of QA-06, which is a 99th percentile that one sample cannot check, and fails only if the member can still edit after 30 s. The test finds the root page in the page tree, and reads the copy of the roles from the database of Editing with `docker compose exec`, since no API shows it.
