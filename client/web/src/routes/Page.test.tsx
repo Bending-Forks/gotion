@@ -236,6 +236,39 @@ test('opening a page reads the page tree again, while the page joins its session
   await waitFor(() => expect(sockets).toHaveLength(2))
   expect(sockets[1]!.url).toMatch(new RegExp(`pages/${subPage}/session$`))
   await waitFor(() => expect(reads()).toBe(2))
+
+  // The page open already, opened again from the sidebar
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(reads()).toBe(3))
+  expect(sockets).toHaveLength(2)
+})
+
+test('the way out of a workspace whose page tree answers 404 is dropped once the user opens another page of it', async () => {
+  const directory = Promise.withResolvers<Response>()
+  const directories = () => fetch.mock.calls.filter(([called]) => called === '/v1/directory').length
+  const fetch = vi.fn(async (path: string, _init?: RequestInit) => {
+    if (path === '/v1/directory') {
+      return directories() === 1 ? directory.promise : Response.json({ workspaces: [research, archive] })
+    }
+    if (path.endsWith('/measures')) {
+      return new Response(null, { status: 204 })
+    }
+    // Editing knows the user at first, then for a moment no longer
+    return fetch.mock.calls.filter(([called]) => called === path).length === 1
+      ? Response.json(tree)
+      : Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
+  })
+  vi.stubGlobal('fetch', fetch)
+  openWorkspace()
+  await joined()
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(directories()).toBe(1))
+
+  act(() => pageTree().getByRole('link', { name: 'Untitled' }).click())
+  // Research is not in this answer, which came before the user opened the root page: it would take them to Archive
+  await act(async () => directory.resolve(Response.json({ workspaces: [archive] })))
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(document.querySelector('.switcher')?.textContent).toBe('RResearch')
 })
 
 test('a workspace whose page tree has no root page yet asks again until it has one', async () => {

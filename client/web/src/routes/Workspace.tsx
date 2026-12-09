@@ -45,9 +45,10 @@ export function Workspace() {
   const pages = useSyncExternalStore(tree.subscribe, () => tree.pages)
   const lost = useSyncExternalStore(tree.subscribe, () => tree.lost)
   const root = useMemo(() => pages && outline(pages), [pages])
-  // Read again at every page the user opens, while the page joins its session, so the sidebar shows the sub-pages of the others
-  const { pathname } = useLocation()
-  useEffect(() => void tree.refresh(), [tree, pathname])
+  // Read again at every page the user opens, the open one included, while the page joins its session, so the sidebar
+  // shows the sub-pages of the others
+  const { key } = useLocation()
+  useEffect(() => void tree.refresh(), [tree, key])
   // Right after Workspace Created, Editing may not have created the root page yet; Editing may also not answer
   const rootless = root === undefined
   useEffect(() => {
@@ -69,11 +70,11 @@ export function Workspace() {
     let left = false
     const here = `/workspaces/${current.workspaceId}`
     void leavingFor(current.workspaceId).then((path) => left || path === here || navigate(path, { replace: true }))
-    // The user may go elsewhere meanwhile
+    // The user may go elsewhere meanwhile, also to another page of the workspace
     return () => {
       left = true
     }
-  }, [lost, going, current.workspaceId, navigate])
+  }, [lost, going, key, current.workspaceId, navigate])
   return (
     <div className="workspace">
       <Sidebar key={current.workspaceId} workspaces={workspaces} current={current} root={root} />
