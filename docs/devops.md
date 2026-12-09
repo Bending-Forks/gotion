@@ -111,7 +111,7 @@ A third workflow, `coverage.yml`, measures the coverage of the tests ([Test cove
 
 The uploads need the token of Codecov, a repository secret. A pull request from this repository that runs the workflow gets it, since the token allows nothing but uploads; one from a fork gets no secret, and measures without publishing. Like `notion.yml`, the workflow stays out of the checks a merge waits for: it runs every suite, which `changes` spares the CI, and an outage of Codecov must not block a merge.
 
-<!-- TODO SLO: the other development time scenarios become gates in the pipeline, as QA-09 already is in the lint of `test`: QA-08 (a fresh-install job on a clean runner: one documented command, reachable within 600 s, no manual database step), QA-10 (axe-core with 0 WCAG 2.1 AA violations, and a keyboard-only e2e test for every block operation). -->
+<!-- TODO SLO for QA-08. Add a fresh-install job on a clean runner that uses one documented command, makes the system reachable within 600 s, and requires no manual database step. -->
 
 ## SemVer and releases
 

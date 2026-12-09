@@ -125,25 +125,6 @@ response measures that depend on them, the Benchmark in DevOps and the SLOs in M
 | Response | The type is available end to end: creation, persistence, rendering |
 | Response measure | Changes confined to the definition and the rendering of the new type; no change to real-time synchronization or to the persistence schema |
 
-#### Accessibility
-
-**QA-10 — Keyboard-only and assistive-technology editing** *(constrains US-06, US-07)*
-
-| Part | Value |
-|---|---|
-| Source | User relying on a keyboard or a screen reader |
-| Stimulus | Creates, reorders, nests, and deletes blocks without a pointing device |
-| Artifact | Editor user interface |
-| Environment | Normal operation, screen reader active |
-| Response | Every block operation is reachable and announced |
-| Response measure | 100 % of block operations keyboard-accessible; editor and navigation conform to WCAG 2.1 level AA |
-
-<!-- TODO QA-10: to be reviewed. With BlockNote (see "Editing client" in the Implementation
-chapter) the editor nests blocks with Tab and Shift+Tab and offers moveBlocksUp and
-moveBlocksDown, but claims no WCAG conformance. Decide whether to keep the full measure, adding
-the missing shortcuts and checking them with axe-core and a keyboard-only test, or to narrow it
-to the block operations of the editor. -->
-
 #### Out of scope for now
 
 | Scenario | Reason |

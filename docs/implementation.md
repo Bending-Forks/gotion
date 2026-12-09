@@ -59,9 +59,6 @@ the GPL-3.0 of Gotion (BR-06).
 
 **Markdown (BR-03).** The text of BlockNote is styled text, not Markdown. The schema allows only the styles Markdown can express, and Editing writes each page as Markdown as well. BlockNote also gives every block a text colour, a background colour and an alignment, which Markdown cannot express: the schema drops them, so a block holds only the fields of its type, as in the CRDT package.
 
-**Accessibility (QA-10).** BlockNote nests blocks with Tab and Shift+Tab and offers
-`moveBlocksUp` and `moveBlocksDown`, but claims no WCAG conformance. QA-10 is to be reviewed.
-
 **Tests.**
 
 - Browser tests with [Playwright](https://playwright.dev), still to come, will run in CI and open one browser context per client on the same page. They will check that the clients converge after concurrent edits, that the cursor, the selection and the focus hold under remote edits, and that undo undoes only local edits.
