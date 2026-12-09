@@ -43,3 +43,20 @@ The Ingress is the only way in: over HTTPS, it leads `/v1` to the gateway and ev
 It answers at `https://localhost`, with a certificate that no browser trusts until you add it: `kubectl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt` saves it, a certificate for `localhost` only and no authority, for the certificates of the system or the browser, or for `curl --cacert gotion.crt`. To serve the instance at another host, put its origin in `PUBLIC_ORIGIN`, in the ConfigMap of the gateway in `kustomization.yaml`, its name in the two `localhost` of `ingress.yaml`, and its certificate in `tls`: delete the Secret, then `kubectl create secret tls tls --namespace gotion --cert <file> --key <file>`.
 
 The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, change every `newTag` there. A cluster pulls them without credentials only once the seven packages on GHCR are public, which an admin of the organization sets in the settings of each package. While they are private, on kind build each image (see [Container images](../README.md#container-images)) from a checkout of the commit that the tag names, under the name and tag the manifests use, such as `ghcr.io/bending-forks/gotion/account:<tag>`, and load it with `kind load docker-image`, as the CI does.
+
+## Load generator and reference dataset
+
+`tests/load/cli.ts` populates a clean deployment (Docker Compose or Kubernetes) with the reference workspace (50 members, 10 000 pages and 1 000 000 blocks, including 10 hot pages of 500 blocks balanced across the Editing shards) and runs repeatable collaborative WebSocket workloads from a seed. From the root of the repository, after `npm install`:
+
+```sh
+# Inspect the deterministic plan without contacting a server
+node tests/load/cli.ts plan --seed 1
+
+# Seed a clean deployment and save the manifest JSON
+node tests/load/cli.ts seed --url http://localhost:8080 --seed 1 --out dataset.json
+
+# Run 5 concurrent editors on a 500-block hot page from the manifest
+node tests/load/cli.ts load --manifest dataset.json --editors 5 --duration 30 --seed 1
+```
+
+Pass `--members`, `--pages` and `--blocks` to scale down for smoke tests, `--ops <n>` instead of `--duration` for fixed-count runs, `--edit-mode keystroke` for single-character typing, `--page-count <n>` or `--shard <n>` to target multiple pages or one Editing instance, and `--send-measures` to forward client latency measures to Editing. On Kubernetes with the self-signed Ingress certificate (`gotion.crt` above), point `--url` at `https://localhost` with `NODE_EXTRA_CA_CERTS=gotion.crt`. The modules under `tests/load/` also export `planDataset`, `seedDataset`, `runWorkload` and `openCollaborator` from `tests/load/index.ts` for the chaos and benchmark scripts.
