@@ -50,8 +50,9 @@ for module in services/editing packages/crdt; do
 done
 
 # The web client with Vitest, which counts the sources no test imports as well. Left out: the tests, testing.ts that they share, and
-# the types generated from the specifications. Its JSON report has the start and the end of the run, which its JUnit report lacks
-(cd client/web && vitest run --reporter=dot --reporter=junit --outputFile.junit="$PWD/../../coverage/web/junit.xml" \
+# the types generated from the specifications. Its JSON report has the start and the end of the run, which its JUnit report lacks. The
+# coverage slows the tests, so a test of the editor can pass the 5 s Vitest gives it on a slow runner: the node job of ci.yml keeps them
+(cd client/web && vitest run --testTimeout=30000 --reporter=dot --reporter=junit --outputFile.junit="$PWD/../../coverage/web/junit.xml" \
   --reporter=json --outputFile.json="$PWD/../../coverage/web/vitest.json" \
   --coverage.enabled --coverage.provider=v8 --coverage.include='src/**/*.{ts,tsx}' \
   --coverage.exclude='src/**/*.test.{ts,tsx}' --coverage.exclude=src/testing.ts --coverage.exclude='src/api/generated/**' \
@@ -59,6 +60,6 @@ done
 lcov client/web || failed+=(client/web)
 
 if [ ${#failed[@]} -gt 0 ]; then
-  echo "Tests or reports failed in: ${failed[*]}" >&2
+  echo "Tests or reports failed in: $(printf '%s\n' "${failed[@]}" | sort -u | paste -sd ' ')" >&2
   exit 1
 fi
