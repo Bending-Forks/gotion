@@ -79,6 +79,8 @@ function cleanMetadata({ title, icon, cover }: PageMetadata): PageMetadata {
  * metadata change does not replace newer metadata, and access loss is tracked separately from metadata writes so a
  * delayed write acknowledgement never clears a loss of access.
  */
+export type RefreshOutcome = 'applied' | 'stale' | 'failed'
+
 export class PageTree {
   readonly workspace: string
   readonly #listeners = new Set<() => void>()
@@ -86,7 +88,6 @@ export class PageTree {
   #pages: readonly PageTreeEntry[] | undefined
   #byId: ReadonlyMap<string, PageTreeEntry> = new Map()
   #lost = false
-  #refreshing = 0
   /** Monotonic ticket for reads and answered metadata writes; `#readShown` governs reads and `#lost`, `#pagesShown` is the save barrier for `#pages`. */
   #started = 0
   #readShown = 0
@@ -103,21 +104,28 @@ export class PageTree {
 
   /** The entry of a page in the current copy, or undefined if the copy does not hold it. */
   page(pageId: string): PageTreeEntry | undefined {
-    return this.#byId.get(pageId)
+    return this.#byId.get(pageId.toLowerCase())
   }
 
   /** The latest unsaved metadata queued or in flight for a page in this workspace, or undefined when none is pending. */
   pending(pageId: string): PageMetadata | undefined {
-    const state = activeWrites.get(pageId)
+    const state = activeWrites.get(pageId.toLowerCase())
     if (state === undefined || state.workspace !== this.workspace) {
       return undefined
     }
     return (state.pending ?? state.inFlight).metadata
   }
 
-  /** The message of the last failed metadata save on a page, or undefined when none failed since the last edit or read. */
+  /** The message of the last failed metadata save on a page, or undefined when none failed or after it was cleared. */
   error(pageId: string): string | undefined {
-    return this.#errors.get(pageId)
+    return this.#errors.get(pageId.toLowerCase())
+  }
+
+  /** Clears a stored save error for a page once the user leaves it after seeing the alert. */
+  clearError(pageId: string): void {
+    if (this.#errors.delete(pageId.toLowerCase())) {
+      this.#emit()
+    }
   }
 
   /** Whether the latest read or 401 write that answered found that the user may not read the tree: no member, or no longer signed in. */
@@ -132,45 +140,43 @@ export class PageTree {
   }
 
   /**
-   * Reads the tree again. Returns true once this read gets a 200 answer that is not older than a read already applied,
-   * false on failure, access loss or if a newer read already superseded it. A read that fails otherwise leaves the tree
-   * as it was, and the next one tries again.
+   * Reads the tree again. Returns `'applied'` when the 200 answer updated the copy, `'stale'` when a 200 answer was
+   * discarded by a save that completed while the read was in flight, and `'failed'` on errors, access loss or when a
+   * newer read already superseded this one. A read that fails otherwise leaves the tree as it was.
    */
-  async refresh(): Promise<boolean> {
-    if (this.#errors.size > 0) {
-      this.#errors.clear()
-      this.#emit()
-    }
+  async refresh(): Promise<RefreshOutcome> {
     const read = ++this.#started
-    this.#refreshing++
     let pages: readonly PageTreeEntry[] | undefined
     try {
       pages = (await call<Answer>('GET', `/v1/workspaces/${this.workspace}/pages`)).pages
     } catch (e) {
       // A 404, as for a workspace that does not exist, or the redirect to the sign-in
       if (!(e instanceof Response || (e instanceof ApiError && e.problem.status === 404))) {
-        return false
+        return 'failed'
       }
-    } finally {
-      this.#refreshing--
     }
     if (read < this.#readShown) {
-      return false
+      return 'failed'
     }
     this.#readShown = read
     const nextLost = pages === undefined
     let changed = this.#lost !== nextLost
     this.#lost = nextLost
+    let applied = false
     if (pages !== undefined && read >= this.#pagesShown) {
       this.#pagesShown = read
       this.#pages = pages
-      this.#byId = new Map(pages.map((page) => [page.pageId, page]))
+      this.#byId = new Map(pages.map((page) => [page.pageId.toLowerCase(), page]))
       changed = true
+      applied = true
     }
     if (changed) {
       this.#emit()
     }
-    return pages !== undefined
+    if (pages === undefined) {
+      return 'failed'
+    }
+    return applied ? 'applied' : 'stale'
   }
 
   /**
@@ -180,9 +186,10 @@ export class PageTree {
    * overwrites a newer one in Editing.
    */
   setMetadata(pageId: string, metadata: PageMetadata): Promise<void> {
+    const id = pageId.toLowerCase()
     const clean = cleanMetadata(metadata)
     return new Promise<void>((resolve, reject) => {
-      const existing = activeWrites.get(pageId)
+      const existing = activeWrites.get(id)
       if (existing !== undefined) {
         if (existing.pending !== undefined) {
           existing.pending.metadata = clean
@@ -191,7 +198,7 @@ export class PageTree {
           existing.pending = { metadata: clean, waiters: [{ resolve, reject }] }
         }
         for (const tree of treesFor(existing.workspace)) {
-          tree.#errors.delete(pageId)
+          tree.#errors.delete(id)
           tree.#emit()
         }
         return
@@ -200,12 +207,12 @@ export class PageTree {
         workspace: this.workspace,
         inFlight: { metadata: clean, waiters: [{ resolve, reject }] },
       }
-      activeWrites.set(pageId, state)
+      activeWrites.set(id, state)
       for (const tree of treesFor(this.workspace)) {
-        tree.#errors.delete(pageId)
+        tree.#errors.delete(id)
         tree.#emit()
       }
-      void PageTree.#drainWrites(pageId, state)
+      void PageTree.#drainWrites(id, state)
     })
   }
 
@@ -214,20 +221,14 @@ export class PageTree {
     this.#errors.delete(pageId)
     if (this.#pages !== undefined && this.#byId.has(pageId)) {
       const pages = this.#pages.map((entry) =>
-        entry.pageId === pageId
+        entry.pageId.toLowerCase() === pageId
           ? { pageId: entry.pageId, ...(entry.parentId !== undefined && { parentId: entry.parentId }), ...saved }
           : entry,
       )
       this.#pages = pages
-      this.#byId = new Map(pages.map((page) => [page.pageId, page]))
-      this.#emit()
-      return
+      this.#byId = new Map(pages.map((page) => [page.pageId.toLowerCase(), page]))
     }
     this.#emit()
-    // If an initial read was in flight and will now be dropped, start a fresh one past this save
-    if (this.#listeners.size > 0 && this.#pages === undefined && this.#refreshing > 0) {
-      void this.refresh()
-    }
   }
 
   #setError(pageId: string, message: string) {

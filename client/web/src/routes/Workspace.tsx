@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useOutletContext, useRouteLoaderData, type Params } from 'react-router'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Outlet, useLoaderData, useLocation, useNavigate, useNavigation, useOutletContext, useParams, useRouteLoaderData, type Params } from 'react-router'
 import { call } from '../api/client'
 import type { Directory } from '../api/types'
 import { Sidebar } from '../components/Sidebar'
@@ -54,16 +54,45 @@ export function Workspace() {
   const lost = useSyncExternalStore(tree.subscribe, () => tree.lost)
   const root = useMemo(() => pages && outline(pages), [pages])
   // Read again at every page the user opens, the open one included, while the page joins its session, so the sidebar
-  // shows the sub-pages of the others and metadata edits wait for a fresh base
+  // shows the sub-pages of the others and metadata edits wait for a fresh base. Track freshness per navigation
+  // occurrence so returning via browser Back to a reused history key starts read-only until its new read applies.
   const { key } = useLocation()
-  const [freshKey, setFreshKey] = useState<string | undefined>(undefined)
+  const [nav, setNav] = useState<{ tree: PageTree; key: string; fresh: boolean }>({ tree, key, fresh: false })
+  if (nav.tree !== tree || nav.key !== key) {
+    setNav({ tree, key, fresh: false })
+  }
+  const fresh = nav.tree === tree && nav.key === key && nav.fresh
   useEffect(() => {
     let active = true
-    void tree.refresh().then((ok) => active && ok && setFreshKey(key))
+    const run = async () => {
+      while (active) {
+        const outcome = await tree.refresh()
+        if (!active) {
+          return
+        }
+        if (outcome === 'applied') {
+          setNav((currentNav) => (currentNav.tree === tree && currentNav.key === key ? { ...currentNav, fresh: true } : currentNav))
+          return
+        }
+        if (outcome !== 'stale') {
+          return
+        }
+      }
+    }
+    void run()
     return () => {
       active = false
     }
   }, [tree, key])
+  // Clear a page's save error once the user leaves that page after seeing it, while keeping unseen errors across reads
+  const openPage = useParams().pageId?.toLowerCase() ?? root?.pageId
+  const previousPage = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (previousPage.current !== undefined && previousPage.current !== openPage) {
+      tree.clearError(previousPage.current)
+    }
+    previousPage.current = openPage
+  }, [tree, openPage])
   // Right after Workspace Created, Editing may not have created the root page yet; Editing may also not answer
   const rootless = root === undefined
   useEffect(() => {
@@ -71,7 +100,15 @@ export function Workspace() {
       return
     }
     let active = true
-    const retry = setInterval(() => void tree.refresh().then((ok) => active && ok && setFreshKey(key)), ROOT_PAGE_RETRY)
+    const retry = setInterval(
+      () =>
+        void tree.refresh().then((outcome) => {
+          if (active && outcome === 'applied') {
+            setNav((currentNav) => (currentNav.tree === tree && currentNav.key === key ? { ...currentNav, fresh: true } : currentNav))
+          }
+        }),
+      ROOT_PAGE_RETRY,
+    )
     return () => {
       active = false
       clearInterval(retry)
@@ -94,7 +131,7 @@ export function Workspace() {
       left = true
     }
   }, [lost, going, key, current.workspaceId, navigate])
-  const outlet = useMemo(() => ({ root: root?.pageId, tree, fresh: freshKey === key }), [root?.pageId, tree, freshKey, key])
+  const outlet = useMemo(() => ({ root: root?.pageId, tree, fresh }), [root?.pageId, tree, fresh])
   return (
     <div className="workspace">
       <Sidebar key={current.workspaceId} workspaces={workspaces} current={current} root={root} />

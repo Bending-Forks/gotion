@@ -24,7 +24,7 @@ function metadataOf({ title, icon, cover }: PageTreeEntry): PageMetadata {
 // A new view for each page, so that nothing of one page stays in the next; the root page waits for its id from the page tree
 export function Page() {
   const root = useRootPage()
-  const pageId = useParams().pageId ?? root
+  const pageId = useParams().pageId?.toLowerCase() ?? root
   return <PageView key={pageId ?? 'root'} pageId={pageId} />
 }
 

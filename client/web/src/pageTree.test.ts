@@ -388,20 +388,20 @@ test('an older 200 read arriving after a newer 404 read is dropped whole and doe
   )
 
   const tree = new PageTree('w1')
-  expect(await tree.refresh()).toBe(true)
+  expect(await tree.refresh()).toBe('applied')
 
   const second = tree.refresh()
   const third = tree.refresh()
-  expect(await third).toBe(false)
+  expect(await third).toBe('failed')
   expect(tree.lost).toBe(true)
 
   stale.resolve(Response.json({ pages: [root, older] }))
-  expect(await second).toBe(false)
+  expect(await second).toBe('failed')
   expect(tree.lost).toBe(true)
   expect(tree.page('s')).toEqual(sub)
 })
 
-test('a failed save exposes its error on the tree until the next edit or refresh, and a superseded failure sets none', async () => {
+test('a failed save retains its error across tree reads until cleared or edited again, and a superseded failure sets none', async () => {
   const sub = { pageId: 's', parentId: 'r', title: 'Experiments' }
   const firstPut = Promise.withResolvers<Response>()
   const secondPut = Promise.withResolvers<Response>()
@@ -433,6 +433,41 @@ test('a failed save exposes its error on the tree until the next edit or refresh
   await expect(tree.setMetadata('s', { title: 'Refused' })).rejects.toThrow('read-only')
   expect(tree.error('s')).toBe('read-only')
 
+  // Retained across tree reads so a reopened view can show the alert
   await tree.refresh()
+  expect(tree.error('s')).toBe('read-only')
+
+  tree.clearError('s')
   expect(tree.error('s')).toBeUndefined()
+})
+
+test('refresh reports stale when a save answered while the read was in flight, and lookups match UUIDs in any case', async () => {
+  const upper = 'CAFE0000-0000-4000-8000-000000000001'
+  const lower = upper.toLowerCase()
+  const sub = { pageId: lower, parentId: 'r', title: 'Old' }
+  const read = Promise.withResolvers<Response>()
+  let reads = 0
+  const paths: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        paths.push(path)
+        return Promise.resolve(new Response(null, { status: 204 }))
+      }
+      reads++
+      return reads === 1 ? Promise.resolve(Response.json({ pages: [root, sub] })) : read.promise
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  expect(await tree.refresh()).toBe('applied')
+  expect(tree.page(upper)).toEqual(sub)
+
+  const stale = tree.refresh()
+  await tree.setMetadata(upper, { title: 'New' })
+  read.resolve(Response.json({ pages: [root, sub] }))
+  expect(await stale).toBe('stale')
+  expect(tree.page(upper)).toEqual({ pageId: lower, parentId: 'r', title: 'New' })
+  expect(paths).toEqual([`/v1/pages/${lower}/metadata`])
 })

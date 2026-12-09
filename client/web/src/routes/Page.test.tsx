@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { CLOSE_CODES, encodeServerMessage, PROTOCOL_VERSION as version, type ServerMessage } from '@gotion/crdt'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { createRoutesStub, Link, Outlet, useParams } from 'react-router'
+import { createRoutesStub, Link, Outlet, useNavigate, useParams } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { PageMetadata, PageTreeEntry } from '../api/types'
 import { requests, stubFetch } from '../testing'
@@ -519,10 +519,15 @@ test('a page block whose sub-page is not in the page tree shows as Untitled unti
 test('a read of the page tree started before a metadata change answered does not overwrite the new metadata', async () => {
   const put = Promise.withResolvers<Response>()
   const staleRead = Promise.withResolvers<Response>()
+  const retryRead = Promise.withResolvers<Response>()
   let reads = 0
   const initial: PageTreeEntry[] = [
     { pageId: rootPage, title: 'Research' },
     { pageId: subPage, parentId: rootPage, title: 'Old title' },
+  ]
+  const updated: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'New title' },
   ]
   vi.stubGlobal(
     'fetch',
@@ -531,7 +536,8 @@ test('a read of the page tree started before a metadata change answered does not
       if (init?.method === 'PUT') return put.promise
       reads++
       if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
-      return staleRead.promise
+      if (reads === 2) return staleRead.promise
+      return retryRead.promise
     }),
   )
 
@@ -550,10 +556,14 @@ test('a read of the page tree started before a metadata change answered does not
   await act(async () => put.resolve(new Response(null, { status: 204 })))
   await waitFor(() => expect(pageTree().getByRole('link', { name: 'New title' })).toBeTruthy())
 
-  // The earlier read now arrives with Old title and must be dropped
+  // The earlier read now arrives with Old title, is dropped, and triggers a fresh retry read
   await act(async () => staleRead.resolve(Response.json({ pages: initial })))
   expect(titleInput().value).toBe('New title')
   expect(pageTree().getByRole('link', { name: 'New title' })).toBeTruthy()
+  await waitFor(() => expect(reads).toBe(3))
+
+  await act(async () => retryRead.resolve(Response.json({ pages: updated })))
+  await waitFor(() => expect(titleInput().readOnly).toBe(false))
 })
 
 test('a Viewer reads the metadata from the page tree in the page, sidebar and page block without editing it', async () => {
@@ -845,4 +855,199 @@ test('a reopened page shows the alert when a pending rename started before leavi
     expect(titleInput().value).toBe('Experiments')
     expect(screen.getByRole('alert').textContent).toBe('your role may only read the content of this workspace')
   })
+})
+
+test('a save on another page completing during a navigation read retries the read before enabling edits on the opened page', async () => {
+  const putA = Promise.withResolvers<Response>()
+  const discardedRead = Promise.withResolvers<Response>()
+  const freshRead = Promise.withResolvers<Response>()
+  const pageB = 'beef0000-0000-4000-8000-000000000002'
+  let reads = 0
+  const puts: { path: string; body: PageMetadata }[] = []
+  const initial: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Page A' },
+    { pageId: pageB, parentId: rootPage, title: 'Page B', icon: 'Star' },
+  ]
+  const freshPages: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Page A renamed' },
+    { pageId: pageB, parentId: rootPage, title: 'Page B', icon: 'Rocket' },
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') {
+        puts.push({ path, body: JSON.parse(String(init.body)) as PageMetadata })
+        return puts.length === 1 ? putA.promise : Promise.resolve(new Response(null, { status: 204 }))
+      }
+      reads++
+      if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
+      if (reads === 2) return discardedRead.promise
+      return freshRead.promise
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Page A')
+    expect(titleInput().readOnly).toBe(false)
+  })
+
+  // Start renaming Page A, then navigate to Page B while Page A's PUT is in flight
+  fireEvent.change(titleInput(), { target: { value: 'Page A renamed' } })
+  act(() => pageTree().getByRole('link', { name: 'Page B' }).click())
+  await waitFor(() => expect(reads).toBe(2))
+  expect(titleInput().readOnly).toBe(true)
+
+  // Page A's PUT completes before Page B's GET answers, so Page B's first GET is stale and must retry
+  await act(async () => putA.resolve(new Response(null, { status: 204 })))
+  await act(async () => discardedRead.resolve(Response.json({ pages: initial })))
+  await waitFor(() => expect(reads).toBe(3))
+  expect(titleInput().readOnly).toBe(true)
+
+  // Retry GET supplies Page B's updated Rocket icon from another member and enables editing
+  await act(async () => freshRead.resolve(Response.json({ pages: freshPages })))
+  await waitFor(() => {
+    expect(titleInput().readOnly).toBe(false)
+    expect(document.querySelector('.page-title > svg.lucide-rocket')).not.toBeNull()
+  })
+
+  fireEvent.change(titleInput(), { target: { value: 'Page B renamed' } })
+  await waitFor(() => expect(puts.at(-1)).toEqual({ path: `/v1/pages/${pageB}/metadata`, body: { title: 'Page B renamed', icon: 'Rocket' } }))
+})
+
+test('returning via Back to a reused history key after a failed read keeps metadata controls read-only until the new read applies', async () => {
+  const backRead = Promise.withResolvers<Response>()
+  let reads = 0
+  const initial: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research', icon: 'Star' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments' },
+  ]
+  const updated: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research', icon: 'Rocket' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments' },
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      reads++
+      if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
+      if (reads === 2) return Promise.resolve(Response.json({ title: 'Service Unavailable', status: 503 }, { status: 503, headers: { 'Content-Type': 'application/problem+json' } }))
+      return backRead.promise
+    }),
+  )
+
+  function WorkspaceWithBack() {
+    const navigate = useNavigate()
+    return (
+      <>
+        <button type="button" onClick={() => navigate(-1)}>
+          Back
+        </button>
+        <Workspace />
+      </>
+    )
+  }
+
+  const Stub = createRoutesStub([
+    {
+      id: 'workspace',
+      path: '/workspaces/:workspaceId',
+      loader: async () => ({ workspaces: [research], current: research }),
+      Component: WorkspaceWithBack,
+      children: [
+        { index: true, Component: Page },
+        { path: 'pages/:pageId', Component: Page },
+      ],
+    },
+  ])
+  render(<Stub initialEntries={['/workspaces/w1']} />)
+
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Research')
+    expect(titleInput().readOnly).toBe(false)
+  })
+
+  // Navigate to subPage whose read fails with 503
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(reads).toBe(2))
+  expect(titleInput().readOnly).toBe(true)
+
+  // Press Back, reusing root's previous history key
+  act(() => screen.getByRole('button', { name: 'Back' }).click())
+  await waitFor(() => expect(reads).toBe(3))
+  expect(titleInput().readOnly).toBe(true)
+
+  await act(async () => backRead.resolve(Response.json({ pages: updated })))
+  await waitFor(() => {
+    expect(titleInput().readOnly).toBe(false)
+    expect(document.querySelector('.page-title > svg.lucide-rocket')).not.toBeNull()
+  })
+})
+
+test('an uppercase page UUID in the route matches the page tree and saves metadata', async () => {
+  const { puts } = stubEditingPages([
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments', icon: 'Star' },
+  ])
+  openWorkspace(`/workspaces/w1/pages/${subPage.toUpperCase()}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
+  fireEvent.change(titleInput(), { target: { value: 'Lab notebook' } })
+  await waitFor(() => expect(puts).toEqual([{ pageId: subPage, body: { title: 'Lab notebook', icon: 'Star' } }]))
+})
+
+test('a save that fails after leaving a page keeps its alert until the user reopens the page and leaves it again', async () => {
+  const put = Promise.withResolvers<Response>()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') return put.promise
+      return Promise.resolve(Response.json(tree))
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
+
+  fireEvent.change(titleInput(), { target: { value: 'Refused after leaving' } })
+  act(() => pageTree().getByRole('link', { name: 'Untitled' }).click())
+  await waitFor(() => expect(titleInput().value).toBe(''))
+
+  // Save fails while the user is on the root page
+  await act(async () =>
+    put.resolve(
+      Response.json(
+        { title: 'Forbidden', status: 403, detail: 'your role may only read the content of this workspace' },
+        { status: 403, headers: { 'Content-Type': 'application/problem+json' } },
+      ),
+    ),
+  )
+
+  // Reopen subPage: the alert is still shown across the reopening GET
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(screen.getByRole('alert').textContent).toBe('your role may only read the content of this workspace')
+  })
+
+  // Leave subPage after seeing the alert and return: the alert is now cleared
+  act(() => pageTree().getByRole('link', { name: 'Untitled' }).click())
+  await waitFor(() => expect(titleInput().value).toBe(''))
+  act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+  expect(screen.queryByRole('alert')).toBeNull()
 })
