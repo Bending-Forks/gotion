@@ -295,6 +295,15 @@ jobs:
           for service in account membership editing discussion notification gateway; do
             timeout 300 sh -c "until docker compose exec -T web wget -qO /dev/null http://$service:8080/health/ready; do sleep 5; done"
           done
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: deploy/compose/tests/gherkin/go.mod
+          cache-dependency-path: deploy/compose/tests/gherkin/go.sum
+      - name: Run report acceptance scenarios
+        working-directory: deploy/compose/tests/gherkin
+        env:
+          GOWORK: 'off'
+        run: go test -count=1 -v ./...
       # The authorization matrix and the cross-service cascades, through the gateway, on the Node.js of the repository; one file at a time since cascades stops and restarts services
       - uses: actions/setup-node@v7
         with:
