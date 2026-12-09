@@ -13,13 +13,14 @@ resources:
   - notification-db
   - account.yaml
   - membership.yaml
+  - editing.yaml
   - discussion.yaml
   - notification.yaml
   - gateway.yaml
   - web.yaml
   - ingress.yaml
 
-# The configuration of each Deployment as environment variables, the same as in deploy/compose/compose.yaml; the credentials and keys come from the Secrets of secrets.sh. A change gives the ConfigMap a new name, so the Deployment rolls out with it.
+# The configuration of each service and of the gateway as environment variables, the same as in deploy/compose/compose.yaml (plus EDITING_INSTANCES for the two replicas of Editing); the credentials and keys come from the Secrets of secrets.sh. A change gives the ConfigMap a new name, so its Deployment or StatefulSet rolls out with it.
 configMapGenerator:
   - name: account
     literals:
@@ -29,6 +30,11 @@ configMapGenerator:
     literals:
       - KAFKA_BROKERS=kafka:9092
       - ACCOUNT_URL=http://account:8080
+  - name: editing
+    literals:
+      - KAFKA_BROKERS=kafka:9092
+      - MEMBERSHIP_URL=http://membership:8080
+      - EDITING_INSTANCES=http://editing-0.editing:8080,http://editing-1.editing:8080
   - name: discussion
     literals:
       - KAFKA_BROKERS=kafka:9092
@@ -44,23 +50,26 @@ configMapGenerator:
       - ACCOUNT_URL=http://account:8080
       - MEMBERSHIP_URL=http://membership:8080
       - EDITING_URL=http://editing:8080
+      - EDITING_INSTANCES=http://editing-0.editing:8080,http://editing-1.editing:8080
       - DISCUSSION_URL=http://discussion:8080
       - NOTIFICATION_URL=http://notification:8080
 
 # The images that the job publish of the CI pushes to GHCR for a commit of main, all with the same tag, so that one commit names the whole system; an update changes every tag together
 images:
   - name: ghcr.io/bending-forks/gotion/account
-    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
   - name: ghcr.io/bending-forks/gotion/membership
-    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+  - name: ghcr.io/bending-forks/gotion/editing
+    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
   - name: ghcr.io/bending-forks/gotion/discussion
-    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
   - name: ghcr.io/bending-forks/gotion/notification
-    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
   - name: ghcr.io/bending-forks/gotion/gateway
-    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
   - name: ghcr.io/bending-forks/gotion/web
-    newTag: fef213ee7b12b8c45fbb6c73c46e87c27cd70044
+    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
 
 # What the Deployments of the five Go services share: the user of their distroless image, the port of the chassis with its health checks, and their resources
 patches:

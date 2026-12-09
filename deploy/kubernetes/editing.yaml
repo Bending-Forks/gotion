@@ -1,0 +1,73 @@
+# Editing, a StatefulSet of two replicas behind a headless Service: each pod keeps a stable name (editing-0.editing, editing-1.editing) for the WebSocket of its pages, while the headless Service editing resolves to ready pods for REST requests from the gateway and Discussion.
+apiVersion: v1
+kind: Service
+metadata:
+  name: editing
+spec:
+  # Headless, the governing Service of the StatefulSet: editing resolves to ready pods, and editing-k.editing to each ready instance
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: editing
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: editing
+spec:
+  serviceName: editing
+  replicas: 2
+  # The two instances own disjoint halves of the pages and serialize migrations on a PostgreSQL advisory lock, so they start and recover independently; Kubernetes still creates the replacement for an ordinal only after the old pod terminates.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: editing
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: editing
+    spec:
+      securityContext:
+        # The node user of the Node.js image, by its number, since the kubelet cannot check that a user given by name is not root
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: editing
+          image: ghcr.io/bending-forks/gotion/editing
+          # The rest of the configuration, from the ConfigMap that kustomization.yaml generates
+          envFrom:
+            - configMapRef:
+                name: editing
+          env:
+            # The password of the server, from the Secret that secrets.sh creates, into the URL Editing reads
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: editing-db, key: POSTGRES_PASSWORD }
+            - name: DATABASE_URL
+              value: postgres://editing:$(DATABASE_PASSWORD)@editing-db:5432/editing
+          ports:
+            - name: http
+              containerPort: 8080
+          # Startup and liveness poll /health/live, which depends neither on Kafka nor on the replay; startup gives Node.js and migrations time before liveness starts.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            timeoutSeconds: 3
+          # Readiness waits for PostgreSQL, Kafka (2 s timeout) and the replay of this instance's session logs.
+          readinessProbe:
+            httpGet: { path: /health/ready, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

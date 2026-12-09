@@ -326,7 +326,7 @@ jobs:
       - run: |
           tag=$(sed -n 's/^ *newTag: //p' deploy/kubernetes/kustomization.yaml | sort -u)
           [ "$(echo "$tag" | wc -l)" = 1 ]
-          for name in account membership discussion notification gateway web; do
+          for name in account membership editing discussion notification gateway web; do
             docker buildx imagetools inspect "ghcr.io/bending-forks/gotion/$name:$tag" > /dev/null
           done
           echo "TAG=$tag" >> "$GITHUB_ENV"
@@ -338,6 +338,8 @@ jobs:
       - uses: ./.github/actions/image
         with: { dir: services/membership, load: "true" }
       - uses: ./.github/actions/image
+        with: { dir: services/editing, load: "true" }
+      - uses: ./.github/actions/image
         with: { dir: services/discussion, load: "true" }
       - uses: ./.github/actions/image
         with: { dir: services/notification, load: "true" }
@@ -346,7 +348,7 @@ jobs:
       - uses: ./.github/actions/image
         with: { dir: client/web, load: "true" }
       - run: |
-          for name in account membership discussion notification gateway web; do
+          for name in account membership editing discussion notification gateway web; do
             docker tag "ghcr.io/bending-forks/gotion/$name:$GITHUB_SHA" "ghcr.io/bending-forks/gotion/$name:$TAG"
             kind load docker-image "ghcr.io/bending-forks/gotion/$name:$TAG" --name chart-testing
           done
@@ -356,7 +358,9 @@ jobs:
           kubectl delete job kafka-topics --namespace gotion --ignore-not-found
           kubectl apply -k deploy/kubernetes
       - run: kubectl wait --namespace gotion --for=condition=Complete job/kafka-topics --timeout=300s
-      - run: kubectl wait --namespace gotion --for=condition=Ready pods --selector=app.kubernetes.io/name --timeout=300s
+      - run: |
+          kubectl rollout status statefulset/editing --namespace gotion --timeout=300s
+          kubectl wait --namespace gotion --for=condition=Ready pods --selector=app.kubernetes.io/name --timeout=300s
       # Nothing is reachable from outside but through the Ingress, which leads only to the client and the gateway; both Services reach their pods, and the gateway refuses a request with no sign-in token
       - run: |
           [ "$(kubectl get services --namespace gotion -o jsonpath='{.items[*].spec.type}' | tr ' ' '\n' | sort -u)" = ClusterIP ]
@@ -364,6 +368,21 @@ jobs:
           [ "$(kubectl get ingress gotion --namespace gotion -o jsonpath='{.spec.tls[*].secretName} {.spec.tls[*].hosts[*]} {range .spec.rules[*]}{.host}{range .http.paths[*]} {.path} {.pathType} {.backend.service.name}:{.backend.service.port.name}{end}{end}')" = "tls localhost localhost /v1 Prefix gateway:http / Prefix web:http" ]
           kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://gateway:8080/v1/directory 2>&1 | grep -q 401
           kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://web:8080/
+      # Editing runs two replicas (editing-0 and editing-1) behind a headless Service: both answer on their stable names and on the Service, and killing editing-0 recreates it under the same identity while editing-1 stays Ready throughout.
+      - run: |
+          timeout 30 sh -c 'until kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://editing-0.editing:8080/health/ready; do sleep 2; done'
+          timeout 30 sh -c 'until kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://editing-1.editing:8080/health/ready; do sleep 2; done'
+          kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://editing:8080/health/ready
+          old_uid0=$(kubectl get pod editing-0 --namespace gotion -o jsonpath='{.metadata.uid}')
+          [ "$(kubectl get pod editing-1 --namespace gotion -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]
+          before1=$(kubectl get pod editing-1 --namespace gotion -o jsonpath='{.metadata.uid} {.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].lastTransitionTime} {.status.containerStatuses[0].restartCount}')
+          kubectl delete pod editing-0 --namespace gotion
+          timeout 60 sh -c 'until uid=$(kubectl get pod editing-0 --namespace gotion -o jsonpath="{.metadata.uid}" 2>/dev/null) && [ -n "$uid" ] && [ "$uid" != "$1" ]; do sleep 1; done' _ "$old_uid0"
+          kubectl wait --namespace gotion --for=condition=Ready pod/editing-0 --timeout=300s
+          after1=$(kubectl get pod editing-1 --namespace gotion -o jsonpath='{.metadata.uid} {.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].lastTransitionTime} {.status.containerStatuses[0].restartCount}')
+          [ "$before1" = "$after1" ]
+          timeout 30 sh -c 'until kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://editing-0.editing:8080/health/ready; do sleep 2; done'
+          kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://editing-1.editing:8080/health/ready
       # The data must outlive the pod: write a message and a row with the credentials of the Secret, delete the pods, read both back from their replacements. One PostgreSQL stands for the five, which share their manifest.
       - run: |
           echo survived | kubectl exec --stdin kafka-0 --namespace gotion -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic account
