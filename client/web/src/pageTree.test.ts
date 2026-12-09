@@ -97,3 +97,171 @@ test('a read that fails leaves the tree as it was, and one that finds the user m
   await tree.refresh()
   expect(tree.lost).toBe(false)
 })
+
+test('setMetadata saves the metadata, updates the copy once Editing answers, and drops reads started before that answer', async () => {
+  const cover = 'https://images.test/cover.png'
+  const sub = { pageId: 's', parentId: 'r', title: 'Experiments' }
+  const firstRead = Promise.withResolvers<Response>()
+  const save = Promise.withResolvers<Response>()
+  const secondRead = Promise.withResolvers<Response>()
+  let reads = 0
+  const calls: [string, string, unknown][] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      calls.push([method, path, init?.body ? JSON.parse(String(init.body)) : undefined])
+      if (method === 'PUT') {
+        return save.promise
+      }
+      reads++
+      if (reads === 1) {
+        return Promise.resolve(Response.json({ pages: [root, sub] }))
+      }
+      return reads === 2 ? firstRead.promise : secondRead.promise
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  await tree.refresh()
+  expect(tree.page('s')).toEqual(sub)
+  expect(tree.page('missing')).toBeUndefined()
+
+  const changed = vi.fn()
+  tree.subscribe(changed)
+
+  // Read started before the change is answered
+  const stale = tree.refresh()
+  const saving = tree.setMetadata('s', { title: 'Lab notebook', icon: 'FlaskConical', cover })
+  // Not written into the copy before Editing answers
+  expect(tree.page('s')).toEqual(sub)
+  expect(changed).not.toHaveBeenCalled()
+
+  save.resolve(new Response(null, { status: 204 }))
+  await saving
+  const updated = { pageId: 's', parentId: 'r', title: 'Lab notebook', icon: 'FlaskConical', cover }
+  expect(tree.page('s')).toEqual(updated)
+  expect(tree.pages).toEqual([root, updated])
+  expect(changed).toHaveBeenCalledTimes(1)
+
+  // The earlier read answers with the old title and is dropped
+  firstRead.resolve(Response.json({ pages: [root, sub] }))
+  await stale
+  expect(tree.page('s')).toEqual(updated)
+  expect(changed).toHaveBeenCalledTimes(1)
+
+  // A read started after the answer replaces the copy
+  const newer = { pageId: 's', parentId: 'r', title: 'Renamed by Bob' }
+  const fresh = tree.refresh()
+  secondRead.resolve(Response.json({ pages: [root, newer] }))
+  await fresh
+  expect(tree.page('s')).toEqual(newer)
+  expect(changed).toHaveBeenCalledTimes(2)
+  expect(calls).toEqual([
+    ['GET', '/v1/workspaces/w1/pages', undefined],
+    ['GET', '/v1/workspaces/w1/pages', undefined],
+    ['PUT', '/v1/pages/s/metadata', { title: 'Lab notebook', icon: 'FlaskConical', cover }],
+    ['GET', '/v1/workspaces/w1/pages', undefined],
+  ])
+})
+
+test('setMetadata removes omitted icon and cover, and applies on top of a read that answered before it', async () => {
+  const cover = 'https://images.test/cover.png'
+  const sub = { pageId: 's', parentId: 'r', title: 'Experiments', icon: 'FlaskConical', cover }
+  const other = { pageId: 'o', parentId: 'r', title: 'Notes' }
+  const save = Promise.withResolvers<Response>()
+  let reads = 0
+  const bodies: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        bodies.push(JSON.parse(String(init.body)))
+        return save.promise
+      }
+      reads++
+      return Promise.resolve(Response.json({ pages: reads === 1 ? [root, sub] : [root, sub, other] }))
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  await tree.refresh()
+  const saving = tree.setMetadata('s', { title: 'Experiments', icon: undefined, cover: undefined })
+  // A read finishes while the save is still in flight, bringing another page
+  await tree.refresh()
+  expect(tree.pages).toEqual([root, sub, other])
+
+  save.resolve(new Response(null, { status: 204 }))
+  await saving
+  expect(bodies).toEqual([{ title: 'Experiments' }])
+  expect(tree.pages).toEqual([root, { pageId: 's', parentId: 'r', title: 'Experiments' }, other])
+})
+
+test('concurrent saves on the same page go one at a time and coalesce intermediate changes', async () => {
+  const sub = { pageId: 's', parentId: 'r', title: '' }
+  const puts = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()]
+  const sent: unknown[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        sent.push(JSON.parse(String(init.body)))
+        return puts[sent.length - 1]!.promise
+      }
+      return Promise.resolve(Response.json({ pages: [root, sub] }))
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  await tree.refresh()
+  const first = tree.setMetadata('s', { title: 'L' })
+  const second = tree.setMetadata('s', { title: 'La' })
+  const third = tree.setMetadata('s', { title: 'Lab', icon: 'Star' })
+  expect(sent).toEqual([{ title: 'L' }])
+
+  puts[0]!.resolve(new Response(null, { status: 204 }))
+  await first
+  expect(tree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'L' })
+  expect(sent).toEqual([{ title: 'L' }, { title: 'Lab', icon: 'Star' }])
+
+  puts[1]!.resolve(new Response(null, { status: 204 }))
+  await Promise.all([second, third])
+  expect(tree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'Lab', icon: 'Star' })
+})
+
+test('a failed save leaves the copy unchanged and lets a queued change go on; a 401 marks the tree lost', async () => {
+  const sub = { pageId: 's', parentId: 'r', title: 'Experiments' }
+  const firstPut = Promise.withResolvers<Response>()
+  const secondPut = Promise.withResolvers<Response>()
+  let puts = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_path: string, init?: RequestInit) => {
+      if (init?.method !== 'PUT') {
+        return Promise.resolve(Response.json({ pages: [root, sub] }))
+      }
+      puts++
+      if (puts === 1) return firstPut.promise
+      if (puts === 2) return secondPut.promise
+      return Promise.resolve(Response.json({ title: 'Unauthorized', status: 401 }, { status: 401, headers: { 'Content-Type': 'application/problem+json' } }))
+    }),
+  )
+
+  const tree = new PageTree('w1')
+  await tree.refresh()
+  const bad = tree.setMetadata('s', { title: 'Experiments', cover: 'ftp://bad.example/cover.png' })
+  const good = tree.setMetadata('s', { title: 'Lab notebook' })
+
+  firstPut.resolve(Response.json({ title: 'Bad Request', status: 400, detail: 'invalid cover' }, { status: 400, headers: { 'Content-Type': 'application/problem+json' } }))
+  await expect(bad).rejects.toThrow('invalid cover')
+  expect([tree.page('s'), tree.lost]).toEqual([sub, false])
+
+  secondPut.resolve(new Response(null, { status: 204 }))
+  await good
+  expect(tree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'Lab notebook' })
+
+  const expired = tree.setMetadata('s', { title: 'After sign-out' }).catch((e: unknown) => e)
+  expect((await expired) instanceof Response).toBe(true)
+  expect(tree.lost).toBe(true)
+  expect(tree.page('s')).toEqual({ pageId: 's', parentId: 'r', title: 'Lab notebook' })
+})

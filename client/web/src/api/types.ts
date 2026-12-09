@@ -18,6 +18,8 @@ export type DirectoryEntry = gateway['schemas']['DirectoryEntry']
 
 export type Directory = gateway['schemas']['Directory']
 
+export type PageMetadata = editing['schemas']['PageMetadata']
+
 export type PageTree = editing['schemas']['PageTree']
 
 export type PageTreeEntry = editing['schemas']['PageTreeEntry']

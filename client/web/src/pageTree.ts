@@ -1,5 +1,5 @@
 import { ApiError, call } from './api/client'
-import type { PageTree as Answer, PageTreeEntry } from './api/types'
+import type { PageMetadata, PageTree as Answer, PageTreeEntry } from './api/types'
 import { isIconName, type IconName } from './components/PageIcon'
 
 /** A page of the sidebar, with the pages under it. */
@@ -35,16 +35,32 @@ export function outline(pages: readonly PageTreeEntry[]): PageNode | undefined {
   return top
 }
 
+type MetadataWrite = {
+  metadata: PageMetadata
+  waiters: { resolve: () => void; reject: (error: unknown) => void }[]
+}
+
+function cleanMetadata({ title, icon, cover }: PageMetadata): PageMetadata {
+  return {
+    title,
+    ...(icon !== undefined && { icon }),
+    ...(cover !== undefined && { cover }),
+  }
+}
+
 /**
- * The page tree of a workspace, as Editing gave it at the latest read that answered: none before the first. An answer
- * that comes after the answer of a later read is dropped, so an older tree never replaces a newer one.
+ * The page tree of a workspace, as Editing gave it at the latest read that answered and after the user's own answered
+ * metadata changes: none before the first read. An answer to a read started before a later read or before an answered
+ * metadata change is dropped, so an older tree never replaces a newer one.
  */
 export class PageTree {
   readonly #workspace: string
   readonly #listeners = new Set<() => void>()
+  readonly #writes = new Map<string, { pending?: MetadataWrite }>()
   #pages: readonly PageTreeEntry[] | undefined
+  #byId: ReadonlyMap<string, PageTreeEntry> = new Map()
   #lost = false
-  /** How many reads started, and which of them the tree comes from. */
+  /** Monotonic ticket for reads and answered metadata changes; `#shown` is the latest one applied. */
   #started = 0
   #shown = 0
 
@@ -56,7 +72,12 @@ export class PageTree {
     return this.#pages
   }
 
-  /** Whether the latest read that answered found that the user may not read the tree: no member, or no longer signed in. */
+  /** The entry of a page in the current copy, or undefined if the copy does not hold it. */
+  page(pageId: string): PageTreeEntry | undefined {
+    return this.#byId.get(pageId)
+  }
+
+  /** Whether the latest read or write that answered found that the user may not read the tree: no member, or no longer signed in. */
   get lost(): boolean {
     return this.#lost
   }
@@ -84,7 +105,85 @@ export class PageTree {
     }
     this.#shown = read
     this.#lost = pages === undefined
-    this.#pages = pages ?? this.#pages
+    if (pages !== undefined) {
+      this.#pages = pages
+      this.#byId = new Map(pages.map((page) => [page.pageId, page]))
+    }
+    this.#emit()
+  }
+
+  /**
+   * Saves the metadata of a page with Set title, icon, cover, and once Editing answers writes it into this copy and
+   * drops any read started before that answer. Calls on the same page go one at a time, coalescing intermediate
+   * changes while a request is in flight so an older change never overwrites a newer one in Editing.
+   */
+  setMetadata(pageId: string, metadata: PageMetadata): Promise<void> {
+    const clean = cleanMetadata(metadata)
+    return new Promise<void>((resolve, reject) => {
+      const state = this.#writes.get(pageId)
+      if (state !== undefined) {
+        if (state.pending !== undefined) {
+          state.pending.metadata = clean
+          state.pending.waiters.push({ resolve, reject })
+        } else {
+          state.pending = { metadata: clean, waiters: [{ resolve, reject }] }
+        }
+        return
+      }
+      const next: { pending?: MetadataWrite } = {}
+      this.#writes.set(pageId, next)
+      void this.#drain(pageId, next, { metadata: clean, waiters: [{ resolve, reject }] })
+    })
+  }
+
+  async #drain(pageId: string, state: { pending?: MetadataWrite }, current: MetadataWrite): Promise<void> {
+    let batch: MetadataWrite | undefined = current
+    while (batch !== undefined) {
+      let failed: unknown
+      let ok = false
+      try {
+        await call('PUT', `/v1/pages/${pageId}/metadata`, batch.metadata)
+        ok = true
+      } catch (e) {
+        failed = e
+        if (e instanceof Response) {
+          this.#shown = ++this.#started
+          this.#lost = true
+          this.#emit()
+        }
+      }
+      if (ok) {
+        const saved = batch.metadata
+        const wasLost = this.#lost
+        this.#shown = ++this.#started
+        this.#lost = false
+        if (this.#pages !== undefined && this.#byId.has(pageId)) {
+          const pages = this.#pages.map((entry) =>
+            entry.pageId === pageId
+              ? { pageId: entry.pageId, ...(entry.parentId !== undefined && { parentId: entry.parentId }), ...saved }
+              : entry,
+          )
+          this.#pages = pages
+          this.#byId = new Map(pages.map((page) => [page.pageId, page]))
+          this.#emit()
+        } else if (wasLost) {
+          this.#emit()
+        }
+        for (const waiter of batch.waiters) {
+          waiter.resolve()
+        }
+      } else {
+        for (const waiter of batch.waiters) {
+          waiter.reject(failed)
+        }
+      }
+      batch = state.pending
+      state.pending = undefined
+    }
+    this.#writes.delete(pageId)
+  }
+
+  #emit() {
     this.#listeners.forEach((listener) => listener())
   }
 }
