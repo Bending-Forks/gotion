@@ -767,3 +767,57 @@ test('the sub-page of a page block opens only while the replica shows the page b
   expect(session.opens(theirSub)).toBe(false)
   expect(session.opens(sub)).toBe(true)
 })
+
+test('no sub-page opens while a remote operation waits in the view, as during a composition, and once it applies only the page blocks still shown open', () => {
+  const keptSub = '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85'
+  const goneSub = '6a8c0e2f-5b7d-4f9a-8c4e-4d6f8b0a2e96'
+  const kept: InsertBlock = { ...theirs(1), content: { type: 'pageBlock', subPage: keptSub } }
+  const gone: InsertBlock = { type: 'insertBlock', version, id: { replica: 9, counter: 2 }, at: { parent: kept.id, side: 'right' }, place: { parent: null, key: 'a1' }, content: { type: 'pageBlock', subPage: goneSub } }
+  const session = joined([kept, gone])
+  const replica = session.state.page!.replica
+  const held: { operations: readonly Operation[]; done: (error?: unknown) => void }[] = []
+  session.attach({
+    receive: (operations, done) => held.push({ operations, done }),
+    withdraw: () => {},
+  })
+  expect(session.opens(keptSub)).toBe(true)
+  expect(session.opens(goneSub)).toBe(true)
+
+  // Another collaborator deletes `gone`, while the view holds the operation during a composition
+  last().receive({ type: 'relayed', seq: 3, operation: { type: 'deleteBlock', version, id: { replica: 9, counter: 3 }, block: gone.id } })
+  expect(session.opens(goneSub)).toBe(false)
+  expect(session.opens(keptSub)).toBe(false)
+
+  for (const { operations, done } of held.splice(0)) {
+    operations.forEach((operation) => replica.apply(operation))
+    done()
+  }
+  expect(session.opens(goneSub)).toBe(false)
+  expect(session.opens(keptSub)).toBe(true)
+})
+
+test('an operation that arrived before the view attached holds opening a sub-page until applied and ends the session if it fails, while a late error from an old view after a new snapshot is ignored', () => {
+  const sub = '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85'
+  const pageBlock: InsertBlock = { ...theirs(1), content: { type: 'pageBlock', subPage: sub } }
+  const session = joined([pageBlock])
+  last().receive({ type: 'relayed', seq: 2, operation: theirs(2) })
+  expect(session.opens(sub)).toBe(false)
+
+  let firstDone: (error?: unknown) => void = () => {}
+  session.attach({ receive: (_, done) => (firstDone = done), withdraw: () => {} })
+  expect(session.opens(sub)).toBe(false)
+
+  // The connection drops and rejoins from a new snapshot before the old view finishes
+  last().drop()
+  vi.advanceTimersByTime(500)
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 3, seq: 2, snapshot: { operations: [pageBlock] } })
+  firstDone(new Error('old replica'))
+  expect(session.state.status).toBe('joined')
+  expect(session.opens(sub)).toBe(true)
+
+  // A waiting operation that fails once the view attaches ends the session as malformed
+  last().receive({ type: 'relayed', seq: 3, operation: theirs(3) })
+  session.attach({ receive: (_, done) => done(new Error('not in the sequence')), withdraw: () => {} })
+  expect(session.state).toMatchObject({ status: 'ended', end: 'malformed' })
+})

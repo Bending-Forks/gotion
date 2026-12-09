@@ -170,6 +170,8 @@ export class Session {
   #unsent: Operation[] = []
   /** The operations of the others that came while no view was attached. */
   #waiting: Operation[] = []
+  /** How many deliveries of remote operations the view has not finished applying yet, as while an input method composes. */
+  #held = 0
 
   constructor(url: string, options: SessionOptions = {}) {
     this.#url = url
@@ -204,7 +206,7 @@ export class Session {
   readonly attach = (view: View): { submit(operations: readonly Operation[], typedAt?: number): void; detach(): void } => {
     this.#view = view
     if (this.#waiting.length > 0) {
-      view.receive(this.#waiting.splice(0), () => {})
+      this.#deliver(this.#waiting.splice(0), view)
     }
     // Once the view is still there at the frame
     this.#rendered(() => {
@@ -236,12 +238,12 @@ export class Session {
 
   /**
    * Whether the sub-page `subPage` can be opened from its page block: only while the replica, with every operation it
-   * missed applied, shows the page block, and once Editing acknowledged a page block of the user, since Editing creates
-   * the sub-page before the ack. Opened earlier, Join session may not find it, and closes with 4403.
+   * missed or received applied, shows the page block, and once Editing acknowledged a page block of the user, since
+   * Editing creates the sub-page before the ack. Opened earlier, Join session may not find it, and closes with 4403.
    */
   readonly opens = (subPage: string): boolean => {
     const replica = this.#state.page?.replica
-    if (this.#state.status !== 'joined' || replica === undefined || this.#seq < this.#catchUp || this.#waiting.length > 0) {
+    if (this.#state.status !== 'joined' || replica === undefined || this.#seq < this.#catchUp || this.#waiting.length > 0 || this.#held > 0) {
       return false
     }
     const holds = (operation: Operation) => operation.type === 'insertBlock' && operation.content.type === 'pageBlock' && operation.content.subPage === subPage
@@ -357,6 +359,7 @@ export class Session {
         this.#typed.clear()
         this.#unsent = []
         this.#waiting = []
+        this.#held = 0
         this.#view = null
         this.#set({ status: 'joined', page: { replica, number: message.replica } })
         return
@@ -386,17 +389,8 @@ export class Session {
         } else {
           // On one clock: from its arrival to its render, once the view shows it, plus the last round trip, which covers
           // the way from Editing; the relays a resumed rejoin catches up on are old
-          const arrivedAt = this.#arrivedAt
-          const roundTrip = message.seq > this.#catchUp ? this.#roundTrip : undefined
-          const view = this.#view
-          view.receive([operation], (error) => {
-            if (error !== undefined) {
-              // Applied later, out of the handler of the message
-              this.#end('malformed')
-            } else if (roundTrip !== undefined) {
-              this.#rendered(() => this.#view === view && this.#measured('remoteRender', arrivedAt, roundTrip))
-            }
-          })
+          const measure = message.seq > this.#catchUp && this.#roundTrip !== undefined ? { arrivedAt: this.#arrivedAt, roundTrip: this.#roundTrip } : undefined
+          this.#deliver([operation], this.#view, measure)
         }
         this.#pump()
         return
@@ -416,6 +410,29 @@ export class Session {
         }
         return
     }
+  }
+
+  /**
+   * Hands `operations` to `view`, counting the delivery until the view finishes applying them, and times its remote
+   * render when `measure` is given. A callback from an older view, after another attached or the page started again,
+   * is ignored.
+   */
+  #deliver(operations: readonly Operation[], view: View, measure?: { readonly arrivedAt: number; readonly roundTrip: number }): void {
+    let settled = false
+    this.#held++
+    view.receive(operations, (error) => {
+      if (settled || this.#view !== view) {
+        return
+      }
+      settled = true
+      this.#held--
+      if (error !== undefined) {
+        // Applied later, out of the handler of the message
+        this.#end('malformed')
+      } else if (measure !== undefined) {
+        this.#rendered(() => this.#view === view && this.#measured('remoteRender', measure.arrivedAt, measure.roundTrip))
+      }
+    })
   }
 
   /** Takes the operations of one change of the editor. */
