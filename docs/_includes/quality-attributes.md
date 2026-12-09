@@ -56,9 +56,9 @@ response measures that depend on them, the Benchmark in DevOps and the SLOs in M
 | Source | Infrastructure fault |
 | Stimulus | An instance of the Editing service terminates abnormally while collaborators are editing a page |
 | Artifact | Editing service and the store of acknowledged edits |
-| Environment | Normal operation, edits in flight |
+| Environment | Normal operation, edits in flight; process or pod crash on a reachable node (on a node failure or network partition, Kubernetes holds the StatefulSet pod until the old one is confirmed terminated, prioritizing safety over the recovery bound) |
 | Response | The instance is restarted; the clients reconnect and resynchronize the page; every acknowledged edit survives |
-| Response measure | Zero loss of acknowledged edits; Editing accepts edits again within 60 s |
+| Response measure | Zero loss of acknowledged edits; Editing accepts edits again within 60 s for a process or pod crash, while pages assigned to any other instance remain writable throughout |
 
 #### Data Consistency
 

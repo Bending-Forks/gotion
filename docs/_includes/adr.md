@@ -140,7 +140,7 @@ keystroke, against the 500 ms (p95) of QA-01.
 - the log is the Event Sourcing of Editing: after a restart Editing replays it onto the tree
   from the last snapshot;
 - the instant of the ack is when Editing sends it, once the append has committed, and the relays to the other collaborators leave at that same instant: there the interval of QA-01 ends and the one of QA-02 starts. Taking instead the instant the author receives it would start QA-02 on the client of the author, which gets the ack in no fixed order with the others getting the relays. Since the clocks of the clients and of Editing differ, each interval is timed on one clock, in a way that errs on the long side ([Observability](#observability));
-- the ack names the operation by its identity and gives its sequence number in the log. A replica that reconnects, after its connection drops or Editing crashes, submits again the operations it has no ack for, and Editing acknowledges again, without appending it twice, one that is already in the log, provided it is the same operation, and closes the connection as malformed otherwise (QA-04).
+- the ack names the operation by its identity and gives its sequence number in the log. A replica that reconnects, after its connection drops or Editing crashes, submits again the operations it has no ack for, and Editing acknowledges again, without appending it twice, one that is already in the log, provided it is the same operation, and closes the connection as malformed otherwise (QA-04). The failure detection and backoff thresholds that bound that reconnection sit in [ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing).
 
 **Consequences.** On the good side:
 
@@ -525,45 +525,54 @@ On the bad side:
 
 ### ADR-10: A hash of the page picks its instance of Editing
 
-**Status:** Proposed.
+**Status:** Accepted.
 
-**Context.** Every operation of a page goes through one instance of Editing, which relays it to the collaborators (ADR-01), and an instance that crashes must give its pages back within QA-04. ADR-01 left open how the session of a page reaches its instance when Editing runs more than one. The gateway has to pick that instance when the WebSocket of the page opens, and Editing has to know which pages are its own. The alternatives were:
+**Context.** Every operation of a page goes through one instance of Editing, which relays it to the collaborators (ADR-01), and an instance that crashes must give its pages back within QA-04. ADR-01 left open how the session of a page reaches its instance when Editing runs more than one, and how Editing handles availability when an instance fails. The gateway has to pick that instance when the WebSocket of the page opens, and Editing has to know which pages are its own. The alternatives were:
 
 - a single instance of Editing, for good;
 - a table of assignments in a store, written when a page opens and read by the gateway;
 - a hash of the page computed by the Ingress controller, which routes the WebSocket itself;
-- a fixed rule over the instances of a StatefulSet: `hash(P) mod N`, or consistent hashing on a ring.
+- a fixed rule over the instances of a StatefulSet: `hash(P) mod N`, or consistent hashing on a ring;
+- active-passive failover per shard, with a standby instance following the session log and taking over through leader election (a Kubernetes Lease backed by etcd, or a PostgreSQL lock);
+- active-active relaying, with several instances relaying the same page by relying on the commutativity of the CRDT.
 
-A single instance never scales out, and while it restarts every page is read-only. A table needs a store, a lookup on every session, a cleanup after a crash and a way to keep two instances from claiming the same page at once. The Ingress exists only in Kubernetes, not with Compose, and Editing could not compute the rule of the controller to know its own pages. With a fixed rule, whoever knows `P` and `N` finds the instance. When `N` changes, consistent hashing moves about `1/N` of the pages where `mod N` moves most of them, but it needs a ring with virtual nodes, written in Go and in TypeScript.
+A single instance never scales out, and while it restarts every page is read-only. A table needs a store, a lookup on every session, a cleanup after a crash and a way to keep two instances from claiming the same page at once. The Ingress exists only in Kubernetes, not with Compose, and Editing could not compute the rule of the controller to know its own pages. With a fixed rule, whoever knows `P` and `N` finds the instance. When `N` changes, consistent hashing moves about `1/N` of the pages where `mod N` moves most of them, but it needs a ring with virtual nodes written in both Go and TypeScript and still needs a handover while `N` changes. Active-passive failover shortens recovery, but adds server-side failure detection, leader election and idle standby capacity for a prototype whose reference deployment is a single node. Active-active relaying avoids consensus on the CRDT merge itself, but breaks the single total order of the session log and the acknowledgement of ADR-02 (which would require a consensus protocol such as Raft or Paxos across relays) and introduces client-centric consistency issues (read-your-writes and monotonic reads) whenever a client reconnects to another relay.
 
-**Decision.** We will route each page with a fixed rule:
+**Decision.** We will route each page with a fixed rule over a StatefulSet, keep one relay per page with no automatic failover, and bound detection and reconnection for QA-04:
 
-- The instances of Editing are a StatefulSet of `N`, each reached by its stable name, from `editing-0.editing` to `editing-(N-1).editing`.
+- The instances of Editing are a StatefulSet of `N`, each reached by its stable name, from `editing-0.editing` to `editing-(N-1).editing`. Kubernetes runs `N = 2` (`editing-0.editing` and `editing-1.editing`); Docker Compose runs `N = 1`.
 - Page `P` belongs to instance `k = FNV-1a(P) mod N`, the 32-bit FNV-1a hash of the page id in lower case, the spelling in which Editing reads it, so the same page in upper case reaches the same instance.
 - The client opens the session of a page on `/v1/pages/{pageId}/session`. The gateway reads `P` from the path and forwards the WebSocket to instance `k`.
-- Editing computes the same function to know which pages are its own.
-- An instance that crashes comes back under the same name and keeps its pages, so nothing is rebalanced.
-- `N` changes only while Editing is stopped. The prototype runs `N = 1`.
+- Editing computes the same function to know which pages are its own. On `Join session`, an instance refuses any page whose ordinal is not its own with close code `4503` without reading the page or the role, before PostgreSQL fencing (`session_log` primary key and snapshot compare-and-set) ever has to catch a split. At start, before `/health/ready`, each instance replays only its own pages whose log goes past their last snapshot, skipping a page whose replay fails rather than blocking readiness for the whole instance.
+- An instance that crashes comes back under the same name and keeps its pages, so nothing is rebalanced. On a node failure or network partition, the StatefulSet recreates the pod only once the old one is confirmed terminated: we prioritize safety (never two active relays for one page) over liveness, accepting that a node failure can pass the 60 s bound of QA-04.
+- While a page's relay is unreachable, the page becomes read-only on the client (CP for writes; no offline editing, ADR-01). Failure detection and reconnection use fixed thresholds sized for QA-04: the client sends a `ping` every `5 s` and closes the socket if no message arrives from Editing within `10 s` of a ping (about `15 s` worst case while timers run on time); Editing answers `pong` immediately and sends a WebSocket-protocol ping every `15 s`, closing silent connections on the next tick; clients reconnect with full-jitter exponential backoff between `0` and `min(10 s, 0.5 s × 2ⁿ)`, reset after a successful join and with no attempt limit.
+- `N` changes only while Editing is stopped.
 
 **Consequences.** On the good side:
 
 - The gateway picks the instance from the path alone, with no store, no lookup and no service discovery.
 - Editing scales out by raising `N`. Page ids are random UUIDs, so the hash spreads them evenly and each instance relays about `1/N` of the pages.
-- With more than one instance, a crash leaves only the pages of that instance read-only, for up to the 60 s of QA-04.
+- With `N = 2` on Kubernetes, a crash of one instance leaves only its pages read-only, for up to the 60 s of QA-04, while the pages of the other instance stay writable throughout.
 - FNV-1a is a few lines in Go and in TypeScript, with no library on either side.
+- Checking ownership on `Join session` stops a misconfigured gateway or direct caller immediately with `4503`, before any stale read or write reaches PostgreSQL.
 
 On the bad side:
 
 - Changing `N` moves most pages to another instance, so scaling is planned, with Editing stopped, and never automatic.
 - A page never spreads over several instances: all its collaborators load one instance. QA-02 asks for five.
 - The pages are shared out by number, whatever their activity, so a few busy pages can load one instance more than the others.
-- The gateway and Editing must agree on `N` and on the function. If they disagree, a session reaches an instance that does not own its page.
+- Running `N = 2` on Kubernetes consumes memory for two Node.js processes on the 8 GB reference node, and on a single physical host isolates process or pod crashes rather than host failures.
+- On a node failure or network partition, waiting for StatefulSet pod termination confirmation can exceed the 60 s recovery bound of QA-04.
+- Other single points of failure remain unreplicated in the single-node prototype: Editing's PostgreSQL (ADR-06), single-broker Kafka with replication factor 1, and the single-replica API gateway.
+- The gateway and Editing must agree on `N` and on the function. If they disagree, Editing closes the mismatched sessions with `4503` until both sides share the same configuration.
 - The REST requests of Editing, such as Set title and the page tree, reach Editing through its Service, so any instance may get them. That holds as long as they only read and write the store that the instances share, as these two do ([Editing](#editing-1)); a REST request that needs the state of a session would have to be routed like the WebSocket.
 
 **Compliance.**
 
-- A test of the gateway opens the sessions of several pages with one and with three instances, and checks that each reaches the instance `FNV-1a(P) mod N`.
-- The gateway and Editing test their hash on the same page ids with the same expected instances, so the two sides cannot drift apart.
+- A test of the gateway opens the sessions of several pages with one and with three instances, and checks that each reaches the instance `FNV-1a(P) mod N`, in lower and upper case.
+- The gateway and Editing test their hash on the same page ids with the same expected instances (`N = 1` and `N = 3` in the gateway, `N = 2` and `N = 3` in Editing), so the two sides cannot drift apart.
+- Tests of Editing check that `Join session` closes a page of another instance with `4503` without reading the page or the role, and that startup replay takes only the instance's own pages.
+- The chaos test of QA-04 on Kubernetes runs with `N = 2`, kills one instance under load across pages of both instances, and checks that the pages of the surviving instance stay writable while those of the killed instance lose zero acknowledged edits and accept edits again within 60 s.
 
 ### ADR-11: Joining a block leaves a join point in the text of the block before
 
