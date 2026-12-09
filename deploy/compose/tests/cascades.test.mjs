@@ -455,10 +455,13 @@ test('Workspace Deleted finishes when Editing is stopped mid-cascade in editing-
     const deleted = await call(fixture.admin, 'DELETE', `/v1/workspaces/${fixture.workspace}`)
     assert.equal(deleted.status, 204, deleted.body)
 
-    // Wait until editing-account deleted root and published Page Deleted, and editing-pages blocked on childA
+    // Wait until editing-account deleted root and published Page Deleted, and editing-pages is blocked on our exact childA lock
     await eventually('editing-pages blocks on descendant deletion', async () => {
       const rootGone = (await pageRowsById([fixture.root])) === 0
-      const blocked = await count('editing', "SELECT count(*) FROM pg_stat_activity WHERE datname = 'editing' AND wait_event_type = 'Lock' AND query LIKE 'DELETE FROM pages%'")
+      const blocked = await count(
+        'editing',
+        `SELECT count(*) FROM pg_stat_activity WHERE datname = 'editing' AND wait_event_type = 'Lock' AND ${lock.pid} = ANY(pg_blocking_pids(pid)) AND query LIKE 'DELETE FROM pages%'`,
+      )
       return rootGone && blocked >= 1
     })
 

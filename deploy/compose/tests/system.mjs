@@ -80,30 +80,45 @@ export async function stop(service, timeout) {
   await compose('stop', ...(timeout === undefined ? [] : ['-t', String(timeout)]), service)
 }
 
-/** Holds a PostgreSQL `FOR UPDATE` lock on a row of `pages` in `editing-db` until `release()` is called. */
-export function holdPageLock(page) {
+/** Holds a PostgreSQL `FOR UPDATE` lock on a row of `pages` in `editing-db` until `release()` is called, returning `{ pid, release }`. */
+export function holdPageLock(page, timeout = 10_000) {
   const proc = spawn('docker', ['compose', 'exec', '-T', 'editing-db', 'psql', '-U', 'editing', '-d', 'editing', '-v', 'ON_ERROR_STOP=1', '-tA'], {
     cwd: COMPOSE_DIR,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   let out = ''
   let err = ''
+  let pid
+  let timer
   const locked = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out locking page ${page} after ${timeout} ms: ${err || out}`)), timeout)
+    const done = (fn, value) => {
+      clearTimeout(timer)
+      fn(value)
+    }
     proc.stdout.on('data', (chunk) => {
       out += chunk
-      if (out.includes('LOCKED')) resolve()
+      const pidMatch = out.match(/^PID:(\d+)$/m)
+      if (pidMatch) pid = Number(pidMatch[1])
+      const lockMatch = out.match(/^LOCKED:(\d+)$/m)
+      if (!lockMatch) return
+      const rows = Number(lockMatch[1])
+      if (rows !== 1) return done(reject, new Error(`page ${page} not found in pages (${rows} rows locked)`))
+      if (!Number.isInteger(pid) || pid <= 0) return done(reject, new Error(`missing backend PID while locking page ${page}: ${out}`))
+      done(resolve, pid)
     })
     proc.stderr.on('data', (chunk) => {
       err += chunk
     })
-    proc.once('error', reject)
-    proc.once('exit', (code) => reject(new Error(`lock holder exited (${code}): ${err || out}`)))
+    proc.once('error', (e) => done(reject, e))
+    proc.once('exit', (code) => done(reject, new Error(`lock holder exited (${code}): ${err || out}`)))
   })
-  proc.stdin.write(`BEGIN;\nSELECT 'LOCKED' FROM pages WHERE id = '${uuid(page)}' FOR UPDATE;\n`)
+  proc.stdin.write(`BEGIN;\nSELECT 'PID:' || pg_backend_pid();\nSELECT 'LOCKED:' || count(*) FROM (SELECT id FROM pages WHERE id = '${uuid(page)}' FOR UPDATE) locked;\n`)
   let released = false
   const release = async () => {
     if (released) return
     released = true
+    clearTimeout(timer)
     if (proc.exitCode !== null) return
     const closed = new Promise((resolve) => proc.once('exit', resolve))
     try {
@@ -113,7 +128,7 @@ export function holdPageLock(page) {
     }
     await Promise.race([closed, sleep(5_000).then(() => proc.kill())])
   }
-  return locked.then(() => ({ release }), async (e) => {
+  return locked.then((holderPid) => ({ pid: holderPid, release }), async (e) => {
     await release()
     throw e
   })
