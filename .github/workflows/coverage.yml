@@ -25,7 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # On a pull request its head, not the merge with main that GitHub checks out by default: the commit the reports are uploaded for
       - uses: actions/checkout@v7
+        with: &revision
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - run: docker compose up -d --wait --quiet-pull account-db editing-db kafka
       - uses: actions/setup-go@v7
         with:
@@ -55,6 +58,7 @@ jobs:
     steps:
       # The CLI of Codecov reads the commit and the files of the repository
       - uses: actions/checkout@v7
+        with: *revision
       - uses: actions/download-artifact@v8
         with:
           name: coverage
@@ -84,6 +88,7 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with: *revision
       - uses: actions/download-artifact@v8
         with:
           name: coverage
@@ -106,6 +111,7 @@ jobs:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with: *revision
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
