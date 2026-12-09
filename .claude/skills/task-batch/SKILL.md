@@ -50,9 +50,6 @@ With `ntn`:
 - read a page as Markdown: `ntn pages get <id>`
 - read a description as the `notion.yml` workflow edits it, in Notion-flavored Markdown and with the Notion-Version of `.github/scripts/notion.mjs`: `ntn api --notion-version 2026-03-11 v1/pages/<id>/markdown markdown_version==v2 </dev/null | jq -r .markdown`
 - read the comments: `ntn api v1/comments block_id==<id> </dev/null`; change one: `ntn api v1/comments/<comment-id> -X PATCH -d '{"rich_text": [...]}'`; delete one: `ntn api v1/comments/<comment-id> -X DELETE </dev/null`
-- find the subpages of a task: `ntn api v1/blocks/<task-id>/children </dev/null` (`child_page` blocks, with their title)
-- create a subpage: write the Markdown into a temporary file, with the title in the front matter (`---`, `title: ...`, `---`), then `ntn pages create --parent page:<task-id> --json < file`; the `id` field of the output is the id of the subpage
-- rewrite a subpage: `ntn pages edit <subpage-id> < file`
 - always add `</dev/null` to an `ntn api` call without a body, or it waits on stdin.
 
 The work folder is `$TASK_BATCH_RUN_DIR` if it is set; otherwise make one with `mktemp -d`. The date of the work is the output of `TZ=Europe/Rome date +%d/%m/%Y`.
@@ -66,7 +63,7 @@ The session can stop at any moment, when the usage runs out or whoever launched 
 - keep in the body of the pull request a `## Progress` section with the reviewer and a checklist of one item per task, one for the linked tasks and one per review round, and update it at every step done;
 - if `$TASK_BATCH_RUN_DIR` is set, keep `$TASK_BATCH_RUN_DIR/selection.json` up to date: `{"branch": "...", "pr": "<url, once there is one>", "tasks": [{"id": "...", "title": "...", "url": "..."}]}`.
 
-If `$TASK_BATCH_CHECK` is set, run it before every task and every review round. When its output doesn't end with `start`, pause: push, mark in the checklist and in the subpage of each task where you got and the output of the check, leave `[interrotto]` in the title and end with a line that says so. Whoever launched you resumes the session later, or a later launch takes the pull request back at step 1.
+If `$TASK_BATCH_CHECK` is set, run it before every task and every review round. When its output doesn't end with `start`, pause: push, mark in the checklist where you got and the output of the check, leave `[interrotto]` in the title and end with a line that says so. Whoever launched you resumes the session later, or a later launch takes the pull request back at step 1.
 
 ## Step 0: the reviewer
 
@@ -86,7 +83,7 @@ If no agent is listed, or `REVIEW_ROUNDS` is 0, there is no review: say so, and 
 If there is one:
 
 1. Enter the worktree of its branch as in step 3, point 1; if the worktree exists already, use it.
-2. Rebuild where the work got to: the `## Progress` checklist and the tasks with their Notion links in the body of the pull request, `git log origin/main..HEAD`, the subpage "🤖 task-batch" of each task, and `task-batch.sh pending-proposals <task-id>` on every task of the batch, so any proposal merged while the task was In progress is picked up too. Write `selection.json`, if needed, and the reviewer of step 0 in `## Progress`.
+2. Rebuild where the work got to: the `## Progress` checklist and the tasks with their Notion links in the body of the pull request, `git log origin/main..HEAD`, and `task-batch.sh pending-proposals <task-id>` on every task of the batch, so any proposal merged while the task was In progress is picked up too. Write `selection.json`, if needed, and the reviewer of step 0 in `## Progress`.
 3. Go on from the step where the work stopped.
 
 If there is none, go to step 2.
@@ -115,8 +112,7 @@ If there is none, go to step 2.
 ## Step 3: worktree and draft pull request
 
 1. `<GOTION_REPO>/scripts/new-worktree.sh <branch>` creates the worktree `gotion-<slug>` next to `GOTION_REPO`, on the branch if it exists already, and runs `npm install`. In Claude Code enter it with the EnterWorktree tool and its `path`, so the `CLAUDE.md`, the rules and the skills of the project load from there; elsewhere, work with absolute paths inside the worktree. From here on, work only there.
-2. Under the page of every task create, if there isn't one already, a subpage "🤖 task-batch <date>" with the plan of the work and the status "🚧 in corso".
-3. After the first commit: `git push -u origin <branch>`, then `gh pr create --draft --base main` with a title that starts with `[interrotto] ` followed by a title in Conventional Commits. In the body, in English: the tasks, each with the link to its Notion page (from there the `notion.yml` workflow links the pull request to the tasks), the `## Progress` section and "Work in progress". Add `pr` to `selection.json`.
+2. After the first commit: `git push -u origin <branch>`, then `gh pr create --draft --base main` with a title that starts with `[interrotto] ` followed by a title in Conventional Commits. In the body, in English: the tasks, each with the link to its Notion page (from there the `notion.yml` workflow links the pull request to the tasks), the `## Progress` section and "Work in progress". Add `pr` to `selection.json`.
 
 ## Step 4: work
 
@@ -176,22 +172,22 @@ If problems are still open after the last round, list them in the body of the pu
 
 ## Step 7: end
 
-1. Rewrite the subpage of every task with a summary in Italian: what you did, the branch, the link of the pull request, the reviewer and the number of rounds, any unapplied proposals picked up from the comments (or why one was already covered or superseded), the linked tasks with a proposal, the decisions to confirm (heading "Decisioni da confermare"), what is missing. Remove the status "🚧 in corso".
+1. Bring the body of the pull request up to date, since it is the only summary of the batch: what you did, the reviewer and the number of rounds, any unapplied proposals picked up from the comments (or why one was already covered or superseded), the decisions to confirm, what is missing.
 2. Fill the page of the pull request in the Pull Requests database of Notion with the `pr-page` skill: in Claude Code, through the `pr-page` subagent, as the skill says.
 3. Remove `[interrotto] ` from the title of the pull request (`gh pr edit <number> --title ...`).
 4. Only in `auto`, leave on every task a comment that mentions `NOTION_USER_ID`, who gets it as a notification:
 
    ```bash
    jq -n --arg page <task-id> --arg user <NOTION_USER_ID> \
-     --arg text " 🤖 task-batch del <date> ha finito: draft PR <url>, rivista da <reviewer> in <n> giri. Il riassunto è nella sottopagina 🤖 task-batch." \
+     --arg text " 🤖 task-batch del <date> ha finito: draft PR <url>, rivista da <reviewer> in <n> giri. Il riassunto è nella descrizione della PR." \
      '{parent: {page_id: $page}, rich_text: [{type: "mention", mention: {user: {id: $user}}}, {type: "text", text: {content: $text}}]}' \
      | ntn api v1/comments
    ```
 
 ## Rules
 
-- In `auto` nobody will answer your doubts: look for the answer in the documentation of the project in `docs/` (requirements and quality attributes of the analysis, design, ADRs in `docs/_includes/adr.md`, implementation, DevOps) and in `CLAUDE.md`, and infer what the team would answer from the decisions already made. Follow them even where you would have chosen otherwise: don't contradict an ADR, a convention or an example already written in the docs.
+- In `auto` nobody will answer your doubts: look for the answer in the documentation of the project in `docs/` (requirements and quality attributes of the analysis, design, ADRs in `docs/_includes/adr.md`, implementation, DevOps) and in `CLAUDE.md`; in Claude Code, a question that takes reading across the long chapters of `docs/` goes to an `Explore` subagent with model `sonnet`, which answers with file and line, and you read only those lines. Infer what the team would answer from the decisions already made. Follow them even where you would have chosen otherwise: don't contradict an ADR, a convention or an example already written in the docs.
 - If the docs aren't enough, or the description of the task contradicts them: in interactive mode ask; in `auto` choose the most prudent and reversible option consistent with the decisions already made, and put it among the "Decisions to confirm" of the pull request, with what you chose, the alternative and the parts of the docs you relied on, so that someone can confirm it or revert it. Don't write "Proposed" ADRs.
 - Don't mark any task Done, don't touch `main`, don't merge, don't use `scripts/ff-merge.sh`, don't change tasks other than these, apart from the comments of step 5 on the linked tasks, and don't touch pull requests other than this one. The descriptions of the linked tasks change only through the workflow, at the merge.
-- The texts on Notion (subpages, comments) are in Italian, like the rest of the workspace; the body of the pull request is in English. When you write or change the text of the report in `docs/`, the body of the pull request or the summaries on Notion, pass it through the `humanizer` skill, if available, before saving it.
+- The comments on Notion are in Italian, like the rest of the workspace; the body of the pull request is in English. When you write or change the text of the report in `docs/` or the prose of the body of the pull request (a box ticked in `## Progress` isn't prose), have it humanized before saving it: in Claude Code by the `humanize` subagent, which gets the files and, for `docs/`, the worktree; in Codex and agy with the `humanizer` skill, if available.
 - Don't install software on the system (brew, dnf, `npm -g`, `go install` and the like): use the tools that are there and, if one is missing, write it in the pull request among the things missing.
