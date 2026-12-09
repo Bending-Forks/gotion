@@ -374,8 +374,10 @@ jobs:
           timeout 30 sh -c 'until kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://editing-1.editing:8080/health/ready; do sleep 2; done'
           kubectl exec deploy/web --namespace gotion -- wget -qO /dev/null http://editing:8080/health/ready
           old_uid0=$(kubectl get pod editing-0 --namespace gotion -o jsonpath='{.metadata.uid}')
-          [ "$(kubectl get pod editing-1 --namespace gotion -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" = True ]
+          [ -n "$old_uid0" ]
           before1=$(kubectl get pod editing-1 --namespace gotion -o jsonpath='{.metadata.uid} {.status.conditions[?(@.type=="Ready")].status} {.status.conditions[?(@.type=="Ready")].lastTransitionTime} {.status.containerStatuses[0].restartCount}')
+          read -r uid1 status1 trans1 restarts1 <<< "$before1"
+          [ -n "$uid1" ] && [ "$status1" = True ] && [ -n "$trans1" ] && [ -n "$restarts1" ]
           kubectl delete pod editing-0 --namespace gotion
           timeout 60 sh -c 'until uid=$(kubectl get pod editing-0 --namespace gotion -o jsonpath="{.metadata.uid}" 2>/dev/null) && [ -n "$uid" ] && [ "$uid" != "$1" ]; do sleep 1; done' _ "$old_uid0"
           kubectl wait --namespace gotion --for=condition=Ready pod/editing-0 --timeout=300s
