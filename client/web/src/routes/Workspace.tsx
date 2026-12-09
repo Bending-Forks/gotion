@@ -33,8 +33,13 @@ export async function leavingFor(workspaceId: string): Promise<string> {
 }
 
 
+type WorkspaceOutlet = { root: string | undefined; tree: PageTree }
+
 // The id of the root page of the workspace, for the routes inside; none until the page tree gives it
-export const useRootPage = () => useOutletContext<string | undefined>()
+export const useRootPage = () => useOutletContext<WorkspaceOutlet | undefined>()?.root
+
+// The page tree of the workspace, for the routes inside
+export const usePageTree = () => useOutletContext<WorkspaceOutlet | undefined>()?.tree
 
 /** How often the page tree is read again while it has no root page. */
 const ROOT_PAGE_RETRY = 1000
@@ -75,10 +80,11 @@ export function Workspace() {
       left = true
     }
   }, [lost, going, key, current.workspaceId, navigate])
+  const outlet = useMemo(() => ({ root: root?.pageId, tree }), [root?.pageId, tree])
   return (
     <div className="workspace">
       <Sidebar key={current.workspaceId} workspaces={workspaces} current={current} root={root} />
-      <Outlet context={root?.pageId} />
+      <Outlet context={outlet} />
     </div>
   )
 }

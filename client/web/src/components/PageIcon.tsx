@@ -60,8 +60,8 @@ export type IconName = keyof typeof pageIcons
 // Whether the client draws the icon of this name: Editing takes the name of any Lucide icon
 export const isIconName = (name: string | undefined): name is IconName => name !== undefined && Object.hasOwn(pageIcons, name)
 
-// The icon of a page, or a sheet of paper for a page without one
-export function PageIcon({ icon, size = 18 }: { icon?: IconName; size?: number }) {
-  const Icon = pageIcons[icon ?? 'FileText']
+// The icon of a page, or a sheet of paper for a page without one or with one outside this set
+export function PageIcon({ icon, size = 18 }: { icon?: string; size?: number }) {
+  const Icon = isIconName(icon) ? pageIcons[icon] : pageIcons.FileText
   return <Icon aria-hidden size={size} className="page-icon" />
 }

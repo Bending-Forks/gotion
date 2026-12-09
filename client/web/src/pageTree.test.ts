@@ -165,6 +165,24 @@ test('setMetadata saves the metadata, updates the copy once Editing answers, and
   ])
 })
 
+test('setMetadata on the root page keeps it as the root of the outline', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_path: string, init?: RequestInit) =>
+      init?.method === 'PUT' ? new Response(null, { status: 204 }) : Response.json({ pages: [root, { pageId: 's', parentId: 'r', title: 'Experiments' }] }),
+    ),
+  )
+  const tree = new PageTree('w1')
+  await tree.refresh()
+  await tree.setMetadata('r', { title: 'Research', icon: 'House' })
+  expect(outline(tree.pages!)).toEqual({
+    pageId: 'r',
+    title: 'Research',
+    icon: 'House',
+    children: [{ pageId: 's', title: 'Experiments', children: [] }],
+  })
+})
+
 test('setMetadata removes omitted icon and cover, and applies on top of a read that answered before it', async () => {
   const cover = 'https://images.test/cover.png'
   const sub = { pageId: 's', parentId: 'r', title: 'Experiments', icon: 'FlaskConical', cover }

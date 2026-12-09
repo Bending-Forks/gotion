@@ -5,9 +5,10 @@ import { SuggestionMenuController, getDefaultReactSlashMenuItems, useCreateBlock
 import type { Operation, Replica, ReplicaId } from '@gotion/crdt'
 import { FileText } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import type { PageTree } from '../pageTree'
 import type { Session } from '../session'
 import { Adapter, editorBlocks, track, type Editor } from './adapter'
-import { SubPageOpens } from './PageBlock'
+import { SubPageOpens, SubPageTree } from './PageBlock'
 import { extensions, schema } from './schema'
 
 // The items of the slash menu: the block types of the schema, without the emoji picker BlockNote adds, and a sub-page among the basic blocks (US-04, US-07)
@@ -68,7 +69,7 @@ export type SessionPage = { readonly replica: Replica; readonly number: ReplicaI
 // The content of a page; a Viewer reads it but cannot change it. The editor opens on the page its replica holds,
 // sends the changes of the user to Editing through the adapter and shows those of the others; the page keys it by
 // the replica, so a page that starts again from a snapshot gets a new editor
-export function Editor({ editable, session }: { editable: boolean; session: SessionPage }) {
+export function Editor({ editable, session, pageTree }: { editable: boolean; session: SessionPage; pageTree?: PageTree }) {
   const { replica, number, attach, opens } = session
   const editor = useCreateBlockNote({ schema, extensions, initialContent: editorBlocks(replica.blocks()) })
   const frame = useRef<HTMLDivElement>(null)
@@ -87,9 +88,11 @@ export function Editor({ editable, session }: { editable: boolean; session: Sess
   return (
     <div ref={frame} style={{ display: 'contents' }}>
       <SubPageOpens value={opens}>
-        <BlockNoteView editor={editor} editable={editable} slashMenu={false} theme="light">
-          <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashMenuItems(editor), query)} />
-        </BlockNoteView>
+        <SubPageTree value={pageTree}>
+          <BlockNoteView editor={editor} editable={editable} slashMenu={false} theme="light">
+            <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashMenuItems(editor), query)} />
+          </BlockNoteView>
+        </SubPageTree>
       </SubPageOpens>
     </div>
   )

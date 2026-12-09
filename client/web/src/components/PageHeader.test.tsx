@@ -38,3 +38,19 @@ test('an Editor removes the icon and the cover', () => {
     [{ title: 'Experiments', icon: 'Star', cover: undefined }],
   ])
 })
+
+test('an icon outside the set of the client stays when the title changes, and the cover input follows the cover prop', () => {
+  const onChange = vi.fn()
+  const { rerender } = render(<PageHeader page={{ title: 'Experiments', icon: 'NotebookPen' }} onChange={onChange} />)
+  expect(document.querySelector('.page-title > .page-icon')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Change icon' })).toBeTruthy()
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Lab notebook' } })
+  expect(onChange).toHaveBeenCalledWith({ title: 'Lab notebook', icon: 'NotebookPen' })
+
+  const coverInput = () => screen.getByRole('textbox', { name: 'Link to the cover image', hidden: true }) as HTMLInputElement
+  expect(coverInput().value).toBe('')
+  rerender(<PageHeader page={{ title: 'Experiments', cover: 'https://images.test/cover.png' }} onChange={onChange} />)
+  expect(coverInput().value).toBe('https://images.test/cover.png')
+  rerender(<PageHeader page={{ title: 'Experiments' }} onChange={onChange} />)
+  expect(coverInput().value).toBe('')
+})

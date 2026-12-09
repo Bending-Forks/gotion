@@ -353,9 +353,24 @@ button.danger {
 
 .page-block {
   display: inline-flex;
-  align-items: center;
+  flex-direction: column;
   gap: 6px;
   font-weight: 500;
+  text-decoration: none;
+}
+
+.page-block-cover {
+  display: block;
+  width: 240px;
+  height: 80px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.page-block-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   text-decoration: underline;
   text-decoration-color: var(--line);
   text-underline-offset: 3px;

@@ -1,9 +1,7 @@
 import { useId, type FormEvent } from 'react'
 import { ImagePlus, Shapes } from 'lucide-react'
-import { PageIcon, pageIcons, type IconName } from './PageIcon'
-
-// The metadata of a page (US-05): its cover is a link to an image
-export type PageMetadata = { title: string; icon?: IconName; cover?: string }
+import type { PageMetadata } from '../api/types'
+import { isIconName, PageIcon, pageIcons, type IconName } from './PageIcon'
 
 type Props = { page: PageMetadata; onChange?: (page: PageMetadata) => void }
 
@@ -19,7 +17,7 @@ export function PageHeader({ page, onChange }: Props) {
     <header className="page-header">
       {page.cover && <img className="cover" src={page.cover} alt="" />}
       <div className="page-title">
-        {page.icon && <PageIcon icon={page.icon} size={64} />}
+        {isIconName(page.icon) && <PageIcon icon={page.icon} size={64} />}
         {onChange && (
           <div className="page-controls">
             <button type="button" popoverTarget={iconPicker}>
@@ -49,7 +47,7 @@ export function PageHeader({ page, onChange }: Props) {
                 setCover(String(new FormData(e.currentTarget).get('cover')))
               }}
             >
-              <input name="cover" type="url" aria-label="Link to the cover image" placeholder="https://…" defaultValue={page.cover} required />
+              <input key={page.cover ?? ''} name="cover" type="url" aria-label="Link to the cover image" placeholder="https://…" defaultValue={page.cover} required />
               <button type="submit">Save</button>
               {page.cover && (
                 <button type="button" onClick={() => setCover(undefined)}>

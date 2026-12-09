@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { CLOSE_CODES, encodeServerMessage, PROTOCOL_VERSION as version, type ServerMessage } from '@gotion/crdt'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createRoutesStub, Link, Outlet, useParams } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { PageMetadata, PageTreeEntry } from '../api/types'
 import { requests, stubFetch } from '../testing'
 import { Page } from './Page'
 import { Workspace } from './Workspace'
+
+// jsdom has no Popover API, which every browser Gotion targets has
+HTMLElement.prototype.hidePopover ??= () => {}
 
 /** The WebSocket of the browser, driven by the test. */
 class FakeSocket {
@@ -359,4 +363,260 @@ test('a page block opens its sub-page while the session is joined, and not while
   await waitFor(() => expect(link()).not.toBeNull())
   act(() => link().click())
   await waitFor(() => expect(opened()).toHaveLength(1))
+})
+
+/** A fake Editing REST API backed by an in-memory map of pages for workspace `w1`. */
+function stubEditingPages(initial: PageTreeEntry[]) {
+  const pages = new Map(initial.map((entry) => [entry.pageId, { ...entry }]))
+  const puts: { pageId: string; body: PageMetadata }[] = []
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith('/measures')) {
+      return new Response(null, { status: 204 })
+    }
+    if (init?.method === 'PUT' && path.startsWith('/v1/pages/') && path.endsWith('/metadata')) {
+      const pageId = path.slice('/v1/pages/'.length, -'/metadata'.length)
+      const body = JSON.parse(String(init.body)) as PageMetadata
+      puts.push({ pageId, body })
+      const current = pages.get(pageId)
+      if (!current) {
+        return Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } })
+      }
+      pages.set(pageId, { pageId, ...(current.parentId !== undefined && { parentId: current.parentId }), ...body })
+      return new Response(null, { status: 204 })
+    }
+    return Response.json({ pages: [...pages.values()] })
+  })
+  vi.stubGlobal('fetch', fetch)
+  return { fetch, pages, puts }
+}
+
+const joinWith = (index: number, message: ServerMessage) => {
+  const socket = sockets[index]!
+  act(() => socket.onopen?.())
+  socket.receive(message)
+  return socket
+}
+
+test('changing a sub-page title, icon and cover updates the page, sidebar and parent page block, also after reopening the page', async () => {
+  const cover = 'https://images.test/lab.png'
+  const { puts } = stubEditingPages([
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments' },
+  ])
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  joinWith(0, { type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+
+  fireEvent.change(titleInput(), { target: { value: 'Lab notebook' } })
+  fireEvent.click(screen.getByRole('button', { name: 'FlaskConical', hidden: true }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Link to the cover image', hidden: true }), { target: { value: cover } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save', hidden: true }))
+
+  await waitFor(() => {
+    const sidebarLink = pageTree().getByRole('link', { name: 'Lab notebook' })
+    expect(sidebarLink.querySelector('svg.lucide-flask-conical')).not.toBeNull()
+  })
+  expect(document.querySelector('.breadcrumb')?.textContent).toContain('Lab notebook')
+  expect(document.querySelector('.breadcrumb svg.lucide-flask-conical')).not.toBeNull()
+  expect(document.querySelector('img.cover')?.getAttribute('src')).toBe(cover)
+  expect(puts.at(-1)).toEqual({ pageId: subPage, body: { title: 'Lab notebook', icon: 'FlaskConical', cover } })
+
+  // Navigate to the parent page and check its page block
+  act(() => pageTree().getByRole('link', { name: 'Research' }).click())
+  await waitFor(() => expect(sockets).toHaveLength(2))
+  joinWith(1, withPageBlock(subPage))
+  await waitFor(() => {
+    const block = document.querySelector<HTMLAnchorElement>('a.page-block')
+    expect(block?.textContent?.trim()).toBe('Lab notebook')
+    expect(block?.querySelector('svg.lucide-flask-conical')).not.toBeNull()
+    expect(block?.querySelector<HTMLImageElement>('img.page-block-cover')?.getAttribute('src')).toBe(cover)
+  })
+
+  // Reopen the parent page from scratch (fresh PageTree read from Editing)
+  cleanup()
+  sockets = []
+  openWorkspace('/workspaces/w1')
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  joinWith(0, withPageBlock(subPage))
+  await waitFor(() => {
+    const block = document.querySelector<HTMLAnchorElement>('a.page-block')
+    expect(block?.textContent?.trim()).toBe('Lab notebook')
+    expect(block?.querySelector('svg.lucide-flask-conical')).not.toBeNull()
+    expect(block?.querySelector<HTMLImageElement>('img.page-block-cover')?.getAttribute('src')).toBe(cover)
+    const sidebarLink = pageTree().getByRole('link', { name: 'Lab notebook' })
+    expect(sidebarLink.querySelector('svg.lucide-flask-conical')).not.toBeNull()
+  })
+})
+
+test('removing the icon and cover of a sub-page clears them from the page, sidebar and parent page block', async () => {
+  const cover = 'https://images.test/lab.png'
+  const { puts } = stubEditingPages([
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments', icon: 'FlaskConical', cover },
+  ])
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  joinWith(0, { type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+
+  await waitFor(() => expect(document.querySelector('img.cover')?.getAttribute('src')).toBe(cover))
+  for (const button of screen.getAllByRole('button', { name: 'Remove', hidden: true })) {
+    fireEvent.click(button)
+  }
+
+  await waitFor(() => {
+    expect(document.querySelector('img.cover')).toBeNull()
+    expect(pageTree().getByRole('link', { name: 'Experiments' }).querySelector('svg.lucide-file-text')).not.toBeNull()
+  })
+  expect(puts.at(-1)).toEqual({ pageId: subPage, body: { title: 'Experiments' } })
+
+  act(() => pageTree().getByRole('link', { name: 'Research' }).click())
+  await waitFor(() => expect(sockets).toHaveLength(2))
+  joinWith(1, withPageBlock(subPage))
+  await waitFor(() => {
+    const block = document.querySelector<HTMLAnchorElement>('a.page-block')
+    expect(block?.textContent?.trim()).toBe('Experiments')
+    expect(block?.querySelector('svg.lucide-file-text')).not.toBeNull()
+    expect(block?.querySelector('img.page-block-cover')).toBeNull()
+  })
+})
+
+test('a page block whose sub-page is not in the page tree shows as Untitled until a later read brings it', async () => {
+  const cover = 'https://images.test/new.png'
+  const missingSub = 'dead0000-0000-4000-8000-000000000002'
+  let pages: PageTreeEntry[] = [{ pageId: rootPage, title: 'Research' }]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string) => (path.endsWith('/measures') ? new Response(null, { status: 204 }) : Response.json({ pages }))),
+  )
+
+  openWorkspace('/workspaces/w1')
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  joinWith(0, withPageBlock(missingSub))
+  await waitFor(() => {
+    const block = document.querySelector<HTMLAnchorElement>('a.page-block')
+    expect(block?.textContent?.trim()).toBe('Untitled')
+    expect(block?.querySelector('svg.lucide-file-text')).not.toBeNull()
+    expect(block?.querySelector('img.page-block-cover')).toBeNull()
+  })
+
+  // Next read of the page tree brings the sub-page (reopening the current page from the sidebar)
+  pages = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: missingSub, parentId: rootPage, title: 'Fresh sub-page', icon: 'Rocket', cover },
+  ]
+  act(() => pageTree().getByRole('link', { name: 'Research' }).click())
+  await waitFor(() => {
+    const block = document.querySelector<HTMLAnchorElement>('a.page-block')
+    expect(block?.textContent?.trim()).toBe('Fresh sub-page')
+    expect(block?.querySelector('svg.lucide-rocket')).not.toBeNull()
+    expect(block?.querySelector<HTMLImageElement>('img.page-block-cover')?.getAttribute('src')).toBe(cover)
+  })
+})
+
+test('a read of the page tree started before a metadata change answered does not overwrite the new metadata', async () => {
+  const staleRead = Promise.withResolvers<Response>()
+  let reads = 0
+  const initial: PageTreeEntry[] = [
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Old title' },
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
+      if (init?.method === 'PUT') return Promise.resolve(new Response(null, { status: 204 }))
+      reads++
+      if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
+      return staleRead.promise
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  await waitFor(() => expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Old title'))
+
+  // Start a read (reopening the same page) that will lag behind the PUT
+  act(() => pageTree().getByRole('link', { name: 'Old title' }).click())
+  await waitFor(() => expect(reads).toBe(2))
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'New title' } })
+  await waitFor(() => expect(pageTree().getByRole('link', { name: 'New title' })).toBeTruthy())
+
+  // The earlier read now arrives with Old title and must be dropped
+  await act(async () => staleRead.resolve(Response.json({ pages: initial })))
+  expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('New title')
+  expect(pageTree().getByRole('link', { name: 'New title' })).toBeTruthy()
+})
+
+test('a Viewer reads the metadata from the page tree in the page, sidebar and page block without editing it', async () => {
+  const cover = 'https://images.test/teaching.png'
+  stubFetch(200, {
+    pages: [
+      { pageId: rootPage, title: 'Syllabus', icon: 'BookOpen', cover },
+      { pageId: subPage, parentId: rootPage, title: 'Week 1', icon: 'Calendar', cover },
+    ],
+  })
+  openWorkspace('/workspaces/w2')
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  joinWith(0, withPageBlock(subPage))
+
+  await waitFor(() => {
+    expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('Syllabus')
+    expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).readOnly).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Change icon' })).toBeNull()
+    expect(document.querySelector('img.cover')?.getAttribute('src')).toBe(cover)
+    const block = document.querySelector<HTMLAnchorElement>('a.page-block')
+    expect(block?.textContent?.trim()).toBe('Week 1')
+    expect(block?.querySelector('svg.lucide-calendar')).not.toBeNull()
+    expect(block?.querySelector<HTMLImageElement>('img.page-block-cover')?.getAttribute('src')).toBe(cover)
+  })
+})
+
+test('when Editing refuses a metadata save, the page reverts to the page tree and shows an alert', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/measures')) return new Response(null, { status: 204 })
+      if (init?.method === 'PUT') {
+        return Response.json(
+          { title: 'Forbidden', status: 403, detail: 'your role may only read the content of this workspace' },
+          { status: 403, headers: { 'Content-Type': 'application/problem+json' } },
+        )
+      }
+      return Response.json(tree)
+    }),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+
+  fireEvent.change(titleInput(), { target: { value: 'Should revert' } })
+  await waitFor(() => {
+    expect(screen.getByRole('alert').textContent).toBe('your role may only read the content of this workspace')
+    expect(titleInput().value).toBe('Experiments')
+  })
+  expect(pageTree().getByRole('link', { name: 'Experiments' })).toBeTruthy()
+})
+
+test('a page header stays read-only until the page tree loads its metadata', async () => {
+  const firstRead = Promise.withResolvers<Response>()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((path: string) => (path.endsWith('/measures') ? Promise.resolve(new Response(null, { status: 204 })) : firstRead.promise)),
+  )
+
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  const titleInput = (await screen.findByRole('textbox', { name: 'Title' })) as HTMLInputElement
+  expect(titleInput.readOnly).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Add icon' })).toBeNull()
+
+  await act(async () => firstRead.resolve(Response.json(tree)))
+  await waitFor(() => {
+    expect(titleInput.value).toBe('Experiments')
+    expect(titleInput.readOnly).toBe(false)
+    expect(screen.getByRole('button', { name: 'Add icon' })).toBeTruthy()
+  })
 })
