@@ -252,17 +252,28 @@ export function planDataset(options: DatasetOptions): DatasetPlan {
   const requestedHotBlocks = options.hotPageBlocks !== undefined ? nonNegativeInt('hotPageBlocks', options.hotPageBlocks) : undefined;
   const requestedHotPages = options.hotPages !== undefined ? nonNegativeInt('hotPages', options.hotPages) : undefined;
 
-  const hotPageBlocks =
-    requestedHotBlocks !== undefined
-      ? requestedHotBlocks
-      : Math.min(REFERENCE_DATASET.hotPageBlocks, availableContentBlocks);
+  const defaultHotPageBlocks =
+    pagesCount === 1
+      ? availableContentBlocks
+      : availableContentBlocks >= REFERENCE_DATASET.hotPageBlocks
+        ? REFERENCE_DATASET.hotPageBlocks
+        : Math.floor(availableContentBlocks / 2);
 
-  const hotPagesCount =
-    requestedHotPages !== undefined
-      ? requestedHotPages
-      : hotPageBlocks === 0
-        ? 0
-        : Math.min(REFERENCE_DATASET.hotPages, leafIndices.length, Math.floor(availableContentBlocks / hotPageBlocks));
+  const hotPageBlocks = requestedHotBlocks !== undefined ? requestedHotBlocks : defaultHotPageBlocks;
+
+  const autoMaxHotPages =
+    hotPageBlocks === 0
+      ? 0
+      : pagesCount === 1
+        ? 1
+        : Math.min(
+            REFERENCE_DATASET.hotPages,
+            leafIndices.length,
+            Math.floor(Math.max(0, availableContentBlocks - (pagesCount - 1)) / hotPageBlocks) ||
+              Math.floor(availableContentBlocks / hotPageBlocks),
+          );
+
+  const hotPagesCount = requestedHotPages !== undefined ? requestedHotPages : autoMaxHotPages;
 
   if (hotPagesCount > leafIndices.length) {
     throw new RangeError(`hotPages (${hotPagesCount}) exceeds the number of leaf pages (${leafIndices.length})`);
