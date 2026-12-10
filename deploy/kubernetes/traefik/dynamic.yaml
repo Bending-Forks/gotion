@@ -1,0 +1,30 @@
+# Routes HTTPS traffic to Gotion: /v1 (and subpaths) to the API gateway, every other path to the web client.
+# TLS terminates with the certificate mounted from secret/tls in the traefik namespace.
+http:
+  routers:
+    gotion-api:
+      entryPoints: [websecure]
+      rule: "Host(`localhost`) && (Path(`/v1`) || PathPrefix(`/v1/`))"
+      priority: 20
+      service: gotion-gateway
+      tls: {}
+    gotion-web:
+      entryPoints: [websecure]
+      rule: "Host(`localhost`)"
+      priority: 10
+      service: gotion-web
+      tls: {}
+  services:
+    gotion-gateway:
+      loadBalancer:
+        servers:
+          # Trailing dot marks an FQDN so ndots:5 never searches host DNS suffixes (which ISP routers may wildcard)
+          - url: http://gateway.gotion.svc.cluster.local.:8080
+    gotion-web:
+      loadBalancer:
+        servers:
+          - url: http://web.gotion.svc.cluster.local.:8080
+tls:
+  certificates:
+    - certFile: /etc/traefik/tls/tls.crt
+      keyFile: /etc/traefik/tls/tls.key

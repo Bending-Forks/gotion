@@ -93,9 +93,10 @@ if ! kept token; then
 fi
 
 if ! kept tls; then
-  # P-256, which every browser takes, unlike an Ed25519 certificate; a server certificate and no authority, so trusting it trusts nothing else
+  # P-256, which every browser takes, unlike an Ed25519 certificate; a server certificate and no authority, so trusting it trusts nothing else.
+  # Keep CN short (X.509 caps CN at 64 chars) and put the full DNS hostname (up to 253 chars) in subjectAltName.
   run_openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 \
-    -subj "/CN=$TLS_HOST" -addext "subjectAltName=DNS:$TLS_HOST" \
+    -subj "/CN=gotion" -addext "subjectAltName=DNS:$TLS_HOST" \
     -addext basicConstraints=critical,CA:FALSE -addext extendedKeyUsage=serverAuth \
     -keyout "$dir/key" -out "$dir/crt"
   kctl create secret tls tls --namespace gotion --cert "$dir/crt" --key "$dir/key"

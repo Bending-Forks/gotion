@@ -45,8 +45,8 @@ Options:
   --local               Load pre-built local Docker images into kind instead of pulling from GHCR
   --build               Build the seven Gotion images locally from this repository and load them into kind
   --cluster <name>      kind cluster name (default: gotion)
-  --host <hostname>     DNS hostname served by the Ingress and TLS certificate (default: localhost)
-  --port <port>         Host HTTPS port mapped to the Ingress (default: 443)
+  --host <hostname>     DNS hostname served by Traefik, the Ingress and TLS certificate (default: localhost)
+  --port <port>         Host HTTPS port mapped to Traefik (default: 443)
   --admin-email <email> Initial administrator email address (default: admin@gotion.local)
   --timeout <seconds>   Maximum seconds to wait for Gotion to become reachable (default: 600)
   -h, --help            Show this help
@@ -233,13 +233,12 @@ check_deadline() {
 
 run_with_budget() {
   local rem rc
-  rem=$(remaining_seconds)
+  rem=$((DEADLINE - SECONDS))
+  (( rem > 0 )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   if command -v timeout >/dev/null 2>&1; then
-    set +e
-    timeout "$rem" "$@"
-    rc=$?
-    set -e
-    if (( rc == 124 )); then
+    rc=0
+    timeout -k 5 "$rem" "$@" || rc=$?
+    if (( rc == 124 || rc == 137 )); then
       die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
     fi
     (( rc == 0 )) || return "$rc"
@@ -249,11 +248,39 @@ run_with_budget() {
   check_deadline
 }
 
-run_curl() {
+run_curl_timed() {
+  local rem rc
+  rem=$((DEADLINE - SECONDS))
+  (( rem > 0 )) || return 124
+  if command -v timeout >/dev/null 2>&1; then
+    rc=0
+    if command -v curl >/dev/null 2>&1; then
+      timeout -k 5 "$rem" curl "$@" || rc=$?
+    else
+      timeout -k 5 "$rem" docker run --rm --network host -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$CURL_IMAGE" "$@" || rc=$?
+    fi
+    (( rc == 124 || rc == 137 )) && return 124
+    return "$rc"
+  fi
   if command -v curl >/dev/null 2>&1; then
     curl "$@"
   else
     docker run --rm --network host -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$CURL_IMAGE" "$@"
+  fi
+}
+
+run_curl() {
+  local rc=0
+  run_curl_timed "$@" || rc=$?
+  (( rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+  return "$rc"
+}
+
+run_openssl() {
+  if command -v openssl >/dev/null 2>&1; then
+    run_with_budget openssl "$@"
+  else
+    run_with_budget docker run --rm -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$OPENSSL_IMAGE" "$@"
   fi
 }
 
@@ -263,10 +290,8 @@ sha256_file() {
     sha256sum "$file" | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$file" | awk '{print $1}'
-  elif command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 "$file" | awk '{print $NF}'
   else
-    docker run --rm -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$OPENSSL_IMAGE" dgst -sha256 "$file" | awk '{print $NF}'
+    run_openssl dgst -sha256 "$file" | awk '{print $NF}'
   fi
 }
 
@@ -385,7 +410,7 @@ if (( BUILD_IMAGES )); then
       die "cannot find Dockerfile for $img"
     fi
     if (( ! TAG_EXPLICIT )); then
-      img_id=$(docker image inspect --format '{{.Id}}' "$ref")
+      img_id=$(run_with_budget docker image inspect --format '{{.Id}}' "$ref")
       [[ -n $img_id ]] || die "failed to read image ID for $ref"
       built_ids+=("${img}=${img_id}")
     fi
@@ -395,7 +420,7 @@ if (( BUILD_IMAGES )); then
     [[ ${#digest} -ge 12 ]] || die "failed to compute content tag for built images"
     TAG="local-${digest:0:12}"
     for img in "${IMAGES[@]}"; do
-      docker tag "${img}:${build_tag}" "${img}:${TAG}"
+      run_with_budget docker tag "${img}:${build_tag}" "${img}:${TAG}"
       docker rmi "${img}:${build_tag}" >/dev/null 2>&1 || true
     done
   fi
@@ -415,9 +440,11 @@ elif (( ! USE_GHCR_AUTH )); then
   first_repo=${IMAGES[0]#ghcr.io/}
   ghcr_rem=$(remaining_seconds)
   ghcr_max=$(( ghcr_rem < 15 ? ghcr_rem : 15 ))
-  ghcr_code=$(run_curl --silent --show-error --connect-timeout 5 --max-time "$ghcr_max" \
+  ghcr_conn=$(( ghcr_max < 5 ? ghcr_max : 5 ))
+  ghcr_code=$(run_curl --silent --show-error --connect-timeout "$ghcr_conn" --max-time "$ghcr_max" \
     -o "$TMP_DIR/ghcr-token.json" -w '%{http_code}' \
     "https://ghcr.io/token?service=ghcr.io&scope=repository:${first_repo}:pull" 2>/dev/null || true)
+  check_deadline
   if [[ $ghcr_code == "401" || $ghcr_code == "403" ]]; then
     die "GHCR package ${IMAGES[0]} requires authentication (packages are private); set GHCR_TOKEN, make the packages public on GHCR, or use --build / --local"
   fi
@@ -425,33 +452,81 @@ fi
 
 CONTEXT="kind-${CLUSTER}"
 kctl() {
-  kubectl --context "$CONTEXT" "$@"
+  run_with_budget kubectl --context "$CONTEXT" "$@"
 }
 
-# Create the single-node kind cluster, or keep an existing cluster while preserving its host and port
-existing_clusters=$(kind get clusters 2>/dev/null || true)
+extract_cert_dns_sans() {
+  local cert_file=$1 out
+  out=$(run_openssl x509 -in "$cert_file" -noout -ext subjectAltName 2>/dev/null || true)
+  printf '%s\n' "$out" \
+    | tr ',' '\n' \
+    | sed -n 's/^[[:space:]]*DNS:\([^[:space:]]*\)[[:space:]]*$/\1/p' \
+    | tr '[:upper:]' '[:lower:]'
+}
+
+# Create the single-node kind cluster, or validate and preserve an existing cluster BEFORE mutating anything
+existing_clusters=$(run_with_budget kind get clusters 2>/dev/null || true)
+check_deadline
 if grep -Fxq "$CLUSTER" <<<"$existing_clusters"; then
   echo "kind cluster '$CLUSTER' already exists, keeping it"
-  kind export kubeconfig --name "$CLUSTER" >/dev/null
+  run_with_budget kind export kubeconfig --name "$CLUSTER" >/dev/null
 
-  port_mapping=$(docker port "${CLUSTER}-control-plane" "${TRAEFIK_NODE_PORT}/tcp" 2>/dev/null | head -n 1 || true)
-  if [[ -n $port_mapping && $port_mapping == *:* ]]; then
-    existing_port=${port_mapping##*:}
-    if [[ $existing_port =~ ^[0-9]+$ ]]; then
-      if (( PORT_EXPLICIT )) && [[ $PORT != "$existing_port" ]]; then
-        die "cluster '$CLUSTER' maps host port $existing_port; cannot change to $PORT without recreating the cluster"
-      fi
-      PORT=$existing_port
-    fi
+  # Require the NodePort 30443 host-port mapping so Traefik is actually reachable
+  port_mapping=$(run_with_budget docker port "${CLUSTER}-control-plane" "${TRAEFIK_NODE_PORT}/tcp" 2>/dev/null | head -n 1 || true)
+  check_deadline
+  if [[ -z $port_mapping || $port_mapping != *:* ]]; then
+    die "existing kind cluster '$CLUSTER' does not map containerPort ${TRAEFIK_NODE_PORT}/tcp to a host port; recreate it with install.sh or pass a different --cluster"
+  fi
+  existing_port=${port_mapping##*:}
+  [[ $existing_port =~ ^[0-9]+$ ]] || die "unexpected port mapping for cluster '$CLUSTER': $port_mapping"
+  if (( PORT_EXPLICIT )) && [[ $PORT != "$existing_port" ]]; then
+    die "cluster '$CLUSTER' maps host port $existing_port; cannot change to $PORT without recreating the cluster"
+  fi
+  PORT=$existing_port
+
+  # Recover installed host from Ingress or from retained secret/tls (in case a prior run stopped before apply)
+  ingress_host=$(kctl get ingress gotion --namespace gotion -o jsonpath='{.spec.rules[0].host}' 2>/dev/null || true)
+  check_deadline
+  ingress_host=${ingress_host,,}
+
+  HAS_EXISTING_TLS=0
+  tls_sans=""
+  if kctl get secret tls --namespace gotion >/dev/null 2>&1; then
+    HAS_EXISTING_TLS=1
+    kctl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$TMP_DIR/existing-tls.crt"
+    tls_sans=$(extract_cert_dns_sans "$TMP_DIR/existing-tls.crt")
   fi
 
-  existing_host=$(kctl get ingress gotion --namespace gotion -o jsonpath='{.spec.rules[0].host}' 2>/dev/null || true)
+  existing_host=$ingress_host
+  if [[ -z $existing_host && -n $tls_sans ]]; then
+    existing_host=$(head -n 1 <<<"$tls_sans")
+  fi
+
   if [[ -n $existing_host ]]; then
-    existing_host=${existing_host,,}
     if (( HOST_EXPLICIT )) && [[ $HOST != "$existing_host" ]]; then
       die "cluster '$CLUSTER' is configured for host '$existing_host'; cannot change to '$HOST' while keeping the existing TLS Secret"
     fi
     HOST=$existing_host
+  fi
+
+  # Verify the retained TLS certificate covers the resolved host before applying anything
+  if (( HAS_EXISTING_TLS )); then
+    if [[ -z $tls_sans ]] || ! grep -Fxq "$HOST" <<<"$tls_sans"; then
+      die "existing secret/tls does not cover host '$HOST' (certificate DNS SANs: $(tr '\n' ',' <<<"$tls_sans" | sed 's/,$//')); delete secret/tls or pass the matching --host"
+    fi
+  fi
+
+  # Reject conflicting initial-admin overrides BEFORE mutating any cluster resource
+  if kctl get secret initial-admin --namespace gotion >/dev/null 2>&1; then
+    pre_email=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_EMAIL}' | base64 -d)
+    pre_password=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d)
+    [[ -n $pre_email && -n $pre_password ]] || die "existing secret/initial-admin is incomplete"
+    if (( ADMIN_EMAIL_EXPLICIT )) && [[ $ADMIN_EMAIL != "$pre_email" ]]; then
+      die "secret/initial-admin already exists for '$pre_email'; cannot change to '$ADMIN_EMAIL'"
+    fi
+    if [[ -n ${GOTION_ADMIN_PASSWORD+set} ]] && [[ $GOTION_ADMIN_PASSWORD != "$pre_password" ]]; then
+      die "secret/initial-admin already exists with a different password"
+    fi
   fi
 else
   if [[ $HOST == "localhost" ]]; then
@@ -510,11 +585,30 @@ if (( USE_GHCR_AUTH )); then
   kctl apply -f "$TMP_DIR/ghcr-secret.yaml"
 fi
 
-# Install Traefik as the cluster's default Ingress controller (watching only namespace gotion)
-kctl apply -k "$K8S_DIR/traefik"
+# Copy only the Ingress TLS material into namespace traefik so Traefik runs with zero Kubernetes API RBAC
+(
+  umask 077
+  kctl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$TMP_DIR/gotion.crt"
+  kctl get secret tls --namespace gotion -o jsonpath='{.data.tls\.key}' | base64 -d > "$TMP_DIR/gotion.key"
+)
+kctl apply -f "$K8S_DIR/traefik/namespace.yaml"
+(
+  umask 077
+  kctl create secret tls tls --namespace traefik \
+    --cert="$TMP_DIR/gotion.crt" --key="$TMP_DIR/gotion.key" \
+    --dry-run=client -o yaml > "$TMP_DIR/traefik-tls-secret.yaml"
+)
+kctl apply -f "$TMP_DIR/traefik-tls-secret.yaml"
+
+# Prepare Traefik overlay (updating Host rule when HOST != localhost) and roll it out
+cp -R "$K8S_DIR/traefik" "$TMP_DIR/traefik-overlay"
+if [[ $HOST != "localhost" ]]; then
+  sed "s/Host(\`localhost\`)/Host(\`${HOST}\`)/g" "$K8S_DIR/traefik/dynamic.yaml" > "$TMP_DIR/traefik-overlay/dynamic.yaml"
+fi
+kctl apply -k "$TMP_DIR/traefik-overlay"
 kctl rollout status deployment/traefik --namespace traefik --timeout="$(remaining_seconds)s"
 
-# Build a temporary Kustomize overlay so the checked-in manifests stay untouched
+# Build a temporary Kustomize overlay for Gotion so the checked-in manifests stay untouched
 mkdir -p "$TMP_DIR/overlay"
 cp -R "$K8S_DIR" "$TMP_DIR/overlay/base"
 {
@@ -639,15 +733,13 @@ while IFS= read -r resource; do
   kctl rollout status "$resource" --namespace gotion --timeout="$(remaining_seconds)s"
 done <<<"$deployments"
 
-# Extract the Ingress certificate and wait until Gotion answers over HTTPS through Traefik
-kctl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$TMP_DIR/gotion.crt"
-
 curl_gotion() {
   local rem req_max conn_max
-  rem=$(remaining_seconds)
+  rem=$((DEADLINE - SECONDS))
+  (( rem > 0 )) || return 124
   req_max=$(( rem < 15 ? rem : 15 ))
   conn_max=$(( req_max < 5 ? req_max : 5 ))
-  run_curl --silent --show-error --cacert "$TMP_DIR/gotion.crt" \
+  run_curl_timed --silent --show-error --cacert "$TMP_DIR/gotion.crt" \
     --resolve "${HOST}:${PORT}:127.0.0.1" \
     --connect-timeout "$conn_max" --max-time "$req_max" "$@"
 }
@@ -656,31 +748,132 @@ echo "Waiting for Gotion to answer at ${ORIGIN}..."
 while true; do
   check_deadline
   web_ok=0
-  if curl_gotion --fail -o "$TMP_DIR/index.html" "${ORIGIN}/" 2>/dev/null && grep -q '<div id="root">' "$TMP_DIR/index.html"; then
+  web_rc=0
+  curl_gotion --fail -o "$TMP_DIR/index.html" "${ORIGIN}/" 2>/dev/null || web_rc=$?
+  (( web_rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+  if (( web_rc == 0 )) && grep -q '<div id="root">' "$TMP_DIR/index.html"; then
     web_ok=1
   fi
-  api_code=$(curl_gotion -o /dev/null -w '%{http_code}' "${ORIGIN}/v1/directory" 2>/dev/null || true)
+  check_deadline
+  api_rc=0
+  api_code=$(curl_gotion -o /dev/null -w '%{http_code}' "${ORIGIN}/v1/directory" 2>/dev/null) || api_rc=$?
+  (( api_rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   check_deadline
   if (( web_ok )) && [[ $api_code == "401" ]]; then
     break
   fi
+  (( SECONDS < DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   sleep 2
 done
+
+# Returns 0 only if the JSON directory response has a workspace entry with a non-empty workspaceId and role == "Admin"
+directory_has_admin() {
+  awk '
+    function next_tok(   c, s, esc) {
+      while (pos <= n && substr(txt, pos, 1) ~ /[ \t\r\n]/) pos++
+      if (pos > n) return ""
+      c = substr(txt, pos, 1)
+      if (c == "\"") {
+        pos++
+        s = ""
+        while (pos <= n) {
+          c = substr(txt, pos, 1)
+          pos++
+          if (c == "\\") {
+            if (pos <= n) {
+              esc = substr(txt, pos, 1)
+              pos++
+              s = s "\\" esc
+            }
+          } else if (c == "\"") {
+            tok_val = s
+            return "STR"
+          } else {
+            s = s c
+          }
+        }
+        return ""
+      }
+      if (c ~ /[{\[\]}:,]/) { pos++; return c }
+      s = ""
+      while (pos <= n && substr(txt, pos, 1) !~ /[ \t\r\n{\[\]}:,]/) {
+        s = s substr(txt, pos, 1)
+        pos++
+      }
+      tok_val = s
+      return "LIT"
+    }
+    { txt = txt $0 "\n" }
+    END {
+      n = length(txt)
+      pos = 1
+      depth = 0
+      ws_arr_depth = 0
+      expect_ws_arr = 0
+      entry_depth = 0
+      entry_has_id = 0
+      entry_is_admin = 0
+      pending_key = ""
+      found = 0
+      while ((t = next_tok()) != "") {
+        if (t == "{") {
+          depth++
+          stack[depth] = "{"
+          if (ws_arr_depth > 0 && depth == ws_arr_depth + 1) {
+            entry_depth = depth
+            entry_has_id = 0
+            entry_is_admin = 0
+            pending_key = ""
+          }
+          expect_key[depth] = 1
+        } else if (t == "}") {
+          if (entry_depth > 0 && depth == entry_depth) {
+            if (entry_has_id && entry_is_admin) { found = 1; exit 0 }
+            entry_depth = 0
+          }
+          depth--
+        } else if (t == "[") {
+          depth++
+          stack[depth] = "["
+          if (expect_ws_arr && depth == 2) {
+            ws_arr_depth = depth
+            expect_ws_arr = 0
+          }
+          expect_key[depth] = 0
+        } else if (t == "]") {
+          if (ws_arr_depth > 0 && depth == ws_arr_depth) ws_arr_depth = 0
+          depth--
+        } else if (t == ":") {
+          expect_key[depth] = 0
+        } else if (t == ",") {
+          if (stack[depth] == "{") {
+            expect_key[depth] = 1
+            if (depth == entry_depth) pending_key = ""
+          }
+        } else if (t == "STR") {
+          if (stack[depth] == "{" && expect_key[depth]) {
+            if (depth == 1 && tok_val == "workspaces") expect_ws_arr = 1
+            if (depth == entry_depth) pending_key = tok_val
+          } else if (depth == entry_depth) {
+            if (pending_key == "workspaceId" && tok_val != "") entry_has_id = 1
+            if (pending_key == "role" && tok_val == "Admin") entry_is_admin = 1
+            pending_key = ""
+          }
+        } else if (t == "LIT") {
+          if (depth == entry_depth) pending_key = ""
+          if (depth == 1) expect_ws_arr = 0
+        }
+      }
+      exit (found ? 0 : 1)
+    }
+  ' "$1"
+}
 
 # Save or reuse bootstrap credentials BEFORE registration, then verify sign-in and Admin workspace on every run
 CREATED_ADMIN_SECRET=0
 if kctl get secret initial-admin --namespace gotion >/dev/null 2>&1; then
-  stored_email=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_EMAIL}' | base64 -d)
-  stored_password=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d)
-  [[ -n $stored_email && -n $stored_password ]] || die "existing secret/initial-admin is incomplete"
-  if (( ADMIN_EMAIL_EXPLICIT )) && [[ $ADMIN_EMAIL != "$stored_email" ]]; then
-    die "secret/initial-admin already exists for '$stored_email'; cannot change to '$ADMIN_EMAIL'"
-  fi
-  if [[ -n ${GOTION_ADMIN_PASSWORD+set} ]] && [[ $GOTION_ADMIN_PASSWORD != "$stored_password" ]]; then
-    die "secret/initial-admin already exists with a different password"
-  fi
-  ADMIN_EMAIL=$stored_email
-  ADMIN_PASSWORD=$stored_password
+  ADMIN_EMAIL=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_EMAIL}' | base64 -d)
+  ADMIN_PASSWORD=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d)
   echo "secret/initial-admin kept"
 else
   if [[ -n ${GOTION_ADMIN_PASSWORD+set} ]]; then
@@ -711,60 +904,122 @@ cleanup_new_admin_secret() {
 }
 
 sign_in_admin() {
-  curl_gotion -o "$TMP_DIR/signin.out" -w '%{http_code}' \
+  local code="" rc=0
+  code=$(curl_gotion -o "$TMP_DIR/signin.out" -w '%{http_code}' \
     -c "$TMP_DIR/cookies.txt" \
     -X POST -H 'Content-Type: application/json' \
     --data-binary @"$TMP_DIR/admin.json" \
-    "${ORIGIN}/v1/sessions" 2>/dev/null || true
+    "${ORIGIN}/v1/sessions" 2>/dev/null) || rc=$?
+  (( rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+  printf '%s' "$code"
 }
 
 register_admin() {
-  curl_gotion -o "$TMP_DIR/register.out" -w '%{http_code}' \
+  local code="" rc=0
+  code=$(curl_gotion -o "$TMP_DIR/register.out" -w '%{http_code}' \
     -X POST -H 'Content-Type: application/json' \
     --data-binary @"$TMP_DIR/admin.json" \
-    "${ORIGIN}/v1/users" 2>/dev/null || true
+    "${ORIGIN}/v1/users" 2>/dev/null) || rc=$?
+  (( rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+  printf '%s' "$code"
 }
 
 if (( CREATED_ADMIN_SECRET )); then
   register_code=$(register_admin)
+  check_deadline
   case "$register_code" in
     201)
       sign_in_code=$(sign_in_admin)
+      check_deadline
       [[ $sign_in_code == "204" ]] || die "initial administrator sign-in failed (HTTP $sign_in_code): $(cat "$TMP_DIR/signin.out")"
+      ;;
+    400)
+      cleanup_new_admin_secret
+      die "invalid initial administrator credentials (HTTP 400): $(cat "$TMP_DIR/register.out")"
       ;;
     409)
       sign_in_code=$(sign_in_admin)
-      if [[ $sign_in_code != "204" ]]; then
+      check_deadline
+      if [[ $sign_in_code == "401" ]]; then
         cleanup_new_admin_secret
-        die "administrator account '$ADMIN_EMAIL' already exists with different credentials (sign-in returned HTTP $sign_in_code)"
+        die "administrator account '$ADMIN_EMAIL' already exists with different credentials (sign-in returned HTTP 401)"
       fi
+      [[ $sign_in_code == "204" ]] || die "administrator account '$ADMIN_EMAIL' already exists and sign-in returned HTTP $sign_in_code (kept secret/initial-admin for retry)"
       ;;
     *)
-      cleanup_new_admin_secret
-      die "failed to create initial administrator account (HTTP $register_code): $(cat "$TMP_DIR/register.out")"
+      # Ambiguous transport or server error: Account may have committed the user, so keep secret/initial-admin and reconcile via sign-in
+      sign_in_code=$(sign_in_admin)
+      check_deadline
+      if [[ $sign_in_code != "204" ]]; then
+        die "registration returned an ambiguous result (HTTP ${register_code:-000}); kept secret/initial-admin so a rerun can reconcile"
+      fi
       ;;
   esac
 else
-  # Existing Secret: try sign-in first; if 401, a previous run may have failed before registration committed
+  # Existing Secret: try sign-in first; if 401, a previous run may have stopped before registration committed
   sign_in_code=$(sign_in_admin)
+  check_deadline
   if [[ $sign_in_code == "401" ]]; then
     register_code=$(register_admin)
-    [[ $register_code == "201" ]] || die "initial administrator credentials in secret/initial-admin do not sign in and registration returned HTTP $register_code: $(cat "$TMP_DIR/register.out")"
+    check_deadline
+    [[ $register_code == "201" ]] || die "initial administrator credentials in secret/initial-admin do not sign in and registration returned HTTP ${register_code:-000}: $(cat "$TMP_DIR/register.out")"
     sign_in_code=$(sign_in_admin)
+    check_deadline
   fi
-  [[ $sign_in_code == "204" ]] || die "initial administrator sign-in failed (HTTP $sign_in_code): $(cat "$TMP_DIR/signin.out")"
+  [[ $sign_in_code == "204" ]] || die "initial administrator sign-in failed (HTTP ${sign_in_code:-000}): $(cat "$TMP_DIR/signin.out")"
 fi
 
-# Always wait until the initial administrator has an Admin workspace in the directory
+# Always wait until the initial administrator has a workspace entry with role == "Admin" in the directory.
+# If the directory stays without an Admin workspace, distinguish delayed Membership propagation from a failed
+# first-workspace transaction in Account and recover once via POST /v1/workspaces.
+workspace_checked=0
+empty_polls=0
 while true; do
   check_deadline
+  dir_rc=0
   dir_code=$(curl_gotion -o "$TMP_DIR/directory.out" -w '%{http_code}' \
     -b "$TMP_DIR/cookies.txt" \
-    "${ORIGIN}/v1/directory" 2>/dev/null || true)
+    "${ORIGIN}/v1/directory" 2>/dev/null) || dir_rc=$?
+  (( dir_rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   check_deadline
-  if [[ $dir_code == "200" ]] && grep -q '"workspaceId"' "$TMP_DIR/directory.out" && grep -q '"Admin"' "$TMP_DIR/directory.out"; then
+  if [[ $dir_code == "200" ]] && directory_has_admin "$TMP_DIR/directory.out"; then
     break
   fi
+  if [[ $dir_code == "200" && $workspace_checked -eq 0 ]]; then
+    empty_polls=$((empty_polls + 1))
+    if (( empty_polls >= 2 )); then
+      existing_ws=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_WORKSPACE_ID}' 2>/dev/null | base64 -d || true)
+      check_deadline
+      if [[ -n $existing_ws ]]; then
+        workspace_checked=1
+      else
+        applied=$(kctl exec statefulset/account-db --namespace gotion -- \
+          sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v email="$1" -tAc "SELECT EXISTS (SELECT 1 FROM users u JOIN user_registered_applied a ON a.user_id = u.user_id WHERE lower(u.email) = lower(:'\''email'\''))"' _ "$ADMIN_EMAIL" 2>/dev/null | tr -d '[:space:]' || true)
+        check_deadline
+        if [[ $applied == "f" ]]; then
+          ws_rc=0
+          ws_code=$(curl_gotion -o "$TMP_DIR/workspace.out" -w '%{http_code}' \
+            -b "$TMP_DIR/cookies.txt" \
+            -X POST -H 'Content-Type: application/json' \
+            -d '{"name":"My workspace"}' \
+            "${ORIGIN}/v1/workspaces" 2>/dev/null) || ws_rc=$?
+          (( ws_rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+          check_deadline
+          [[ $ws_code == "201" ]] || die "failed to recover missing initial administrator workspace (HTTP ${ws_code:-000}): $(cat "$TMP_DIR/workspace.out")"
+          ws_id=$(sed -n 's/.*"workspaceId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP_DIR/workspace.out")
+          if [[ -n $ws_id ]]; then
+            ws_id_b64=$(printf '%s' "$ws_id" | base64 | tr -d '\n')
+            kctl patch secret initial-admin --namespace gotion --type=merge \
+              -p "{\"data\":{\"ADMIN_WORKSPACE_ID\":\"${ws_id_b64}\"}}" >/dev/null
+          fi
+          workspace_checked=1
+        elif [[ $applied == "t" ]]; then
+          workspace_checked=1
+        fi
+      fi
+    fi
+  fi
+  (( SECONDS < DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   sleep 1
 done
 

@@ -1,10 +1,13 @@
-# Traefik Ingress controller, installed as the default IngressClass of the cluster by install.sh.
-# Traefik itself runs in the traefik namespace so the gotion namespace holds only internal ClusterIP Services;
-# its namespaced Role and RoleBinding live in gotion so Traefik watches only that namespace.
+# Traefik HTTPS edge proxy in the traefik namespace (so the gotion namespace holds only internal ClusterIP Services).
+# Uses the file provider with a mounted TLS Secret in namespace traefik and zero Kubernetes API RBAC, so Traefik
+# cannot read application Secrets (such as Account's signing key or database credentials) in namespace gotion.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+namespace: traefik
 resources:
   - namespace.yaml
-  - rbac.yaml
-  - ingress-class.yaml
   - traefik.yaml
+configMapGenerator:
+  - name: traefik-dynamic
+    files:
+      - dynamic.yaml

@@ -1,9 +1,16 @@
-# Traefik listens on unprivileged port 8443 for HTTPS, watches only the gotion namespace and is exposed through NodePort 30443, which the kind cluster maps to the host HTTPS port.
+# Traefik listens on unprivileged port 8443 for HTTPS and is exposed through NodePort 30443, which the kind cluster
+# maps to the host HTTPS port. No Kubernetes API token is mounted and no RBAC permissions are granted; TLS material
+# arrives only from secret/tls mounted in namespace traefik.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: traefik
+automountServiceAccountToken: false
+---
 apiVersion: v1
 kind: Service
 metadata:
   name: traefik
-  namespace: traefik
 spec:
   type: NodePort
   selector:
@@ -18,7 +25,6 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: traefik
-  namespace: traefik
 spec:
   selector:
     matchLabels:
@@ -29,6 +35,7 @@ spec:
         app.kubernetes.io/name: traefik
     spec:
       serviceAccountName: traefik
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -37,11 +44,10 @@ spec:
         - name: traefik
           image: traefik:v3.8.1
           args:
-            - --providers.kubernetesingress=true
-            - --providers.kubernetesingress.namespaces=gotion
+            - --global.checkNewVersion=false
+            - --providers.file.filename=/etc/traefik/dynamic/dynamic.yaml
+            - --providers.file.watch=true
             - --entrypoints.websecure.address=:8443
-            - --entrypoints.websecure.asDefault=true
-            - --entrypoints.websecure.http.tls=true
             - --entrypoints.traefik.address=:8080
             - --ping=true
             - --ping.entrypoint=traefik
@@ -63,3 +69,17 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
+          volumeMounts:
+            - name: dynamic
+              mountPath: /etc/traefik/dynamic
+              readOnly: true
+            - name: tls
+              mountPath: /etc/traefik/tls
+              readOnly: true
+      volumes:
+        - name: dynamic
+          configMap:
+            name: traefik-dynamic
+        - name: tls
+          secret:
+            secretName: tls
