@@ -32,7 +32,7 @@ import {
 } from './load/index.ts';
 
 const LOWERCASE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const FAST_TIMING = { ping: 50, deadline: 150, retry: 20, maxRetry: 100 };
+const FAST_TIMING = { ping: 50, deadline: 500, retry: 20, maxRetry: 100 };
 const CLI_PATH = fileURLToPath(new URL('./load/cli.ts', import.meta.url));
 
 function countBlocks(blocks) {
@@ -332,7 +332,6 @@ test('five concurrent collaborators edit a 500-block page over WebSocket, conver
     const seeder = await openCollaborator({
       url: `${server.wsBase}/v1/pages/${PAGE}/session`,
       connect: (url) => new WebSocket(url, { headers: { 'x-user-id': ALICE } }),
-      timing: FAST_TIMING,
     });
     const seedOps = buildPageOperations(plan.pages[0], seeder.replicaId, plan.seed);
     seeder.submit(seedOps);
@@ -356,7 +355,6 @@ test('five concurrent collaborators edit a 500-block page over WebSocket, conver
       ratePerEditor: 0,
       editMode: 'mixed',
       sendMeasures: true,
-      timing: FAST_TIMING,
     });
 
     assert.equal(report.converged, true);

@@ -697,6 +697,11 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
       }
     }
 
+    // Ensure every collaborator is joined and caught up before snapshotting baseline offsets and starting measurement.
+    for (const tracker of pageTrackers) {
+      await Promise.all(tracker.editors.map((entry) => entry.collaborator.waitForJoined(joinTimeoutMs, options.signal)));
+    }
+
     // Snapshot baseline offsets after setup so onReady edits never enter workload totals or latency samples.
     for (const tracker of pageTrackers) {
       for (const entry of tracker.editors) {
