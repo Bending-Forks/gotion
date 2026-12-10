@@ -1,0 +1,62 @@
+# Traefik listens on unprivileged port 8443 for HTTPS and is exposed through NodePort 30443, which the kind cluster maps to the host HTTPS port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: traefik
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: traefik
+  ports:
+    - name: websecure
+      port: 443
+      targetPort: websecure
+      nodePort: 30443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traefik
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: traefik
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: traefik
+    spec:
+      serviceAccountName: traefik
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+      containers:
+        - name: traefik
+          image: traefik:v3.8.1
+          args:
+            - --providers.kubernetesingress=true
+            - --entrypoints.websecure.address=:8443
+            - --entrypoints.websecure.asDefault=true
+            - --entrypoints.websecure.http.tls=true
+            - --entrypoints.traefik.address=:8080
+            - --ping=true
+            - --ping.entrypoint=traefik
+          ports:
+            - name: websecure
+              containerPort: 8443
+            - name: traefik
+              containerPort: 8080
+          livenessProbe:
+            httpGet: { path: /ping, port: traefik }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /ping, port: traefik }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

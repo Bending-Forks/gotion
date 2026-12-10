@@ -1,0 +1,9 @@
+# Traefik Ingress controller, installed as the default IngressClass of the cluster by install.sh. Kept in its own namespace so the gotion namespace holds only internal ClusterIP Services.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: traefik
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - ingress-class.yaml
+  - traefik.yaml
