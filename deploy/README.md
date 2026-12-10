@@ -40,10 +40,10 @@ If `kind` or `kubectl` is not on `PATH`, the script downloads a pinned release i
 The command creates the single-node `kind` cluster `gotion` (or validates and reuses an existing `kind` cluster that already maps `containerPort: 30443`, probing its actual published host address), runs `deploy/kubernetes/secrets.sh` to create namespace `gotion`, the database passwords, the Ed25519 sign-in key pair and the self-signed Ingress certificate, copies only the TLS certificate and key into namespace `traefik`, installs [Traefik](https://traefik.io/) from `deploy/kubernetes/traefik/` with the file provider, zero Kubernetes API RBAC (so Traefik cannot read Account's `token` Secret or any other Secret in `gotion`), and a pod-template TLS checksum annotation so replacing `secret/tls` rolls Traefik out cleanly, applies `deploy/kubernetes/` with one tag for all seven Gotion images, waits within 600 s until Kafka topics, every StatefulSet and Deployment (after automatic schema migrations) and HTTPS through Traefik answer, and persists and verifies the initial administrator account (`admin@gotion.local` by default, with a random password saved in `secret/initial-admin` before registration, verified with HTTPS sign-in and a workspace entry with role `Admin` on every run). Re-running the command on a `kind` cluster created by `install.sh` keeps the cluster, its volumes, its Secrets, its installed host and port (recovering the host from the Ingress or retained TLS certificate), and the initial administrator account; incompatible clusters without the `30443` port mapping, mismatched retained TLS certificates, and conflicting `--host`, `--port` or initial administrator overrides are rejected before any cluster change is applied.
 
 ```sh
-# Install or update to a single GHCR commit tag (once the GHCR packages are public)
+# Install or update to a single GHCR commit tag
 deploy/kubernetes/install.sh --tag <commit>
 
-# Pull private GHCR packages with a registry token (creates imagePullSecret ghcr)
+# Pull with an explicit GHCR token (creates imagePullSecret ghcr, e.g. for private forks or higher rate limits)
 GHCR_TOKEN='<token>' deploy/kubernetes/install.sh --tag <commit>
 
 # Install from pre-built local Docker images (loaded with kind load docker-image before apply)
@@ -90,7 +90,7 @@ The Ingress is the only way in: over HTTPS, it leads `/v1` to the gateway and ev
 
 It answers at `https://localhost`, with a certificate that no browser trusts until you add it: `kubectl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt` saves it, a certificate for `localhost` only and no authority, for the certificates of the system or the browser, or for `curl --cacert gotion.crt`. To serve the instance at another host on an existing cluster, put its origin in `PUBLIC_ORIGIN`, in the ConfigMap of the gateway in `kustomization.yaml`, its name in the two `localhost` of `ingress.yaml`, and its certificate in `tls`: delete the Secret, then `kubectl create secret tls tls --namespace gotion --cert <file> --key <file>`.
 
-The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, pass `--tag <commit>` to `install.sh` or change every `newTag` in `kustomization.yaml`. A cluster pulls them without credentials only once the seven packages on GHCR are public, which an admin of the organization sets in the settings of each package. While they are private, pass `GHCR_TOKEN` (with `read:packages`), use `deploy/kubernetes/install.sh --build`, or build each image under `ghcr.io/bending-forks/gotion/<name>:<tag>` and pass `--local --tag <tag>`.
+The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, pass `--tag <commit>` to `install.sh` or change every `newTag` in `kustomization.yaml`. The seven packages on GHCR are public, so a cluster pulls them without credentials; to authenticate anyway (for example against a private fork), pass `GHCR_TOKEN` (with `read:packages`), and for unpublished local commits use `deploy/kubernetes/install.sh --build` or build each image under `ghcr.io/bending-forks/gotion/<name>:<tag>` and pass `--local --tag <tag>`.
 
 ## Load generator and reference dataset
 
