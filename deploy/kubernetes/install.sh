@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Installs Gotion onto a single-node kind cluster with Traefik, generates the database, token and TLS Secrets,
 # applies the Kubernetes manifests, waits until Gotion answers over HTTPS and creates the initial administrator account.
-# Requires only Docker (plus curl and openssl); downloads pinned kind and kubectl binaries when missing from PATH.
+# Requires only Docker; falls back to pinned helper containers for curl and openssl when missing from PATH,
+# and downloads pinned kind and kubectl binaries with SHA-256 verification.
 set -euo pipefail
 
 KIND_VERSION="v0.33.0"
 KUBECTL_VERSION="v1.37.4"
+CURL_IMAGE="curlimages/curl:8.17.0"
+OPENSSL_IMAGE="alpine/openssl:3.5.4"
 TRAEFIK_NODE_PORT="30443"
 
 K8S_DIR=$(cd "$(dirname "$0")" && pwd)
@@ -14,11 +17,19 @@ BIN_DIR="${GOTION_BIN_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/gotion/bin}"
 
 CLUSTER="gotion"
 HOST="localhost"
+HOST_EXPLICIT=0
 PORT="443"
+PORT_EXPLICIT=0
 TAG=""
+TAG_EXPLICIT=0
 LOCAL_IMAGES=0
 BUILD_IMAGES=0
-ADMIN_EMAIL="${GOTION_ADMIN_EMAIL:-admin@gotion.local}"
+ADMIN_EMAIL="admin@gotion.local"
+ADMIN_EMAIL_EXPLICIT=0
+if [[ -n ${GOTION_ADMIN_EMAIL+set} ]]; then
+  ADMIN_EMAIL=$GOTION_ADMIN_EMAIL
+  ADMIN_EMAIL_EXPLICIT=1
+fi
 TIMEOUT="600"
 
 usage() {
@@ -30,11 +41,11 @@ database, token and TLS Secrets, applies the manifests and creates the initial
 administrator account.
 
 Options:
-  --tag <tag>           Image tag for all seven Gotion images (default: tag in kustomization.yaml, or 'local' with --build)
+  --tag <tag>           Image tag for all seven Gotion images (default: tag in kustomization.yaml, or content-hashed local-<hash> with --build)
   --local               Load pre-built local Docker images into kind instead of pulling from GHCR
   --build               Build the seven Gotion images locally from this repository and load them into kind
   --cluster <name>      kind cluster name (default: gotion)
-  --host <hostname>     Hostname served by the Ingress and TLS certificate (default: localhost)
+  --host <hostname>     DNS hostname served by the Ingress and TLS certificate (default: localhost)
   --port <port>         Host HTTPS port mapped to the Ingress (default: 443)
   --admin-email <email> Initial administrator email address (default: admin@gotion.local)
   --timeout <seconds>   Maximum seconds to wait for Gotion to become reachable (default: 600)
@@ -44,6 +55,8 @@ Environment variables:
   GOTION_ADMIN_EMAIL    Same as --admin-email
   GOTION_ADMIN_PASSWORD Initial administrator password (8 to 128 characters; random if unset)
   GOTION_BIN_DIR        Directory for downloaded kind/kubectl binaries (default: ${XDG_CACHE_HOME:-$HOME/.cache}/gotion/bin)
+  GHCR_TOKEN            Optional GHCR token for pulling private packages (creates imagePullSecret ghcr)
+  GHCR_USERNAME         Username paired with GHCR_TOKEN (default: token)
 EOF
 }
 
@@ -61,11 +74,13 @@ while [[ $# -gt 0 ]]; do
     --tag)
       need_arg "$@"
       TAG=$2
+      TAG_EXPLICIT=1
       shift 2
       ;;
     --tag=*)
       TAG=${1#*=}
       [[ -n $TAG ]] || die "missing value for --tag"
+      TAG_EXPLICIT=1
       shift
       ;;
     --local)
@@ -90,31 +105,37 @@ while [[ $# -gt 0 ]]; do
     --host)
       need_arg "$@"
       HOST=$2
+      HOST_EXPLICIT=1
       shift 2
       ;;
     --host=*)
       HOST=${1#*=}
       [[ -n $HOST ]] || die "missing value for --host"
+      HOST_EXPLICIT=1
       shift
       ;;
     --port)
       need_arg "$@"
       PORT=$2
+      PORT_EXPLICIT=1
       shift 2
       ;;
     --port=*)
       PORT=${1#*=}
       [[ -n $PORT ]] || die "missing value for --port"
+      PORT_EXPLICIT=1
       shift
       ;;
     --admin-email)
       need_arg "$@"
       ADMIN_EMAIL=$2
+      ADMIN_EMAIL_EXPLICIT=1
       shift 2
       ;;
     --admin-email=*)
       ADMIN_EMAIL=${1#*=}
       [[ -n $ADMIN_EMAIL ]] || die "missing value for --admin-email"
+      ADMIN_EMAIL_EXPLICIT=1
       shift
       ;;
     --timeout)
@@ -137,9 +158,22 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Validate inputs before touching Docker or Kubernetes
+validate_hostname() {
+  local h=$1 label
+  [[ ${#h} -ge 1 && ${#h} -le 253 ]] || return 1
+  [[ $h =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$ ]] || return 1
+  # Reject IPv4 and numeric literals, which Kubernetes Ingress rules reject
+  [[ ! $h =~ ^[0-9.]+$ ]] || return 1
+  local IFS=.
+  for label in $h; do
+    (( ${#label} >= 1 && ${#label} <= 63 )) || return 1
+  done
+}
+
+# Normalize and validate inputs before touching Docker or Kubernetes
+HOST=${HOST,,}
 [[ $CLUSTER =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] || die "invalid cluster name: $CLUSTER"
-[[ ${#HOST} -le 253 && $HOST =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$ ]] || die "invalid hostname: $HOST"
+validate_hostname "$HOST" || die "invalid DNS hostname: $HOST"
 if ! [[ $PORT =~ ^[0-9]+$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
   die "invalid port: $PORT"
 fi
@@ -155,26 +189,30 @@ if [[ -n ${GOTION_ADMIN_PASSWORD+set} ]]; then
   [[ ! $GOTION_ADMIN_PASSWORD =~ [[:cntrl:]] ]] || die "GOTION_ADMIN_PASSWORD must not contain control characters"
 fi
 
+USE_GHCR_AUTH=0
+GHCR_USERNAME="${GHCR_USERNAME:-token}"
+if (( ! LOCAL_IMAGES )) && [[ -n ${GHCR_TOKEN:-} ]]; then
+  [[ ! $GHCR_TOKEN =~ [[:cntrl:]] ]] || die "GHCR_TOKEN must not contain control characters"
+  [[ -n $GHCR_USERNAME && ! $GHCR_USERNAME =~ [:[:cntrl:]] ]] || die "invalid GHCR_USERNAME"
+  USE_GHCR_AUTH=1
+fi
+
 # Read the list of Gotion images and the single pinned tag from kustomization.yaml
 mapfile -t IMAGES < <(sed -n 's/^ *- name: \(ghcr\.io\/bending-forks\/gotion\/[^[:space:]]*\)$/\1/p' "$K8S_DIR/kustomization.yaml")
 (( ${#IMAGES[@]} > 0 )) || die "no Gotion images found in $K8S_DIR/kustomization.yaml"
 
-if [[ -z $TAG ]]; then
-  if (( BUILD_IMAGES )); then
-    TAG="local"
-  else
-    mapfile -t kustomize_tags < <(sed -n 's/^ *newTag: //p' "$K8S_DIR/kustomization.yaml" | sort -u)
-    (( ${#kustomize_tags[@]} == 1 )) || die "expected a single newTag in $K8S_DIR/kustomization.yaml"
-    TAG=${kustomize_tags[0]}
-  fi
+if (( ! TAG_EXPLICIT && ! BUILD_IMAGES )); then
+  mapfile -t kustomize_tags < <(sed -n 's/^ *newTag: //p' "$K8S_DIR/kustomization.yaml" | sort -u)
+  (( ${#kustomize_tags[@]} == 1 )) || die "expected a single newTag in $K8S_DIR/kustomization.yaml"
+  TAG=${kustomize_tags[0]}
 fi
-[[ $TAG =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] || die "invalid image tag: $TAG"
+if (( TAG_EXPLICIT || ! BUILD_IMAGES )); then
+  [[ $TAG =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] || die "invalid image tag: $TAG"
+fi
 
-# Prerequisites: container runtime plus curl and openssl
+# Only the container runtime is required on the host
 command -v docker >/dev/null 2>&1 || die "docker is required"
 docker info >/dev/null 2>&1 || die "docker daemon is not reachable"
-command -v curl >/dev/null 2>&1 || die "curl is required"
-command -v openssl >/dev/null 2>&1 || die "openssl is required"
 
 START_SECONDS=$SECONDS
 DEADLINE=$((START_SECONDS + TIMEOUT))
@@ -187,6 +225,61 @@ remaining_seconds() {
   local rem=$((DEADLINE - SECONDS))
   (( rem > 0 )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   printf '%d\n' "$rem"
+}
+
+check_deadline() {
+  (( SECONDS <= DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+}
+
+run_with_budget() {
+  local rem rc
+  rem=$(remaining_seconds)
+  if command -v timeout >/dev/null 2>&1; then
+    set +e
+    timeout "$rem" "$@"
+    rc=$?
+    set -e
+    if (( rc == 124 )); then
+      die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+    fi
+    (( rc == 0 )) || return "$rc"
+  else
+    "$@"
+  fi
+  check_deadline
+}
+
+run_curl() {
+  if command -v curl >/dev/null 2>&1; then
+    curl "$@"
+  else
+    docker run --rm --network host -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$CURL_IMAGE" "$@"
+  fi
+}
+
+sha256_file() {
+  local file=$1
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$file" | awk '{print $NF}'
+  else
+    docker run --rm -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$OPENSSL_IMAGE" dgst -sha256 "$file" | awk '{print $NF}'
+  fi
+}
+
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 | awk '{print $NF}'
+  else
+    docker run --rm -i "$OPENSSL_IMAGE" dgst -sha256 | awk '{print $NF}'
+  fi
 }
 
 detect_platform() {
@@ -206,24 +299,20 @@ detect_platform() {
 
 verify_sha256() {
   local file=$1 expected=$2 actual
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual=$(sha256sum "$file" | awk '{print $1}')
-  elif command -v shasum >/dev/null 2>&1; then
-    actual=$(shasum -a 256 "$file" | awk '{print $1}')
-  else
-    die "sha256sum or shasum is required to verify downloaded binaries"
-  fi
+  actual=$(sha256_file "$file")
   [[ $actual == "$expected" ]] || die "checksum mismatch for $file: expected $expected, got $actual"
 }
 
 download_binary() {
-  local name=$1 url=$2 expected_sha=$3
+  local name=$1 url=$2 expected_sha=$3 rem
+  rem=$(remaining_seconds)
   mkdir -p "$BIN_DIR"
   echo "Downloading $name..."
-  curl -fsSL "$url" -o "$TMP_DIR/$name.dl"
+  run_curl -fsSL --max-time "$rem" "$url" -o "$TMP_DIR/$name.dl"
   verify_sha256 "$TMP_DIR/$name.dl" "$expected_sha"
   chmod 0755 "$TMP_DIR/$name.dl"
   mv "$TMP_DIR/$name.dl" "$BIN_DIR/$name"
+  check_deadline
 }
 
 ensure_kind() {
@@ -254,27 +343,62 @@ ensure_kubectl() {
   download_binary kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/${os}/${arch}/kubectl" "$sha"
 }
 
+CALLER_HAS_KIND=0
+CALLER_HAS_KUBECTL=0
+command -v kind >/dev/null 2>&1 && CALLER_HAS_KIND=1
+command -v kubectl >/dev/null 2>&1 && CALLER_HAS_KUBECTL=1
+
 # System PATH takes precedence; cached downloads are found on repeat runs
 export PATH="$PATH:$BIN_DIR"
 ensure_kind
 ensure_kubectl
 
-# Build local images if requested, then verify local images exist before creating/modifying the cluster
+if (( CALLER_HAS_KIND )); then
+  KIND_DISPLAY="kind"
+else
+  KIND_DISPLAY="$BIN_DIR/kind"
+fi
+if (( CALLER_HAS_KUBECTL )); then
+  KUBECTL_DISPLAY="kubectl"
+else
+  KUBECTL_DISPLAY="$BIN_DIR/kubectl"
+fi
+
+# Build local images if requested; without --tag, derive one immutable content-addressed tag from the built image IDs
 if (( BUILD_IMAGES )); then
+  build_tag=$TAG
+  if (( ! TAG_EXPLICIT )); then
+    build_tag="gotion-build-tmp"
+  fi
+  built_ids=()
   for img in "${IMAGES[@]}"; do
     name=${img##*/}
-    ref="${img}:${TAG}"
-    echo "Building $ref..."
+    ref="${img}:${build_tag}"
+    echo "Building ${img}..."
     if [[ -f "$REPO_ROOT/services/$name/Dockerfile" ]]; then
-      docker build -f "$REPO_ROOT/services/$name/Dockerfile" -t "$ref" "$REPO_ROOT"
+      run_with_budget docker build -f "$REPO_ROOT/services/$name/Dockerfile" -t "$ref" "$REPO_ROOT"
     elif [[ -f "$REPO_ROOT/client/$name/Dockerfile" ]]; then
-      docker build -f "$REPO_ROOT/client/$name/Dockerfile" -t "$ref" "$REPO_ROOT"
+      run_with_budget docker build -f "$REPO_ROOT/client/$name/Dockerfile" -t "$ref" "$REPO_ROOT"
     elif [[ -f "$REPO_ROOT/services/$name/go.mod" ]]; then
-      docker build -f "$REPO_ROOT/services/go.Dockerfile" --build-arg "SERVICE=$name" -t "$ref" "$REPO_ROOT"
+      run_with_budget docker build -f "$REPO_ROOT/services/go.Dockerfile" --build-arg "SERVICE=$name" -t "$ref" "$REPO_ROOT"
     else
       die "cannot find Dockerfile for $img"
     fi
+    if (( ! TAG_EXPLICIT )); then
+      img_id=$(docker image inspect --format '{{.Id}}' "$ref")
+      [[ -n $img_id ]] || die "failed to read image ID for $ref"
+      built_ids+=("${img}=${img_id}")
+    fi
   done
+  if (( ! TAG_EXPLICIT )); then
+    digest=$(printf '%s\n' "${built_ids[@]}" | LC_ALL=C sort | sha256_stdin)
+    [[ ${#digest} -ge 12 ]] || die "failed to compute content tag for built images"
+    TAG="local-${digest:0:12}"
+    for img in "${IMAGES[@]}"; do
+      docker tag "${img}:${build_tag}" "${img}:${TAG}"
+      docker rmi "${img}:${build_tag}" >/dev/null 2>&1 || true
+    done
+  fi
 fi
 
 IMAGE_REFS=()
@@ -286,6 +410,17 @@ if (( LOCAL_IMAGES )); then
   for ref in "${IMAGE_REFS[@]}"; do
     docker image inspect "$ref" >/dev/null 2>&1 || die "local image not found: $ref"
   done
+elif (( ! USE_GHCR_AUTH )); then
+  # Fail fast when pulling from GHCR anonymously if the packages are still private
+  first_repo=${IMAGES[0]#ghcr.io/}
+  ghcr_rem=$(remaining_seconds)
+  ghcr_max=$(( ghcr_rem < 15 ? ghcr_rem : 15 ))
+  ghcr_code=$(run_curl --silent --show-error --connect-timeout 5 --max-time "$ghcr_max" \
+    -o "$TMP_DIR/ghcr-token.json" -w '%{http_code}' \
+    "https://ghcr.io/token?service=ghcr.io&scope=repository:${first_repo}:pull" 2>/dev/null || true)
+  if [[ $ghcr_code == "401" || $ghcr_code == "403" ]]; then
+    die "GHCR package ${IMAGES[0]} requires authentication (packages are private); set GHCR_TOKEN, make the packages public on GHCR, or use --build / --local"
+  fi
 fi
 
 CONTEXT="kind-${CLUSTER}"
@@ -293,24 +428,37 @@ kctl() {
   kubectl --context "$CONTEXT" "$@"
 }
 
-if [[ $PORT == 443 ]]; then
-  ORIGIN="https://${HOST}"
-else
-  ORIGIN="https://${HOST}:${PORT}"
-fi
-
-if [[ $HOST == "localhost" ]]; then
-  LISTEN_ADDRESS="127.0.0.1"
-else
-  LISTEN_ADDRESS="0.0.0.0"
-fi
-
-# Create the single-node kind cluster, or keep it if it already exists
+# Create the single-node kind cluster, or keep an existing cluster while preserving its host and port
 existing_clusters=$(kind get clusters 2>/dev/null || true)
 if grep -Fxq "$CLUSTER" <<<"$existing_clusters"; then
   echo "kind cluster '$CLUSTER' already exists, keeping it"
   kind export kubeconfig --name "$CLUSTER" >/dev/null
+
+  port_mapping=$(docker port "${CLUSTER}-control-plane" "${TRAEFIK_NODE_PORT}/tcp" 2>/dev/null | head -n 1 || true)
+  if [[ -n $port_mapping && $port_mapping == *:* ]]; then
+    existing_port=${port_mapping##*:}
+    if [[ $existing_port =~ ^[0-9]+$ ]]; then
+      if (( PORT_EXPLICIT )) && [[ $PORT != "$existing_port" ]]; then
+        die "cluster '$CLUSTER' maps host port $existing_port; cannot change to $PORT without recreating the cluster"
+      fi
+      PORT=$existing_port
+    fi
+  fi
+
+  existing_host=$(kctl get ingress gotion --namespace gotion -o jsonpath='{.spec.rules[0].host}' 2>/dev/null || true)
+  if [[ -n $existing_host ]]; then
+    existing_host=${existing_host,,}
+    if (( HOST_EXPLICIT )) && [[ $HOST != "$existing_host" ]]; then
+      die "cluster '$CLUSTER' is configured for host '$existing_host'; cannot change to '$HOST' while keeping the existing TLS Secret"
+    fi
+    HOST=$existing_host
+  fi
 else
+  if [[ $HOST == "localhost" ]]; then
+    LISTEN_ADDRESS="127.0.0.1"
+  else
+    LISTEN_ADDRESS="0.0.0.0"
+  fi
   cat > "$TMP_DIR/kind-config.yaml" <<EOF
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -322,21 +470,49 @@ nodes:
         listenAddress: "${LISTEN_ADDRESS}"
         protocol: TCP
 EOF
-  kind create cluster --name "$CLUSTER" --config "$TMP_DIR/kind-config.yaml"
+  run_with_budget kind create cluster --name "$CLUSTER" --config "$TMP_DIR/kind-config.yaml"
+fi
+
+if [[ $PORT == 443 ]]; then
+  ORIGIN="https://${HOST}"
+else
+  ORIGIN="https://${HOST}:${PORT}"
 fi
 
 # Load local images into the cluster before applying manifests
 if (( LOCAL_IMAGES )); then
   echo "Loading local images into kind cluster '$CLUSTER'..."
-  kind load docker-image --name "$CLUSTER" "${IMAGE_REFS[@]}"
+  run_with_budget kind load docker-image --name "$CLUSTER" "${IMAGE_REFS[@]}"
 fi
 
-# Install Traefik as the cluster's default Ingress controller
+json_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '%s' "$s"
+}
+
+# Generate namespace gotion plus database, token (Ed25519) and Ingress TLS Secrets (existing Secrets are kept)
+KUBECTL_CONTEXT="$CONTEXT" TLS_HOST="$HOST" run_with_budget "$K8S_DIR/secrets.sh"
+
+# Create or update the GHCR pull Secret when GHCR_TOKEN is provided
+if (( USE_GHCR_AUTH )); then
+  auth_b64=$(printf '%s:%s' "$GHCR_USERNAME" "$GHCR_TOKEN" | base64 | tr -d '\n')
+  (
+    umask 077
+    printf '{"auths":{"ghcr.io":{"username":"%s","password":"%s","auth":"%s"}}}' \
+      "$(json_escape "$GHCR_USERNAME")" "$(json_escape "$GHCR_TOKEN")" "$auth_b64" > "$TMP_DIR/dockerconfig.json"
+    kctl create secret generic ghcr --namespace gotion \
+      --type=kubernetes.io/dockerconfigjson \
+      --from-file=.dockerconfigjson="$TMP_DIR/dockerconfig.json" \
+      --dry-run=client -o yaml > "$TMP_DIR/ghcr-secret.yaml"
+  )
+  kctl apply -f "$TMP_DIR/ghcr-secret.yaml"
+fi
+
+# Install Traefik as the cluster's default Ingress controller (watching only namespace gotion)
 kctl apply -k "$K8S_DIR/traefik"
 kctl rollout status deployment/traefik --namespace traefik --timeout="$(remaining_seconds)s"
-
-# Generate database, token (Ed25519) and Ingress TLS Secrets (existing Secrets are kept)
-KUBECTL_CONTEXT="$CONTEXT" TLS_HOST="$HOST" "$K8S_DIR/secrets.sh"
 
 # Build a temporary Kustomize overlay so the checked-in manifests stay untouched
 mkdir -p "$TMP_DIR/overlay"
@@ -365,7 +541,7 @@ EOF
     printf '  - name: %s\n    newTag: "%s"\n' "$img" "$TAG"
   done
 
-  if [[ $HOST != "localhost" || $LOCAL_IMAGES -eq 1 ]]; then
+  if [[ $HOST != "localhost" || $LOCAL_IMAGES -eq 1 || $USE_GHCR_AUTH -eq 1 ]]; then
     echo "patches:"
     if [[ $HOST != "localhost" ]]; then
       cat <<EOF
@@ -381,7 +557,7 @@ EOF
         value: "${HOST}"
 EOF
     fi
-    if (( LOCAL_IMAGES )); then
+    if (( LOCAL_IMAGES || USE_GHCR_AUTH )); then
       deployment_names=()
       statefulset_names=()
       for img in "${IMAGES[@]}"; do
@@ -399,10 +575,21 @@ EOF
       kind: Deployment
       name: ^(${deployment_pattern})$
     patch: |-
+EOF
+        if (( LOCAL_IMAGES )); then
+          cat <<'EOF'
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: Never
 EOF
+        fi
+        if (( USE_GHCR_AUTH )); then
+          cat <<'EOF'
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value: [{ name: ghcr }]
+EOF
+        fi
       fi
       if (( ${#statefulset_names[@]} > 0 )); then
         statefulset_pattern=$(IFS='|'; echo "${statefulset_names[*]}")
@@ -411,10 +598,21 @@ EOF
       kind: StatefulSet
       name: ^(${statefulset_pattern})$
     patch: |-
+EOF
+        if (( LOCAL_IMAGES )); then
+          cat <<'EOF'
       - op: add
         path: /spec/template/spec/containers/0/imagePullPolicy
         value: Never
 EOF
+        fi
+        if (( USE_GHCR_AUTH )); then
+          cat <<'EOF'
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value: [{ name: ghcr }]
+EOF
+        fi
       fi
     fi
   fi
@@ -427,50 +625,62 @@ kctl apply -k "$TMP_DIR/overlay"
 # Wait for Kafka topics and every StatefulSet and Deployment to finish rolling out
 kctl wait --namespace gotion --for=condition=Complete job/kafka-topics --timeout="$(remaining_seconds)s"
 
+statefulsets=$(kctl get statefulset --namespace gotion -o name)
+[[ -n $statefulsets ]] || die "no StatefulSets found in namespace gotion"
 while IFS= read -r resource; do
   [[ -n $resource ]] || continue
   kctl rollout status "$resource" --namespace gotion --timeout="$(remaining_seconds)s"
-done < <(kctl get statefulset --namespace gotion -o name)
+done <<<"$statefulsets"
 
+deployments=$(kctl get deployment --namespace gotion -o name)
+[[ -n $deployments ]] || die "no Deployments found in namespace gotion"
 while IFS= read -r resource; do
   [[ -n $resource ]] || continue
   kctl rollout status "$resource" --namespace gotion --timeout="$(remaining_seconds)s"
-done < <(kctl get deployment --namespace gotion -o name)
+done <<<"$deployments"
 
 # Extract the Ingress certificate and wait until Gotion answers over HTTPS through Traefik
 kctl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$TMP_DIR/gotion.crt"
 
 curl_gotion() {
-  curl --silent --show-error --cacert "$TMP_DIR/gotion.crt" \
+  local rem req_max conn_max
+  rem=$(remaining_seconds)
+  req_max=$(( rem < 15 ? rem : 15 ))
+  conn_max=$(( req_max < 5 ? req_max : 5 ))
+  run_curl --silent --show-error --cacert "$TMP_DIR/gotion.crt" \
     --resolve "${HOST}:${PORT}:127.0.0.1" \
-    --connect-timeout 5 --max-time 15 "$@"
+    --connect-timeout "$conn_max" --max-time "$req_max" "$@"
 }
 
 echo "Waiting for Gotion to answer at ${ORIGIN}..."
 while true; do
+  check_deadline
   web_ok=0
   if curl_gotion --fail -o "$TMP_DIR/index.html" "${ORIGIN}/" 2>/dev/null && grep -q '<div id="root">' "$TMP_DIR/index.html"; then
     web_ok=1
   fi
   api_code=$(curl_gotion -o /dev/null -w '%{http_code}' "${ORIGIN}/v1/directory" 2>/dev/null || true)
+  check_deadline
   if (( web_ok )) && [[ $api_code == "401" ]]; then
     break
   fi
-  (( SECONDS < DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for ${ORIGIN} to become reachable"
   sleep 2
 done
 
-json_escape() {
-  local s=$1
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  printf '%s' "$s"
-}
-
-# Create the initial administrator account (or keep the existing Secret)
-ADMIN_SECRET_EXISTS=1
+# Save or reuse bootstrap credentials BEFORE registration, then verify sign-in and Admin workspace on every run
+CREATED_ADMIN_SECRET=0
 if kctl get secret initial-admin --namespace gotion >/dev/null 2>&1; then
-  ADMIN_EMAIL=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_EMAIL}' | base64 -d)
+  stored_email=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_EMAIL}' | base64 -d)
+  stored_password=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d)
+  [[ -n $stored_email && -n $stored_password ]] || die "existing secret/initial-admin is incomplete"
+  if (( ADMIN_EMAIL_EXPLICIT )) && [[ $ADMIN_EMAIL != "$stored_email" ]]; then
+    die "secret/initial-admin already exists for '$stored_email'; cannot change to '$ADMIN_EMAIL'"
+  fi
+  if [[ -n ${GOTION_ADMIN_PASSWORD+set} ]] && [[ $GOTION_ADMIN_PASSWORD != "$stored_password" ]]; then
+    die "secret/initial-admin already exists with a different password"
+  fi
+  ADMIN_EMAIL=$stored_email
+  ADMIN_PASSWORD=$stored_password
   echo "secret/initial-admin kept"
 else
   if [[ -n ${GOTION_ADMIN_PASSWORD+set} ]]; then
@@ -478,57 +688,87 @@ else
   else
     ADMIN_PASSWORD=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
   fi
-
   (
     umask 077
-    printf '{"email":"%s","password":"%s"}' "$(json_escape "$ADMIN_EMAIL")" "$(json_escape "$ADMIN_PASSWORD")" > "$TMP_DIR/admin.json"
+    printf '%s' "$ADMIN_EMAIL" > "$TMP_DIR/admin-email"
+    printf '%s' "$ADMIN_PASSWORD" > "$TMP_DIR/admin-password"
   )
+  kctl create secret generic initial-admin --namespace gotion \
+    --from-file=ADMIN_EMAIL="$TMP_DIR/admin-email" \
+    --from-file=ADMIN_PASSWORD="$TMP_DIR/admin-password"
+  CREATED_ADMIN_SECRET=1
+fi
 
-  register_code=$(curl_gotion -o "$TMP_DIR/register.out" -w '%{http_code}' \
+(
+  umask 077
+  printf '{"email":"%s","password":"%s"}' "$(json_escape "$ADMIN_EMAIL")" "$(json_escape "$ADMIN_PASSWORD")" > "$TMP_DIR/admin.json"
+)
+
+cleanup_new_admin_secret() {
+  if (( CREATED_ADMIN_SECRET )); then
+    kctl delete secret initial-admin --namespace gotion --ignore-not-found >/dev/null 2>&1 || true
+  fi
+}
+
+sign_in_admin() {
+  curl_gotion -o "$TMP_DIR/signin.out" -w '%{http_code}' \
+    -c "$TMP_DIR/cookies.txt" \
     -X POST -H 'Content-Type: application/json' \
     --data-binary @"$TMP_DIR/admin.json" \
-    "${ORIGIN}/v1/users")
+    "${ORIGIN}/v1/sessions" 2>/dev/null || true
+}
 
+register_admin() {
+  curl_gotion -o "$TMP_DIR/register.out" -w '%{http_code}' \
+    -X POST -H 'Content-Type: application/json' \
+    --data-binary @"$TMP_DIR/admin.json" \
+    "${ORIGIN}/v1/users" 2>/dev/null || true
+}
+
+if (( CREATED_ADMIN_SECRET )); then
+  register_code=$(register_admin)
   case "$register_code" in
     201)
-      (
-        umask 077
-        printf '%s' "$ADMIN_EMAIL" > "$TMP_DIR/admin-email"
-        printf '%s' "$ADMIN_PASSWORD" > "$TMP_DIR/admin-password"
-      )
-      kctl create secret generic initial-admin --namespace gotion \
-        --from-file=ADMIN_EMAIL="$TMP_DIR/admin-email" \
-        --from-file=ADMIN_PASSWORD="$TMP_DIR/admin-password"
-
-      # Verify sign-in over HTTPS and wait for the initial administrator's first workspace with role Admin
-      sign_in_code=$(curl_gotion -o "$TMP_DIR/signin.out" -w '%{http_code}' \
-        -c "$TMP_DIR/cookies.txt" \
-        -X POST -H 'Content-Type: application/json' \
-        --data-binary @"$TMP_DIR/admin.json" \
-        "${ORIGIN}/v1/sessions")
+      sign_in_code=$(sign_in_admin)
       [[ $sign_in_code == "204" ]] || die "initial administrator sign-in failed (HTTP $sign_in_code): $(cat "$TMP_DIR/signin.out")"
-
-      while true; do
-        dir_code=$(curl_gotion -o "$TMP_DIR/directory.out" -w '%{http_code}' \
-          -b "$TMP_DIR/cookies.txt" \
-          "${ORIGIN}/v1/directory" 2>/dev/null || true)
-        if [[ $dir_code == "200" ]] && grep -q '"workspaceId"' "$TMP_DIR/directory.out" && grep -q '"Admin"' "$TMP_DIR/directory.out"; then
-          break
-        fi
-        (( SECONDS < DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for the initial administrator workspace"
-        sleep 1
-      done
       ;;
     409)
-      echo "initial administrator account '$ADMIN_EMAIL' already exists, keeping it"
-      ADMIN_SECRET_EXISTS=0
+      sign_in_code=$(sign_in_admin)
+      if [[ $sign_in_code != "204" ]]; then
+        cleanup_new_admin_secret
+        die "administrator account '$ADMIN_EMAIL' already exists with different credentials (sign-in returned HTTP $sign_in_code)"
+      fi
       ;;
     *)
+      cleanup_new_admin_secret
       die "failed to create initial administrator account (HTTP $register_code): $(cat "$TMP_DIR/register.out")"
       ;;
   esac
+else
+  # Existing Secret: try sign-in first; if 401, a previous run may have failed before registration committed
+  sign_in_code=$(sign_in_admin)
+  if [[ $sign_in_code == "401" ]]; then
+    register_code=$(register_admin)
+    [[ $register_code == "201" ]] || die "initial administrator credentials in secret/initial-admin do not sign in and registration returned HTTP $register_code: $(cat "$TMP_DIR/register.out")"
+    sign_in_code=$(sign_in_admin)
+  fi
+  [[ $sign_in_code == "204" ]] || die "initial administrator sign-in failed (HTTP $sign_in_code): $(cat "$TMP_DIR/signin.out")"
 fi
 
+# Always wait until the initial administrator has an Admin workspace in the directory
+while true; do
+  check_deadline
+  dir_code=$(curl_gotion -o "$TMP_DIR/directory.out" -w '%{http_code}' \
+    -b "$TMP_DIR/cookies.txt" \
+    "${ORIGIN}/v1/directory" 2>/dev/null || true)
+  check_deadline
+  if [[ $dir_code == "200" ]] && grep -q '"workspaceId"' "$TMP_DIR/directory.out" && grep -q '"Admin"' "$TMP_DIR/directory.out"; then
+    break
+  fi
+  sleep 1
+done
+
+check_deadline
 ELAPSED=$((SECONDS - START_SECONDS))
 echo
 echo "Gotion is ready in ${ELAPSED}s."
@@ -536,9 +776,14 @@ echo "  URL:     ${ORIGIN}"
 echo "  Cluster: ${CONTEXT}"
 echo "  Tag:     ${TAG}"
 echo "  Admin:   ${ADMIN_EMAIL}"
-if (( ADMIN_SECRET_EXISTS )); then
-  echo "Read the initial administrator password:"
-  echo "  kubectl --context ${CONTEXT} get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d; echo"
-fi
+echo "Read the initial administrator password:"
+echo "  ${KUBECTL_DISPLAY} --context ${CONTEXT} get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d; echo"
 echo "Save the Ingress TLS certificate:"
-echo "  kubectl --context ${CONTEXT} get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt"
+echo "  ${KUBECTL_DISPLAY} --context ${CONTEXT} get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt"
+echo "Remove the cluster:"
+echo "  ${KIND_DISPLAY} delete cluster --name ${CLUSTER}"
+if (( ! CALLER_HAS_KIND || ! CALLER_HAS_KUBECTL )); then
+  echo "Add the downloaded tools to PATH in your shell:"
+  # shellcheck disable=SC2016
+  printf '  export PATH=%q:"$PATH"\n' "$BIN_DIR"
+fi

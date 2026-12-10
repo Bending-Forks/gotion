@@ -1,8 +1,9 @@
-# Traefik listens on unprivileged port 8443 for HTTPS and is exposed through NodePort 30443, which the kind cluster maps to the host HTTPS port.
+# Traefik listens on unprivileged port 8443 for HTTPS, watches only the gotion namespace and is exposed through NodePort 30443, which the kind cluster maps to the host HTTPS port.
 apiVersion: v1
 kind: Service
 metadata:
   name: traefik
+  namespace: traefik
 spec:
   type: NodePort
   selector:
@@ -17,6 +18,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: traefik
+  namespace: traefik
 spec:
   selector:
     matchLabels:
@@ -36,6 +38,7 @@ spec:
           image: traefik:v3.8.1
           args:
             - --providers.kubernetesingress=true
+            - --providers.kubernetesingress.namespaces=gotion
             - --entrypoints.websecure.address=:8443
             - --entrypoints.websecure.asDefault=true
             - --entrypoints.websecure.http.tls=true

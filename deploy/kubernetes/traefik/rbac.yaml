@@ -1,8 +1,13 @@
-# Least-privilege RBAC for Traefik's Kubernetes Ingress provider: read Services, EndpointSlices, Secrets, Nodes and Ingresses, and update Ingress status.
+# Least-privilege RBAC for Traefik's Kubernetes Ingress provider scoped to the gotion namespace.
+# ClusterRole grants read access only to cluster-scoped IngressClasses and Nodes (no cluster-wide Secrets).
+# Traefik's kubernetesIngress provider unconditionally syncs a Secrets list/watch informer for its watched
+# namespace to resolve Ingress TLS Secrets, so the namespaced Role in gotion must allow reading Secrets there;
+# Kubernetes RBAC cannot exclude individual Secret names from list/watch.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: traefik
+  namespace: traefik
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -10,17 +15,11 @@ metadata:
   name: traefik
 rules:
   - apiGroups: [""]
-    resources: [services, secrets, nodes]
-    verbs: [get, list, watch]
-  - apiGroups: [discovery.k8s.io]
-    resources: [endpointslices]
-    verbs: [list, watch]
-  - apiGroups: [networking.k8s.io]
-    resources: [ingresses, ingressclasses]
+    resources: [nodes]
     verbs: [get, list, watch]
   - apiGroups: [networking.k8s.io]
-    resources: [ingresses/status]
-    verbs: [update]
+    resources: [ingressclasses]
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -29,6 +28,39 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
+  name: traefik
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: traefik
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: traefik
+  namespace: gotion
+rules:
+  - apiGroups: [""]
+    resources: [services, secrets]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: traefik
+  namespace: gotion
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
   name: traefik
 subjects:
   - kind: ServiceAccount
