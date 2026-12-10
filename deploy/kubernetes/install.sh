@@ -5,6 +5,7 @@
 # and downloads pinned kind and kubectl binaries with SHA-256 verification.
 set -euo pipefail
 
+START_SECONDS=$SECONDS
 KIND_VERSION="v0.33.0"
 KUBECTL_VERSION="v1.37.4"
 CURL_IMAGE="curlimages/curl:8.17.0"
@@ -210,11 +211,6 @@ if (( TAG_EXPLICIT || ! BUILD_IMAGES )); then
   [[ $TAG =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] || die "invalid image tag: $TAG"
 fi
 
-# Only the container runtime is required on the host
-command -v docker >/dev/null 2>&1 || die "docker is required"
-docker info >/dev/null 2>&1 || die "docker daemon is not reachable"
-
-START_SECONDS=$SECONDS
 DEADLINE=$((START_SECONDS + TIMEOUT))
 
 TMP_DIR=$(mktemp -d)
@@ -228,44 +224,89 @@ remaining_seconds() {
 }
 
 check_deadline() {
-  (( SECONDS <= DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+  (( SECONDS < DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+}
+
+run_bounded() {
+  local rem=$1
+  shift
+  if command -v timeout >/dev/null 2>&1; then
+    local rc=0
+    timeout -k 2 "$rem" "$@" || rc=$?
+    if (( rc == 124 || rc == 137 )); then
+      return 124
+    fi
+    return "$rc"
+  fi
+  # Portable shell watchdog when timeout is absent from PATH; set -m puts the command in its own process group so children are stopped too
+  local cmd_pid watch_pid rc=0 timed_out_file
+  timed_out_file=$(mktemp "$TMP_DIR/timeout.XXXXXX")
+  rm -f "$timed_out_file"
+  set -m
+  "$@" </dev/null &
+  cmd_pid=$!
+  set +m
+  (
+    trap '[[ -n ${sleep_pid:-} ]] && kill "$sleep_pid" 2>/dev/null || true; exit 0' TERM INT
+    sleep "$rem" &
+    sleep_pid=$!
+    wait "$sleep_pid" 2>/dev/null || true
+    if kill -0 "$cmd_pid" 2>/dev/null; then
+      : > "$timed_out_file"
+      kill -TERM -- -"$cmd_pid" 2>/dev/null || kill -TERM "$cmd_pid" 2>/dev/null || true
+      sleep 1 &
+      sleep_pid=$!
+      wait "$sleep_pid" 2>/dev/null || true
+      kill -KILL -- -"$cmd_pid" 2>/dev/null || kill -KILL "$cmd_pid" 2>/dev/null || true
+    fi
+  ) </dev/null >/dev/null 2>&1 &
+  watch_pid=$!
+  wait "$cmd_pid" || rc=$?
+  kill "$watch_pid" 2>/dev/null || true
+  wait "$watch_pid" 2>/dev/null || true
+  if [[ -f $timed_out_file ]]; then
+    rm -f "$timed_out_file"
+    return 124
+  fi
+  return "$rc"
 }
 
 run_with_budget() {
-  local rem rc
+  local rem rc=0
   rem=$((DEADLINE - SECONDS))
   (( rem > 0 )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
-  if command -v timeout >/dev/null 2>&1; then
-    rc=0
-    timeout -k 5 "$rem" "$@" || rc=$?
-    if (( rc == 124 || rc == 137 )); then
-      die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
-    fi
-    (( rc == 0 )) || return "$rc"
-  else
-    "$@"
+  run_bounded "$rem" "$@" || rc=$?
+  if (( rc == 124 )); then
+    die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   fi
+  (( rc == 0 )) || return "$rc"
   check_deadline
 }
 
+run_with_budget_quiet() {
+  local rem rc=0
+  rem=$((DEADLINE - SECONDS))
+  (( rem > 0 )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+  run_bounded "$rem" "$@" >/dev/null 2>&1 || rc=$?
+  if (( rc == 124 )); then
+    die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
+  fi
+  (( rc == 0 )) || return "$rc"
+  check_deadline
+}
+
+# Only the container runtime is required on the host
+command -v docker >/dev/null 2>&1 || die "docker is required"
+run_with_budget_quiet docker info || die "docker daemon is not reachable"
+
 run_curl_timed() {
-  local rem rc
+  local rem
   rem=$((DEADLINE - SECONDS))
   (( rem > 0 )) || return 124
-  if command -v timeout >/dev/null 2>&1; then
-    rc=0
-    if command -v curl >/dev/null 2>&1; then
-      timeout -k 5 "$rem" curl "$@" || rc=$?
-    else
-      timeout -k 5 "$rem" docker run --rm --network host -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$CURL_IMAGE" "$@" || rc=$?
-    fi
-    (( rc == 124 || rc == 137 )) && return 124
-    return "$rc"
-  fi
   if command -v curl >/dev/null 2>&1; then
-    curl "$@"
+    run_bounded "$rem" curl "$@"
   else
-    docker run --rm --network host -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$CURL_IMAGE" "$@"
+    run_bounded "$rem" docker run --rm --network host -u "$(id -u):$(id -g)" -v "$TMP_DIR:$TMP_DIR" "$CURL_IMAGE" "$@"
   fi
 }
 
@@ -287,23 +328,11 @@ run_openssl() {
 sha256_file() {
   local file=$1
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$file" | awk '{print $1}'
+    run_with_budget sha256sum "$file" | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$file" | awk '{print $1}'
+    run_with_budget shasum -a 256 "$file" | awk '{print $1}'
   else
     run_openssl dgst -sha256 "$file" | awk '{print $NF}'
-  fi
-}
-
-sha256_stdin() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 | awk '{print $1}'
-  elif command -v openssl >/dev/null 2>&1; then
-    openssl dgst -sha256 | awk '{print $NF}'
-  else
-    docker run --rm -i "$OPENSSL_IMAGE" dgst -sha256 | awk '{print $NF}'
   fi
 }
 
@@ -416,12 +445,15 @@ if (( BUILD_IMAGES )); then
     fi
   done
   if (( ! TAG_EXPLICIT )); then
-    digest=$(printf '%s\n' "${built_ids[@]}" | LC_ALL=C sort | sha256_stdin)
+    printf '%s\n' "${built_ids[@]}" | LC_ALL=C sort > "$TMP_DIR/built-ids.txt"
+    digest=$(sha256_file "$TMP_DIR/built-ids.txt")
+    check_deadline
     [[ ${#digest} -ge 12 ]] || die "failed to compute content tag for built images"
     TAG="local-${digest:0:12}"
     for img in "${IMAGES[@]}"; do
       run_with_budget docker tag "${img}:${build_tag}" "${img}:${TAG}"
-      docker rmi "${img}:${build_tag}" >/dev/null 2>&1 || true
+      run_with_budget_quiet docker rmi "${img}:${build_tag}" || true
+      check_deadline
     done
   fi
 fi
@@ -433,7 +465,7 @@ done
 
 if (( LOCAL_IMAGES )); then
   for ref in "${IMAGE_REFS[@]}"; do
-    docker image inspect "$ref" >/dev/null 2>&1 || die "local image not found: $ref"
+    run_with_budget_quiet docker image inspect "$ref" || die "local image not found: $ref"
   done
 elif (( ! USE_GHCR_AUTH )); then
   # Fail fast when pulling from GHCR anonymously if the packages are still private
@@ -451,8 +483,12 @@ elif (( ! USE_GHCR_AUTH )); then
 fi
 
 CONTEXT="kind-${CLUSTER}"
+PROBE_ADDR="127.0.0.1"
 kctl() {
   run_with_budget kubectl --context "$CONTEXT" "$@"
+}
+kctl_quiet() {
+  run_with_budget_quiet kubectl --context "$CONTEXT" "$@"
 }
 
 extract_cert_dns_sans() {
@@ -471,18 +507,52 @@ if grep -Fxq "$CLUSTER" <<<"$existing_clusters"; then
   echo "kind cluster '$CLUSTER' already exists, keeping it"
   run_with_budget kind export kubeconfig --name "$CLUSTER" >/dev/null
 
-  # Require the NodePort 30443 host-port mapping so Traefik is actually reachable
-  port_mapping=$(run_with_budget docker port "${CLUSTER}-control-plane" "${TRAEFIK_NODE_PORT}/tcp" 2>/dev/null | head -n 1 || true)
+  # Require the NodePort 30443 host-port mapping so Traefik is actually reachable, and record its published address
+  port_mappings=$(run_with_budget docker port "${CLUSTER}-control-plane" "${TRAEFIK_NODE_PORT}/tcp" 2>/dev/null || true)
   check_deadline
-  if [[ -z $port_mapping || $port_mapping != *:* ]]; then
-    die "existing kind cluster '$CLUSTER' does not map containerPort ${TRAEFIK_NODE_PORT}/tcp to a host port; recreate it with install.sh or pass a different --cluster"
-  fi
-  existing_port=${port_mapping##*:}
-  [[ $existing_port =~ ^[0-9]+$ ]] || die "unexpected port mapping for cluster '$CLUSTER': $port_mapping"
-  if (( PORT_EXPLICIT )) && [[ $PORT != "$existing_port" ]]; then
-    die "cluster '$CLUSTER' maps host port $existing_port; cannot change to $PORT without recreating the cluster"
+  [[ -n $port_mappings ]] || die "existing kind cluster '$CLUSTER' does not map containerPort ${TRAEFIK_NODE_PORT}/tcp to a host port; recreate it with install.sh or pass a different --cluster"
+
+  existing_port=""
+  existing_probe=""
+  while IFS= read -r mapping; do
+    [[ -n $mapping ]] || continue
+    [[ $mapping == *:* ]] || die "unexpected port mapping for cluster '$CLUSTER': $mapping"
+    map_addr=${mapping%:*}
+    map_port=${mapping##*:}
+    [[ $map_port =~ ^[0-9]+$ ]] || die "unexpected port mapping for cluster '$CLUSTER': $mapping"
+    if (( PORT_EXPLICIT )) && [[ $map_port != "$PORT" ]]; then
+      continue
+    fi
+    case "$map_addr" in
+      127.0.0.1|0.0.0.0)
+        candidate_addr="127.0.0.1"
+        ;;
+      "[::1]"|"[::]")
+        candidate_addr="[::1]"
+        ;;
+      *)
+        if [[ $map_addr =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || $map_addr =~ ^\[[0-9a-fA-F:]+\]$ ]]; then
+          candidate_addr=$map_addr
+        else
+          die "unexpected listen address in port mapping for cluster '$CLUSTER': $mapping"
+        fi
+        ;;
+    esac
+    if [[ -z $existing_port ]]; then
+      existing_port=$map_port
+      existing_probe=$candidate_addr
+    elif [[ $map_port == "$existing_port" && $candidate_addr == "127.0.0.1" ]]; then
+      existing_probe="127.0.0.1"
+    fi
+  done <<<"$port_mappings"
+
+  if [[ -z $existing_port ]]; then
+    first_port=$(head -n 1 <<<"$port_mappings")
+    first_port=${first_port##*:}
+    die "cluster '$CLUSTER' maps host port ${first_port}; cannot change to $PORT without recreating the cluster"
   fi
   PORT=$existing_port
+  PROBE_ADDR=$existing_probe
 
   # Recover installed host from Ingress or from retained secret/tls (in case a prior run stopped before apply)
   ingress_host=$(kctl get ingress gotion --namespace gotion -o jsonpath='{.spec.rules[0].host}' 2>/dev/null || true)
@@ -491,7 +561,7 @@ if grep -Fxq "$CLUSTER" <<<"$existing_clusters"; then
 
   HAS_EXISTING_TLS=0
   tls_sans=""
-  if kctl get secret tls --namespace gotion >/dev/null 2>&1; then
+  if kctl_quiet get secret tls --namespace gotion; then
     HAS_EXISTING_TLS=1
     kctl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$TMP_DIR/existing-tls.crt"
     tls_sans=$(extract_cert_dns_sans "$TMP_DIR/existing-tls.crt")
@@ -517,7 +587,7 @@ if grep -Fxq "$CLUSTER" <<<"$existing_clusters"; then
   fi
 
   # Reject conflicting initial-admin overrides BEFORE mutating any cluster resource
-  if kctl get secret initial-admin --namespace gotion >/dev/null 2>&1; then
+  if kctl_quiet get secret initial-admin --namespace gotion; then
     pre_email=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_EMAIL}' | base64 -d)
     pre_password=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d)
     [[ -n $pre_email && -n $pre_password ]] || die "existing secret/initial-admin is incomplete"
@@ -600,11 +670,35 @@ kctl apply -f "$K8S_DIR/traefik/namespace.yaml"
 )
 kctl apply -f "$TMP_DIR/traefik-tls-secret.yaml"
 
+# Record a checksum of the TLS material in the pod template so replacing the certificate triggers a Traefik rollout
+(
+  umask 077
+  cat "$TMP_DIR/gotion.crt" "$TMP_DIR/gotion.key" > "$TMP_DIR/tls-bundle.pem"
+)
+tls_sha256=$(sha256_file "$TMP_DIR/tls-bundle.pem")
+rm -f "$TMP_DIR/tls-bundle.pem"
+check_deadline
+[[ -n $tls_sha256 ]] || die "failed to compute TLS checksum"
+
 # Prepare Traefik overlay (updating Host rule when HOST != localhost) and roll it out
 cp -R "$K8S_DIR/traefik" "$TMP_DIR/traefik-overlay"
 if [[ $HOST != "localhost" ]]; then
   sed "s/Host(\`localhost\`)/Host(\`${HOST}\`)/g" "$K8S_DIR/traefik/dynamic.yaml" > "$TMP_DIR/traefik-overlay/dynamic.yaml"
 fi
+cat >> "$TMP_DIR/traefik-overlay/kustomization.yaml" <<EOF
+
+patches:
+  - patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: traefik
+      spec:
+        template:
+          metadata:
+            annotations:
+              gotion.dev/tls-sha256: "${tls_sha256}"
+EOF
 kctl apply -k "$TMP_DIR/traefik-overlay"
 kctl rollout status deployment/traefik --namespace traefik --timeout="$(remaining_seconds)s"
 
@@ -740,7 +834,7 @@ curl_gotion() {
   req_max=$(( rem < 15 ? rem : 15 ))
   conn_max=$(( req_max < 5 ? req_max : 5 ))
   run_curl_timed --silent --show-error --cacert "$TMP_DIR/gotion.crt" \
-    --resolve "${HOST}:${PORT}:127.0.0.1" \
+    --resolve "${HOST}:${PORT}:${PROBE_ADDR}" \
     --connect-timeout "$conn_max" --max-time "$req_max" "$@"
 }
 
@@ -970,9 +1064,9 @@ else
 fi
 
 # Always wait until the initial administrator has a workspace entry with role == "Admin" in the directory.
-# If the directory stays without an Admin workspace, distinguish delayed Membership propagation from a failed
-# first-workspace transaction in Account and recover once via POST /v1/workspaces.
-workspace_checked=0
+# If the directory stays without an Admin workspace, periodically repeat sign-in so Account's idempotent
+# first-workspace policy can recover a failed first-workspace transaction without reading Account's database
+# or creating duplicate workspaces while Membership is still catching up.
 empty_polls=0
 while true; do
   check_deadline
@@ -985,45 +1079,19 @@ while true; do
   if [[ $dir_code == "200" ]] && directory_has_admin "$TMP_DIR/directory.out"; then
     break
   fi
-  if [[ $dir_code == "200" && $workspace_checked -eq 0 ]]; then
+  if [[ $dir_code == "200" ]]; then
     empty_polls=$((empty_polls + 1))
-    if (( empty_polls >= 2 )); then
-      existing_ws=$(kctl get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_WORKSPACE_ID}' 2>/dev/null | base64 -d || true)
+    if (( empty_polls == 2 || (empty_polls > 2 && (empty_polls - 2) % 5 == 0) )); then
+      retry_sign_in=$(sign_in_admin)
       check_deadline
-      if [[ -n $existing_ws ]]; then
-        workspace_checked=1
-      else
-        applied=$(kctl exec statefulset/account-db --namespace gotion -- \
-          sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -v email="$1" -tAc "SELECT EXISTS (SELECT 1 FROM users u JOIN user_registered_applied a ON a.user_id = u.user_id WHERE lower(u.email) = lower(:'\''email'\''))"' _ "$ADMIN_EMAIL" 2>/dev/null | tr -d '[:space:]' || true)
-        check_deadline
-        if [[ $applied == "f" ]]; then
-          ws_rc=0
-          ws_code=$(curl_gotion -o "$TMP_DIR/workspace.out" -w '%{http_code}' \
-            -b "$TMP_DIR/cookies.txt" \
-            -X POST -H 'Content-Type: application/json' \
-            -d '{"name":"My workspace"}' \
-            "${ORIGIN}/v1/workspaces" 2>/dev/null) || ws_rc=$?
-          (( ws_rc == 124 )) && die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
-          check_deadline
-          [[ $ws_code == "201" ]] || die "failed to recover missing initial administrator workspace (HTTP ${ws_code:-000}): $(cat "$TMP_DIR/workspace.out")"
-          ws_id=$(sed -n 's/.*"workspaceId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP_DIR/workspace.out")
-          if [[ -n $ws_id ]]; then
-            ws_id_b64=$(printf '%s' "$ws_id" | base64 | tr -d '\n')
-            kctl patch secret initial-admin --namespace gotion --type=merge \
-              -p "{\"data\":{\"ADMIN_WORKSPACE_ID\":\"${ws_id_b64}\"}}" >/dev/null
-          fi
-          workspace_checked=1
-        elif [[ $applied == "t" ]]; then
-          workspace_checked=1
-        fi
-      fi
+      [[ $retry_sign_in == "204" ]] || die "initial administrator sign-in failed while waiting for workspace (HTTP ${retry_sign_in:-000}): $(cat "$TMP_DIR/signin.out")"
     fi
   fi
   (( SECONDS < DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
   sleep 1
 done
 
-check_deadline
+(( SECONDS <= DEADLINE )) || die "timed out after ${TIMEOUT}s waiting for Gotion to become reachable"
 ELAPSED=$((SECONDS - START_SECONDS))
 echo
 echo "Gotion is ready in ${ELAPSED}s."
