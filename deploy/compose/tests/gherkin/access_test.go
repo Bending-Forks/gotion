@@ -67,7 +67,7 @@ func (s *membershipScenario) bobCanEdit(ctx context.Context) error {
 	if !slices.ContainsFunc(pages, func(p pageEntry) bool { return p.ID == s.page && p.Title == title }) {
 		return fmt.Errorf("edited page %s has no title %q in %+v", s.page, title, pages)
 	}
-	return s.submitBlock(ctx)
+	return waitFor(ctx, "Bob's block edit", s.submitBlock)
 }
 
 func (s *membershipScenario) openWorkspace(ctx context.Context, who actor, id string) error {
@@ -268,7 +268,7 @@ func (s *membershipScenario) sessionDenied(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	msg, err := joinPage(ctx, conn)
 	if websocket.CloseStatus(err) != 4403 {
 		return fmt.Errorf("expected page session close 4403, got message %+v and error %v", msg, err)
@@ -283,7 +283,7 @@ func (s *membershipScenario) submitBlock(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer conn.CloseNow()
+	defer func() { _ = conn.CloseNow() }()
 	joined, err := joinPage(ctx, conn)
 	if err != nil {
 		return fmt.Errorf("join Bob's Editing session: %w", err)
