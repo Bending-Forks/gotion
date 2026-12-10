@@ -71,6 +71,10 @@ export interface Collaborator {
   readonly replicaId: ReplicaId;
   /** Operations from the initial snapshot received on the first join. */
   readonly initialSnapshot: readonly Operation[];
+  /** Operations from the most recent full-snapshot join (updates on non-resumed rejoins). */
+  readonly latestSnapshot: readonly Operation[];
+  /** Increments each time a full-snapshot join replaces the Replica (1 on initial join, 2+ on non-resumed rejoin). */
+  readonly snapshotGeneration: number;
   /** Highest sequence number whose operation has actually been applied to the local Replica. */
   readonly seq: Seq;
   /** Target sequence number advertised by the server on a resumed rejoin until missed relays catch up. */
@@ -127,8 +131,11 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
   let currentPage: SessionState['page'] = null;
   let handle: ReturnType<Session['attach']> | null = null;
   let initialSnapshot: Operation[] = [];
+  let latestSnapshot: Operation[] = [];
+  let snapshotGeneration = 0;
   let appliedSeq: Seq = 0;
   let catchUpSeq: Seq = 0;
+  let joinFramePending = true;
   let joinMs = 0;
   let initialJoined = false;
   let refusedCount = 0;
@@ -138,7 +145,7 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
   let activeSocket: WebSocket | null = null;
   let activeSocketClosed: Promise<void> = Promise.resolve();
 
-  const isCaughtUp = (): boolean => appliedSeq >= catchUpSeq && pendingRelayed.size === 0;
+  const isCaughtUp = (): boolean => !joinFramePending && appliedSeq >= catchUpSeq && pendingRelayed.size === 0;
 
   const emitLifecycle = (event: LifecycleEvent) => {
     lifecycle.push(event);
@@ -227,8 +234,10 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
       case 'sessionJoined': {
         if (message.snapshot !== undefined) {
           // Full snapshot: Session has already applied all snapshot operations up to `message.seq`.
+          latestSnapshot = [...message.snapshot.operations];
+          snapshotGeneration++;
           if (!initialJoined) {
-            initialSnapshot = [...message.snapshot.operations];
+            initialSnapshot = [...latestSnapshot];
             joinMs = Math.max(0, at - startedAt);
             initialJoined = true;
           }
@@ -240,6 +249,7 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
           // Resumed rejoin: missed operations follow as `relayed` messages; keep `appliedSeq` at what Replica holds.
           catchUpSeq = message.seq;
         }
+        joinFramePending = false;
         emitLifecycle({
           at,
           type: 'joined',
@@ -379,6 +389,7 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
     if (state.status !== lastStatus) {
       lastStatus = state.status;
       if (state.status === 'reconnecting') {
+        joinFramePending = true;
         reconnects++;
         emitLifecycle({ at: now(), type: 'reconnecting', closeCode: lastCloseCode });
       } else if (state.status === 'ended') {
@@ -415,6 +426,12 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
     },
     get initialSnapshot() {
       return initialSnapshot;
+    },
+    get latestSnapshot() {
+      return latestSnapshot;
+    },
+    get snapshotGeneration() {
+      return snapshotGeneration;
     },
     get seq() {
       return appliedSeq;

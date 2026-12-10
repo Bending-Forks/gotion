@@ -17,12 +17,14 @@ import {
   createRng,
   editingShard,
   generateEdit,
+  GotionClient,
   openCollaborator,
   percentile,
   planDataset,
   REFERENCE_DATASET,
   runCli,
   runWorkload,
+  seedDataset,
   summarizeLatencies,
 } from './load/index.ts';
 
@@ -411,10 +413,12 @@ test('partial join failure closes sibling sockets immediately without leaking op
   }
 });
 
-test('waitForSeq on a resumed rejoin waits until delayed missed relays are actually applied to Replica', async () => {
+test('waitForJoined started while reconnecting waits until join frame and delayed missed relays are applied', async () => {
   const app = Fastify();
   await app.register(websocket);
   let connections = 0;
+  let releaseSecondJoin;
+  const secondJoinGate = new Promise((resolve) => (releaseSecondJoin = resolve));
   let releaseMissed;
   const missedGate = new Promise((resolve) => (releaseMissed = resolve));
   const remoteBlockOp = {
@@ -438,9 +442,9 @@ test('waitForSeq on a resumed rejoin waits until delayed missed relays are actua
     socket.on('message', async () => {
       if (conn === 1) {
         socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq: 0, snapshot: { operations: [] } }));
-        // Drop the first connection shortly after join so Session reconnects with `rejoin`.
         setTimeout(() => socket.close(4503), 30);
       } else {
+        await secondJoinGate;
         // Advertise seq 2 on resumed rejoin, then hold back the two missed relays until `missedGate` opens.
         socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq: 2 }));
         await missedGate;
@@ -458,7 +462,18 @@ test('waitForSeq on a resumed rejoin waits until delayed missed relays are actua
       connect: (url) => new WebSocket(url),
       timing: FAST_TIMING,
     });
-    // Wait until the resumed `sessionJoined` has arrived while missed relays are still gated.
+    // Wait until the collaborator is disconnected (`reconnecting`), then start `waitForJoined()` BEFORE rejoin completes.
+    for (let waited = 0; collaborator.status !== 'reconnecting' && waited < 3000; waited += 10) {
+      await sleep(10);
+    }
+    assert.equal(collaborator.status, 'reconnecting');
+
+    let joinedResolvedEarly = false;
+    const waitJoined = collaborator.waitForJoined(5_000).then(() => {
+      joinedResolvedEarly = true;
+    });
+
+    releaseSecondJoin();
     for (let waited = 0; collaborator.catchUpSeq < 2 && waited < 3000; waited += 10) {
       await sleep(10);
     }
@@ -466,21 +481,261 @@ test('waitForSeq on a resumed rejoin waits until delayed missed relays are actua
     assert.equal(collaborator.seq, 0, 'applied seq has not jumped ahead of missed relays');
     assert.equal(collaborator.caughtUp, false);
 
-    let resolvedEarly = false;
-    const waitPromise = collaborator.waitForSeq(2, 5_000).then(() => {
-      resolvedEarly = true;
+    let seqResolvedEarly = false;
+    const waitSeq = collaborator.waitForSeq(2, 5_000).then(() => {
+      seqResolvedEarly = true;
     });
     await sleep(60);
-    assert.equal(resolvedEarly, false, 'waitForSeq must not resolve before missed relays arrive');
+    assert.equal(joinedResolvedEarly, false, 'waitForJoined started while reconnecting must not resolve before replay completes');
+    assert.equal(seqResolvedEarly, false, 'waitForSeq must not resolve before missed relays arrive');
     assert.equal(collaborator.replica.blocks().length, 0);
 
     releaseMissed();
-    await waitPromise;
+    await Promise.all([waitJoined, waitSeq]);
     assert.equal(collaborator.caughtUp, true);
     assert.equal(collaborator.seq, 2);
     assert.equal(collaborator.replica.blocks().length, 1);
     assert.equal(collaborator.replica.blocks()[0].text.map((s) => s.text).join(''), 'missed');
     await collaborator.leave();
+  } finally {
+    await app.close();
+  }
+});
+
+test('workload rebuilds an editor schedule cleanly after a non-resumed rejoin replaces the snapshot and replica id', async () => {
+  const app = Fastify();
+  await app.register(websocket);
+  const initialBlock = {
+    type: 'insertBlock',
+    version: PROTOCOL_VERSION,
+    id: { replica: 99, counter: 1 },
+    at: { parent: null, side: 'right' },
+    place: { parent: null, key: 'a0' },
+    content: { type: 'text' },
+  };
+  const initialText = {
+    type: 'insertText',
+    version: PROTOCOL_VERSION,
+    id: { replica: 99, counter: 2 },
+    at: { parent: { replica: 99, counter: 1 }, side: 'right' },
+    text: 'hello',
+  };
+  const tree = new PageBlockTree(PAGE);
+  tree.apply(initialBlock);
+  tree.apply(initialText);
+  const log = [initialBlock, initialText];
+  let nextReplica = 1;
+  let droppedOnce = false;
+  let seq = 2;
+
+  app.get('/v1/pages/:pageId/session', { websocket: true }, (socket) => {
+    let replicaId = 0;
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'joinSession') {
+        // Always assign a fresh replica and snapshot (simulating a non-resumed rejoin on the second connection).
+        replicaId = nextReplica++;
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: replicaId, seq, snapshot: { operations: [...log] } }));
+      } else if (msg.type === 'submitEdit') {
+        if (!droppedOnce && replicaId === 1) {
+          // Drop the first edit unacknowledged so the client reconnects with a fresh snapshot and new replica id.
+          droppedOnce = true;
+          socket.close(4503);
+          return;
+        }
+        assert.equal(msg.operation.id.replica, replicaId, 'operation uses the current replica id after non-resumed rejoin');
+        tree.apply(msg.operation);
+        log.push(msg.operation);
+        seq++;
+        socket.send(encodeServerMessage({ type: 'ack', id: msg.operation.id, seq }));
+      } else if (msg.type === 'leaveSession') {
+        socket.close(1000);
+      }
+    });
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const port = app.server.address().port;
+  try {
+    const { report } = await runWorkload({
+      connect: (_actor, pageId) => new WebSocket(`ws://127.0.0.1:${port}/v1/pages/${pageId}/session`),
+      pages: [PAGE],
+      actors: [{ index: 0, userId: ALICE, cookie: '' }],
+      editorsPerPage: 1,
+      seed: 'fresh-snapshot-rejoin',
+      opsPerEditor: 6,
+      ratePerEditor: 20,
+      editMode: 'keystroke',
+      timing: FAST_TIMING,
+    });
+    assert.equal(report.converged, true);
+    assert.equal(report.totals.refused, 0);
+    assert.equal(report.totals.reconnects, 1);
+    assert.equal(report.totals.dropped, 1);
+    assert.equal(report.totals.acked, 5);
+    assert.equal(report.editors[0].replicaId, 2);
+  } finally {
+    await app.close();
+  }
+});
+
+test('workload rejects duplicate target pages after case normalization and excludes onReady setup edits from totals', async () => {
+  const fakes = memoryPorts();
+  const server = await startEditingServer(fakes);
+  try {
+    const actors = [{ index: 0, userId: ALICE, cookie: '' }];
+    await assert.rejects(
+      runWorkload({
+        connect: connectDirect(server.wsBase),
+        pages: [PAGE, PAGE.toUpperCase()],
+        actors,
+        editorsPerPage: 1,
+        seed: 'dup-pages',
+        opsPerEditor: 1,
+        timing: FAST_TIMING,
+      }),
+      /duplicate target page/,
+    );
+
+    const { report, acknowledgedByPage } = await runWorkload({
+      connect: connectDirect(server.wsBase),
+      pages: [PAGE],
+      actors,
+      editorsPerPage: 1,
+      seed: 'setup-excluded',
+      opsPerEditor: 2,
+      ratePerEditor: 0,
+      editMode: 'keystroke',
+      timing: FAST_TIMING,
+      onReady: async ([editor]) => {
+        const setupOps = buildPageOperations(planDataset({ seed: 'setup-one', members: 1, pages: 1, blocks: 1 }).pages[0], editor.collaborator.replicaId, 'setup-one');
+        editor.collaborator.submit(setupOps);
+        await editor.collaborator.drain(5_000);
+      },
+    });
+    assert.equal(report.totals.submitted, 2);
+    assert.equal(report.totals.acked, 2);
+    assert.equal(report.ackLatency.count, 2);
+    assert.equal(acknowledgedByPage.get(PAGE).length, 2);
+  } finally {
+    await server.app.close();
+  }
+});
+
+test('GotionClient does not retry non-idempotent workspace creation and seeder halts sibling workers on failure', async () => {
+  const app = Fastify({ forceCloseConnections: true });
+  let workspacePosts = 0;
+  let userPosts = 0;
+  app.post('/v1/workspaces', async (_request, reply) => {
+    workspacePosts++;
+    return reply.code(502).send({ title: 'Bad Gateway', status: 502 });
+  });
+  app.post('/v1/users', async (_request, reply) => {
+    const call = ++userPosts;
+    if (call === 1) {
+      await sleep(15);
+      return reply.code(500).send({ title: 'Boom', status: 500 });
+    }
+    await sleep(60);
+    return reply.code(201).send({ userId: createRng(`u-${call}`).uuid() });
+  });
+  app.post('/v1/sessions', async (_request, reply) => {
+    return reply.header('Set-Cookie', 'gotion_session=tok; HttpOnly').code(204).send();
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const client = new GotionClient({ baseUrl, retries: 3 });
+    await assert.rejects(client.createWorkspace('gotion_session=tok', 'Ref'), /502/);
+    assert.equal(workspacePosts, 1, 'createWorkspace must not retry after ambiguous 502');
+
+    const plan = planDataset({ seed: 'halt-on-fail', members: 6, pages: 1, blocks: 1 });
+    await assert.rejects(seedDataset({ url: baseUrl, plan, authConcurrency: 2 }), /500/);
+    const postsAtReject = userPosts;
+    await sleep(120);
+    assert.equal(userPosts, postsAtReject, 'no further registrations issued after seedDataset rejected');
+    assert.ok(postsAtReject <= 2, `at most authConcurrency requests started, got ${postsAtReject}`);
+  } finally {
+    await app.close();
+  }
+});
+
+test('seeder waits until Editing authorizes invited members on the workspace page tree before seeding pages', async () => {
+  const app = Fastify({ forceCloseConnections: true });
+  await app.register(websocket);
+  const workspaceId = createRng('ws').uuid();
+  const rootPageId = createRng('root').uuid();
+  const usersByEmail = new Map();
+  const userByCookie = new Map();
+  const members = [];
+  const editingPageTreeCallsByUser = new Map();
+  let seededSocketJoined = false;
+
+  app.post('/v1/users', async (request, reply) => {
+    const { email } = request.body;
+    const userId = createRng(`user:${email}`).uuid();
+    usersByEmail.set(email, userId);
+    return reply.code(201).send({ userId });
+  });
+  app.post('/v1/sessions', async (request, reply) => {
+    const { email } = request.body;
+    const userId = usersByEmail.get(email);
+    const cookie = `gotion_session=${userId}`;
+    userByCookie.set(cookie, userId);
+    return reply.header('Set-Cookie', `${cookie}; HttpOnly`).code(204).send();
+  });
+  app.post('/v1/workspaces', async (request, reply) => {
+    const userId = userByCookie.get(request.headers.cookie);
+    members.push({ userId, role: 'Admin' });
+    return reply.code(201).send({ workspaceId, name: request.body.name });
+  });
+  app.get('/v1/workspaces/:id/members', async (_request, reply) => reply.code(200).send({ members }));
+  app.post('/v1/workspaces/:id/invitations', async (request, reply) => {
+    const inviteeId = usersByEmail.get(request.body.email);
+    return reply.code(201).send({ inviteeId, role: request.body.role, invitedBy: members[0].userId });
+  });
+  app.post('/v1/workspaces/:id/invitations/:inviteeId/accept', async (request, reply) => {
+    members.push({ userId: request.params.inviteeId, role: 'Editor' });
+    return reply.code(204).send();
+  });
+  app.get('/v1/workspaces/:id/pages', async (request, reply) => {
+    const userId = userByCookie.get(request.headers.cookie);
+    const seen = (editingPageTreeCallsByUser.get(userId) ?? 0) + 1;
+    editingPageTreeCallsByUser.set(userId, seen);
+    // Simulate delayed MemberJoined propagation to Editing for invited members (404 on first check, 200 on second).
+    if (userId !== members[0].userId && seen < 2) {
+      return reply.code(404).send({ title: 'Not Found', status: 404 });
+    }
+    return reply.code(200).send({ pages: [{ pageId: rootPageId, title: '' }] });
+  });
+  app.put('/v1/pages/:pageId/metadata', async (_request, reply) => reply.code(204).send());
+  app.get('/v1/pages/:pageId/session', { websocket: true }, (socket) => {
+    seededSocketJoined = true;
+    let seq = 0;
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'joinSession') {
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq, snapshot: { operations: [] } }));
+      } else if (msg.type === 'submitEdit') {
+        seq++;
+        socket.send(encodeServerMessage({ type: 'ack', id: msg.operation.id, seq }));
+      } else if (msg.type === 'leaveSession') {
+        socket.close(1000);
+      }
+    });
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const plan = planDataset({ seed: 'invitee-ready', members: 3, pages: 1, blocks: 2 });
+    const { manifest } = await seedDataset({ url: baseUrl, plan, timing: FAST_TIMING });
+    assert.equal(seededSocketJoined, true);
+    assert.equal(manifest.members.length, 3);
+    for (const invitee of manifest.members.slice(1)) {
+      assert.ok((editingPageTreeCallsByUser.get(invitee.userId) ?? 0) >= 2, `polled Editing page tree until ${invitee.email} was authorized`);
+    }
   } finally {
     await app.close();
   }

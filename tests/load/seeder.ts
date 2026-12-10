@@ -80,25 +80,46 @@ export type SeedResult = {
 async function runPool<T>(
   items: readonly T[],
   concurrency: number,
-  worker: (item: T, index: number) => Promise<void>,
+  worker: (item: T, index: number, signal: AbortSignal) => Promise<void>,
   signal?: AbortSignal,
 ): Promise<void> {
   if (items.length === 0) {
     return;
   }
+  const poolController = new AbortController();
+  const poolSignal = signal ? AbortSignal.any([signal, poolController.signal]) : poolController.signal;
   const limit = Math.max(1, Math.min(concurrency, items.length));
   let cursor = 0;
+  let failed = false;
+  let firstError: unknown;
+
   const next = async (): Promise<void> => {
     for (;;) {
-      signal?.throwIfAborted();
+      if (failed || poolSignal.aborted) {
+        return;
+      }
       const index = cursor++;
       if (index >= items.length) {
         return;
       }
-      await worker(items[index]!, index);
+      try {
+        await worker(items[index]!, index, poolSignal);
+      } catch (err) {
+        if (!failed) {
+          failed = true;
+          firstError = err;
+          poolController.abort(err);
+        }
+        return;
+      }
     }
   };
-  await Promise.all(Array.from({ length: limit }, () => next()));
+
+  await Promise.allSettled(Array.from({ length: limit }, () => next()));
+  if (failed) {
+    throw firstError;
+  }
+  signal?.throwIfAborted();
 }
 
 /** Populates a clean deployment from `options.plan` through Account, Membership and Editing via the gateway. */
@@ -131,9 +152,9 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
   await runPool(
     plan.members,
     authConcurrency,
-    async (member) => {
-      const { userId } = await client.register(member.email, member.password, options.signal);
-      const { cookie } = await client.signIn(member.email, member.password, options.signal);
+    async (member, _index, poolSignal) => {
+      const { userId } = await client.register(member.email, member.password, poolSignal);
+      const { cookie } = await client.signIn(member.email, member.password, poolSignal);
       members[member.index] = {
         index: member.index,
         userId,
@@ -179,10 +200,10 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
   await runPool(
     invitees,
     inviteConcurrency,
-    async (member) => {
+    async (member, _index, poolSignal) => {
       const memberCookie = cookies.get(member.email)!;
-      await client.inviteMember(adminCookie, workspaceId, member.email, member.role, options.signal);
-      await client.acceptInvitation(memberCookie, workspaceId, member.userId, options.signal);
+      await client.inviteMember(adminCookie, workspaceId, member.email, member.role, poolSignal);
+      await client.acceptInvitation(memberCookie, workspaceId, member.userId, poolSignal);
       report('invitations', ++invitedDone, invitees.length);
     },
     options.signal,
@@ -196,6 +217,23 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
         return list !== undefined && list.length === members.length ? true : undefined;
       },
       { timeoutMs: readyTimeoutMs, signal: options.signal },
+    );
+    // Wait until Editing authorizes every invited member on this workspace while the page tree has only the root page.
+    await runPool(
+      invitees,
+      inviteConcurrency,
+      async (member, _index, poolSignal) => {
+        const memberCookie = cookies.get(member.email)!;
+        await poll(
+          `Editing access for ${member.email}`,
+          async () => {
+            const tree = await client.getPageTree(memberCookie, workspaceId, poolSignal);
+            return tree?.some((entry) => entry.pageId === rootPageId) ? true : undefined;
+          },
+          { timeoutMs: readyTimeoutMs, signal: poolSignal },
+        );
+      },
+      options.signal,
     );
   }
 
@@ -214,7 +252,7 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
   let blocksDone = 0;
   let operationsSent = 0;
 
-  const seedPage = async (page: PagePlan): Promise<void> => {
+  const seedPage = async (page: PagePlan, poolSignal: AbortSignal): Promise<void> => {
     const pageId = resolvePageId(page);
     const collaborator = await openCollaborator({
       url: client.sessionUrl(pageId),
@@ -222,7 +260,7 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
       inFlight,
       timing: options.timing,
       joinTimeoutMs: pageTimeoutMs,
-      signal: options.signal,
+      signal: poolSignal,
     });
     try {
       const operations = buildPageOperations(page, collaborator.replicaId, plan.seed, collaborator.replica.counter + 1);
@@ -233,12 +271,12 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
               adminCookie,
               pageId,
               { title: page.title, ...(page.icon !== undefined && { icon: page.icon }) },
-              options.signal,
+              poolSignal,
             );
       const contentTask = (async () => {
         if (operations.length > 0) {
           collaborator.submit(operations);
-          await collaborator.drain(pageTimeoutMs, options.signal);
+          await collaborator.drain(pageTimeoutMs, poolSignal);
         }
         if (collaborator.refusedCount > 0 || collaborator.droppedCount > 0 || collaborator.acked.length !== operations.length) {
           throw new Error(
@@ -260,8 +298,8 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
     await runPool(
       level,
       concurrency,
-      async (pageIndex) => {
-        await seedPage(plan.pages[pageIndex]!);
+      async (pageIndex, _index, poolSignal) => {
+        await seedPage(plan.pages[pageIndex]!, poolSignal);
       },
       options.signal,
     );

@@ -23,6 +23,9 @@ export type HttpClientOptions = {
 };
 
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+const PRECOMMIT_RETRYABLE_STATUSES = new Set([429, 503]);
+
+type RetryMode = 'all' | 'precommit-only' | 'none';
 
 export class HttpError extends Error {
   readonly status: number;
@@ -59,16 +62,16 @@ export class GotionClient {
     this.#retries = options.retries ?? 5;
   }
 
-  /** Registers a new user on Account. */
+  /** Registers a new user on Account. Does not retry ambiguous failures to avoid duplicate creation. */
   async register(email: string, password: string, signal?: AbortSignal): Promise<{ userId: string }> {
-    const res = await this.#request('POST', '/v1/users', { body: { email, password }, expected: [201], signal });
+    const res = await this.#request('POST', '/v1/users', { body: { email, password }, expected: [201], retryMode: 'none', signal });
     const data = JSON.parse(res.body) as { userId: string };
     return { userId: data.userId };
   }
 
   /** Signs in a registered user and returns the sign-in Cookie header value. */
   async signIn(email: string, password: string, signal?: AbortSignal): Promise<{ cookie: string }> {
-    const res = await this.#request('POST', '/v1/sessions', { body: { email, password }, expected: [204], signal });
+    const res = await this.#request('POST', '/v1/sessions', { body: { email, password }, expected: [204], retryMode: 'all', signal });
     const cookie = res.setCookies
       .map((header) => header.split(';')[0]?.trim() ?? '')
       .filter(Boolean)
@@ -79,15 +82,15 @@ export class GotionClient {
     return { cookie };
   }
 
-  /** Creates a new workspace owned by the signed-in user. */
+  /** Creates a new workspace owned by the signed-in user. Does not retry ambiguous failures to avoid duplicate workspaces. */
   async createWorkspace(cookie: string, name: string, signal?: AbortSignal): Promise<{ workspaceId: string; name: string }> {
-    const res = await this.#request('POST', '/v1/workspaces', { cookie, body: { name }, expected: [201], signal });
+    const res = await this.#request('POST', '/v1/workspaces', { cookie, body: { name }, expected: [201], retryMode: 'none', signal });
     return JSON.parse(res.body) as { workspaceId: string; name: string };
   }
 
   /** Lists the members of `workspaceId`, or returns `undefined` if Membership answers 404. */
   async listMembers(cookie: string, workspaceId: string, signal?: AbortSignal): Promise<WorkspaceMember[] | undefined> {
-    const res = await this.#request('GET', `/v1/workspaces/${workspaceId}/members`, { cookie, expected: [200, 404], signal });
+    const res = await this.#request('GET', `/v1/workspaces/${workspaceId}/members`, { cookie, expected: [200, 404], retryMode: 'all', signal });
     if (res.status === 404) {
       return undefined;
     }
@@ -95,7 +98,7 @@ export class GotionClient {
     return data.members;
   }
 
-  /** Invites a registered user by email with `role` into `workspaceId`. */
+  /** Invites a registered user by email with `role` into `workspaceId`. Retries only pre-commit 429/503 responses. */
   async inviteMember(
     cookie: string,
     workspaceId: string,
@@ -107,23 +110,25 @@ export class GotionClient {
       cookie,
       body: { email, role },
       expected: [201],
+      retryMode: 'precommit-only',
       signal,
     });
     return JSON.parse(res.body) as { inviteeId: string; role: MemberRole; invitedBy: string };
   }
 
-  /** Accepts the pending invitation of `inviteeId` to `workspaceId`. */
+  /** Accepts the pending invitation of `inviteeId` to `workspaceId`. Retries only pre-commit 429/503 responses. */
   async acceptInvitation(cookie: string, workspaceId: string, inviteeId: string, signal?: AbortSignal): Promise<void> {
     await this.#request('POST', `/v1/workspaces/${workspaceId}/invitations/${inviteeId}/accept`, {
       cookie,
       expected: [204],
+      retryMode: 'precommit-only',
       signal,
     });
   }
 
   /** Reads the page tree of `workspaceId`, or returns `undefined` if Editing answers 404. */
   async getPageTree(cookie: string, workspaceId: string, signal?: AbortSignal): Promise<PageTreeEntry[] | undefined> {
-    const res = await this.#request('GET', `/v1/workspaces/${workspaceId}/pages`, { cookie, expected: [200, 404], signal });
+    const res = await this.#request('GET', `/v1/workspaces/${workspaceId}/pages`, { cookie, expected: [200, 404], retryMode: 'all', signal });
     if (res.status === 404) {
       return undefined;
     }
@@ -138,7 +143,7 @@ export class GotionClient {
     metadata: { readonly title: string; readonly icon?: string; readonly cover?: string },
     signal?: AbortSignal,
   ): Promise<void> {
-    await this.#request('PUT', `/v1/pages/${pageId}/metadata`, { cookie, body: metadata, expected: [204], signal });
+    await this.#request('PUT', `/v1/pages/${pageId}/metadata`, { cookie, body: metadata, expected: [204], retryMode: 'all', signal });
   }
 
   /** Sends up to 100 client timing measures per call to Editing's `/v1/pages/{pageId}/measures`. */
@@ -153,7 +158,7 @@ export class GotionClient {
         measure: item.measure,
         seconds: Math.min(60, Math.max(0, item.seconds)),
       }));
-      await this.#request('POST', `/v1/pages/${pageId}/measures`, { cookie, body: { measures: batch }, expected: [204], signal });
+      await this.#request('POST', `/v1/pages/${pageId}/measures`, { cookie, body: { measures: batch }, expected: [204], retryMode: 'all', signal });
     }
   }
 
@@ -174,6 +179,7 @@ export class GotionClient {
       readonly cookie?: string;
       readonly body?: unknown;
       readonly expected: readonly number[];
+      readonly retryMode: RetryMode;
       readonly signal?: AbortSignal;
     },
   ): Promise<{ status: number; body: string; setCookies: string[] }> {
@@ -187,8 +193,12 @@ export class GotionClient {
       headers['Content-Type'] = 'application/json';
     }
 
+    const maxAttempts = options.retryMode === 'none' ? 0 : this.#retries;
+    const retryStatuses = options.retryMode === 'all' ? RETRYABLE_STATUSES : PRECOMMIT_RETRYABLE_STATUSES;
+    const retryNetworkErrors = options.retryMode === 'all';
+
     let lastError: unknown;
-    for (let attempt = 0; attempt <= this.#retries; attempt++) {
+    for (let attempt = 0; attempt <= maxAttempts; attempt++) {
       options.signal?.throwIfAborted();
       const timeout = AbortSignal.timeout(this.#timeoutMs);
       const combined = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
@@ -199,7 +209,7 @@ export class GotionClient {
           return { status: response.status, body: text, setCookies: response.headers.getSetCookie() };
         }
         const error = new HttpError(method, path, response.status, text);
-        if (!RETRYABLE_STATUSES.has(response.status) || attempt === this.#retries) {
+        if (!retryStatuses.has(response.status) || attempt === maxAttempts) {
           throw error;
         }
         const retryAfter = Number(response.headers.get('Retry-After'));
@@ -213,11 +223,14 @@ export class GotionClient {
         if (options.signal?.aborted) {
           throw err;
         }
-        if (err instanceof HttpError && !RETRYABLE_STATUSES.has(err.status)) {
+        if (err instanceof HttpError && !retryStatuses.has(err.status)) {
+          throw err;
+        }
+        if (!(err instanceof HttpError) && !retryNetworkErrors) {
           throw err;
         }
         lastError = err;
-        if (attempt === this.#retries) {
+        if (attempt === maxAttempts) {
           throw err;
         }
         await sleep(Math.min(2_000, 100 * 2 ** attempt), undefined, { signal: options.signal });

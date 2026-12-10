@@ -38,7 +38,7 @@ Dataset options (plan, seed, run):
   --manifest-out <file>       Save dataset manifest to <file> during 'run'
 
 Workload options (load, run):
-  --manifest <file>           Dataset manifest produced by 'seed' (required for 'load' unless --page-ids and credentials are given)
+  --manifest <file>           Dataset manifest produced by 'seed' (required for 'load', including when --page-ids selects targets)
   --editors <n>               Concurrent editors per target page (default: 5)
   --page-count <n>            Number of hot pages to target from the manifest (default: 1)
   --page-ids <id1,id2,...>    Explicit target page UUIDs (overrides --page-count)
