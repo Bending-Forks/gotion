@@ -49,14 +49,34 @@ The images are those the CI publishes for a commit of `main`, all with the tag `
 `tests/load/cli.ts` populates a clean deployment (Docker Compose or Kubernetes) with the reference workspace (50 members, 10 000 pages and 1 000 000 blocks, including 10 hot pages of 500 blocks balanced across the Editing shards) and runs repeatable collaborative WebSocket workloads from a seed. Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes, the default). From the root of the repository, after `npm install`:
 
 ```sh
-# Inspect the deterministic plan without contacting a server
+# 1. Inspect the deterministic plan without contacting a server
 node tests/load/cli.ts plan --seed 1 --shards 2
 
-# Seed a clean Docker Compose deployment (1 Editing instance) and save the manifest JSON
-node tests/load/cli.ts seed --url http://localhost:8080 --seed 1 --shards 1 --out dataset.json
+# 2. Fast demo seed on Docker Compose (few seconds; 5 members, 30 pages, 1 500 blocks, 2 hot pages of 500 blocks)
+node tests/load/cli.ts seed --url http://localhost:8080 --seed demo-1 --shards 1 \
+  --members 5 --pages 30 --blocks 1500 --hot-pages 2 --hot-page-blocks 500 \
+  --out /tmp/dataset.json
 
-# Run 5 concurrent editors on a 500-block hot page from the manifest
-node tests/load/cli.ts load --manifest dataset.json --editors 5 --duration 30 --seed 1
+# 3. Full reference seed on Docker Compose (50 members, 10 000 pages, 1 000 000 blocks; ~20 min locally)
+node tests/load/cli.ts seed --url http://localhost:8080 --seed ref-1 --shards 1 \
+  --concurrency 8 --out /tmp/dataset.json
+
+# 4. Print the Admin credentials and first 500-block hot page from the manifest
+jq '{workspace: .workspace.name, admin: (.members[0] | {email, password, role}), hotPage: .hotPages[0]}' /tmp/dataset.json
+
+# 5. Timed collaborative workload (5 editors on the first hot page for 60 s at 2 ops/s each)
+node tests/load/cli.ts load --manifest /tmp/dataset.json --editors 5 --duration 60 --rate 2 --seed 1
+
+# 6. Fixed-count keystroke workload forwarding headless server ack latencies to Editing
+node tests/load/cli.ts load --manifest /tmp/dataset.json --editors 5 --ops 25 --rate 10 \
+  --edit-mode keystroke --send-measures --seed 1
+
+# 7. Seed and run a workload in one command (saving the manifest alongside)
+node tests/load/cli.ts run --url http://localhost:8080 --seed smoke-1 --shards 1 \
+  --members 5 --pages 20 --blocks 600 --hot-pages 1 --hot-page-blocks 200 \
+  --editors 5 --ops 10 --manifest-out /tmp/dataset.json
 ```
 
-Pass `--members`, `--pages` and `--blocks` to scale down for smoke tests, `--ops <n>` instead of `--duration` for fixed-count runs, `--edit-mode keystroke` for single-character typing, `--page-count <n>` or `--shard <n>` to target multiple pages or one Editing instance, and `--send-measures` to forward headless server `ack` latencies to Editing (browser paint metrics `render`, `remoteRender` and `interactive` are never forwarded from headless runs). Docker Compose (`--shards 1`) runs every service including Editing directly from this checkout; the Kubernetes setup (`--shards 2`, `--url https://localhost` with `NODE_EXTRA_CA_CERTS=gotion.crt`) requires a cluster deployment that runs the two-replica Editing StatefulSet in addition to the manifests currently in `deploy/kubernetes/`. The modules under `tests/load/` also export `planDataset`, `seedDataset`, `runWorkload` and `openCollaborator` from `tests/load/index.ts` for the chaos and benchmark scripts.
+To inspect a seeded workspace in the web client, open <http://localhost:8080> and sign in with the Admin credentials from `.members[0]` (or any Editor or Viewer in `.members`). Account automatically creates an empty personal `My workspace` for every registered user and the client opens that one first, so open the workspace switcher in the top-left corner and switch to `Reference workspace <tag>` to see the populated page tree and members. Leaving a hot page open while running `load` shows the simulated collaborators editing the page live over WebSocket.
+
+Pass `--page-count <n>`, `--page-ids <id1,id2,...>` or `--shard <n>` to target multiple pages, explicit UUIDs or one Editing instance; `--send-measures` forwards only server `ack` latencies to Editing so browser paint metrics (`render`, `remoteRender` and `interactive`) stay unpolluted by headless runs. Use a fresh `--seed` (or reset the deployment with `down -v`) if you seed the same deployment more than once, since member emails are tagged by the seed. Docker Compose (`--shards 1`) runs every service including Editing directly from this checkout; the Kubernetes setup (`--shards 2`, `--url https://localhost` with `NODE_EXTRA_CA_CERTS=gotion.crt`) requires a cluster deployment that runs the two-replica Editing StatefulSet in addition to the manifests currently in `deploy/kubernetes/`. The modules under `tests/load/` also export `planDataset`, `seedDataset`, `runWorkload` and `openCollaborator` from `tests/load/index.ts` for the chaos and benchmark scripts.
