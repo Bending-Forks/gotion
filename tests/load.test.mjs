@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -622,12 +625,17 @@ test('workload rejects duplicate target pages after case normalization and exclu
   }
 });
 
-test('GotionClient does not retry non-idempotent workspace creation and seeder halts sibling workers on failure', async () => {
+test('GotionClient does not retry non-idempotent workspace creation or measures posts, and seeder halts sibling workers on failure', async () => {
   const app = Fastify({ forceCloseConnections: true });
   let workspacePosts = 0;
+  let measurePosts = 0;
   let userPosts = 0;
   app.post('/v1/workspaces', async (_request, reply) => {
     workspacePosts++;
+    return reply.code(502).send({ title: 'Bad Gateway', status: 502 });
+  });
+  app.post('/v1/pages/:pageId/measures', async (_request, reply) => {
+    measurePosts++;
     return reply.code(502).send({ title: 'Bad Gateway', status: 502 });
   });
   app.post('/v1/users', async (_request, reply) => {
@@ -650,12 +658,157 @@ test('GotionClient does not retry non-idempotent workspace creation and seeder h
     await assert.rejects(client.createWorkspace('gotion_session=tok', 'Ref'), /502/);
     assert.equal(workspacePosts, 1, 'createWorkspace must not retry after ambiguous 502');
 
+    await assert.rejects(client.sendMeasures('gotion_session=tok', PAGE, [{ measure: 'ack', seconds: 0.05 }]), /502/);
+    assert.equal(measurePosts, 1, 'sendMeasures must not retry after ambiguous 502');
+
     const plan = planDataset({ seed: 'halt-on-fail', members: 6, pages: 1, blocks: 1 });
     await assert.rejects(seedDataset({ url: baseUrl, plan, authConcurrency: 2 }), /500/);
     const postsAtReject = userPosts;
     await sleep(120);
     assert.equal(userPosts, postsAtReject, 'no further registrations issued after seedDataset rejected');
     assert.ok(postsAtReject <= 2, `at most authConcurrency requests started, got ${postsAtReject}`);
+  } finally {
+    await app.close();
+  }
+});
+
+test('cancelling seeding aborts the WebSocket without flushing remaining queued edits', async () => {
+  const app = Fastify({ forceCloseConnections: true });
+  await app.register(websocket);
+  const workspaceId = createRng('abort-ws').uuid();
+  const rootPageId = createRng('abort-root').uuid();
+  const userId = createRng('abort-user').uuid();
+  const controller = new AbortController();
+  let receivedEdits = 0;
+
+  app.post('/v1/users', async (_req, reply) => reply.code(201).send({ userId }));
+  app.post('/v1/sessions', async (_req, reply) => reply.header('Set-Cookie', 'gotion_session=tok; HttpOnly').code(204).send());
+  app.post('/v1/workspaces', async (req, reply) => reply.code(201).send({ workspaceId, name: req.body.name }));
+  app.get('/v1/workspaces/:id/members', async (_req, reply) => reply.code(200).send({ members: [{ userId, role: 'Admin' }] }));
+  app.get('/v1/workspaces/:id/pages', async (_req, reply) => reply.code(200).send({ pages: [{ pageId: rootPageId, title: '' }] }));
+  app.put('/v1/pages/:pageId/metadata', async (_req, reply) => reply.code(204).send());
+  app.get('/v1/pages/:pageId/session', { websocket: true }, (socket) => {
+    let seq = 0;
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'joinSession') {
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq, snapshot: { operations: [] } }));
+      } else if (msg.type === 'submitEdit') {
+        receivedEdits++;
+        seq++;
+        if (receivedEdits === 1) {
+          // Cancel seeding right as the first op is acked; the remaining 9 queued ops must NOT be flushed.
+          controller.abort(new Error('cancelled'));
+        }
+        socket.send(encodeServerMessage({ type: 'ack', id: msg.operation.id, seq }));
+      }
+    });
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const baseUrl = `http://127.0.0.1:${app.server.address().port}`;
+  try {
+    const plan = planDataset({ seed: 'abort-seed', members: 1, pages: 1, blocks: 5 });
+    await assert.rejects(
+      seedDataset({ url: baseUrl, plan, inFlight: 1, timing: FAST_TIMING, signal: controller.signal }),
+      /cancelled|abort/i,
+    );
+    const editsAtAbort = receivedEdits;
+    await sleep(100);
+    assert.equal(receivedEdits, editsAtAbort, 'no queued edits flushed after cancellation');
+    assert.ok(editsAtAbort <= 2, `stopped after abort instead of flushing all 10 ops (got ${editsAtAbort})`);
+  } finally {
+    await app.close();
+  }
+});
+
+test('fixed-count workload fails fast with a stall diagnostic when server answers pings but stops acknowledging edits', async () => {
+  const app = Fastify({ forceCloseConnections: true });
+  await app.register(websocket);
+  app.get('/v1/pages/:pageId/session', { websocket: true }, (socket) => {
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'joinSession') {
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq: 0, snapshot: { operations: [] } }));
+      } else if (msg.type === 'ping') {
+        socket.send(encodeServerMessage({ type: 'pong' }));
+      }
+      // Deliberately never acknowledge `submitEdit`.
+    });
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const port = app.server.address().port;
+  try {
+    await assert.rejects(
+      runWorkload({
+        connect: (_actor, pageId) => new WebSocket(`ws://127.0.0.1:${port}/v1/pages/${pageId}/session`),
+        pages: [PAGE],
+        actors: [{ index: 0, userId: ALICE, cookie: '' }],
+        editorsPerPage: 1,
+        seed: 'stall-test',
+        opsPerEditor: 5,
+        inFlight: 1,
+        ratePerEditor: 0,
+        timing: FAST_TIMING,
+        drainTimeoutMs: 200,
+      }),
+      /stalled without write progress/,
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test('editor shadow schedule withdraws refused blocks cleanly and continues emitting valid edits', async () => {
+  const app = Fastify({ forceCloseConnections: true });
+  await app.register(websocket);
+  const tree = new PageBlockTree(PAGE);
+  let seq = 0;
+  let refusedFirst = false;
+
+  app.get('/v1/pages/:pageId/session', { websocket: true }, (socket) => {
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'joinSession') {
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq, snapshot: { operations: [] } }));
+      } else if (msg.type === 'submitEdit') {
+        if (!refusedFirst && msg.operation.type === 'insertBlock') {
+          refusedFirst = true;
+          socket.send(encodeServerMessage({ type: 'refused', ids: [msg.operation.id], reason: 'invalid' }));
+          return;
+        }
+        // Any dependent op from the refused insertBlock is also refused; subsequent edits must be valid.
+        try {
+          tree.apply(msg.operation);
+          seq++;
+          socket.send(encodeServerMessage({ type: 'ack', id: msg.operation.id, seq }));
+        } catch {
+          socket.send(encodeServerMessage({ type: 'refused', ids: [msg.operation.id], reason: 'invalid' }));
+        }
+      } else if (msg.type === 'leaveSession') {
+        socket.close(1000);
+      }
+    });
+  });
+
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const port = app.server.address().port;
+  try {
+    const { report } = await runWorkload({
+      connect: (_actor, pageId) => new WebSocket(`ws://127.0.0.1:${port}/v1/pages/${pageId}/session`),
+      pages: [PAGE],
+      actors: [{ index: 0, userId: ALICE, cookie: '' }],
+      editorsPerPage: 1,
+      seed: 'refusal-recover',
+      opsPerEditor: 6,
+      ratePerEditor: 10,
+      editMode: 'mixed',
+      timing: FAST_TIMING,
+    });
+    assert.equal(report.converged, true);
+    assert.ok(report.totals.refused >= 1, 'initial block insertion was refused');
+    assert.ok(report.totals.acked >= 4, `subsequent edits succeeded after withdrawal (acked=${report.totals.acked})`);
   } finally {
     await app.close();
   }
@@ -791,11 +944,12 @@ test('non-resumed rejoin records dropped unacknowledged operations instead of si
   }
 });
 
-test('collaborative workload recovers from an Editing restart with zero loss of acknowledged edits', async () => {
+test('collaborative workload recovers from an Editing restart with post-restart writes and zero loss for a fresh client', async () => {
   const fakes = memoryPorts();
   let server = await startEditingServer(fakes);
   const controller = new AbortController();
   const actors = [ALICE, BOB].map((userId, index) => ({ index, userId, cookie: '' }));
+  let restartedAt = 0;
 
   try {
     const workloadPromise = runWorkload({
@@ -818,26 +972,56 @@ test('collaborative workload recovers from an Editing restart with zero loss of 
       },
     });
 
-    // Let steady edits accumulate, restart Editing on the same port, wait for more edits, then stop cleanly.
+    // Let steady edits accumulate, restart Editing on the same port, wait for post-restart edits, then stop cleanly.
     await sleep(250);
     const savedPort = server.port;
+    const preRestartLogCount = fakes.entries.length;
+    assert.ok(preRestartLogCount > 2, 'pre-restart edits reached the log');
     await server.app.close();
     await sleep(120);
+    restartedAt = performance.now();
     server = await startEditingServer(fakes, savedPort);
-    await sleep(450);
+    // Wait until the restarted server actually accepts new edits past the pre-restart log count.
+    for (let waited = 0; fakes.entries.length <= preRestartLogCount + 4 && waited < 4000; waited += 20) {
+      await sleep(20);
+    }
+    assert.ok(fakes.entries.length > preRestartLogCount + 4, 'restarted server accepted new post-restart writes');
     controller.abort();
 
     const { report, acknowledgedByPage } = await workloadPromise;
     assert.equal(report.converged, true);
     assert.equal(report.totals.dropped, 0);
     assert.ok(report.totals.reconnects >= 2, `expected reconnects on both editors, got ${report.totals.reconnects}`);
-    assert.ok(report.totals.acked > 0, 'acknowledged operations recorded');
+
+    const acked = acknowledgedByPage.get(PAGE);
+    const preRestartAcks = acked.filter((r) => r.ackedAt < restartedAt);
+    const postRestartAcks = acked.filter((r) => r.ackedAt >= restartedAt);
+    assert.ok(preRestartAcks.length > 0, 'recorded pre-restart acknowledged edits');
+    assert.ok(postRestartAcks.length > 0, 'recorded post-restart acknowledged edits');
 
     // Every acknowledged operation must be present in Editing's session log once.
     const logIds = new Set(fakes.entries.map((entry) => idKey(entry.operation.id)));
     assert.equal(logIds.size, fakes.entries.length, 'no duplicate operation in the log');
-    for (const ack of acknowledgedByPage.get(PAGE)) {
+    for (const ack of acked) {
       assert.ok(logIds.has(ack.idKey), `acknowledged operation ${ack.idKey} survived restart`);
+    }
+
+    // Open a fresh late-joining collaborator against the restarted server and verify it receives every acknowledged edit.
+    const fresh = await openCollaborator({
+      url: `${server.wsBase}/v1/pages/${PAGE}/session`,
+      connect: (url) => new WebSocket(url, { headers: { 'x-user-id': ALICE } }),
+      timing: FAST_TIMING,
+    });
+    try {
+      assert.equal(fresh.seq, report.pages[0].finalSeq);
+      const freshIds = new Set(fresh.replica.blocks().flatMap((b) => b.elements.map((e) => idKey(e.id))));
+      for (const ack of acked) {
+        if (ack.operation.type === 'insertText') {
+          assert.ok(freshIds.has(ack.idKey), `fresh client holds acknowledged character ${ack.idKey}`);
+        }
+      }
+    } finally {
+      await fresh.leave();
     }
   } finally {
     await server.app.close();
@@ -898,4 +1082,50 @@ test('CLI plan prints deterministic summary JSON, flushes >64 KiB over a pipe, a
   const missingManifest = await run(['load']);
   assert.equal(missingManifest.code, 2);
   assert.match(missingManifest.err, /--manifest/);
+
+  // CLI `load` must return non-zero (while still emitting the JSON report) when all writes are refused.
+  const app = Fastify({ forceCloseConnections: true });
+  await app.register(websocket);
+  app.post('/v1/sessions', async (_req, reply) => reply.header('Set-Cookie', 'gotion_session=tok; HttpOnly').code(204).send());
+  app.get('/v1/pages/:pageId/session', { websocket: true }, (socket) => {
+    socket.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.type === 'joinSession') {
+        socket.send(encodeServerMessage({ type: 'sessionJoined', replica: 1, seq: 0, snapshot: { operations: [] } }));
+      } else if (msg.type === 'submitEdit') {
+        socket.send(encodeServerMessage({ type: 'refused', ids: [msg.operation.id], reason: 'forbidden' }));
+      } else if (msg.type === 'leaveSession') {
+        socket.close(1000);
+      }
+    });
+  });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const dir = mkdtempSync(join(tmpdir(), 'gotion-cli-load-'));
+  try {
+    const manifestPath = join(dir, 'manifest.json');
+    const url = `http://127.0.0.1:${app.server.address().port}`;
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        version: 1,
+        seed: 'cli-refused',
+        url,
+        createdAt: new Date().toISOString(),
+        elapsedMs: 1,
+        workspace: { id: createRng('w').uuid(), name: 'Ref', rootPageId: PAGE },
+        counts: { members: 1, pages: 1, blocks: 1, hotPages: 1, hotPageBlocks: 1, maxFanout: 10, shards: 1, operationsSent: 1, operationsPerSecond: 1 },
+        members: [{ index: 0, userId: ALICE, email: 'a@example.com', password: 'password123', role: 'Admin' }],
+        hotPages: [{ index: 0, pageId: PAGE, parentId: null, depth: 0, title: 'Home', blocks: 1, hot: true, shard: 0 }],
+        pages: [{ index: 0, pageId: PAGE, parentId: null, depth: 0, title: 'Home', blocks: 1, hot: true, shard: 0 }],
+      }),
+    );
+    const refusedRun = await run(['load', '--manifest', manifestPath, '--editors', '1', '--ops', '2', '--rate', '0']);
+    assert.equal(refusedRun.code, 1, 'load exits 1 when writes are refused');
+    const parsedRefused = JSON.parse(refusedRun.out);
+    assert.equal(parsedRefused.totals.acked, 0);
+    assert.ok(parsedRefused.totals.refused >= 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  }
 });

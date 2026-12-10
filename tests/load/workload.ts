@@ -167,6 +167,8 @@ export type WorkloadResult = {
 export interface EditorSchedule {
   /** Emits the next deterministic edit against the editor's isolated shadow state (invariant to remote relay order). */
   nextEdit(): Operation[];
+  /** Withdraws refused operations from the shadow state while keeping its counter high-water mark monotonic. */
+  withdraw(operations: readonly Operation[]): void;
 }
 
 const KEYSTROKE_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789 ';
@@ -427,6 +429,9 @@ export function createEditorSchedule(
       }
       return operations;
     },
+    withdraw(operations) {
+      shadow.withdraw(operations);
+    },
   };
 }
 
@@ -540,6 +545,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
   const pageTrackers: PageTracker[] = [];
   const openedCollaborators: Collaborator[] = [];
   const allHandles: EditorHandle[] = [];
+  let completed = false;
 
   try {
     // 1. Open all collaborator sessions; register each immediately so a sibling failure never leaks an open socket.
@@ -567,6 +573,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
           const backoffRng = editorRng.fork('backoff');
           const delayRng = editorRng.fork('delay');
           const wsUrl = client !== null ? client.sessionUrl(pageId) : `ws://local/v1/pages/${pageId}/session`;
+          let entryRef: PageTracker['editors'][number] | undefined;
           try {
             const collaborator = await openCollaborator({
               url: wsUrl,
@@ -589,6 +596,11 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
                 }
                 tracker.remoteApplies.push({ opKey: record.idKey, appliedAt: record.appliedAt });
               },
+              onWithdraw: (withdrawn) => {
+                if (entryRef !== undefined && entryRef.scheduleGeneration === entryRef.collaborator.snapshotGeneration) {
+                  entryRef.schedule.withdraw(withdrawn);
+                }
+              },
               onMeasure: (measure, seconds) => {
                 // `interactive` fires once on initial join before `measuring` starts; edit-time measures only count during the measured workload.
                 if (measure !== 'interactive' && !measuring) {
@@ -608,7 +620,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
             });
             openedCollaborators.push(collaborator);
             const schedule = createEditorSchedule(collaborator.latestSnapshot, collaborator.replicaId, editorRng, editMode);
-            return {
+            entryRef = {
               editorIndex,
               actor,
               collaborator,
@@ -622,6 +634,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
               droppedOffset: 0,
               reconnectOffset: 0,
             };
+            return entryRef;
           } catch (err) {
             if (firstJoinError === undefined) {
               firstJoinError = err;
@@ -699,10 +712,29 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
     const loopEndAt = durationMs !== null ? performance.now() + durationMs : Infinity;
     const meanIntervalMs = ratePerEditor > 0 ? 1000 / ratePerEditor : 0;
 
-    const runEditorLoop = async (entry: PageTracker['editors'][number]): Promise<void> => {
+    const loopAbort = new AbortController();
+    const loopSignal = options.signal ? AbortSignal.any([options.signal, loopAbort.signal]) : loopAbort.signal;
+
+    const runEditorLoop = async (pageId: string, entry: PageTracker['editors'][number]): Promise<void> => {
       let actionsDone = 0;
+      let lastSettled = entry.collaborator.acked.length + entry.collaborator.refusedCount + entry.collaborator.droppedCount;
+      let lastProgressAt = performance.now();
+      const checkStall = (reason: string) => {
+        const settled = entry.collaborator.acked.length + entry.collaborator.refusedCount + entry.collaborator.droppedCount;
+        if (settled !== lastSettled) {
+          lastSettled = settled;
+          lastProgressAt = performance.now();
+          return;
+        }
+        if (performance.now() - lastProgressAt >= drainTimeoutMs) {
+          throw new Error(
+            `editor ${entry.editorIndex} on page ${pageId} stalled without write progress for ${drainTimeoutMs} ms (${reason}, status=${entry.collaborator.status}, pending=${entry.collaborator.pendingCount})`,
+          );
+        }
+      };
+
       for (;;) {
-        if (options.signal?.aborted) {
+        if (loopSignal.aborted) {
           return;
         }
         if (opsPerEditor !== null && actionsDone >= opsPerEditor) {
@@ -716,12 +748,14 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
           return;
         }
         if (status !== 'joined' || !entry.collaborator.caughtUp) {
+          checkStall('waiting to rejoin');
           // Read-only while reconnecting or catching up on missed relays: pause edit generation until caught up.
-          await sleep(Math.min(50, Math.max(1, loopEndAt - performance.now()))).catch(() => {});
+          await sleep(Math.min(50, Math.max(1, loopEndAt - performance.now())), undefined, { signal: loopSignal }).catch(() => {});
           continue;
         }
         if (entry.collaborator.pendingCount >= inFlight) {
-          await sleep(5).catch(() => {});
+          checkStall('in-flight window full');
+          await sleep(5, undefined, { signal: loopSignal }).catch(() => {});
           continue;
         }
         if (entry.scheduleGeneration !== entry.collaborator.snapshotGeneration) {
@@ -735,6 +769,8 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
         entry.collaborator.submit(operations, { typedAt: performance.now() });
         entry.submitted += operations.length;
         actionsDone++;
+        lastSettled = entry.collaborator.acked.length + entry.collaborator.refusedCount + entry.collaborator.droppedCount;
+        lastProgressAt = performance.now();
 
         if (opsPerEditor !== null && actionsDone >= opsPerEditor) {
           return;
@@ -746,7 +782,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
             return;
           }
           try {
-            await sleep(Math.min(waitMs, remainingMs), undefined, { signal: options.signal });
+            await sleep(Math.min(waitMs, remainingMs), undefined, { signal: loopSignal });
           } catch {
             return;
           }
@@ -756,7 +792,22 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
       }
     };
 
-    await Promise.all(pageTrackers.flatMap((tracker) => tracker.editors.map((entry) => runEditorLoop(entry))));
+    const loopResults = await Promise.allSettled(
+      pageTrackers.flatMap((tracker) =>
+        tracker.editors.map(async (entry) => {
+          try {
+            await runEditorLoop(tracker.pageId, entry);
+          } catch (err) {
+            loopAbort.abort(err);
+            throw err;
+          }
+        }),
+      ),
+    );
+    const loopFailure = loopResults.find((result): result is PromiseRejectedResult => result.status === 'rejected');
+    if (loopFailure !== undefined) {
+      throw loopFailure.reason;
+    }
 
     // 3. Wait for rejoin catch-up, drain all submitted operations, and verify cross-replica convergence per page.
     const pageReports: PageWorkloadReport[] = [];
@@ -923,8 +974,9 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
       editors: editorReports,
     };
 
+    completed = true;
     return { report, acknowledgedByPage };
   } finally {
-    await Promise.allSettled(openedCollaborators.map((collaborator) => collaborator.leave()));
+    await Promise.allSettled(openedCollaborators.map((collaborator) => (completed ? collaborator.leave() : collaborator.abort())));
   }
 }

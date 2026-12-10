@@ -262,6 +262,7 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
       joinTimeoutMs: pageTimeoutMs,
       signal: poolSignal,
     });
+    let completed = false;
     try {
       const operations = buildPageOperations(page, collaborator.replicaId, plan.seed, collaborator.replica.counter + 1);
       const metadataTask =
@@ -286,8 +287,13 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
       })();
       await Promise.all([contentTask, metadataTask]);
       operationsSent += operations.length;
+      completed = true;
     } finally {
-      await collaborator.leave();
+      if (completed && !poolSignal.aborted) {
+        await collaborator.leave();
+      } else {
+        await collaborator.abort();
+      }
     }
     pagesDone++;
     blocksDone += page.totalBlocks;

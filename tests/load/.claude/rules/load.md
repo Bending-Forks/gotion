@@ -1,0 +1,14 @@
+# Load generator and reference dataset
+
+- `tests/load/` runs on Node.js 24 with native type stripping, importing `@gotion/crdt` and `client/web/src/session.ts` directly; `tests/load/package.json` sets `"type": "module"` without adding an npm workspace, so it stays out of container images and Codecov components.
+- Type-check with `./node_modules/.bin/tsc -p tests/load/tsconfig.json`, lint with `./node_modules/.bin/eslint tests/load`, and run its unit and in-process integration suite with `node --test tests/load.test.mjs` (also run by `node --test "tests/*.test.mjs"` in the `test` job of the CI).
+- Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes). `--send-measures` forwards only `ack` to Editing so headless runs never pollute browser paint histograms (`render`, `remoteRender`, `interactive`).
+- Keep non-idempotent writes (`register`, `createWorkspace`, `sendMeasures`) free of automatic retries on ambiguous failures, and use `collaborator.abort()` on cancellation or failure so queued edits are not flushed after abort.
+
+## State
+
+- Deterministic PRNG (`prng.ts`), reference dataset planner (`plan.ts`, defaulting to 50 members, 10 000 pages and 1 000 000 blocks with 10 hot 500-block leaf pages balanced across Editing shards), and latency statistics (`stats.ts`) are in place.
+
+- Gateway HTTP/WebSocket client (`http.ts`), `Session`-backed headless collaborator (`collaborator.ts` with catch-up-aware `waitForJoined`/`waitForSeq`, drop tracking and `abort()`), and level-by-level clean-deployment seeder (`seeder.ts`) are in place.
+
+- Repeatable collaborative workload (`workload.ts` with isolated per-editor shadow schedules, `mixed`/`keystroke` modes, stall bounding, refusal withdrawal, fresh-snapshot rebuild, `AbortSignal` stopping and convergence check), CLI (`cli.ts` with `plan`, `seed`, `load`, `run`), programmatic exports (`index.ts`), and automated tests (`tests/load.test.mjs`) are in place.

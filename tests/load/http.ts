@@ -146,7 +146,7 @@ export class GotionClient {
     await this.#request('PUT', `/v1/pages/${pageId}/metadata`, { cookie, body: metadata, expected: [204], retryMode: 'all', signal });
   }
 
-  /** Sends up to 100 client timing measures per call to Editing's `/v1/pages/{pageId}/measures`. */
+  /** Sends up to 100 client timing measures per call to Editing's `/v1/pages/{pageId}/measures`. Does not retry ambiguous failures to avoid double-counting samples. */
   async sendMeasures(
     cookie: string,
     pageId: string,
@@ -158,7 +158,7 @@ export class GotionClient {
         measure: item.measure,
         seconds: Math.min(60, Math.max(0, item.seconds)),
       }));
-      await this.#request('POST', `/v1/pages/${pageId}/measures`, { cookie, body: { measures: batch }, expected: [204], retryMode: 'all', signal });
+      await this.#request('POST', `/v1/pages/${pageId}/measures`, { cookie, body: { measures: batch }, expected: [204], retryMode: 'none', signal });
     }
   }
 

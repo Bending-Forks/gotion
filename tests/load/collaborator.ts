@@ -60,6 +60,7 @@ export type CollaboratorOptions = {
   readonly onAck?: (record: AckRecord) => void;
   readonly onRelayed?: (record: RelayedRecord) => void;
   readonly onRefused?: (ids: readonly Id[], reason: 'invalid' | 'forbidden', at: number) => void;
+  readonly onWithdraw?: (operations: readonly Operation[]) => void;
   readonly onMeasure?: (measure: ClientMeasure, seconds: number) => void;
   readonly onLifecycle?: (event: LifecycleEvent) => void;
 };
@@ -97,8 +98,10 @@ export interface Collaborator {
   waitForJoined(timeoutMs?: number, signal?: AbortSignal): Promise<void>;
   /** Waits until the session is joined, caught up, and has applied at least `targetSeq`. */
   waitForSeq(targetSeq: Seq, timeoutMs?: number, signal?: AbortSignal): Promise<void>;
-  /** Leaves the session and waits for the underlying WebSocket to close. */
+  /** Leaves the session gracefully, flushing pending operations, and waits for the underlying WebSocket to close. */
   leave(timeoutMs?: number): Promise<void>;
+  /** Aborts the session immediately without sending any remaining queued operations. */
+  abort(timeoutMs?: number): Promise<void>;
 }
 
 type PendingOp = {
@@ -144,6 +147,7 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
   let lastCloseCode: number | undefined;
   let activeSocket: WebSocket | null = null;
   let activeSocketClosed: Promise<void> = Promise.resolve();
+  let aborted = false;
 
   const isCaughtUp = (): boolean => !joinFramePending && appliedSeq >= catchUpSeq && pendingRelayed.size === 0;
 
@@ -302,6 +306,14 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
   const wrappedConnect = (url: string): WebSocket => {
     const socket = options.connect(url);
     activeSocket = socket;
+    const rawSend = socket.send.bind(socket);
+    // Once aborted, drop any further outgoing frames so Session.leave() cannot flush queued edits.
+    socket.send = ((data: Parameters<WebSocket['send']>[0]) => {
+      if (aborted) {
+        return;
+      }
+      rawSend(data);
+    }) as WebSocket['send'];
     const closed = Promise.withResolvers<void>();
     activeSocketClosed = closed.promise;
     const onMessage = (event: MessageEvent) => {
@@ -375,6 +387,7 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
         for (const operation of operations) {
           pendingByKey.delete(idKey(operation.id));
         }
+        options.onWithdraw?.(operations);
         wakeWaiters();
       },
     });
@@ -498,6 +511,23 @@ export async function openCollaborator(options: CollaboratorOptions): Promise<Co
       const closed = activeSocketClosed;
       session.leave();
       if (socket !== null && socket.readyState !== WebSocket.CLOSED) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          closed,
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs);
+          }),
+        ]).finally(() => clearTimeout(timer));
+      }
+    },
+
+    async abort(timeoutMs = 5_000) {
+      aborted = true;
+      const socket = activeSocket;
+      const closed = activeSocketClosed;
+      session.leave();
+      if (socket !== null && socket.readyState !== WebSocket.CLOSED) {
+        socket.close();
         let timer: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([
           closed,

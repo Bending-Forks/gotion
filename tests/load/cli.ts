@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { GotionClient } from './http.ts';
 import { planDataset, REFERENCE_DATASET } from './plan.ts';
 import { seedDataset, type DatasetManifest, type SeedProgress } from './seeder.ts';
-import { runWorkload, type EditMode, type WorkloadActor } from './workload.ts';
+import { runWorkload, type EditMode, type WorkloadActor, type WorkloadReport } from './workload.ts';
 
 const USAGE = `Usage: node tests/load/cli.ts <command> [options]
 
@@ -144,6 +144,22 @@ async function signInWritableActors(
   };
   await Promise.all(Array.from({ length: Math.min(authConcurrency, selected.length) }, () => worker()));
   return actors;
+}
+
+function workloadCompleted(report: WorkloadReport, verifyConvergence: boolean): boolean {
+  if (report.totals.acked === 0 || report.totals.refused > 0 || report.totals.dropped > 0) {
+    return false;
+  }
+  if (report.config.opsPerEditor !== null) {
+    const minOps = report.config.pages * report.config.editorsPerPage * report.config.opsPerEditor;
+    if (report.totals.acked < minOps || report.totals.acked !== report.totals.submitted) {
+      return false;
+    }
+  }
+  if (verifyConvergence && report.converged !== true) {
+    return false;
+  }
+  return true;
 }
 
 function pickTargetPages(
@@ -334,7 +350,7 @@ export async function runCli(
         shards: manifest.counts.shards,
       });
       await writeJsonOutput(outPath, report, io.stdout);
-      return flags.verifyConvergence && report.converged !== true ? 1 : 0;
+      return workloadCompleted(report, flags.verifyConvergence) ? 0 : 1;
     }
 
     if (command === 'run') {
@@ -369,7 +385,7 @@ export async function runCli(
         shards: manifest.counts.shards,
       });
       await writeJsonOutput(outPath, { dataset: { workspace: manifest.workspace, counts: manifest.counts, elapsedMs: manifest.elapsedMs, hotPages: manifest.hotPages }, workload: report }, io.stdout);
-      return flags.verifyConvergence && report.converged !== true ? 1 : 0;
+      return workloadCompleted(report, flags.verifyConvergence) ? 0 : 1;
     }
 
     throw new CliUsageError(`unknown command: ${command}`);
