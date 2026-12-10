@@ -32,12 +32,15 @@ function sandbox(options = {}) {
     echo "docker $*" >> "${state}/calls.log"
     case "\${1:-}" in
       info)
+        if [[ -n "\${FAKE_STALL_DOCKER_INFO:-}" ]]; then
+          sleep "$FAKE_STALL_DOCKER_INFO"
+        fi
         [[ "\${FAKE_DOCKER_DOWN:-0}" == "0" ]] || exit 1
         exit 0
         ;;
       port)
         if [[ -n "\${FAKE_DOCKER_PORT+set}" ]]; then
-          [[ -n "$FAKE_DOCKER_PORT" ]] && echo "$FAKE_DOCKER_PORT"
+          [[ -n "$FAKE_DOCKER_PORT" ]] && printf '%s\\n' "$FAKE_DOCKER_PORT"
         else
           echo "127.0.0.1:443"
         fi
@@ -45,6 +48,9 @@ function sandbox(options = {}) {
         ;;
       image)
         if [[ "\${2:-}" == "inspect" ]]; then
+          if [[ -n "\${FAKE_STALL_DOCKER_INSPECT:-}" ]]; then
+            sleep "$FAKE_STALL_DOCKER_INSPECT"
+          fi
           target="\${@: -1}"
           if [[ -n "\${FAKE_MISSING_IMAGE:-}" && "$target" == *"$FAKE_MISSING_IMAGE"* ]]; then
             exit 1
@@ -158,12 +164,6 @@ function sandbox(options = {}) {
                 cat "${state}/secrets/$name.password" | base64 | tr -d '\\n'
                 exit 0
               fi
-              if [[ "\${args[$i]}" == *"ADMIN_WORKSPACE_ID"* ]]; then
-                if [[ -f "${state}/secrets/$name.wsid" ]]; then
-                  cat "${state}/secrets/$name.wsid" | base64 | tr -d '\\n'
-                fi
-                exit 0
-              fi
             done
             exit 0
             ;;
@@ -229,25 +229,10 @@ function sandbox(options = {}) {
         fi
         exit 0
         ;;
-      patch)
-        if [[ "\${args[$((idx+1))]:-}" == "secret" ]]; then
-          name="\${args[$((idx+2))]:-}"
-          for ((i=idx; i<\${#args[@]}; i++)); do
-            if [[ "\${args[$i]}" == "-p" ]]; then
-              patch_val="\${args[$((i+1))]}"
-              b64=$(printf '%s' "$patch_val" | sed -n 's/.*"ADMIN_WORKSPACE_ID":"\\([^"]*\\)".*/\\1/p')
-              if [[ -n "$b64" ]]; then
-                printf '%s' "$b64" | base64 -d > "${state}/secrets/$name.wsid"
-              fi
-            fi
-          done
-        fi
-        exit 0
-        ;;
       delete)
         if [[ "\${args[$((idx+1))]:-}" == "secret" ]]; then
           name="\${args[$((idx+2))]:-}"
-          rm -f "${state}/secrets/$name" "${state}/secrets/$name.email" "${state}/secrets/$name.password" "${state}/secrets/$name.wsid"
+          rm -f "${state}/secrets/$name" "${state}/secrets/$name.email" "${state}/secrets/$name.password"
         fi
         exit 0
         ;;
@@ -259,14 +244,11 @@ function sandbox(options = {}) {
           target="\${args[$((idx+2))]:-}"
           if [[ -f "$target/dynamic.yaml" ]]; then
             cp "$target/dynamic.yaml" "${state}/applied-traefik-dynamic.yaml"
+            cp "$target/kustomization.yaml" "${state}/applied-traefik-kustomization.yaml"
           elif [[ -f "$target/kustomization.yaml" ]]; then
             cp "$target/kustomization.yaml" "${state}/applied-overlay.yaml"
           fi
         fi
-        exit 0
-        ;;
-      exec)
-        printf '%s\\n' "\${FAKE_USER_REGISTERED_APPLIED:-t}"
         exit 0
         ;;
       wait|rollout)
@@ -367,29 +349,26 @@ function sandbox(options = {}) {
     if [[ "$url" == */v1/sessions && "$method" == "POST" ]]; then
       [[ -n "$body_file" && -f "$body_file" ]] && cp "$body_file" "${state}/signin-body.json"
       [[ -n "$out" ]] && : > "$out"
+      count_file="${state}/signin-count"
+      n=0
+      [[ -f "$count_file" ]] && n=$(cat "$count_file")
+      n=$((n + 1))
+      echo "$n" > "$count_file"
       if [[ -n "\${FAKE_SIGNIN_SEQUENCE:-}" ]]; then
-        count_file="${state}/signin-count"
-        n=0
-        [[ -f "$count_file" ]] && n=$(cat "$count_file")
-        n=$((n + 1))
-        echo "$n" > "$count_file"
         IFS=, read -r -a seq <<< "$FAKE_SIGNIN_SEQUENCE"
         code="\${seq[$((n - 1))]:-204}"
       else
         code="\${FAKE_SIGNIN_CODE:-204}"
       fi
+      if [[ -n "\${FAKE_RECOVER_ON_SIGNIN_N:-}" && "$n" -ge "$FAKE_RECOVER_ON_SIGNIN_N" && "$code" == "204" ]]; then
+        touch "${state}/workspace-recovered"
+      fi
       (( write_code )) && printf '%s' "$code"
-      exit 0
-    fi
-    if [[ "$url" == */v1/workspaces && "$method" == "POST" ]]; then
-      touch "${state}/workspace-created"
-      [[ -n "$out" ]] && printf '{"workspaceId":"00000000-0000-0000-0000-000000000099","name":"My workspace"}' > "$out"
-      (( write_code )) && printf '201'
       exit 0
     fi
     if [[ "$url" == */v1/directory ]]; then
       if [[ "$*" == *" -b "* ]]; then
-        if [[ -n "\${FAKE_DIRECTORY_BODY:-}" && ! -f "${state}/workspace-created" ]]; then
+        if [[ -n "\${FAKE_DIRECTORY_BODY:-}" && ! -f "${state}/workspace-recovered" ]]; then
           [[ -n "$out" ]] && printf '%s' "$FAKE_DIRECTORY_BODY" > "$out"
         else
           [[ -n "$out" ]] && printf '{"workspaces":[{"workspaceId":"00000000-0000-0000-0000-000000000002","name":"My workspace","role":"Admin","main":true}]}' > "$out"
@@ -435,11 +414,13 @@ function sandbox(options = {}) {
   }
 
   let pathEnv = `${bin}:/usr/bin:/bin`;
-  if (options.omitKind || options.omitKubectl || options.omitCurl || options.omitOpenssl) {
-    // Isolate from any host-installed kind, kubectl, curl or openssl in /usr/bin (e.g. GitHub Actions runners)
+  if (options.omitKind || options.omitKubectl || options.omitCurl || options.omitOpenssl || options.omitTimeout) {
+    // Isolate from any host-installed kind, kubectl, curl, openssl or timeout in /usr/bin (e.g. GitHub Actions runners)
     const minimal = join(dir, 'minimal');
     mkdirSync(minimal);
-    for (const tool of ['bash', 'sh', 'awk', 'base64', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'head', 'id', 'mkdir', 'mktemp', 'mv', 'od', 'printf', 'rm', 'sed', 'sha256sum', 'sleep', 'sort', 'timeout', 'touch', 'tr', 'uname']) {
+    const baseTools = ['bash', 'sh', 'awk', 'base64', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'head', 'id', 'mkdir', 'mktemp', 'mv', 'od', 'printf', 'rm', 'sed', 'sha256sum', 'sleep', 'sort', 'touch', 'tr', 'uname'];
+    if (!options.omitTimeout) baseTools.push('timeout');
+    for (const tool of baseTools) {
       for (const sysDir of ['/usr/bin', '/bin']) {
         const src = join(sysDir, tool);
         if (existsSync(src)) {
@@ -687,14 +668,63 @@ test('tag-only update on an existing custom-host/port cluster preserves host and
   }
 });
 
-test('rejects an existing kind cluster missing the 30443 host-port mapping before mutating anything', () => {
-  const s = sandbox({ existingCluster: 'gotion' });
+test('rejects an existing kind cluster missing or having an invalid 30443 host-port mapping before mutating anything, and probes specific published addresses', () => {
+  for (const [mapping, pattern] of [
+    ['', /does not map containerPort 30443\/tcp/],
+    ['bad-mapping', /unexpected port mapping/],
+  ]) {
+    const s = sandbox({ existingCluster: 'gotion' });
+    try {
+      const r = s.run(['--tag', 'cafebabe'], { FAKE_DOCKER_PORT: mapping });
+      assert.notEqual(r.status, 0);
+      assert.match(r.stderr, pattern);
+      assert.doesNotMatch(s.calls(), /apply -k/);
+      assert.doesNotMatch(s.calls(), /delete job kafka-topics/);
+    } finally {
+      s.cleanup();
+    }
+  }
+
+  for (const [mapping, expectedResolve] of [
+    ['192.0.2.10:8443', '--resolve gotion.internal:8443:192.0.2.10'],
+    ['[::1]:8443', '--resolve gotion.internal:8443:[::1]'],
+    ['[::]:8443\n0.0.0.0:8443', '--resolve gotion.internal:8443:127.0.0.1'],
+  ]) {
+    const s = sandbox({ existingCluster: 'gotion', existingTlsSan: 'gotion.internal' });
+    try {
+      const r = s.run(['--tag', 'cafebabe'], { FAKE_DOCKER_PORT: mapping, FAKE_EXISTING_HOST: 'gotion.internal' });
+      assert.equal(r.status, 0, r.stderr);
+      assert.ok(s.calls().includes(expectedResolve), `expected ${expectedResolve} in calls:\n${s.calls()}`);
+    } finally {
+      s.cleanup();
+    }
+  }
+});
+
+test('annotates Traefik pod template with a TLS checksum that changes when secret/tls is replaced', () => {
+  const s = sandbox({ existingCluster: 'gotion', existingTlsSan: 'localhost' });
   try {
-    const r = s.run(['--tag', 'cafebabe'], { FAKE_DOCKER_PORT: '' });
-    assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /does not map containerPort 30443\/tcp/);
-    assert.doesNotMatch(s.calls(), /apply -k/);
-    assert.doesNotMatch(s.calls(), /delete job kafka-topics/);
+    writeFileSync(join(s.state, 'secrets', 'tls.crt'), 'DNS:localhost\nCERT-V1\n');
+    const r1 = s.run(['--tag', 'cafebabe']);
+    assert.equal(r1.status, 0, r1.stderr);
+    const k1 = readFileSync(join(s.state, 'applied-traefik-kustomization.yaml'), 'utf8');
+    const m1 = k1.match(/gotion\.dev\/tls-sha256:\s*"([0-9a-f]{64})"/);
+    assert.ok(m1, `expected TLS sha256 annotation in Traefik overlay:\n${k1}`);
+
+    // Unchanged cert produces the exact same checksum (no spurious rollout)
+    const r2 = s.run(['--tag', 'cafebabe']);
+    assert.equal(r2.status, 0, r2.stderr);
+    const k2 = readFileSync(join(s.state, 'applied-traefik-kustomization.yaml'), 'utf8');
+    const m2 = k2.match(/gotion\.dev\/tls-sha256:\s*"([0-9a-f]{64})"/);
+    assert.equal(m2?.[1], m1[1]);
+
+    // Replaced cert produces a different checksum, triggering a Traefik rollout
+    writeFileSync(join(s.state, 'secrets', 'tls.crt'), 'DNS:localhost\nCERT-V2\n');
+    const r3 = s.run(['--tag', 'cafebabe']);
+    assert.equal(r3.status, 0, r3.stderr);
+    const k3 = readFileSync(join(s.state, 'applied-traefik-kustomization.yaml'), 'utf8');
+    const m3 = k3.match(/gotion\.dev\/tls-sha256:\s*"([0-9a-f]{64})"/);
+    assert.ok(m3 && m3[1] !== m1[1], 'TLS checksum must change when certificate content changes');
   } finally {
     s.cleanup();
   }
@@ -770,31 +800,19 @@ test('fails and removes newly created initial-admin Secret when account already 
   }
 });
 
-test('recovers a missing initial workspace via POST /v1/workspaces when Account did not record first-workspace creation, but does not duplicate on slow Membership propagation', () => {
+test('retries idempotent sign-in without reading Account database when directory stays empty until Admin workspace appears', () => {
   const s = sandbox();
   try {
     const r = s.run([], {
       FAKE_DIRECTORY_BODY: '{"workspaces":[]}',
-      FAKE_USER_REGISTERED_APPLIED: 'f',
+      FAKE_RECOVER_ON_SIGNIN_N: '2',
     });
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(existsSync(join(s.state, 'workspace-created')), 'called POST /v1/workspaces to recover missing workspace');
-    assert.equal(readFileSync(join(s.state, 'secrets', 'initial-admin.wsid'), 'utf8'), '00000000-0000-0000-0000-000000000099');
+    assert.equal(readFileSync(join(s.state, 'signin-count'), 'utf8').trim(), '2');
+    assert.doesNotMatch(s.calls(), /kubectl .* exec /);
+    assert.doesNotMatch(s.calls(), /\/v1\/workspaces/);
   } finally {
     s.cleanup();
-  }
-
-  // When user_registered_applied is true ('t'), do NOT call POST /v1/workspaces even if directory is still empty
-  const s2 = sandbox();
-  try {
-    const r2 = s2.run(['--timeout', '3'], {
-      FAKE_DIRECTORY_BODY: '{"workspaces":[]}',
-      FAKE_USER_REGISTERED_APPLIED: 't',
-    });
-    assert.notEqual(r2.status, 0);
-    assert.ok(!existsSync(join(s2.state, 'workspace-created')), 'must not create duplicate workspace when Account already applied firstWorkspace');
-  } finally {
-    s2.cleanup();
   }
 });
 
@@ -807,7 +825,6 @@ test('readiness check rejects a Viewer entry in a workspace named Admin or conta
     try {
       const r = s.run(['--timeout', '2'], {
         FAKE_DIRECTORY_BODY: body,
-        FAKE_USER_REGISTERED_APPLIED: 't',
       });
       assert.notEqual(r.status, 0, `must reject non-Admin directory: ${body}`);
       assert.match(r.stderr, /timed out after 2s/);
@@ -829,27 +846,34 @@ test('fails loudly when listing workloads in namespace gotion fails', () => {
   }
 });
 
-test('enforces the deadline on stalled setup commands and probes', () => {
-  const s1 = sandbox();
-  try {
-    const started = Date.now();
-    const r = s1.run(['--timeout', '2'], { FAKE_STALL_APPLY: '15' });
-    const elapsedMs = Date.now() - started;
-    assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /timed out after 2s/);
-    assert.ok(elapsedMs < 8000, `stalled kubectl apply was not stopped promptly (${elapsedMs}ms)`);
-  } finally {
-    s1.cleanup();
+test('enforces the deadline on stalled Docker, setup commands, probes, and when timeout is absent from PATH', () => {
+  for (const [label, opts, args, extraEnv] of [
+    ['docker info', {}, ['--timeout', '2'], { FAKE_STALL_DOCKER_INFO: '15' }],
+    ['docker image inspect', {}, ['--local', '--tag', 'abc123', '--timeout', '2'], { FAKE_STALL_DOCKER_INSPECT: '15' }],
+    ['kubectl apply', {}, ['--timeout', '2'], { FAKE_STALL_APPLY: '15' }],
+    ['kubectl apply without timeout binary', { omitTimeout: true }, ['--timeout', '2'], { FAKE_STALL_APPLY: '15' }],
+  ]) {
+    const s = sandbox(opts);
+    try {
+      const started = Date.now();
+      const r = s.run(args, extraEnv);
+      const elapsedMs = Date.now() - started;
+      assert.notEqual(r.status, 0, `${label} must fail on timeout`);
+      assert.match(r.stderr, /timed out after 2s/, `${label} stderr: ${r.stderr}`);
+      assert.ok(elapsedMs < 8000, `stalled ${label} was not stopped promptly (${elapsedMs}ms)`);
+    } finally {
+      s.cleanup();
+    }
   }
 
-  const s2 = sandbox();
+  const sProbe = sandbox();
   try {
-    const r = s2.run(['--timeout', '1'], { FAKE_PROBE_SLEEP: '2' });
+    const r = sProbe.run(['--timeout', '1'], { FAKE_PROBE_SLEEP: '2' });
     assert.notEqual(r.status, 0);
     assert.match(r.stderr, /timed out after 1s/);
     assert.doesNotMatch(r.stdout, /Gotion is ready/);
   } finally {
-    s2.cleanup();
+    sProbe.cleanup();
   }
 });
 
@@ -919,51 +943,34 @@ test('downloads missing kind and kubectl into GOTION_BIN_DIR and prints resolved
     assert.ok(existsSync(join(s.cacheBin, 'kubectl')), 'kubectl cached in GOTION_BIN_DIR');
 
     // Full run with cached binaries absent from caller PATH prints resolved paths
-    const s2 = sandbox({ omitKind: true, omitKubectl: true });
+    const s3 = sandbox();
     try {
-      const sSrc = sandbox();
-      try {
-        mkdirSync(s2.cacheBin, { recursive: true });
-        writeFileSync(join(s2.cacheBin, 'kind'), readFileSync(join(sSrc.bin, 'kind')));
-        writeFileSync(join(s2.cacheBin, 'kubectl'), readFileSync(join(sSrc.bin, 'kubectl')));
-        chmodSync(join(s2.cacheBin, 'kind'), 0o755);
-        chmodSync(join(s2.cacheBin, 'kubectl'), 0o755);
-      } finally {
-        sSrc.cleanup();
-      }
-      // Make cached binaries log into s2's state dir by copying from a fresh sandbox bound to s2
-      const s3 = sandbox();
-      try {
-        mkdirSync(s3.cacheBin, { recursive: true });
-        writeFileSync(join(s3.cacheBin, 'kind'), readFileSync(join(s3.bin, 'kind')));
-        writeFileSync(join(s3.cacheBin, 'kubectl'), readFileSync(join(s3.bin, 'kubectl')));
-        chmodSync(join(s3.cacheBin, 'kind'), 0o755);
-        chmodSync(join(s3.cacheBin, 'kubectl'), 0o755);
-        unlinkSync(join(s3.bin, 'kind'));
-        unlinkSync(join(s3.bin, 'kubectl'));
-        // Rebuild stripped minimal PATH without host kind/kubectl
-        const minimal = join(s3.dir, 'minimal2');
-        mkdirSync(minimal);
-        for (const tool of ['bash', 'sh', 'awk', 'base64', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'head', 'id', 'mkdir', 'mktemp', 'mv', 'od', 'printf', 'rm', 'sed', 'sha256sum', 'sleep', 'sort', 'timeout', 'touch', 'tr', 'uname']) {
-          for (const sysDir of ['/usr/bin', '/bin']) {
-            const src = join(sysDir, tool);
-            if (existsSync(src)) {
-              writeFileSync(join(minimal, tool), `#!/bin/sh\nexec "${src}" "$@"\n`);
-              chmodSync(join(minimal, tool), 0o755);
-              break;
-            }
+      mkdirSync(s3.cacheBin, { recursive: true });
+      writeFileSync(join(s3.cacheBin, 'kind'), readFileSync(join(s3.bin, 'kind')));
+      writeFileSync(join(s3.cacheBin, 'kubectl'), readFileSync(join(s3.bin, 'kubectl')));
+      chmodSync(join(s3.cacheBin, 'kind'), 0o755);
+      chmodSync(join(s3.cacheBin, 'kubectl'), 0o755);
+      unlinkSync(join(s3.bin, 'kind'));
+      unlinkSync(join(s3.bin, 'kubectl'));
+      const minimal = join(s3.dir, 'minimal2');
+      mkdirSync(minimal);
+      for (const tool of ['bash', 'sh', 'awk', 'base64', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'head', 'id', 'mkdir', 'mktemp', 'mv', 'od', 'printf', 'rm', 'sed', 'sha256sum', 'sleep', 'sort', 'timeout', 'touch', 'tr', 'uname']) {
+        for (const sysDir of ['/usr/bin', '/bin']) {
+          const src = join(sysDir, tool);
+          if (existsSync(src)) {
+            writeFileSync(join(minimal, tool), `#!/bin/sh\nexec "${src}" "$@"\n`);
+            chmodSync(join(minimal, tool), 0o755);
+            break;
           }
         }
-        const r3 = s3.run([], { PATH: `${s3.bin}:${minimal}` });
-        assert.equal(r3.status, 0, r3.stderr);
-        assert.ok(r3.stdout.includes(`${s3.cacheBin}/kubectl --context kind-gotion get secret initial-admin`), r3.stdout);
-        assert.ok(r3.stdout.includes(`${s3.cacheBin}/kind delete cluster --name gotion`), r3.stdout);
-        assert.ok(r3.stdout.includes(`export PATH=${s3.cacheBin}:"$PATH"`), r3.stdout);
-      } finally {
-        s3.cleanup();
       }
+      const r3 = s3.run([], { PATH: `${s3.bin}:${minimal}` });
+      assert.equal(r3.status, 0, r3.stderr);
+      assert.ok(r3.stdout.includes(`${s3.cacheBin}/kubectl --context kind-gotion get secret initial-admin`), r3.stdout);
+      assert.ok(r3.stdout.includes(`${s3.cacheBin}/kind delete cluster --name gotion`), r3.stdout);
+      assert.ok(r3.stdout.includes(`export PATH=${s3.cacheBin}:"$PATH"`), r3.stdout);
     } finally {
-      s2.cleanup();
+      s3.cleanup();
     }
   } finally {
     s.cleanup();
