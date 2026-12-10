@@ -292,6 +292,49 @@ func TestSignIn(t *testing.T) {
 		}
 	})
 
+	t.Run("recovers a missing first workspace once on sign-in without duplicating or recreating a deleted one", func(t *testing.T) {
+		t.Parallel()
+		pool := postgrestest.Open(t, migrations.FS)
+		realFirst := newFirstWorkspace(pool)
+		var failedOnce bool
+		flaky := func(ctx context.Context, e domain.UserRegistered) error {
+			if !failedOnce {
+				failedOnce = true
+				return errors.New("the database went away")
+			}
+			return realFirst(ctx, e)
+		}
+		s := newServiceOn(t, pool, password.Argon2id{}, flaky)
+		code, alice := s.register(aliceCredentials)
+		if code != http.StatusCreated {
+			t.Fatalf("status %d, want 201", code)
+		}
+		if users, workspaces, events := s.rows(); users != 1 || workspaces != 0 || events != 0 {
+			t.Fatalf("%d users, %d workspaces, %d events after failed first workspace, want 1, 0, 0", users, workspaces, events)
+		}
+		if user := s.signedIn(s.signIn(aliceCredentials)); user != alice {
+			t.Fatalf("the token is of %q, want Alice, %s", user, alice)
+		}
+		if users, workspaces, events := s.rows(); users != 1 || workspaces != 1 || events != 1 {
+			t.Fatalf("%d users, %d workspaces, %d events after recovery sign-in, want 1, 1, 1", users, workspaces, events)
+		}
+		if user := s.signedIn(s.signIn(aliceCredentials)); user != alice {
+			t.Fatalf("second sign-in token is of %q, want Alice, %s", user, alice)
+		}
+		if users, workspaces, events := s.rows(); users != 1 || workspaces != 1 || events != 1 {
+			t.Fatalf("%d users, %d workspaces, %d events after repeat sign-in, want 1, 1, 1", users, workspaces, events)
+		}
+		if _, err := pool.Exec(t.Context(), "UPDATE workspaces SET deleted = true"); err != nil {
+			t.Fatal(err)
+		}
+		if user := s.signedIn(s.signIn(aliceCredentials)); user != alice {
+			t.Fatalf("sign-in after deletion token is of %q, want Alice, %s", user, alice)
+		}
+		if users, workspaces, events := s.rows(); users != 1 || workspaces != 1 || events != 1 {
+			t.Errorf("%d users, %d workspaces, %d events after sign-in with deleted workspace, want 1, 1, 1", users, workspaces, events)
+		}
+	})
+
 	t.Run("Refuse an incorrect password", func(t *testing.T) {
 		t.Parallel()
 		s := newService(t, password.Argon2id{})

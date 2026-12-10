@@ -117,7 +117,7 @@ func newFirstWorkspace(pool *pgxpool.Pool) func(ctx context.Context, e domain.Us
 }
 
 // newAPI builds the client API and the queries on the database of pool, hashing the passwords with hasher, asking members for the roles and signing the sign-in tokens with signer; its metrics go to registerer.
-// Once a user is committed, firstWorkspace runs in a transaction of its own. A failure there is logged with logger and leaves the user with no workspace, the empty directory from which a user creates one by hand.
+// Once a user is committed, firstWorkspace runs in a transaction of its own. A failure there is logged with logger and leaves the user with no workspace until a later sign-in retries the idempotent policy or the user creates one by hand.
 func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error, members app.MembershipLookupService, signer *token.Signer, registerer prometheus.Registerer, logger *slog.Logger) *rest.Server {
 	users, workspaces := pg.NewUsers(pool), pg.NewWorkspaces(pool)
 	registered := func(ctx context.Context, e domain.UserRegistered) {

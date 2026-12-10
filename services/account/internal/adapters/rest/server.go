@@ -21,7 +21,7 @@ import (
 // Server answers the client API and the queries of the other services with the application services; it turns their refusals into the status codes of the specification.
 type Server struct {
 	register *app.Register
-	// registered gets User Registered once the user is committed.
+	// registered runs the idempotent first-workspace policy for a user.
 	registered      func(ctx context.Context, e domain.UserRegistered)
 	signIn          *app.SignIn
 	createWorkspace *app.CreateWorkspace
@@ -102,7 +102,7 @@ func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (Regis
 	return Register201JSONResponse{UserId: uuid.MustParse(string(registered.UserID))}, nil
 }
 
-// SignIn sets the token of the user in token.Cookie, which lasts as long as the token.
+// SignIn sets the token of the user in token.Cookie, which lasts as long as the token, and retries the idempotent first-workspace policy in case it failed after registration.
 func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInResponseObject, error) {
 	user, err := s.signIn.Handle(ctx, req.Body.Email, req.Body.Password)
 	if throttled, ok := errors.AsType[*domain.SignInThrottledError](err); ok {
@@ -123,6 +123,7 @@ func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInRes
 	if err != nil {
 		return nil, fmt.Errorf("sign the token of %s: %w", user, err)
 	}
+	s.registered(ctx, domain.UserRegistered{UserID: user})
 	cookie := (&http.Cookie{
 		Name:     token.Cookie,
 		Value:    signed,
