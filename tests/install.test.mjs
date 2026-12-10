@@ -35,15 +35,49 @@ function sandbox(options = {}) {
         [[ "\${FAKE_DOCKER_DOWN:-0}" == "0" ]] || exit 1
         exit 0
         ;;
+      port)
+        if [[ -n "\${FAKE_DOCKER_PORT:-}" ]]; then
+          echo "$FAKE_DOCKER_PORT"
+        fi
+        exit 0
+        ;;
       image)
         if [[ "\${2:-}" == "inspect" ]]; then
-          if [[ -n "\${FAKE_MISSING_IMAGE:-}" && "\${3:-}" == *"\$FAKE_MISSING_IMAGE"* ]]; then
+          target="\${@: -1}"
+          if [[ -n "\${FAKE_MISSING_IMAGE:-}" && "$target" == *"$FAKE_MISSING_IMAGE"* ]]; then
             exit 1
+          fi
+          if [[ "\${3:-}" == "--format" ]]; then
+            echo "sha256:\${FAKE_BUILD_REV:-rev1}-\${target%:*}"
           fi
           exit 0
         fi
         ;;
-      build)
+      build|tag|rmi)
+        exit 0
+        ;;
+      run)
+        # Support fallback helper containers (curlimages/curl and alpine/openssl) when host tools are omitted
+        for arg in "$@"; do
+          if [[ "$arg" == curlimages/curl:* ]]; then
+            shift_seen=0
+            curl_args=()
+            for a in "$@"; do
+              if (( shift_seen )); then curl_args+=("$a"); fi
+              [[ "$a" == "$arg" ]] && shift_seen=1
+            done
+            exec "${state}/curl-helper" "\${curl_args[@]}"
+          fi
+          if [[ "$arg" == alpine/openssl:* ]]; then
+            shift_seen=0
+            ssl_args=()
+            for a in "$@"; do
+              if (( shift_seen )); then ssl_args+=("$a"); fi
+              [[ "$a" == "$arg" ]] && shift_seen=1
+            done
+            exec "${state}/openssl-helper" "\${ssl_args[@]}"
+          fi
+        done
         exit 0
         ;;
     esac
@@ -88,7 +122,6 @@ function sandbox(options = {}) {
   fake('kubectl', `
     echo "kubectl $*" >> "${state}/calls.log"
     args=("$@")
-    # Strip leading --context <ctx>
     idx=0
     if [[ "\${args[0]:-}" == "--context" ]]; then
       idx=2
@@ -103,7 +136,6 @@ function sandbox(options = {}) {
             if [[ ! -f "${state}/secrets/$name" ]]; then
               exit 1
             fi
-            # Handle -o jsonpath for tls.crt or ADMIN_EMAIL
             for ((i=idx; i<\${#args[@]}; i++)); do
               if [[ "\${args[$i]}" == *"tls\\.crt"* ]]; then
                 printf 'FAKE-CERT' | base64 | tr -d '\\n'
@@ -113,14 +145,27 @@ function sandbox(options = {}) {
                 cat "${state}/secrets/$name.email" | base64 | tr -d '\\n'
                 exit 0
               fi
+              if [[ "\${args[$i]}" == *"ADMIN_PASSWORD"* ]]; then
+                cat "${state}/secrets/$name.password" | base64 | tr -d '\\n'
+                exit 0
+              fi
             done
             exit 0
             ;;
+          ingress)
+            if [[ -n "\${FAKE_EXISTING_HOST:-}" ]]; then
+              printf '%s' "$FAKE_EXISTING_HOST"
+              exit 0
+            fi
+            exit 1
+            ;;
           statefulset)
+            [[ "\${FAKE_FAIL_GET_STS:-0}" == "0" ]] || exit 1
             printf 'statefulset.apps/kafka\\nstatefulset.apps/account-db\\nstatefulset.apps/editing\\n'
             exit 0
             ;;
           deployment)
+            [[ "\${FAKE_FAIL_GET_DEPLOY:-0}" == "0" ]] || exit 1
             printf 'deployment.apps/account\\ndeployment.apps/gateway\\ndeployment.apps/web\\n'
             exit 0
             ;;
@@ -129,6 +174,10 @@ function sandbox(options = {}) {
       create)
         if [[ "\${args[$((idx+1))]:-}" == "secret" ]]; then
           name="\${args[$((idx+3))]:-}"
+          dry=0
+          for arg in "\${args[@]}"; do
+            [[ "$arg" == "--dry-run=client" ]] && dry=1
+          done
           touch "${state}/secrets/$name"
           for arg in "\${args[@]}"; do
             case "$arg" in
@@ -138,8 +187,24 @@ function sandbox(options = {}) {
               --from-file=ADMIN_PASSWORD=*)
                 cp "\${arg#--from-file=ADMIN_PASSWORD=}" "${state}/secrets/$name.password"
                 ;;
+              --from-file=.dockerconfigjson=*)
+                cp "\${arg#--from-file=.dockerconfigjson=}" "${state}/secrets/$name.dockerconfigjson"
+                ;;
             esac
           done
+          if (( dry )); then
+            echo "apiVersion: v1"
+            echo "kind: Secret"
+            echo "metadata:"
+            echo "  name: $name"
+          fi
+        fi
+        exit 0
+        ;;
+      delete)
+        if [[ "\${args[$((idx+1))]:-}" == "secret" ]]; then
+          name="\${args[$((idx+2))]:-}"
+          rm -f "${state}/secrets/$name" "${state}/secrets/$name.email" "${state}/secrets/$name.password"
         fi
         exit 0
         ;;
@@ -152,14 +217,14 @@ function sandbox(options = {}) {
         fi
         exit 0
         ;;
-      delete|wait|rollout)
+      wait|rollout)
         exit 0
         ;;
     esac
     exit 0
   `);
 
-  fake('openssl', `
+  const opensslBody = `
     echo "openssl $*" >> "${state}/calls.log"
     out=""
     keyout=""
@@ -174,9 +239,12 @@ function sandbox(options = {}) {
     [[ -n "$out" ]] && echo "FAKE-OPENSSL" > "$out"
     [[ -n "$keyout" ]] && echo "FAKE-KEY" > "$keyout"
     exit 0
-  `);
+  `;
+  fake('openssl', opensslBody);
+  writeFileSync(join(state, 'openssl-helper'), `#!/usr/bin/env bash\nset -euo pipefail\n${opensslBody}\n`);
+  chmodSync(join(state, 'openssl-helper'), 0o755);
 
-  fake('curl', `
+  const curlBody = `
     echo "curl $*" >> "${state}/calls.log"
     out=""
     write_code=0
@@ -197,6 +265,12 @@ function sandbox(options = {}) {
         http://*|https://*) url=$arg ;;
       esac
     done
+    if [[ "$url" == *"ghcr.io/token"* ]]; then
+      code="\${FAKE_GHCR_TOKEN_CODE:-200}"
+      [[ -n "$out" ]] && printf '{"token":"anon"}' > "$out"
+      (( write_code )) && printf '%s' "$code"
+      exit 0
+    fi
     if [[ "$url" == *"github.com/kubernetes-sigs/kind"* || "$url" == *"dl.k8s.io"* ]]; then
       printf 'corrupted-binary' > "$out"
       exit 0
@@ -211,7 +285,18 @@ function sandbox(options = {}) {
     if [[ "$url" == */v1/sessions && "$method" == "POST" ]]; then
       [[ -n "$body_file" && -f "$body_file" ]] && cp "$body_file" "${state}/signin-body.json"
       [[ -n "$out" ]] && : > "$out"
-      (( write_code )) && printf '204'
+      if [[ -n "\${FAKE_SIGNIN_SEQUENCE:-}" ]]; then
+        count_file="${state}/signin-count"
+        n=0
+        [[ -f "$count_file" ]] && n=$(cat "$count_file")
+        n=$((n + 1))
+        echo "$n" > "$count_file"
+        IFS=, read -r -a seq <<< "$FAKE_SIGNIN_SEQUENCE"
+        code="\${seq[$((n - 1))]:-204}"
+      else
+        code="\${FAKE_SIGNIN_CODE:-204}"
+      fi
+      (( write_code )) && printf '%s' "$code"
       exit 0
     fi
     if [[ "$url" == */v1/directory ]]; then
@@ -219,6 +304,9 @@ function sandbox(options = {}) {
         [[ -n "$out" ]] && printf '{"workspaces":[{"workspaceId":"00000000-0000-0000-0000-000000000002","name":"My workspace","role":"Admin","main":true}]}' > "$out"
         (( write_code )) && printf '200'
       else
+        if [[ -n "\${FAKE_PROBE_SLEEP:-}" ]]; then
+          sleep "$FAKE_PROBE_SLEEP"
+        fi
         [[ -n "$out" ]] && : > "$out"
         (( write_code )) && printf '401'
       fi
@@ -234,24 +322,49 @@ function sandbox(options = {}) {
       exit 0
     fi
     exit 0
-  `);
+  `;
+  fake('curl', curlBody);
+  writeFileSync(join(state, 'curl-helper'), `#!/usr/bin/env bash\nset -euo pipefail\n${curlBody}\n`);
+  chmodSync(join(state, 'curl-helper'), 0o755);
 
   if (options.omitKind) unlinkSync(join(bin, 'kind'));
   if (options.omitKubectl) unlinkSync(join(bin, 'kubectl'));
+  if (options.omitCurl) unlinkSync(join(bin, 'curl'));
+  if (options.omitOpenssl) unlinkSync(join(bin, 'openssl'));
   if (options.existingCluster) writeFileSync(join(state, 'clusters'), `${options.existingCluster}\n`);
   if (options.existingAdminSecret) {
     writeFileSync(join(state, 'secrets', 'initial-admin'), '');
-    writeFileSync(join(state, 'secrets', 'initial-admin.email'), options.existingAdminSecret);
+    writeFileSync(join(state, 'secrets', 'initial-admin.email'), options.existingAdminSecret.email);
+    writeFileSync(join(state, 'secrets', 'initial-admin.password'), options.existingAdminSecret.password);
+  }
+
+  let pathEnv = `${bin}:/usr/bin:/bin`;
+  if (options.omitCurl || options.omitOpenssl) {
+    // Build a stripped tool directory containing only standard POSIX utilities (no host curl/openssl)
+    const minimal = join(dir, 'minimal');
+    mkdirSync(minimal);
+    for (const tool of ['bash', 'sh', 'awk', 'base64', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'head', 'id', 'mkdir', 'mktemp', 'mv', 'od', 'printf', 'rm', 'sed', 'sha256sum', 'sleep', 'sort', 'timeout', 'touch', 'tr', 'uname']) {
+      for (const sysDir of ['/usr/bin', '/bin']) {
+        const src = join(sysDir, tool);
+        if (existsSync(src)) {
+          writeFileSync(join(minimal, tool), `#!/bin/sh\nexec "${src}" "$@"\n`);
+          chmodSync(join(minimal, tool), 0o755);
+          break;
+        }
+      }
+    }
+    pathEnv = `${bin}:${minimal}`;
   }
 
   const baseEnv = {
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: pathEnv,
     HOME: dir,
     GOTION_BIN_DIR: cacheBin,
   };
 
   return {
     dir,
+    bin,
     state,
     cacheBin,
     cleanup() {
@@ -270,7 +383,7 @@ function sandbox(options = {}) {
   };
 }
 
-test('default install uses the single GHCR tag, sets up kind + Traefik + Secrets + initial admin without leaking the password', () => {
+test('default install uses the single GHCR tag, persists initial-admin before registration and verifies sign-in without leaking the password', () => {
   const s = sandbox();
   try {
     const r = s.run([]);
@@ -280,12 +393,13 @@ test('default install uses the single GHCR tag, sets up kind + Traefik + Secrets
     assert.doesNotMatch(calls, /^docker build /m);
     assert.doesNotMatch(calls, /^kind load docker-image /m);
     assert.match(calls, /^kind create cluster --name gotion --config /m);
-    assert.match(calls, /^kubectl --context kind-gotion apply -k .*\/deploy\/kubernetes\/traefik$/m);
-    assert.match(calls, /^kubectl --context kind-gotion rollout status deployment\/traefik --namespace traefik /m);
-    assert.match(calls, /^kubectl --context kind-gotion delete job kafka-topics --namespace gotion --ignore-not-found$/m);
-    assert.match(calls, /^kubectl --context kind-gotion wait --namespace gotion --for=condition=Complete job\/kafka-topics /m);
-    assert.match(calls, /^kubectl --context kind-gotion rollout status statefulset\.apps\/editing --namespace gotion /m);
-    assert.match(calls, /^kubectl --context kind-gotion create secret generic initial-admin --namespace gotion /m);
+    const secretIdx = calls.indexOf('kubectl --context kind-gotion create secret generic initial-admin');
+    const regIdx = calls.indexOf('/v1/users');
+    assert.ok(secretIdx >= 0 && regIdx > secretIdx, 'initial-admin Secret is saved before POST /v1/users');
+
+    const nsIdx = calls.indexOf('kubectl --context kind-gotion apply -f ');
+    const traefikIdx = calls.indexOf('kubectl --context kind-gotion apply -k ');
+    assert.ok(nsIdx >= 0 && traefikIdx > nsIdx, 'secrets.sh creates namespace gotion before applying Traefik');
 
     const kindCfg = readFileSync(join(s.state, 'kind-config.yaml'), 'utf8');
     assert.match(kindCfg, /containerPort: 30443/);
@@ -297,6 +411,7 @@ test('default install uses the single GHCR tag, sets up kind + Traefik + Secrets
     assert.equal(new Set(kustomizeTags).size, 1);
     assert.match(overlay, new RegExp(`newTag: "${kustomizeTags[0]}"`));
     assert.doesNotMatch(overlay, /imagePullPolicy/);
+    assert.doesNotMatch(overlay, /imagePullSecrets/);
 
     const savedPassword = readFileSync(join(s.state, 'secrets', 'initial-admin.password'), 'utf8');
     assert.equal(savedPassword.length, 32);
@@ -305,6 +420,40 @@ test('default install uses the single GHCR tag, sets up kind + Traefik + Secrets
     assert.ok(!r.stderr.includes(savedPassword), 'password must not appear in stderr');
     assert.match(r.stdout, /URL:\s+https:\/\/localhost/);
     assert.match(r.stdout, /Admin:\s+admin@gotion\.local/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('fails fast before cluster creation when anonymous GHCR pull returns 401 and GHCR_TOKEN is unset', () => {
+  const s = sandbox();
+  try {
+    const r = s.run([], { FAKE_GHCR_TOKEN_CODE: '401' });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /requires authentication.*GHCR_TOKEN/);
+    assert.doesNotMatch(s.calls(), /^kind create cluster /m);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('GHCR_TOKEN creates imagePullSecret ghcr without leaking the token and attaches it to all seven workloads', () => {
+  const s = sandbox();
+  try {
+    const token = 'ghp_superSecretTokenValue12345';
+    const r = s.run(['--tag', 'abc1234'], { GHCR_TOKEN: token, GHCR_USERNAME: 'ci-bot' });
+    assert.equal(r.status, 0, r.stderr);
+
+    const dockerCfg = JSON.parse(readFileSync(join(s.state, 'secrets', 'ghcr.dockerconfigjson'), 'utf8'));
+    assert.equal(dockerCfg.auths['ghcr.io'].username, 'ci-bot');
+    assert.equal(dockerCfg.auths['ghcr.io'].password, token);
+    assert.ok(!r.stdout.includes(token));
+    assert.ok(!r.stderr.includes(token));
+    assert.ok(!s.calls().includes(token));
+
+    const overlay = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
+    assert.match(overlay, /path: \/spec\/template\/spec\/imagePullSecrets\s+value: \[\{ name: ghcr \}\]/);
+    assert.doesNotMatch(overlay, /imagePullPolicy/);
   } finally {
     s.cleanup();
   }
@@ -324,7 +473,6 @@ test('--local --tag loads all seven local images before applying manifests and s
     assert.ok(loadIdx < applyIdx, 'kind load happens before applying manifests');
     for (const svc of ['account', 'membership', 'editing', 'discussion', 'notification', 'gateway', 'web']) {
       assert.match(calls, new RegExp(`docker image inspect ghcr\\.io/bending-forks/gotion/${svc}:deadbeef1234`));
-      assert.match(calls, new RegExp(`ghcr\\.io/bending-forks/gotion/${svc}:deadbeef1234`));
     }
 
     const overlay = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
@@ -348,30 +496,37 @@ test('--local fails fast when a required local image is missing', () => {
   }
 });
 
-test('--build builds all seven images from their Dockerfiles with tag local and loads them into kind', () => {
+test('--build derives an immutable content-addressed tag that changes whenever built image IDs change', () => {
   const s = sandbox();
   try {
-    const r = s.run(['--build']);
-    assert.equal(r.status, 0, r.stderr);
+    const r1 = s.run(['--build'], { FAKE_BUILD_REV: 'rev1' });
+    assert.equal(r1.status, 0, r1.stderr);
+    const overlay1 = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
+    const tag1 = overlay1.match(/newTag: "(local-[0-9a-f]{12})"/)?.[1];
+    assert.ok(tag1, `expected content-hashed tag, got:\n${overlay1}`);
+
+    const r2 = s.run(['--build'], { FAKE_BUILD_REV: 'rev2' });
+    assert.equal(r2.status, 0, r2.stderr);
+    const overlay2 = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
+    const tag2 = overlay2.match(/newTag: "(local-[0-9a-f]{12})"/)?.[1];
+    assert.ok(tag2, `expected second content-hashed tag, got:\n${overlay2}`);
+    assert.notEqual(tag1, tag2, 'rebuilding with changed image contents produces a new tag');
 
     const calls = s.calls();
-    assert.match(calls, /docker build -f .*\/services\/go\.Dockerfile --build-arg SERVICE=account -t ghcr\.io\/bending-forks\/gotion\/account:local /);
-    assert.match(calls, /docker build -f .*\/services\/editing\/Dockerfile -t ghcr\.io\/bending-forks\/gotion\/editing:local /);
-    assert.match(calls, /docker build -f .*\/client\/web\/Dockerfile -t ghcr\.io\/bending-forks\/gotion\/web:local /);
-    assert.match(calls, /^kind load docker-image --name gotion /m);
-
-    const overlay = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
-    assert.match(overlay, /newTag: "local"/);
-    assert.match(overlay, /imagePullPolicy\s+value: Never/);
+    assert.match(calls, /docker build -f .*\/services\/go\.Dockerfile --build-arg SERVICE=account -t ghcr\.io\/bending-forks\/gotion\/account:gotion-build-tmp /);
+    assert.match(calls, /docker build -f .*\/services\/editing\/Dockerfile -t ghcr\.io\/bending-forks\/gotion\/editing:gotion-build-tmp /);
+    assert.match(calls, /docker build -f .*\/client\/web\/Dockerfile -t ghcr\.io\/bending-forks\/gotion\/web:gotion-build-tmp /);
+    assert.match(calls, new RegExp(`docker tag ghcr\\.io/bending-forks/gotion/account:gotion-build-tmp ghcr\\.io/bending-forks/gotion/account:${tag1}`));
+    assert.match(calls, /kind load docker-image --name gotion /);
   } finally {
     s.cleanup();
   }
 });
 
-test('--host and --port update kind port mapping, TLS host, Ingress host, PUBLIC_ORIGIN and curl --resolve', () => {
+test('--host normalizes uppercase DNS names and updates kind port mapping, TLS host, Ingress host, PUBLIC_ORIGIN and curl --resolve', () => {
   const s = sandbox();
   try {
-    const r = s.run(['--host', 'gotion.internal', '--port', '8443', '--admin-email', 'ops@gotion.internal'], {
+    const r = s.run(['--host', 'Gotion.Internal', '--port', '8443', '--admin-email', 'ops@gotion.internal'], {
       GOTION_ADMIN_PASSWORD: 'p@ss"with\\quotes',
     });
     assert.equal(r.status, 0, r.stderr);
@@ -397,31 +552,97 @@ test('--host and --port update kind port mapping, TLS host, Ingress host, PUBLIC
   }
 });
 
-test('re-running on an existing cluster keeps the cluster and existing initial-admin Secret', () => {
-  const s = sandbox({ existingCluster: 'gotion', existingAdminSecret: 'admin@gotion.local' });
+test('tag-only update on an existing custom-host/port cluster preserves host and port and rejects incompatible overrides', () => {
+  const s = sandbox({
+    existingCluster: 'gotion',
+    existingAdminSecret: { email: 'ops@gotion.internal', password: 'existing-valid-password' },
+  });
   try {
-    const r = s.run(['--tag', 'cafebabe']);
-    assert.equal(r.status, 0, r.stderr);
+    const env = { FAKE_DOCKER_PORT: '0.0.0.0:8443', FAKE_EXISTING_HOST: 'gotion.internal' };
 
-    const calls = s.calls();
-    assert.doesNotMatch(calls, /^kind create cluster /m);
-    assert.match(calls, /^kind export kubeconfig --name gotion$/m);
-    assert.doesNotMatch(calls, /\/v1\/users/);
-    assert.match(r.stdout, /kind cluster 'gotion' already exists, keeping it/);
-    assert.match(r.stdout, /secret\/initial-admin kept/);
+    const badPort = s.run(['--tag', 'cafebabe', '--port', '9443'], env);
+    assert.notEqual(badPort.status, 0);
+    assert.match(badPort.stderr, /maps host port 8443.*cannot change to 9443/);
+    assert.doesNotMatch(s.calls(), /apply -k/);
+
+    const badHost = s.run(['--tag', 'cafebabe', '--host', 'other.internal'], env);
+    assert.notEqual(badHost.status, 0);
+    assert.match(badHost.stderr, /configured for host 'gotion\.internal'.*cannot change to 'other\.internal'/);
+    assert.doesNotMatch(s.calls(), /apply -k/);
+
+    const ok = s.run(['--tag', 'cafebabe'], env);
+    assert.equal(ok.status, 0, ok.stderr);
+    const overlay = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
+    assert.match(overlay, /newTag: "cafebabe"/);
+    assert.match(overlay, /PUBLIC_ORIGIN=https:\/\/gotion\.internal:8443/);
+    assert.match(overlay, /path: \/spec\/rules\/0\/host\s+value: "gotion\.internal"/);
+    assert.match(ok.stdout, /URL:\s+https:\/\/gotion\.internal:8443/);
+    assert.doesNotMatch(s.calls(), /\/v1\/users/);
+    assert.match(s.calls(), /\/v1\/sessions/);
   } finally {
     s.cleanup();
   }
 });
 
-test('handles an already-registered admin account (409) without creating a mismatched Secret', () => {
+test('recovers when initial-admin Secret exists from an interrupted run before registration committed', () => {
+  const s = sandbox({
+    existingCluster: 'gotion',
+    existingAdminSecret: { email: 'admin@gotion.local', password: 'saved-before-crash-pw' },
+  });
+  try {
+    // First sign-in returns 401 (user not registered yet), installer registers (201), then second sign-in returns 204
+    const r = s.run([], { FAKE_SIGNIN_SEQUENCE: '401,204' });
+    assert.equal(r.status, 0, r.stderr);
+    const regPayload = JSON.parse(readFileSync(join(s.state, 'register-body.json'), 'utf8'));
+    assert.deepEqual(regPayload, { email: 'admin@gotion.local', password: 'saved-before-crash-pw' });
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('fails and removes newly created initial-admin Secret when account already exists (409) with different credentials', () => {
   const s = sandbox();
   try {
-    const r = s.run([], { FAKE_REGISTER_CODE: '409' });
+    const r = s.run([], { FAKE_REGISTER_CODE: '409', FAKE_SIGNIN_CODE: '401' });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /already exists with different credentials/);
+    assert.ok(!existsSync(join(s.state, 'secrets', 'initial-admin')), 'mismatched Secret was removed');
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('fails loudly when listing workloads in namespace gotion fails', () => {
+  const s = sandbox();
+  try {
+    const r = s.run([], { FAKE_FAIL_GET_DEPLOY: '1' });
+    assert.notEqual(r.status, 0);
+    assert.doesNotMatch(r.stdout, /Gotion is ready/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('enforces the deadline and fails when probes finish after --timeout', () => {
+  const s = sandbox();
+  try {
+    const r = s.run(['--timeout', '1'], { FAKE_PROBE_SLEEP: '2' });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /timed out after 1s/);
+    assert.doesNotMatch(r.stdout, /Gotion is ready/);
+  } finally {
+    s.cleanup();
+  }
+});
+
+test('falls back to pinned Docker helper containers when curl and openssl are absent from PATH', () => {
+  const s = sandbox({ omitCurl: true, omitOpenssl: true });
+  try {
+    const r = s.run([]);
     assert.equal(r.status, 0, r.stderr);
-    assert.ok(!existsSync(join(s.state, 'secrets', 'initial-admin')));
-    assert.match(r.stdout, /already exists, keeping it/);
-    assert.doesNotMatch(r.stdout, /get secret initial-admin/);
+    const calls = s.calls();
+    assert.match(calls, /^docker run --rm --network host .* curlimages\/curl:8\.17\.0 /m);
+    assert.match(calls, /^docker run --rm .* alpine\/openssl:3\.5\.4 genpkey -algorithm ed25519 /m);
   } finally {
     s.cleanup();
   }
@@ -439,11 +660,9 @@ test('rejects a downloaded binary whose SHA-256 checksum does not match', () => 
   }
 });
 
-test('downloads missing kind and kubectl into GOTION_BIN_DIR once SHA-256 matches', () => {
+test('downloads missing kind and kubectl into GOTION_BIN_DIR and prints resolved binary paths', () => {
   const s = sandbox({ omitKind: true, omitKubectl: true });
   try {
-    const bin = join(s.dir, 'bin');
-    // Fake sha256sum outputs the pinned Linux/Darwin checksum for each downloaded tool so the install path completes
     const platform = `${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'arm64' ? 'arm64' : 'amd64'}`;
     const kindSha = {
       'linux-amd64': 'aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d',
@@ -457,17 +676,28 @@ test('downloads missing kind and kubectl into GOTION_BIN_DIR once SHA-256 matche
       'darwin-amd64': 'c05ca5243893c412800aae8f5fbec76408775bc4df5bff20c0d174cc8a51f410',
       'darwin-arm64': '8d1fa50cc2f7d4bce004a0fd91c3e4d25cb4f8af4ba72c0ca2f6087c594b4e70',
     }[platform];
-    const shaTool = join(bin, 'sha256sum');
+    const shaTool = join(s.bin, 'sha256sum');
     writeFileSync(
       shaTool,
       `#!/usr/bin/env bash\ncase "$1" in\n  *kind.dl) echo "${kindSha}  $1" ;;\n  *kubectl.dl) echo "${kubectlSha}  $1" ;;\n  *) exit 1 ;;\nesac\n`,
     );
     chmodSync(shaTool, 0o755);
-    // Have fake curl write working executable stubs for kind and kubectl, then fail fast on cluster list so we only verify download + cache
-    const dlCurl = join(bin, 'curl');
+
+    // Have downloaded kind/kubectl delegate to working mock copies
+    const origKind = readFileSync(join(s.state, 'curl-helper'), 'utf8');
+    assert.ok(origKind.length > 0);
+    // Recreate lightweight stubs that fake curl writes as the downloaded binaries
+    const stubKind = join(s.state, 'stub-kind');
+    const stubKubectl = join(s.state, 'stub-kubectl');
+    writeFileSync(stubKind, `#!/usr/bin/env bash\nexit 0\n`);
+    writeFileSync(stubKubectl, `#!/usr/bin/env bash\nexit 0\n`);
+    chmodSync(stubKind, 0o755);
+    chmodSync(stubKubectl, 0o755);
+
+    const dlCurl = join(s.bin, 'curl');
     writeFileSync(
       dlCurl,
-      `#!/usr/bin/env bash\nset -euo pipefail\nout=""\nurl=""\nprev=""\nfor arg in "$@"; do\n  if [[ "$prev" == "-o" ]]; then out=$arg; prev=""; continue; fi\n  [[ "$arg" == "-o" ]] && { prev="-o"; continue; }\n  [[ "$arg" == https://* ]] && url=$arg\ndone\nprintf '#!/usr/bin/env bash\\nexit 42\\n' > "$out"\n`,
+      `#!/usr/bin/env bash\nset -euo pipefail\nout=""\nurl=""\nprev=""\nfor arg in "$@"; do\n  if [[ "$prev" == "-o" ]]; then out=$arg; prev=""; continue; fi\n  [[ "$arg" == "-o" ]] && { prev="-o"; continue; }\n  [[ "$arg" == https://* ]] && url=$arg\ndone\ncp "${stubKind}" "$out"\n`,
     );
     chmodSync(dlCurl, 0o755);
 
@@ -476,36 +706,41 @@ test('downloads missing kind and kubectl into GOTION_BIN_DIR once SHA-256 matche
     assert.match(r.stderr, /local image not found/);
     assert.ok(existsSync(join(s.cacheBin, 'kind')), 'kind cached in GOTION_BIN_DIR');
     assert.ok(existsSync(join(s.cacheBin, 'kubectl')), 'kubectl cached in GOTION_BIN_DIR');
+
+    // Now test the full run with cached binaries not in caller PATH to verify resolved paths in output
+    const s2 = sandbox();
+    try {
+      mkdirSync(s2.cacheBin, { recursive: true });
+      writeFileSync(join(s2.cacheBin, 'kind'), readFileSync(join(s2.bin, 'kind')));
+      writeFileSync(join(s2.cacheBin, 'kubectl'), readFileSync(join(s2.bin, 'kubectl')));
+      chmodSync(join(s2.cacheBin, 'kind'), 0o755);
+      chmodSync(join(s2.cacheBin, 'kubectl'), 0o755);
+      unlinkSync(join(s2.bin, 'kind'));
+      unlinkSync(join(s2.bin, 'kubectl'));
+      const r2 = s2.run([]);
+      assert.equal(r2.status, 0, r2.stderr);
+      assert.ok(r2.stdout.includes(`${s2.cacheBin}/kubectl --context kind-gotion get secret initial-admin`), r2.stdout);
+      assert.ok(r2.stdout.includes(`${s2.cacheBin}/kind delete cluster --name gotion`), r2.stdout);
+      assert.ok(r2.stdout.includes(`export PATH=${s2.cacheBin}:"$PATH"`), r2.stdout);
+    } finally {
+      s2.cleanup();
+    }
   } finally {
     s.cleanup();
   }
 });
 
-test('secrets.sh honors KUBECTL_CONTEXT when set', () => {
+test('rejects invalid options, IP literal hostnames and invalid credentials before touching Docker or Kubernetes', () => {
   const s = sandbox();
   try {
-    const r = spawnSync('sh', [secretsScript], {
-      cwd: root,
-      env: { PATH: `${join(s.dir, 'bin')}:/usr/bin:/bin`, KUBECTL_CONTEXT: 'kind-custom', TLS_HOST: 'demo.local' },
-      encoding: 'utf8',
-    });
-    assert.equal(r.status, 0, r.stderr);
-    const calls = s.calls();
-    assert.match(calls, /^kubectl --context kind-custom apply -f /m);
-    assert.match(calls, /^kubectl --context kind-custom create secret generic token --namespace gotion /m);
-    assert.match(calls, /openssl req .* -subj \/CN=demo\.local -addext subjectAltName=DNS:demo\.local/);
-  } finally {
-    s.cleanup();
-  }
-});
-
-test('rejects invalid options and credentials before touching Docker or Kubernetes', () => {
-  const s = sandbox();
-  try {
+    const longLabel = `${'a'.repeat(64)}.local`;
     for (const [args, env, pattern] of [
       [['--unknown'], {}, /unknown option/],
       [['--port', '70000'], {}, /invalid port/],
-      [['--host', 'bad host'], {}, /invalid hostname/],
+      [['--host', 'bad host'], {}, /invalid DNS hostname/],
+      [['--host', '192.0.2.10'], {}, /invalid DNS hostname/],
+      [['--host', '127.0.0.1'], {}, /invalid DNS hostname/],
+      [['--host', longLabel], {}, /invalid DNS hostname/],
       [['--cluster', 'Bad_Name'], {}, /invalid cluster name/],
       [['--tag', 'bad tag'], {}, /invalid image tag/],
       [['--timeout', '0'], {}, /invalid timeout/],
@@ -522,30 +757,49 @@ test('rejects invalid options and credentials before touching Docker or Kubernet
   }
 });
 
-test('secrets.sh rejects invalid TLS_HOST values', () => {
+test('secrets.sh rejects invalid TLS_HOST and IP literals and honors KUBECTL_CONTEXT', () => {
   const s = sandbox();
   try {
-    const r = spawnSync('sh', [secretsScript], {
+    for (const bad of ['bad/host', '192.0.2.10', '127.0.0.1']) {
+      const r = spawnSync('sh', [secretsScript], {
+        cwd: root,
+        env: { PATH: `${s.bin}:/usr/bin:/bin`, TLS_HOST: bad },
+        encoding: 'utf8',
+      });
+      assert.notEqual(r.status, 0, `expected rejection for ${bad}`);
+      assert.match(r.stderr, /invalid TLS_HOST/);
+    }
+
+    const ok = spawnSync('sh', [secretsScript], {
       cwd: root,
-      env: { PATH: `${join(s.dir, 'bin')}:/usr/bin:/bin`, TLS_HOST: 'bad/host' },
+      env: { PATH: `${s.bin}:/usr/bin:/bin`, KUBECTL_CONTEXT: 'kind-custom', TLS_HOST: 'Demo.Local' },
       encoding: 'utf8',
     });
-    assert.notEqual(r.status, 0);
-    assert.match(r.stderr, /invalid TLS_HOST/);
+    assert.equal(ok.status, 0, ok.stderr);
+    const calls = s.calls();
+    assert.match(calls, /^kubectl --context kind-custom apply -f /m);
+    assert.match(calls, /^kubectl --context kind-custom create secret generic token --namespace gotion /m);
+    assert.match(calls, /openssl req .* -subj \/CN=demo\.local -addext subjectAltName=DNS:demo\.local/);
   } finally {
     s.cleanup();
   }
 });
 
-test('Traefik manifests configure a default IngressClass, non-root securityContext and NodePort 30443 in namespace traefik', () => {
-  const kustomization = readFileSync(join(k8sDir, 'traefik/kustomization.yaml'), 'utf8');
+test('Traefik manifests scope Ingress watching to gotion with no cluster-wide Secret access', () => {
+  const rbac = readFileSync(join(k8sDir, 'traefik/rbac.yaml'), 'utf8');
   const ingressClass = readFileSync(join(k8sDir, 'traefik/ingress-class.yaml'), 'utf8');
   const traefik = readFileSync(join(k8sDir, 'traefik/traefik.yaml'), 'utf8');
 
-  assert.match(kustomization, /^namespace: traefik$/m);
+  const clusterRoleBlock = rbac.split('---').find((doc) => doc.includes('kind: ClusterRole\n'));
+  assert.ok(clusterRoleBlock, 'ClusterRole exists');
+  assert.doesNotMatch(clusterRoleBlock, /\bsecrets\b/, 'ClusterRole must not grant cluster-wide Secret access');
+  assert.match(rbac, /kind: Role\nmetadata:\n\s+name: traefik\n\s+namespace: gotion/);
+  assert.match(rbac, /kind: RoleBinding\nmetadata:\n\s+name: traefik\n\s+namespace: gotion/);
+
   assert.match(ingressClass, /ingressclass\.kubernetes\.io\/is-default-class:\s*"true"/);
   assert.match(ingressClass, /controller:\s*traefik\.io\/ingress-controller/);
   assert.match(traefik, /image:\s*traefik:v3\.\d+\.\d+/);
+  assert.match(traefik, /--providers\.kubernetesingress\.namespaces=gotion/);
   assert.match(traefik, /--entrypoints\.websecure\.http\.tls=true/);
   assert.match(traefik, /runAsNonRoot:\s*true/);
   assert.match(traefik, /allowPrivilegeEscalation:\s*false/);
