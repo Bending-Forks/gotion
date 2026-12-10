@@ -496,7 +496,7 @@ An opaque token puts Account on the path of every request. With a shared secret,
 - Account sets it in the cookie `__Host-gotion-token`, with `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/` and a `Max-Age` of 8 hours.
 - The gateway checks the cookie on every REST request but Register and Sign in, and on the upgrade of every WebSocket: the signature against the public key of Account, `EdDSA` as the only algorithm accepted, and `exp`, which is required. A missing, invalid or expired token gets a 401, and the client shows the sign-in. The gateway also refuses the upgrade of a WebSocket whose `Origin` is not the one of Gotion.
 - The gateway removes any `X-User-Id` header from the request of the client and sets it to the `sub` of the token. The services take the identity of the user only from that header. For traffic from outside the cluster, the Ingress routes only to the web client and the gateway.
-- Only Account holds the private key, from a Secret; the gateway reads the public key from its configuration. The installation generates the key pair, which is never committed. The keys are not rotated.
+- Only Account holds the private key, from a Secret; the gateway reads the public key from its configuration. The installation generates the key pair, which is never committed. The keys are not rotated. In the `kind` installation (`deploy/kubernetes/traefik/`), Traefik runs in a separate `traefik` namespace with `automountServiceAccountToken: false`, zero Kubernetes API RBAC, and the file provider reading its routes from a ConfigMap and only the copied `traefik/tls` Secret, rather than Traefik's `kubernetesIngress` provider: watching `Ingress` resources in `gotion` requires listing and watching Secrets across that namespace, which Kubernetes RBAC cannot restrict away from `secret/token`. `deploy/kubernetes/ingress.yaml` stays in place for external clusters that run their own Ingress controller.
 - Both sides use `golang-jwt/jwt/v5` with `crypto/ed25519`, in a `token/` package of the Go chassis ([ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries)) that only Account and the gateway import. Editing reads the header and has no JWT code.
 - No refresh token and no sign-out: US-01 asks for neither.
 
@@ -522,6 +522,7 @@ On the bad side:
 - A test of the gateway checks that an `X-User-Id` sent by the client never reaches a service.
 - A test checks the attributes of the cookie in the response of Sign in.
 - A test checks that the gateway refuses the upgrade of a WebSocket from a foreign `Origin`.
+- Unit tests check that `deploy/kubernetes/traefik/` disables service account token automounting, defines no Kubernetes API RBAC resources, uses the file provider instead of `kubernetesIngress`, and mounts only `traefik/tls`.
 
 ### ADR-10: A hash of the page picks its instance of Editing
 
