@@ -79,7 +79,7 @@ On rootless Podman, a Compose that goes through the Podman socket does not work 
 
 ## Run the whole system
 
-[`deploy/README.md`](deploy/README.md) says how to run the system: with Docker Compose on one host, next to the development environment, and with the Kubernetes manifests on a cluster such as kind.
+[`deploy/README.md`](deploy/README.md) says how to run the system: with the one-command Kubernetes installation (`deploy/kubernetes/install.sh`) on a single-node kind cluster, with the Kubernetes manifests on an existing cluster, or with Docker Compose on one host next to the development environment.
 
 ## Contributing
 

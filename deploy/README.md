@@ -25,7 +25,45 @@ Run the report's acceptance scenarios once the Compose services are ready. From 
 
 ## Kubernetes
 
-`deploy/kubernetes/` holds the Kubernetes manifests, built with Kustomize, which is part of `kubectl`. They run Kafka with its topics and the five PostgreSQL servers, each as a StatefulSet with its own volume, Editing as a StatefulSet of two replicas (`N = 2`, `editing-0` and `editing-1`) behind a headless Service, and Account, Membership, Discussion, Notification, the gateway and the client, each as a Deployment behind a Service, in the namespace `gotion` of a single-node cluster such as [kind](https://kind.sigs.k8s.io/). From the root of the repository, with `kubectl` pointing at the cluster:
+`deploy/kubernetes/` holds the Kubernetes manifests, built with Kustomize, which is part of `kubectl`. They run Kafka with its topics and the five PostgreSQL servers, each as a StatefulSet with its own volume, Editing as a StatefulSet of two replicas (`N = 2`, `editing-0` and `editing-1`) behind a headless Service, and Account, Membership, Discussion, Notification, the gateway and the client, each as a Deployment behind a Service, in the namespace `gotion` of a single-node cluster such as [kind](https://kind.sigs.k8s.io/).
+
+### One-command installation
+
+On a clean Linux host with only Docker (plus `curl` and `openssl`), one command from the root of the repository brings up a reachable Gotion instance with an initial administrator account:
+
+```sh
+deploy/kubernetes/install.sh
+```
+
+If `kind` or `kubectl` is not on `PATH`, the script downloads a pinned release into `${XDG_CACHE_HOME:-$HOME/.cache}/gotion/bin` (override with `GOTION_BIN_DIR`) and checks its SHA-256 checksum. It creates the single-node `kind` cluster `gotion` (keeping an existing cluster with that name), installs [Traefik](https://traefik.io/) from `deploy/kubernetes/traefik/` as the default `IngressClass`, runs `deploy/kubernetes/secrets.sh` to create the database passwords, the Ed25519 sign-in key pair and the self-signed Ingress certificate, applies `deploy/kubernetes/` with one tag for all seven Gotion images, waits until Kafka topics, every service (after its automatic schema migrations) and the HTTPS Ingress answer within 600 s, and registers the initial administrator account (`admin@gotion.local` by default, with a random password saved in the Secret `initial-admin` after verifying sign-in and Admin workspace creation). Re-running the command keeps the cluster, its volumes, its Secrets and the initial administrator account.
+
+```sh
+# Install or update to a single GHCR commit tag
+deploy/kubernetes/install.sh --tag <commit>
+
+# Install from pre-built local Docker images (loaded with kind load docker-image before apply)
+deploy/kubernetes/install.sh --local --tag <tag>
+
+# Build all seven images locally from this checkout and install them into kind
+deploy/kubernetes/install.sh --build
+
+# Custom host, port and administrator credentials (updates PUBLIC_ORIGIN, Ingress host and TLS cert together)
+GOTION_ADMIN_PASSWORD='<8-to-128-char-password>' deploy/kubernetes/install.sh --host gotion.local --port 8443 --admin-email ops@gotion.local
+```
+
+With `--local` or `--build`, the script verifies that all seven `ghcr.io/bending-forks/gotion/<name>:<tag>` images exist in local Docker, loads them into the `kind` node before applying the manifests, and sets `imagePullPolicy: Never` in a temporary Kustomize overlay so checked-in files stay untouched (`--build` defaults `<tag>` to `local`). `--cluster <name>` changes the `kind` cluster name (default `gotion`) and `--timeout <seconds>` changes the readiness deadline (default `600`). For `localhost`, `kind` binds port 443 on `127.0.0.1`; for any other `--host`, it binds `0.0.0.0`.
+
+Once the command finishes, read the generated administrator password, save the Ingress TLS certificate or remove the cluster:
+
+```sh
+kubectl --context kind-gotion get secret initial-admin --namespace gotion -o jsonpath='{.data.ADMIN_PASSWORD}' | base64 -d; echo
+kubectl --context kind-gotion get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt
+kind delete cluster --name gotion
+```
+
+### Applying the manifests to an existing cluster
+
+From the root of the repository, with `kubectl` pointing at an existing cluster that already has an Ingress controller (or after `kubectl apply -k deploy/kubernetes/traefik` to install Traefik):
 
 ```sh
 deploy/kubernetes/secrets.sh
@@ -36,15 +74,15 @@ kubectl wait --namespace gotion --for=condition=Complete job/kafka-topics --time
 
 The same commands update an installation. They delete the Job `kafka-topics` first because Kubernetes refuses any change to the pod template of an existing Job, so an update that brings a new Kafka image would fail on the old one. The new Job finds the topics already there and leaves them as they are (`--if-not-exists`).
 
-`secrets.sh` creates the Secret of each database, `<service>-db`, with the name of the service as user and database and a random password; `token`, the Ed25519 key pair of the sign-in token, whose private key only Account gets and whose public key only the gateway gets; and `tls`, the certificate the Ingress serves, self-signed for `localhost` and valid for a year. Like the one of Compose, it needs an OpenSSL that makes Ed25519 keys. It keeps a Secret that already exists, since a server takes its password only on its first start and a new key would sign every user out. No credential is in the repository: `kubectl get secret account-db --namespace gotion -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d` prints one.
+`secrets.sh` creates the Secret of each database, `<service>-db`, with the name of the service as user and database and a random password; `token`, the Ed25519 key pair of the sign-in token, whose private key only Account gets and whose public key only the gateway gets; and `tls`, the certificate the Ingress serves, self-signed for `TLS_HOST` (`localhost` by default) and valid for a year. Set `KUBECTL_CONTEXT` to target a specific context. Like the one of Compose, it needs an OpenSSL that makes Ed25519 keys. It keeps a Secret that already exists, since a server takes its password only on its first start and a new key would sign every user out. No credential is in the repository: `kubectl get secret account-db --namespace gotion -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d` prints one.
 
 Inside the cluster Kafka is at `kafka:9092` and each database at `<service>-db:5432`, the same names as in Compose, and nothing is reachable from outside it. Editing answers REST requests on its headless Service at `editing:8080`, while the gateway opens each page's WebSocket on `editing-0.editing:8080` or `editing-1.editing:8080`. A deleted or crashed Kafka or database pod comes back with its data on the volume of its StatefulSet, and a deleted Editing pod comes back under the same name (`editing-0` or `editing-1`) and replays its pages from `editing-db`; `kubectl delete namespace gotion` deletes the data too. The configuration of each service and of the gateway comes from a ConfigMap that `kustomization.yaml` generates, its credentials from the Secrets above.
 
-The Ingress is the only way in: over HTTPS, it leads `/v1` to the gateway and every other path to the client, and every Service is internal to the cluster. It needs an Ingress controller installed as the default class of the cluster and listening on port 443 of the host (on kind, through the `extraPortMappings` of the cluster); on another port, put it into `PUBLIC_ORIGIN` as well, or the gateway refuses the WebSocket of the client. The manifests do not install one: the one-command installation is to bring Traefik, which is maintained and forwards that WebSocket with no extra setting.
+The Ingress is the only way in: over HTTPS, it leads `/v1` to the gateway and every other path to the client, and every Service in `gotion` is internal to the cluster. It uses the default `IngressClass` of the cluster listening on port 443 of the host (on `kind`, `install.sh` installs Traefik in the `traefik` namespace on `NodePort` 30443 mapped to the host HTTPS port through `extraPortMappings`, which forwards WebSockets with no extra setting); on another port, put it into `PUBLIC_ORIGIN` as well, or the gateway refuses the WebSocket of the client.
 
-It answers at `https://localhost`, with a certificate that no browser trusts until you add it: `kubectl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt` saves it, a certificate for `localhost` only and no authority, for the certificates of the system or the browser, or for `curl --cacert gotion.crt`. To serve the instance at another host, put its origin in `PUBLIC_ORIGIN`, in the ConfigMap of the gateway in `kustomization.yaml`, its name in the two `localhost` of `ingress.yaml`, and its certificate in `tls`: delete the Secret, then `kubectl create secret tls tls --namespace gotion --cert <file> --key <file>`.
+It answers at `https://localhost`, with a certificate that no browser trusts until you add it: `kubectl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt` saves it, a certificate for `localhost` only and no authority, for the certificates of the system or the browser, or for `curl --cacert gotion.crt`. To serve the instance at another host on an existing cluster, put its origin in `PUBLIC_ORIGIN`, in the ConfigMap of the gateway in `kustomization.yaml`, its name in the two `localhost` of `ingress.yaml`, and its certificate in `tls`: delete the Secret, then `kubectl create secret tls tls --namespace gotion --cert <file> --key <file>`.
 
-The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, change every `newTag` there. A cluster pulls them without credentials only once the seven packages on GHCR are public, which an admin of the organization sets in the settings of each package. While they are private, on kind build each image (see [Container images](../README.md#container-images)) from a checkout of the commit that the tag names, under the name and tag the manifests use, such as `ghcr.io/bending-forks/gotion/account:<tag>`, and load it with `kind load docker-image`, as the CI does.
+The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, pass `--tag <commit>` to `install.sh` or change every `newTag` in `kustomization.yaml`. A cluster pulls them without credentials only once the seven packages on GHCR are public, which an admin of the organization sets in the settings of each package. While they are private, use `deploy/kubernetes/install.sh --build` (or build each image under `ghcr.io/bending-forks/gotion/<name>:<tag>` and pass `--local --tag <tag>`).
 
 ## Load generator and reference dataset
 
