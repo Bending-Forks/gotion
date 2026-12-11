@@ -55,6 +55,7 @@ jobs:
       compose: ${{ steps.changes.outputs.compose }}
       system: ${{ steps.changes.outputs.system }}
       kubernetes: ${{ steps.changes.outputs.kubernetes }}
+      install: ${{ steps.changes.outputs.install }}
       # go and node run on Linux, and on macOS and Windows too when the pull request has the full-matrix label
       os: ${{ contains(github.event.pull_request.labels.*.name, 'full-matrix') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]' }}
       # With one release of their runtime in a draft, with two, the oldest and the latest, once it is ready for review or has the label
@@ -430,10 +431,10 @@ jobs:
           for pod in $(kubectl get pods --namespace gotion -o name); do kubectl logs "$pod" --namespace gotion --all-containers --prefix; done
 
   # The installation of the README on a clean runner, as an administrator runs it, then a smoke test through its HTTPS entry point.
-  # On every push to main, so publish pushes only the images of a commit that installs, and on a pull request that changes what kubernetes tests
+  # On every push to main, so publish pushes only the images of a commit that installs, and on a pull request that changes the manifests or a Dockerfile
   install:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.kubernetes == 'true') }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.install == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

@@ -12,7 +12,7 @@ const repo = [
   { dir: 'services/editing', lang: 'node', consumers: ['discussion'] },
   { dir: 'client/web', lang: 'node', consumers: [] },
 ];
-const none = { go: [], node: [], site: false, compose: false, system: false, kubernetes: false };
+const none = { go: [], node: [], site: false, compose: false, system: false, kubernetes: false, install: false };
 // A pull request that changes an image builds and starts the whole system, since an image that builds may still fail to start
 const started = { ...none, system: true };
 
@@ -26,11 +26,16 @@ test('a change in a package runs the tests of every module in its language, and 
   assert.deepEqual(jobs(['packages/crdt/src/sequence.ts'], repo), { ...started, node: ['packages/crdt', 'services/editing', 'client/web'] });
 });
 
-test('a change in a file that the images share starts the system without testing the modules', () => {
-  assert.deepEqual(jobs(['services/go.Dockerfile'], repo), started);
-  assert.deepEqual(jobs(['services/go.Dockerfile.dockerignore'], repo), started);
-  assert.deepEqual(jobs(['.dockerignore'], repo), started);
-  assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...started, kubernetes: true });
+test('a change in a file that the images share starts the system and the installation without testing the modules', () => {
+  assert.deepEqual(jobs(['services/go.Dockerfile'], repo), { ...started, install: true });
+  assert.deepEqual(jobs(['services/go.Dockerfile.dockerignore'], repo), { ...started, install: true });
+  assert.deepEqual(jobs(['.dockerignore'], repo), { ...started, install: true });
+  assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...started, kubernetes: true, install: true });
+});
+
+test('the Dockerfile of a module also starts the installation', () => {
+  assert.deepEqual(jobs(['services/editing/Dockerfile'], repo), { ...started, node: ['services/editing'], install: true });
+  assert.deepEqual(jobs(['client/web/Dockerfile'], repo), { ...started, node: ['client/web'], install: true });
 });
 
 test('a change in the manifests of one module starts the system, since every image of its language copies them all', () => {
@@ -84,12 +89,12 @@ test('a change in the contract of a consumer runs its tests even once the folder
 
 test('the report and the manifests run only their own job', () => {
   assert.deepEqual(jobs(['docs/devops.md'], repo), { ...none, site: true });
-  assert.deepEqual(jobs(['deploy/kubernetes/kafka.yaml'], repo), { ...none, kubernetes: true });
+  assert.deepEqual(jobs(['deploy/kubernetes/kafka.yaml'], repo), { ...none, kubernetes: true, install: true });
   assert.deepEqual(jobs(['deploy/compose/nginx.conf'], repo), { ...none, system: true });
 });
 
 test('the helpers of the system tests also run the smoke test of the installation', () => {
-  assert.deepEqual(jobs(['deploy/compose/tests/system.mjs'], repo), { ...none, system: true, kubernetes: true });
+  assert.deepEqual(jobs(['deploy/compose/tests/system.mjs'], repo), { ...none, system: true, install: true });
 });
 
 test('a change to a Gherkin feature of the report also starts the system', () => {
@@ -97,7 +102,7 @@ test('a change to a Gherkin feature of the report also starts the system', () =>
 });
 
 test('a change in the CI runs everything', () => {
-  const all = { go: ['packages/chassis', 'services/account', 'services/discussion'], node: ['packages/crdt', 'services/editing', 'client/web'], site: true, compose: true, system: true, kubernetes: true };
+  const all = { go: ['packages/chassis', 'services/account', 'services/discussion'], node: ['packages/crdt', 'services/editing', 'client/web'], site: true, compose: true, system: true, kubernetes: true, install: true };
   assert.deepEqual(jobs(['.github/workflows/ci.yml'], repo), all);
   assert.deepEqual(jobs(['.github/scripts/changes.mjs'], repo), all);
 });
