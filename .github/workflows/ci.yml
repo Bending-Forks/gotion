@@ -217,7 +217,7 @@ jobs:
           fi
 
   # GitHub's dependency review: the Go modules and npm packages that the pull request adds or updates, with their licenses as
-  # GitHub's dependency graph knows them, must have one compatible with the GPL-3.0 of Gotion. The npm devDependencies count too,
+  # GitHub's dependency graph knows them, must have one compatible with the AGPL-3.0 of Gotion. The npm devDependencies count too,
   # since the build of the client takes code from some of them, such as the helpers Vite adds to the bundle. The vulnerabilities are
   # left to Dependabot and Renovate
   licenses:
@@ -229,13 +229,14 @@ jobs:
         with:
           vulnerability-check: false
           fail-on-scopes: runtime, development
-          # The licenses compatible with the GPL-3.0, and the patent grant of the Go project in golang.org/x. GPL-3.0 is the deprecated
-          # identifier of GPL-3.0-only, which some npm packages still use. No GPL-2.0-or-later: the action reads an -or-later here as
-          # every version from that one on, so it would let GPL-2.0-only through, while a GPL-2.0-or-later dependency already passes as GPL-3.0
+          # The licenses compatible with the AGPL-3.0, and the patent grant of the Go project in golang.org/x. AGPL-3.0 and GPL-3.0 are the
+          # deprecated identifiers of AGPL-3.0-only and GPL-3.0-only, which some npm packages still use. No GPL-2.0-or-later: the action
+          # reads an -or-later here as every version from that one on, so it would let GPL-2.0-only through, while a GPL-2.0-or-later
+          # dependency already passes as GPL-3.0
           allow-licenses: >-
-            0BSD, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause, CC-BY-4.0, CC0-1.0,
-            GPL-3.0, GPL-3.0-only, GPL-3.0-or-later, ISC, LGPL-2.1-only, LGPL-2.1-or-later, LGPL-3.0-only, LGPL-3.0-or-later, MIT, MPL-2.0,
-            PSF-2.0, Python-2.0, Unlicense, Zlib, LicenseRef-scancode-google-patent-license-golang
+            0BSD, AGPL-3.0, AGPL-3.0-only, AGPL-3.0-or-later, Apache-2.0, BlueOak-1.0.0, BSD-2-Clause, BSD-2-Clause-Views, BSD-3-Clause,
+            CC-BY-4.0, CC0-1.0, GPL-3.0, GPL-3.0-only, GPL-3.0-or-later, ISC, LGPL-2.1-only, LGPL-2.1-or-later, LGPL-3.0-only,
+            LGPL-3.0-or-later, MIT, MPL-2.0, PSF-2.0, Python-2.0, Unlicense, Zlib, LicenseRef-scancode-google-patent-license-golang
           # Code under a compatible license, with something else alongside that is not linked into Gotion: the CC-BY-3.0 of goose and
           # structtag is the Go gopher drawn in their README and LICENSE.
           # json-schema-ref-parser says MIT, but GitHub also records the JSON license for it, which is not compatible: it is part of the

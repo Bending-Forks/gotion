@@ -81,6 +81,10 @@ On rootless Podman, a Compose that goes through the Podman socket does not work 
 
 [`deploy/README.md`](deploy/README.md) says how to run the system: with the one-command Kubernetes installation (`deploy/kubernetes/install.sh`) on a single-node kind cluster, with the Kubernetes manifests on an existing cluster, or with Docker Compose on one host next to the development environment.
 
+## License
+
+Gotion is free software under the GNU Affero General Public License, version 3 or any later version (`AGPL-3.0-or-later`): see [`LICENSE`](LICENSE).
+
 ## Contributing
 
 Run `npm install` once after cloning: it installs the dependencies of the npm workspaces and the git hooks (through [husky](https://typicode.github.io/husky/)) that check every commit title against [Conventional Commits](https://www.conventionalcommits.org/) and refuse to delete a remote branch with open pull requests into or out of it.

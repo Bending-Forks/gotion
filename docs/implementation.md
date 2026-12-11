@@ -16,7 +16,7 @@ The client edits a page with [BlockNote](https://www.blocknotejs.org), a block e
 levels 1 to 6, `bulletListItem`, `numberedListItem`, `checkListItem` and `codeBlock` with its
 language. It nests blocks, and its custom blocks cover the page block and any new block type
 (QA-09). The core is under MPL-2.0 and its `xl-*` packages under GPL-3.0, both compatible with
-the GPL-3.0 of Gotion (BR-06).
+the AGPL-3.0 of Gotion (BR-06).
 
 **The adapter.**
 
