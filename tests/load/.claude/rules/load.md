@@ -10,6 +10,6 @@
 
 - Deterministic PRNG (`prng.ts`), reference dataset planner (`plan.ts`, defaulting to 50 members, 10 000 pages and 1 000 000 blocks with 10 hot 500-block leaf pages balanced across Editing shards), and latency statistics (`stats.ts`) are in place.
 
-- Gateway HTTP/WebSocket client (`http.ts`), `Session`-backed headless collaborator (`collaborator.ts` with catch-up-aware `waitForJoined`/`waitForSeq`, drop tracking and `abort()`), and level-by-level clean-deployment seeder (`seeder.ts`) are in place.
+- Gateway HTTP/WebSocket client (`http.ts`, with an `origin` that overrides the `Origin` of the WebSocket upgrade when `baseUrl` reaches the gateway at another address), `Session`-backed headless collaborator (`collaborator.ts` with catch-up-aware `waitForJoined`/`waitForSeq`, drop tracking and `abort()`), and level-by-level clean-deployment seeder (`seeder.ts`, passing `origin` on) are in place.
 
-- Repeatable collaborative workload (`workload.ts` with isolated per-editor shadow schedules, `mixed`/`keystroke` modes, stall bounding, refusal withdrawal, fresh-snapshot rebuild, `AbortSignal` stopping and convergence check), CLI (`cli.ts` with `plan`, `seed`, `load`, `run`), programmatic exports (`index.ts`), and automated tests (`tests/load.test.mjs`) are in place.
+- Repeatable collaborative workload (`workload.ts` with isolated per-editor shadow schedules, `mixed`/`keystroke` modes, stall bounding, refusal withdrawal, fresh-snapshot rebuild, `AbortSignal` stopping, `origin` and convergence check), CLI (`cli.ts` with `plan`, `seed`, `load`, `run`), programmatic exports (`index.ts`), and automated tests (`tests/load.test.mjs`) are in place.
