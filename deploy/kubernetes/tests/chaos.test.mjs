@@ -1,0 +1,171 @@
+// The chaos test of Editing on the Kubernetes deployment, with two instances: it kills the process of editing-0 while collaborators
+// type on pages of both instances, then checks that the pages of editing-1 stayed writable, that no acknowledged edit was lost and
+// that editing-0 accepted edits again within 60 s, and prints the recovery split into detection, restart with replay and rejoin.
+// It reaches the gateway through kubectl port-forward and kills the process from the kind node, so it needs kubectl and Docker;
+// KUBECTL_CONTEXT picks the cluster, CHAOS_SEED replays a seed on a clean deployment.
+import assert from 'node:assert/strict'
+import { execFile as execFileCallback, spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import { idKey } from '@gotion/crdt'
+import { GotionClient, openCollaborator, planDataset, runWorkload, seedDataset } from '../../../tests/load/index.ts'
+
+const execFile = promisify(execFileCallback)
+const KUBECTL = [...(process.env.KUBECTL_CONTEXT ? ['--context', process.env.KUBECTL_CONTEXT] : []), '--namespace', 'gotion']
+const RECOVERY_MS = 60_000
+// Keystrokes on a page of three editors arrive every few hundred milliseconds: a gap this long means the page stopped taking edits
+const MAX_GAP_MS = 5_000
+
+const kubectl = async (...args) => (await execFile('kubectl', [...KUBECTL, ...args])).stdout.trim()
+
+/** The restart count, readiness and identity of the Editing container of `pod`. */
+async function container(pod) {
+  const [restarts, ready, id, uid, node] = (
+    await kubectl('get', 'pod', pod, '-o', 'jsonpath={.status.containerStatuses[0].restartCount} {.status.containerStatuses[0].ready} {.status.containerStatuses[0].containerID} {.metadata.uid} {.spec.nodeName}')
+  ).split(' ')
+  return { restarts: Number(restarts), ready: ready === 'true', id: id?.replace(/^\w+:\/\//, ''), uid, node }
+}
+
+/** Forwards a local port to the gateway Service, keeping kubectl's output drained so it never blocks on a full pipe. */
+async function forwardGateway() {
+  const child = spawn('kubectl', [...KUBECTL, 'port-forward', 'service/gateway', ':8080'], { stdio: ['ignore', 'pipe', 'inherit'] })
+  const url = await new Promise((resolve, reject) => {
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      const port = /127\.0\.0\.1:(\d+)/.exec(chunk)?.[1]
+      if (port) resolve(`http://127.0.0.1:${port}`)
+    })
+    child.once('exit', (code) => reject(new Error(`kubectl port-forward exited with ${code}`)))
+  })
+  return { url, close: () => child.kill() }
+}
+
+async function until(check, deadline, what) {
+  while (!(await check())) {
+    assert.ok(performance.now() < deadline, `timed out waiting for ${what}`)
+    await sleep(100)
+  }
+}
+
+test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowledged edit and recovers within 60 s', { timeout: 15 * 60_000 }, async (t) => {
+  const seed = process.env.CHAOS_SEED ?? `chaos-${randomUUID()}`
+  t.diagnostic(`seed ${seed}`)
+  const gateway = await forwardGateway()
+  const controller = new AbortController()
+  t.after(() => {
+    controller.abort()
+    gateway.close()
+  })
+
+  // Two hot pages of 500 blocks on each instance, FNV-1a(P) mod 2, and three editors on each page
+  const plan = planDataset({ seed, members: 4, pages: 12, blocks: 2_100, hotPages: 4, hotPageBlocks: 500, shards: 2 })
+  const { manifest, cookies } = await seedDataset({ url: gateway.url, plan })
+  const actors = manifest.members.filter((m) => m.role !== 'Viewer').map((m) => ({ index: m.index, userId: m.userId, email: m.email, cookie: cookies.get(m.email) }))
+  const pages = manifest.hotPages.map((p) => p.pageId)
+  assert.deepEqual(manifest.hotPages.map((p) => p.shard).sort(), [0, 0, 1, 1])
+
+  let joined
+  const ready = new Promise((resolve) => (joined = resolve))
+  const workload = runWorkload({
+    url: gateway.url,
+    pages,
+    actors,
+    editorsPerPage: 3,
+    seed,
+    ratePerEditor: 4,
+    durationMs: 10 * 60_000,
+    editMode: 'keystroke',
+    shards: 2,
+    // Longer than the recovery bound, so a slow recovery fails on the bound rather than as a stalled editor
+    drainTimeoutMs: 2 * RECOVERY_MS,
+    signal: controller.signal,
+    onReady: (handles) => joined(handles),
+  })
+  // A failure before the end is awaited below, with the rest of the workload
+  workload.catch(() => {})
+  const editors = await Promise.race([ready, workload.then(() => assert.fail('the workload ended before every editor joined'))])
+  const crashed = editors.filter((e) => e.shard === 0)
+  const surviving = editors.filter((e) => e.shard === 1)
+
+  // Both instances acknowledge edits before the crash
+  await until(() => editors.every((e) => e.collaborator.acked.length >= 5), performance.now() + 30_000, 'edits acknowledged on every page')
+  const before = await container('editing-0')
+  const other = await container('editing-1')
+  assert.ok(before.ready && other.ready, 'both instances are ready before the crash')
+
+  // SIGKILL from the node, outside the PID namespace of the container, where PID 1 ignores it: the kernel closes the connections and
+  // the kubelet restarts the container in the same pod, which replays its pages before it is ready again
+  const killedAt = performance.now()
+  await execFile('docker', ['exec', before.node, 'sh', '-c', 'kill -KILL "$(crictl inspect --output go-template --template "{{.info.pid}}" "$1")"', '_', before.id])
+  let readyAt
+  await until(
+    async () => {
+      const now = await container('editing-0')
+      readyAt = performance.now()
+      return now.restarts > before.restarts && now.ready
+    },
+    killedAt + 2 * RECOVERY_MS,
+    'editing-0 to restart and become ready',
+  )
+  // Every editor of editing-0 has an edit acknowledged after it rejoined; then the editors go on for a while on both instances
+  const rejoin = (e) => {
+    const detectedAt = e.collaborator.lifecycle.find((l) => l.type === 'reconnecting' && l.at >= killedAt)?.at
+    const rejoinedAt = e.collaborator.lifecycle.find((l) => l.type === 'joined' && detectedAt !== undefined && l.at > detectedAt)?.at
+    const acceptedAt = e.collaborator.acked.find((a) => rejoinedAt !== undefined && a.ackedAt >= rejoinedAt)?.ackedAt
+    return { detectedAt, rejoinedAt, acceptedAt }
+  }
+  await until(() => crashed.every((e) => rejoin(e).acceptedAt !== undefined), killedAt + 2 * RECOVERY_MS, 'the editors of editing-0 to write again')
+  const recoveredAt = Math.max(...crashed.map((e) => rejoin(e).acceptedAt))
+  await sleep(5_000)
+  controller.abort()
+  const { report, acknowledgedByPage } = await workload
+
+  const recovery = {
+    detectionMs: Math.round(Math.max(...crashed.map((e) => rejoin(e).detectedAt)) - killedAt),
+    restartWithReplayMs: Math.round(readyAt - killedAt),
+    // The poll of readiness may see it a moment after the first editor rejoined
+    clientRejoinMs: Math.max(0, Math.round(Math.max(...crashed.map((e) => rejoin(e).rejoinedAt)) - readyAt)),
+    recoveryMs: Math.round(recoveredAt - killedAt),
+  }
+  t.diagnostic(JSON.stringify({ seed, recovery, totals: report.totals, pages: report.pages.map(({ pageId, shard, acked, reconnects, maxAckGapMs }) => ({ pageId, shard, acked, reconnects, maxAckGapMs })) }))
+
+  // Editing-0 accepts edits again within the bound, for every editor of its pages
+  assert.ok(recovery.recoveryMs <= RECOVERY_MS, `editing-0 accepted edits again after ${recovery.recoveryMs} ms`)
+
+  // The pages of editing-1 never stopped: no reconnection, edits acknowledged while editing-0 was down, no long gap; its pod untouched
+  for (const e of surviving) {
+    assert.equal(e.collaborator.lifecycle.filter((l) => l.type === 'reconnecting').length, 0, `editor ${e.editorIndex} of ${e.pageId} on editing-1 reconnected`)
+  }
+  for (const page of report.pages.filter((p) => p.shard === 1)) {
+    const during = acknowledgedByPage.get(page.pageId).filter((a) => a.ackedAt > killedAt && a.ackedAt < recoveredAt)
+    assert.ok(during.length > 0, `page ${page.pageId} of editing-1 took edits while editing-0 was down`)
+    assert.ok(page.maxAckGapMs < MAX_GAP_MS, `page ${page.pageId} of editing-1 stopped for ${page.maxAckGapMs} ms`)
+  }
+  const after = await container('editing-1')
+  assert.deepEqual([after.uid, after.restarts], [other.uid, other.restarts], 'editing-1 kept running')
+
+  // The crash hit pages with acknowledged edits, and every editor converged with nothing refused or dropped
+  for (const page of report.pages.filter((p) => p.shard === 0)) {
+    assert.ok(acknowledgedByPage.get(page.pageId).some((a) => a.ackedAt < killedAt), `page ${page.pageId} of editing-0 had acknowledged edits before the crash`)
+  }
+  assert.equal(report.converged, true)
+  assert.equal(report.totals.refused, 0)
+  assert.equal(report.totals.dropped, 0)
+
+  // Zero loss: a new session on each page, after the restart, holds every acknowledged keystroke, and the log ends where the editors saw it end
+  const client = new GotionClient({ baseUrl: gateway.url })
+  for (const page of report.pages) {
+    const fresh = await openCollaborator({ url: client.sessionUrl(page.pageId), connect: (url) => client.openWebSocket(actors[0].cookie, page.pageId, url) })
+    try {
+      assert.equal(fresh.seq, page.finalSeq, `the log of ${page.pageId} ends at the last sequence number the editors saw`)
+      const shown = new Set()
+      const collect = (blocks) => blocks.forEach((b) => (b.elements.forEach((el) => shown.add(idKey(el.id))), collect(b.children)))
+      collect(fresh.replica.blocks())
+      const lost = acknowledgedByPage.get(page.pageId).filter((a) => a.operation.type !== 'insertText' || !shown.has(a.idKey))
+      assert.deepEqual(lost, [], `acknowledged edits missing from ${page.pageId}`)
+    } finally {
+      await fresh.leave()
+    }
+  }
+})

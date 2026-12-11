@@ -4,8 +4,8 @@
 //   whose api/ changed, those with a folder in its api/contracts/;
 // - site for docs/, compose for compose.yaml, system for deploy/compose/, compose.yaml, the report's Gherkin features, and any image that
 //   changed: those of the services and clients among those modules, and every image of a language when a file its images share changed;
-//   kubernetes for deploy/kubernetes/ and the action that builds the images it loads; install for the same files, every Dockerfile of an
-//   image with the files its images share, and the helpers of its smoke test.
+//   kubernetes and install for deploy/kubernetes/ and the action that builds the images they load;
+//   kubernetes also for the load generator of the chaos test, and install also for the Dockerfiles, shared build files and smoke test helpers.
 // A change in the CI itself runs everything. It prints one output per line, as $GITHUB_OUTPUT takes them.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -47,7 +47,7 @@ export function jobs(files, modules) {
     return deployables(ours).filter((dir) => built.has(dir));
   };
   const built = [...images('go'), ...images('node')];
-  const kubernetes = all || changed('deploy/kubernetes/', '.github/actions/image/');
+  const cluster = all || changed('deploy/kubernetes/', '.github/actions/image/');
   return {
     go: tested('go'),
     node: tested('node'),
@@ -55,10 +55,9 @@ export function jobs(files, modules) {
     compose: all || changed('compose.yaml'),
     // It builds every image and starts them, since an image that builds may still fail to start
     system: all || built.length > 0 || changed('compose.yaml', 'deploy/compose/', 'docs/_includes/features/'),
-    // The jobs that build the images with load. install runs them as a fresh installation does, so a Dockerfile starts it too, and its
-    // smoke test takes its helpers from the tests of Compose
-    kubernetes,
-    install: kubernetes || changed(...IMAGES.go, ...IMAGES.node, ...deployables(modules).flatMap((dir) => [`${dir}/Dockerfile`, `${dir}/Dockerfile.dockerignore`]), 'deploy/compose/tests/system.mjs'),
+    kubernetes: cluster || changed('tests/load/'),
+    // The fresh installation checks Dockerfile changes, and its smoke test takes its helpers from the tests of Compose
+    install: cluster || changed(...IMAGES.go, ...IMAGES.node, ...deployables(modules).flatMap((dir) => [`${dir}/Dockerfile`, `${dir}/Dockerfile.dockerignore`]), 'deploy/compose/tests/system.mjs'),
   };
 }
 

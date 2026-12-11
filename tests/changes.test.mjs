@@ -88,9 +88,10 @@ test('a change in the contract of a consumer runs its tests even once the folder
   assert.deepEqual(jobs(['services/editing/api/contracts/discussion/page-deleted.json'], deleted), { ...started, go: ['services/discussion'], node: ['services/editing'] });
 });
 
-test('the report and the manifests run only their own job', () => {
+test('the report, deployment manifests and load generator run the jobs that use them', () => {
   assert.deepEqual(jobs(['docs/devops.md'], repo), { ...none, site: true });
   assert.deepEqual(jobs(['deploy/kubernetes/kafka.yaml'], repo), { ...none, kubernetes: true, install: true });
+  assert.deepEqual(jobs(['tests/load/workload.ts'], repo), { ...none, kubernetes: true });
   assert.deepEqual(jobs(['deploy/compose/nginx.conf'], repo), { ...none, system: true });
 });
 
