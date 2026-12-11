@@ -692,6 +692,20 @@ test('Delete at the end of a block joins the block nested in it, whose nested bl
   expect(texts(e.replica.blocks())).toEqual(['axb', ['c'], 'd'])
 })
 
+test('Delete at the end of an empty block joins the block nested in it, which keeps its characters', () => {
+  const p = page('b', 'c', 'd')
+  const empty = p.writer.insert(null, { parent: null, key: keyBetween(null, p.place('b').key) })
+  p.writer.move(p.block('b'), { parent: empty.id, key: 'a0' })
+  p.writer.move(p.block('c'), { parent: p.block('b'), key: 'a0' })
+  const e = open(p.writer)
+  const at = e.replica.positionAfter(empty.id)
+  e.cursor(empty.id, 0)
+  e.press('Delete')
+
+  expect(texts(e.editor.document)).toEqual(['b', ['c'], 'd'])
+  expect(e.made()).toEqual([{ type: 'joinBlock', version, id: expect.anything(), block: p.block('b'), at }])
+})
+
 test('a selection across blocks deleted with Backspace joins the block it ends in also when the text looks the same', () => {
   const p = page('aaaa', 'aa')
   const e = open(p.writer)

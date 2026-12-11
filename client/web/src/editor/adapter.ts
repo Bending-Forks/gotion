@@ -504,6 +504,7 @@ export class Adapter {
     const from = byId(before.from.block)
     const to = byId(before.to.block)
     const collapsed = from === to && before.from.offset === before.to.offset
+    const previous = from === undefined ? undefined : view.order[view.order.indexOf(from) - 1]
     let host: ShownBlock | undefined
     let joined: ShownBlock | undefined
     let rest: readonly string[] = []
@@ -517,14 +518,20 @@ export class Adapter {
       host = view.order[view.order.indexOf(from) - 1]
       joined = from
       rest = textOfShown(from)
-    } else if (collapsed && before.from.offset === 0) {
+    } else if (
+      collapsed &&
+      before.from.offset === 0 &&
+      previous !== undefined &&
+      !present.has(idKey(previous.block)) &&
+      previous.content.type !== 'pageBlock' &&
+      from.content.type !== 'pageBlock' &&
+      previous.elements.length === 0
+    ) {
       // BlockNote removes an empty block before the one where Backspace is pressed at the start, and keeps that one,
-      // which then stands for the empty block, the one that took its text
-      const previous = view.order[view.order.indexOf(from) - 1]
-      if (previous !== undefined && !present.has(idKey(previous.block)) && previous.content.type !== 'pageBlock' && from.content.type !== 'pageBlock' && previous.elements.length === 0) {
-        this.#made.set(before.from.block, idKey(previous.block))
-        this.#make((id) => ({ type: 'joinBlock', version, id, block: from.block, at: this.#replica.positionAfter(previous.block) }))
-      }
+      // which then stands for the empty block, the one that took its text. Otherwise an empty block may be where Delete
+      // was pressed at the end, which the next case checks
+      this.#made.set(before.from.block, idKey(previous.block))
+      this.#make((id) => ({ type: 'joinBlock', version, id, block: from.block, at: this.#replica.positionAfter(previous.block) }))
       return
     } else if (collapsed && before.from.offset === textOfShown(from).length) {
       host = from
