@@ -7,7 +7,8 @@ import { call, closeSessions, eventually, rootPage, session, user } from '../com
 
 after(closeSessions)
 
-test('a new user opens the root page of their first workspace', async () => {
+// A request that hangs past the waits below fails the test too
+test('a new user opens the root page of their first workspace', { timeout: 90_000 }, async () => {
   const someone = await user('smoke')
   // Policies create the first workspace, then its root page, after the registration has answered: each gets 30 s
   const workspace = await eventually('the first workspace', async () => JSON.parse((await call(someone, 'GET', '/v1/directory')).body).workspaces[0]?.workspaceId)
