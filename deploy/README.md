@@ -98,6 +98,16 @@ It answers at `https://localhost`, with a certificate that no browser trusts unt
 
 The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, pass `--tag <commit>` to `install.sh` or change every `newTag` in `kustomization.yaml`. The seven packages on GHCR are public, so a cluster pulls them without credentials; to authenticate anyway (for example against a private fork), pass `GHCR_TOKEN` (with `read:packages`), and for unpublished local commits use `deploy/kubernetes/install.sh --build` or build each image under `ghcr.io/bending-forks/gotion/<name>:<tag>` and pass `--local --tag <tag>`.
 
+### Chaos test
+
+`deploy/kubernetes/tests/chaos.test.mjs` kills the process of `editing-0` while collaborators type on pages of both Editing instances, then checks that the pages of `editing-1` stayed writable, that no acknowledged edit was lost and that `editing-0` accepted edits again within 60 s, and prints the recovery split into detection, restart with replay and rejoin. It runs against the cluster of the current `kubectl` context, or of `KUBECTL_CONTEXT`, on `kind` with Docker and on Linux: it reaches the gateway through a NodePort Service on the address of the kind node, which only a Linux host reaches, and the kill comes from the node; it needs `npm ci` first, and seeds a new workspace on every run, so it can run again on the same cluster:
+
+```sh
+KUBECTL_CONTEXT=kind-gotion node --test "deploy/kubernetes/tests/*.test.mjs"
+```
+
+`CHAOS_SEED=<seed>` replays the seed a failed run printed, on a clean deployment, since the members of a seed exist only once.
+
 ## Load generator and reference dataset
 
 `tests/load/cli.ts` populates a clean deployment (Docker Compose or Kubernetes) with the reference workspace (50 members, 10 000 pages and 1 000 000 blocks, including 10 hot pages of 500 blocks balanced across the Editing shards) and runs repeatable collaborative WebSocket workloads from a seed. Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes, the default). From the root of the repository, after `npm install`:

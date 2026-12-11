@@ -18,6 +18,8 @@ export type WorkspaceMember = {
 
 export type HttpClientOptions = {
   readonly baseUrl: string;
+  /** Origin header of the WebSocket upgrade, which the gateway checks against its public origin; defaults to the origin of `baseUrl`. */
+  readonly origin?: string;
   readonly timeoutMs?: number;
   readonly retries?: number;
 };
@@ -56,8 +58,8 @@ export class GotionClient {
       throw new RangeError(`baseUrl must use http or https, got ${options.baseUrl}`);
     }
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    this.origin = parsed.origin;
-    this.wsOrigin = this.origin.replace(/^http/, 'ws');
+    this.origin = options.origin ?? parsed.origin;
+    this.wsOrigin = parsed.origin.replace(/^http/, 'ws');
     this.#timeoutMs = options.timeoutMs ?? 15_000;
     this.#retries = options.retries ?? 5;
   }

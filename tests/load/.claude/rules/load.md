@@ -3,6 +3,7 @@
 - `tests/load/` runs on Node.js 24 with native type stripping, importing `@gotion/crdt` and `client/web/src/session.ts` directly; `tests/load/package.json` sets `"type": "module"` without adding an npm workspace, so it stays out of container images and Codecov components.
 - Type-check with `./node_modules/.bin/tsc -p tests/load/tsconfig.json`, lint with `./node_modules/.bin/eslint tests/load`, and run its unit and in-process integration suite with `node --test tests/load.test.mjs` (also run by `node --test "tests/*.test.mjs"` in the `test` job of the CI).
 - Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes). `--send-measures` forwards only `ack` to Editing so headless runs never pollute browser paint histograms (`render`, `remoteRender`, `interactive`).
+- The chaos test of `deploy/kubernetes/tests/` imports `index.ts`, and a change here runs the `kubernetes` job of the CI, which runs it: keep its exports (`seedDataset` with `origin`, `runWorkload` with `origin`, `onReady`, `signal` and `drainTimeoutMs`, `openCollaborator`, `GotionClient` with `origin`) working for it.
 - Keep non-idempotent writes (`register`, `createWorkspace`, `sendMeasures`) free of automatic retries on ambiguous failures, and use `collaborator.abort()` on cancellation or failure so queued edits are not flushed after abort.
 
 ## State

@@ -63,6 +63,8 @@ export type HeadlessTimings = {
 export type WorkloadOptions = {
   /** Base HTTP/HTTPS URL of the gateway; required unless `connect` is provided. */
   readonly url?: string;
+  /** Public origin of the gateway, when `url` reaches it at another address, such as a NodePort. */
+  readonly origin?: string;
   /** Custom WebSocket connector for in-process or proxied test harnesses. */
   readonly connect?: (actor: WorkloadActor, pageId: string, url: string) => WebSocket;
   readonly pages: readonly string[];
@@ -502,7 +504,7 @@ export async function runWorkload(options: WorkloadOptions): Promise<WorkloadRes
   const joinTimeoutMs = options.joinTimeoutMs ?? 30_000;
   const drainTimeoutMs = options.drainTimeoutMs ?? 30_000;
 
-  const client = options.url !== undefined ? new GotionClient({ baseUrl: options.url }) : null;
+  const client = options.url !== undefined ? new GotionClient({ baseUrl: options.url, origin: options.origin }) : null;
   if (client === null && options.connect === undefined) {
     throw new Error('runWorkload requires either url or a custom connect function');
   }

@@ -1,0 +1,16 @@
+# The way in of the chaos test, which applies this Service and deletes it: the gateway on a port of the node, which a Linux host reaches
+# on the address of its kind node. kubectl port-forward would not do, since it exits as soon as one of its connections breaks, as they all
+# do when editing-0 crashes, and takes the sessions of editing-1 with it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway-chaos
+  namespace: gotion
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: gateway
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

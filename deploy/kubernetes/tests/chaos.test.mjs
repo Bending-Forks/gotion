@@ -1,19 +1,21 @@
 // The chaos test of Editing on the Kubernetes deployment, with two instances: it kills the process of editing-0 while collaborators
 // type on pages of both instances, then checks that the pages of editing-1 stayed writable, that no acknowledged edit was lost and
 // that editing-0 accepted edits again within 60 s, and prints the recovery split into detection, restart with replay and rejoin.
-// It reaches the gateway through kubectl port-forward and kills the process from the kind node, so it needs kubectl and Docker;
+// It reaches the gateway on a port of the kind node and kills the process from that node, so it needs kubectl, Docker and Linux;
 // KUBECTL_CONTEXT picks the cluster, CHAOS_SEED replays a seed on a clean deployment.
 import assert from 'node:assert/strict'
-import { execFile as execFileCallback, spawn } from 'node:child_process'
+import { execFile as execFileCallback } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { idKey } from '@gotion/crdt'
 import { GotionClient, openCollaborator, planDataset, runWorkload, seedDataset } from '../../../tests/load/index.ts'
 
 const execFile = promisify(execFileCallback)
 const KUBECTL = [...(process.env.KUBECTL_CONTEXT ? ['--context', process.env.KUBECTL_CONTEXT] : []), '--namespace', 'gotion']
+const NODEPORT = fileURLToPath(new URL('gateway-nodeport.yaml', import.meta.url))
 const RECOVERY_MS = 60_000
 // Keystrokes on a page of three editors arrive every few hundred milliseconds: a gap this long means the page stopped taking edits
 const MAX_GAP_MS = 5_000
@@ -28,22 +30,22 @@ async function container(pod) {
   return { restarts: Number(restarts), ready: ready === 'true', id: id?.replace(/^\w+:\/\//, ''), uid, node }
 }
 
-/** Forwards a local port to the gateway Service, keeping kubectl's output drained so it never blocks on a full pipe. */
-async function forwardGateway() {
-  const child = spawn('kubectl', [...KUBECTL, 'port-forward', 'service/gateway', ':8080'], { stdio: ['ignore', 'pipe', 'inherit'] })
-  const url = await new Promise((resolve, reject) => {
-    child.stdout.setEncoding('utf8').on('data', (chunk) => {
-      const port = /127\.0\.0\.1:(\d+)/.exec(chunk)?.[1]
-      if (port) resolve(`http://127.0.0.1:${port}`)
-    })
-    child.once('exit', (code) => reject(new Error(`kubectl port-forward exited with ${code}`)))
-  })
-  return { url, close: () => child.kill() }
+/** Opens the gateway on a port of the node and reads the public origin it checks on every WebSocket, which the node's address is not. */
+async function exposeGateway() {
+  await kubectl('apply', '-f', NODEPORT)
+  const port = await kubectl('get', 'service', 'gateway-chaos', '-o', 'jsonpath={.spec.ports[0].nodePort}')
+  const node = await kubectl('get', 'nodes', '-o', 'jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}')
+  const config = await kubectl('get', 'deployment', 'gateway', '-o', 'jsonpath={.spec.template.spec.containers[0].envFrom[0].configMapRef.name}')
+  const origin = await kubectl('get', 'configmap', config, '-o', 'jsonpath={.data.PUBLIC_ORIGIN}')
+  const url = `http://${node}:${port}`
+  // The gateway refuses a request with no sign-in token once the node forwards the port
+  await until(async () => (await fetch(`${url}/v1/directory`, { signal: AbortSignal.timeout(2_000) }).catch(() => null))?.status === 401, performance.now() + 30_000, `the gateway on ${url}`)
+  return { url, origin, close: () => kubectl('delete', '-f', NODEPORT, '--ignore-not-found') }
 }
 
 async function until(check, deadline, what) {
   while (!(await check())) {
-    assert.ok(performance.now() < deadline, `timed out waiting for ${what}`)
+    assert.ok(performance.now() < deadline, `timed out waiting for ${typeof what === 'function' ? what() : what}`)
     await sleep(100)
   }
 }
@@ -51,16 +53,16 @@ async function until(check, deadline, what) {
 test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowledged edit and recovers within 60 s', { timeout: 15 * 60_000 }, async (t) => {
   const seed = process.env.CHAOS_SEED ?? `chaos-${randomUUID()}`
   t.diagnostic(`seed ${seed}`)
-  const gateway = await forwardGateway()
+  const gateway = await exposeGateway()
   const controller = new AbortController()
   t.after(() => {
     controller.abort()
-    gateway.close()
+    return gateway.close()
   })
 
   // Two hot pages of 500 blocks on each instance, FNV-1a(P) mod 2, and three editors on each page
   const plan = planDataset({ seed, members: 4, pages: 12, blocks: 2_100, hotPages: 4, hotPageBlocks: 500, shards: 2 })
-  const { manifest, cookies } = await seedDataset({ url: gateway.url, plan })
+  const { manifest, cookies } = await seedDataset({ url: gateway.url, origin: gateway.origin, plan })
   const actors = manifest.members.filter((m) => m.role !== 'Viewer').map((m) => ({ index: m.index, userId: m.userId, email: m.email, cookie: cookies.get(m.email) }))
   const pages = manifest.hotPages.map((p) => p.pageId)
   assert.deepEqual(manifest.hotPages.map((p) => p.shard).sort(), [0, 0, 1, 1])
@@ -69,6 +71,7 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   const ready = new Promise((resolve) => (joined = resolve))
   const workload = runWorkload({
     url: gateway.url,
+    origin: gateway.origin,
     pages,
     actors,
     editorsPerPage: 3,
@@ -115,7 +118,9 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
     const acceptedAt = e.collaborator.acked.find((a) => rejoinedAt !== undefined && a.ackedAt >= rejoinedAt)?.ackedAt
     return { detectedAt, rejoinedAt, acceptedAt }
   }
-  await until(() => crashed.every((e) => rejoin(e).acceptedAt !== undefined), killedAt + 2 * RECOVERY_MS, 'the editors of editing-0 to write again')
+  await until(() => crashed.every((e) => rejoin(e).acceptedAt !== undefined), killedAt + 2 * RECOVERY_MS, () =>
+    `the editors of editing-0 to write again: ${JSON.stringify(crashed.map((e) => ({ pageId: e.pageId, editor: e.editorIndex, status: e.collaborator.status, ...rejoin(e) })))}`,
+  )
   const recoveredAt = Math.max(...crashed.map((e) => rejoin(e).acceptedAt))
   await sleep(5_000)
   controller.abort()
@@ -154,7 +159,7 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   assert.equal(report.totals.dropped, 0)
 
   // Zero loss: a new session on each page, after the restart, holds every acknowledged keystroke, and the log ends where the editors saw it end
-  const client = new GotionClient({ baseUrl: gateway.url })
+  const client = new GotionClient({ baseUrl: gateway.url, origin: gateway.origin })
   for (const page of report.pages) {
     const fresh = await openCollaborator({ url: client.sessionUrl(page.pageId), connect: (url) => client.openWebSocket(actors[0].cookie, page.pageId, url) })
     try {

@@ -55,6 +55,8 @@ export type SeedProgress = {
 
 export type SeedOptions = {
   readonly url: string;
+  /** Public origin of the gateway, when `url` reaches it at another address, such as a NodePort. */
+  readonly origin?: string;
   readonly plan: DatasetPlan;
   /** Concurrent page sessions while populating each tree level. */
   readonly concurrency?: number;
@@ -131,7 +133,7 @@ export async function seedDataset(options: SeedOptions): Promise<SeedResult> {
   const inFlight = options.inFlight ?? IN_FLIGHT;
   const pageTimeoutMs = options.pageTimeoutMs ?? 120_000;
   const readyTimeoutMs = options.readyTimeoutMs ?? 60_000;
-  const client = new GotionClient({ baseUrl: options.url });
+  const client = new GotionClient({ baseUrl: options.url, origin: options.origin });
   const startedAt = performance.now();
 
   const report = (phase: SeedProgress['phase'], done: number, total: number, blocksDone = 0) => {
