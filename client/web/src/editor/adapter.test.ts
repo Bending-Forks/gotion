@@ -178,7 +178,15 @@ function open(writer: Writer, own = false) {
     select: (block: Id, offset: number, to: Id, toOffset: number) => {
       tiptap.commands.setTextSelection({ from: position(block, offset), to: position(to, toOffset) })
     },
-    press: (key: string) => tiptap.commands.keyboardShortcut(key),
+    /**
+     * Presses `keys`, such as `Mod-b`, as a browser does, with a keydown on the editor: the keyboardShortcut command of
+     * Tiptap maps each step of the shortcut through those before it, which can drop one, and loses the cursor it sets.
+     */
+    press: (keys: string) => {
+      const [key, ...modifiers] = keys.split(/-(?!$)/u).reverse()
+      const down = { ctrlKey: modifiers.includes('Mod'), shiftKey: modifiers.includes('Shift'), bubbles: true, cancelable: true }
+      tiptap.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, ...down }))
+    },
     type: (text: string) => tiptap.commands.insertContent(text),
     /** Types `text` as a keyboard does, through the input rules of the editor, such as its Markdown shortcuts. */
     input: (text: string) => {
@@ -667,6 +675,21 @@ test('Backspace at the start of a nested block joins it to the block before it, 
 
   expect(e.made()).toMatchObject([{ type: 'joinBlock', block: p.block('def') }])
   expect(texts(e.replica.blocks())).toEqual(['abcdef', 'ghi'])
+})
+
+test('Delete at the end of a block joins the block nested in it, whose nested blocks show once, and the cursor stays where the two texts meet', () => {
+  const p = page('a', 'b', 'c', 'd')
+  p.writer.move(p.block('b'), { parent: p.block('a'), key: 'a0' })
+  p.writer.move(p.block('c'), { parent: p.block('b'), key: 'a0' })
+  const e = open(p.writer)
+  const at = e.replica.positionAfter(p.char('a', 0))
+  e.cursor(p.block('a'), 1)
+  e.press('Delete')
+
+  expect(texts(e.editor.document)).toEqual(['ab', ['c'], 'd'])
+  expect(e.made()).toEqual([{ type: 'joinBlock', version, id: expect.anything(), block: p.block('b'), at }])
+  e.type('x')
+  expect(texts(e.replica.blocks())).toEqual(['axb', ['c'], 'd'])
 })
 
 test('a selection across blocks deleted with Backspace joins the block it ends in also when the text looks the same', () => {
