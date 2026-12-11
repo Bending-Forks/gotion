@@ -14,7 +14,7 @@ const repo = [
 ];
 const none = { go: [], node: [], site: false, compose: false, system: false, kubernetes: false, install: false };
 // A pull request that changes an image builds and starts the whole system, since an image that builds may still fail to start
-const started = { ...none, system: true };
+const started = { ...none, system: true, kubernetes: true };
 
 test('a change inside one module runs the tests of that module only, and starts the system with its image', () => {
   assert.deepEqual(jobs(['services/account/internal/domain/email.go'], repo), { ...started, go: ['services/account'] });
@@ -26,11 +26,11 @@ test('a change in a package runs the tests of every module in its language, and 
   assert.deepEqual(jobs(['packages/crdt/src/sequence.ts'], repo), { ...started, node: ['packages/crdt', 'services/editing', 'client/web'] });
 });
 
-test('a change in a file that the images share starts the system and the installation without testing the modules', () => {
+test('a change in a file that the images share starts the system, Kubernetes and the installation without testing the modules', () => {
   assert.deepEqual(jobs(['services/go.Dockerfile'], repo), { ...started, install: true });
   assert.deepEqual(jobs(['services/go.Dockerfile.dockerignore'], repo), { ...started, install: true });
   assert.deepEqual(jobs(['.dockerignore'], repo), { ...started, install: true });
-  assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...started, kubernetes: true, install: true });
+  assert.deepEqual(jobs(['.github/actions/image/action.yml'], repo), { ...started, install: true });
 });
 
 test('the Dockerfile of a module also starts the installation', () => {
@@ -73,6 +73,7 @@ test('a change in the servers of compose.yaml runs the compose job, the system t
     node: ['packages/crdt', 'services/editing', 'client/web'],
     compose: true,
     system: true,
+    kubernetes: true,
   });
 });
 
@@ -100,7 +101,7 @@ test('the helpers of the system tests also run the smoke test of the installatio
 });
 
 test('a change to a Gherkin feature of the report also starts the system', () => {
-  assert.deepEqual(jobs(['docs/_includes/features/US-03.feature'], repo), { ...started, site: true });
+  assert.deepEqual(jobs(['docs/_includes/features/US-03.feature'], repo), { ...none, system: true, site: true });
 });
 
 test('a change in the CI runs everything', () => {
