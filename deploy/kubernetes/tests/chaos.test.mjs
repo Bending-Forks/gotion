@@ -40,7 +40,7 @@ async function exposeGateway() {
   const url = `http://${node}:${port}`
   // The gateway refuses a request with no sign-in token once the node forwards the port
   await until(async () => (await fetch(`${url}/v1/directory`, { signal: AbortSignal.timeout(2_000) }).catch(() => null))?.status === 401, performance.now() + 30_000, `the gateway on ${url}`)
-  return { url, origin, close: () => kubectl('delete', '-f', NODEPORT, '--ignore-not-found') }
+  return { url, origin }
 }
 
 async function until(check, deadline, what) {
@@ -53,12 +53,12 @@ async function until(check, deadline, what) {
 test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowledged edit and recovers within 60 s', { timeout: 15 * 60_000 }, async (t) => {
   const seed = process.env.CHAOS_SEED ?? `chaos-${randomUUID()}`
   t.diagnostic(`seed ${seed}`)
-  const gateway = await exposeGateway()
   const controller = new AbortController()
   t.after(() => {
     controller.abort()
-    return gateway.close()
+    return kubectl('delete', '-f', NODEPORT, '--ignore-not-found')
   })
+  const gateway = await exposeGateway()
 
   // Two hot pages of 500 blocks on each instance, FNV-1a(P) mod 2, and three editors on each page
   const plan = planDataset({ seed, members: 4, pages: 12, blocks: 2_100, hotPages: 4, hotPageBlocks: 500, shards: 2 })
@@ -111,11 +111,12 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
     killedAt + 2 * RECOVERY_MS,
     'editing-0 to restart and become ready',
   )
-  // Every editor of editing-0 has an edit acknowledged after it rejoined; then the editors go on for a while on both instances
+  // Every editor of editing-0 has a new edit, typed after it rejoined, acknowledged; then the editors go on for a while on both instances.
+  // An edit sent before the crash and acknowledged again on the rejoin does not count, since Editing held it already
   const rejoin = (e) => {
     const detectedAt = e.collaborator.lifecycle.find((l) => l.type === 'reconnecting' && l.at >= killedAt)?.at
     const rejoinedAt = e.collaborator.lifecycle.find((l) => l.type === 'joined' && detectedAt !== undefined && l.at > detectedAt)?.at
-    const acceptedAt = e.collaborator.acked.find((a) => rejoinedAt !== undefined && a.ackedAt >= rejoinedAt)?.ackedAt
+    const acceptedAt = e.collaborator.acked.find((a) => rejoinedAt !== undefined && !a.viaRejoin && a.sentAt >= rejoinedAt)?.ackedAt
     return { detectedAt, rejoinedAt, acceptedAt }
   }
   await until(() => crashed.every((e) => rejoin(e).acceptedAt !== undefined), killedAt + 2 * RECOVERY_MS, () =>
@@ -136,14 +137,14 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   t.diagnostic(JSON.stringify({ seed, recovery, totals: report.totals, pages: report.pages.map(({ pageId, shard, acked, reconnects, maxAckGapMs }) => ({ pageId, shard, acked, reconnects, maxAckGapMs })) }))
 
   // Editing-0 accepts edits again within the bound, for every editor of its pages
-  assert.ok(recovery.recoveryMs <= RECOVERY_MS, `editing-0 accepted edits again after ${recovery.recoveryMs} ms`)
+  assert.ok(recoveredAt - killedAt <= RECOVERY_MS, `editing-0 accepted edits again after ${recovery.recoveryMs} ms`)
 
-  // The pages of editing-1 never stopped: no reconnection, edits acknowledged while editing-0 was down, no long gap; its pod untouched
+  // The pages of editing-1 never stopped: no reconnection, edits typed and acknowledged while editing-0 was down, no long gap; its pod untouched
   for (const e of surviving) {
     assert.equal(e.collaborator.lifecycle.filter((l) => l.type === 'reconnecting').length, 0, `editor ${e.editorIndex} of ${e.pageId} on editing-1 reconnected`)
   }
   for (const page of report.pages.filter((p) => p.shard === 1)) {
-    const during = acknowledgedByPage.get(page.pageId).filter((a) => a.ackedAt > killedAt && a.ackedAt < recoveredAt)
+    const during = acknowledgedByPage.get(page.pageId).filter((a) => a.sentAt > killedAt && a.ackedAt < readyAt)
     assert.ok(during.length > 0, `page ${page.pageId} of editing-1 took edits while editing-0 was down`)
     assert.ok(page.maxAckGapMs < MAX_GAP_MS, `page ${page.pageId} of editing-1 stopped for ${page.maxAckGapMs} ms`)
   }
