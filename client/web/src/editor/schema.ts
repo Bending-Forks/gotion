@@ -105,6 +105,8 @@ export const extensions = [
   }),
   createExtension({
     key: 'deleteKeepsBlocks',
+    // Before the code block of BlockNote, whose Delete removes an empty code block with the blocks nested in it
+    runsBefore: ['code-block-keyboard-shortcuts'],
     keyboardShortcuts: { Delete: ({ editor }) => joinsUnjoinable(editor.prosemirrorState) },
   }),
   createExtension({
@@ -137,6 +139,10 @@ export const extensions = [
 function joinsUnjoinable(state: EditorState): boolean {
   const block = getBlockInfoFromSelection(state)
   if (!block.hasContent || !state.selection.empty || state.selection.from !== block.contentEnd) {
+    return false
+  }
+  // An empty code block with no blocks nested in it holds nothing to lose: the code block of BlockNote removes it
+  if (block.blockNoteType === 'codeBlock' && block.isContentEmpty && block.children === undefined) {
     return false
   }
   // As BlockNote finds it: the first block nested in this one, or the next one after it or after a block it is nested in

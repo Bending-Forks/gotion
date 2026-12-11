@@ -724,6 +724,25 @@ test('Delete at the end of a block next to a code block or a page block, whose t
   }
 })
 
+test('Delete in an empty code block keeps it when blocks are nested in it, and removes it when none are', () => {
+  const p = page('a', 'b')
+  const alone = p.writer.insert(p.char('a', 0), { parent: null, key: keyBetween(p.place('a').key, p.place('b').key) }, { type: 'code' })
+  const holding = p.writer.insert(alone.id, { parent: null, key: keyBetween(alone.place.key, p.place('b').key) }, { type: 'code' })
+  p.writer.move(p.block('b'), { parent: holding.id, key: 'a0' })
+  const e = open(p.writer)
+  const shown = shape(e.editor.document)
+  e.cursor(holding.id, 0)
+  e.press('Delete')
+
+  expect(shape(e.editor.document)).toEqual(shown)
+  expect(e.made()).toEqual([])
+  e.cursor(alone.id, 0)
+  e.press('Delete')
+  // As any empty block that Delete removes, it joins the block before it
+  expect(e.made()).toMatchObject([{ type: 'joinBlock', block: alone.id }])
+  expect(e.editor.document.map((block) => block.type)).toEqual(['paragraph', 'codeBlock'])
+})
+
 test('a selection across blocks deleted with Backspace joins the block it ends in also when the text looks the same', () => {
   const p = page('aaaa', 'aa')
   const e = open(p.writer)
