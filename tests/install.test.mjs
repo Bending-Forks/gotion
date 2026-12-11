@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1041,9 +1042,8 @@ test('secrets.sh rejects invalid TLS_HOST and IP literals, honors KUBECTL_CONTEX
           encoding: 'utf8',
         });
         assert.equal(rLong.status, 0, rLong.stderr);
-        const certCheck = spawnSync('/usr/bin/openssl', ['x509', '-in', join(sReal.state, 'secrets', 'tls.crt'), '-noout', '-ext', 'subjectAltName'], { encoding: 'utf8' });
-        assert.equal(certCheck.status, 0, certCheck.stderr);
-        assert.match(certCheck.stdout, new RegExp(`DNS:${longHost.replaceAll('.', '\\.')}`));
+        const cert = new X509Certificate(readFileSync(join(sReal.state, 'secrets', 'tls.crt')));
+        assert.equal(cert.subjectAltName, `DNS:${longHost}`);
       } finally {
         sReal.cleanup();
       }
