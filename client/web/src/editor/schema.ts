@@ -10,12 +10,17 @@ import {
   createStyleSpecFromTipTapMark,
   defaultInlineContentSpecs,
   defaultStyleSpecs,
+  getBlockInfoAt,
+  getBlockInfoFromSelection,
+  getNextBlockInfo,
+  getParentBlockInfo,
+  type BlockInfo,
   type BlockSpec,
   type PropSchema,
 } from '@blocknote/core'
 import { isLinkUrl } from '@gotion/crdt'
 import { Fragment, Slice, type Node, type NodeType } from 'prosemirror-model'
-import { Plugin } from 'prosemirror-state'
+import { Plugin, type EditorState } from 'prosemirror-state'
 import { pageBlock } from './PageBlock'
 
 // Keeps only the fields of a block type, as the CRDT does (packages/crdt/src/schema.ts): the colours and the alignment BlockNote gives every block are not Markdown (BR-03)
@@ -61,6 +66,7 @@ export const schema = BlockNoteSchema.create({
  * character is replaced already in the HTML, which ProseMirror parses turning some into spaces, and which BlockNote
  * makes of plain text too, read as Markdown. And no two blocks have the same id, which the adapter reads as one block:
  * BlockNote gives a block divided by a paste of nested blocks its id on both parts, and the later one takes a new id.
+ * Delete does nothing where it would join a block whose text cannot join the other, which BlockNote removes instead.
  */
 export const extensions = [
   createExtension({
@@ -98,6 +104,10 @@ export const extensions = [
     ],
   }),
   createExtension({
+    key: 'deleteKeepsBlocks',
+    keyboardShortcuts: { Delete: ({ editor }) => joinsUnjoinable(editor.prosemirrorState) },
+  }),
+  createExtension({
     key: 'linkUrls',
     prosemirrorPlugins: [
       new Plugin({
@@ -118,6 +128,24 @@ export const extensions = [
     ],
   }),
 ]
+
+/**
+ * Whether Delete at the cursor would join a block and the block after it when the text of one cannot go into the
+ * other: a code block, whose text is plain, or a page block, which has none. BlockNote 0.57 then removes the block
+ * after, with its text or its sub-page.
+ */
+function joinsUnjoinable(state: EditorState): boolean {
+  const block = getBlockInfoFromSelection(state)
+  if (!block.hasContent || !state.selection.empty || state.selection.from !== block.contentEnd) {
+    return false
+  }
+  // As BlockNote finds it: the first block nested in this one, or the next one after it or after a block it is nested in
+  let next = block.children === undefined ? undefined : getBlockInfoAt(state.doc, block.children.childrenStart)
+  for (let at: BlockInfo | undefined = block; next === undefined && at !== undefined; at = getParentBlockInfo(state.doc, at.block.beforePos)) {
+    next = getNextBlockInfo(state.doc, at.block.beforePos)
+  }
+  return next?.hasContent === true && (block.contentKind !== 'inline' || next.contentKind !== 'inline')
+}
 
 /** How many blocks took a new id, which makes each new id unique. */
 let renumbered = 0

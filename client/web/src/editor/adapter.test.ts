@@ -706,6 +706,24 @@ test('Delete at the end of an empty block joins the block nested in it, which ke
   expect(e.made()).toEqual([{ type: 'joinBlock', version, id: expect.anything(), block: p.block('b'), at }])
 })
 
+test('Delete at the end of a block next to a code block or a page block, whose text cannot join it, changes nothing', () => {
+  const p = page('a', 'b', 'c', 'd', 'e')
+  p.writer.move(p.block('b'), { parent: p.block('a'), key: 'a0' })
+  p.writer.move(p.block('c'), { parent: p.block('b'), key: 'a0' })
+  p.writer.update(p.block('b'), { type: 'code' })
+  p.writer.update(p.block('d'), { type: 'code' })
+  p.writer.insert(p.char('e', 0), { parent: null, key: keyBetween(p.place('e').key, null) }, { type: 'pageBlock', subPage: 'page-2' })
+  const e = open(p.writer)
+  const shown = shape(e.editor.document)
+  for (const name of ['a', 'd', 'e']) {
+    e.cursor(p.block(name), 1)
+    e.press('Delete')
+
+    expect(shape(e.editor.document)).toEqual(shown)
+    expect(e.made()).toEqual([])
+  }
+})
+
 test('a selection across blocks deleted with Backspace joins the block it ends in also when the text looks the same', () => {
   const p = page('aaaa', 'aa')
   const e = open(p.writer)
