@@ -414,13 +414,15 @@ jobs:
       - run: npm ci
       - run: node --test "deploy/kubernetes/tests/*.test.mjs"
       # The data must outlive the pod: write a message and a row with the credentials of the Secret, delete the pods, read both back from their replacements. One PostgreSQL stands for the five, which share their manifest.
+      # The message goes to a topic of its own, since the chaos test above already wrote the events of its workspace to those of the services
       - run: |
-          echo survived | kubectl exec --stdin kafka-0 --namespace gotion -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic account
+          kubectl exec kafka-0 --namespace gotion -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --topic restart --partitions 1 --replication-factor 1
+          echo survived | kubectl exec --stdin kafka-0 --namespace gotion -- /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic restart
           kubectl exec account-db-0 --namespace gotion -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE TABLE restart (n int); INSERT INTO restart VALUES (42)"'
           kubectl delete pod kafka-0 account-db-0 --namespace gotion
           kubectl rollout status statefulset/kafka --namespace gotion --timeout=300s
           kubectl rollout status statefulset/account-db --namespace gotion --timeout=300s
-          message=$(kubectl exec kafka-0 --namespace gotion -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic account --from-beginning --max-messages 1 --timeout-ms 60000)
+          message=$(kubectl exec kafka-0 --namespace gotion -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic restart --from-beginning --max-messages 1 --timeout-ms 60000)
           [ "$message" = survived ]
           row=$(kubectl exec account-db-0 --namespace gotion -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT n FROM restart"')
           [ "$row" = 42 ]
