@@ -11,7 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { idKey } from '@gotion/crdt'
-import { GotionClient, openCollaborator, planDataset, runWorkload, seedDataset } from '../../../tests/load/index.ts'
+import { canonicalPageState, GotionClient, openCollaborator, planDataset, runWorkload, seedDataset } from '../../../tests/load/index.ts'
 
 const execFile = promisify(execFileCallback)
 const KUBECTL = [...(process.env.KUBECTL_CONTEXT ? ['--context', process.env.KUBECTL_CONTEXT] : []), '--namespace', 'gotion']
@@ -101,12 +101,18 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   // the kubelet restarts the container in the same pod, which replays its pages before it is ready again
   const killedAt = performance.now()
   await execFile('docker', ['exec', before.node, 'sh', '-c', 'kill -KILL "$(crictl inspect --output go-template --template "{{.info.pid}}" "$1")"', '_', before.id])
+  // editing-0 was surely down from when the kill returned until the start of the last poll that found it not yet ready again
+  const signalledAt = performance.now()
   let readyAt
+  let downUntil = signalledAt
   await until(
     async () => {
+      const polledAt = performance.now()
       const now = await container('editing-0')
       readyAt = performance.now()
-      return now.restarts > before.restarts && now.ready
+      const up = now.restarts > before.restarts && now.ready
+      if (!up) downUntil = polledAt
+      return up
     },
     killedAt + 2 * RECOVERY_MS,
     'editing-0 to restart and become ready',
@@ -144,7 +150,7 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
     assert.equal(e.collaborator.lifecycle.filter((l) => l.type === 'reconnecting').length, 0, `editor ${e.editorIndex} of ${e.pageId} on editing-1 reconnected`)
   }
   for (const page of report.pages.filter((p) => p.shard === 1)) {
-    const during = acknowledgedByPage.get(page.pageId).filter((a) => a.sentAt > killedAt && a.ackedAt < readyAt)
+    const during = acknowledgedByPage.get(page.pageId).filter((a) => a.sentAt > signalledAt && a.ackedAt < downUntil)
     assert.ok(during.length > 0, `page ${page.pageId} of editing-1 took edits while editing-0 was down`)
     assert.ok(page.maxAckGapMs < MAX_GAP_MS, `page ${page.pageId} of editing-1 stopped for ${page.maxAckGapMs} ms`)
   }
@@ -159,17 +165,21 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   assert.equal(report.totals.refused, 0)
   assert.equal(report.totals.dropped, 0)
 
-  // Zero loss: a new session on each page, after the restart, holds every acknowledged keystroke, and the log ends where the editors saw it end
+  // Zero loss: a new session on each page, after the restart, holds every acknowledged keystroke with its character, its log ends where the
+  // editors saw it end, and it shows the page the editors converged on
   const client = new GotionClient({ baseUrl: gateway.url, origin: gateway.origin })
   for (const page of report.pages) {
     const fresh = await openCollaborator({ url: client.sessionUrl(page.pageId), connect: (url) => client.openWebSocket(actors[0].cookie, page.pageId, url) })
     try {
       assert.equal(fresh.seq, page.finalSeq, `the log of ${page.pageId} ends at the last sequence number the editors saw`)
-      const shown = new Set()
-      const collect = (blocks) => blocks.forEach((b) => (b.elements.forEach((el) => shown.add(idKey(el.id))), collect(b.children)))
+      const shown = new Map()
+      const characters = (elements) => elements.forEach((el) => ('character' in el ? shown.set(idKey(el.id), el.character) : characters(el.elements)))
+      const collect = (blocks) => blocks.forEach((b) => (characters(b.elements), collect(b.children)))
       collect(fresh.replica.blocks())
-      const lost = acknowledgedByPage.get(page.pageId).filter((a) => a.operation.type !== 'insertText' || !shown.has(a.idKey))
+      const lost = acknowledgedByPage.get(page.pageId).filter((a) => a.operation.type !== 'insertText' || shown.get(a.idKey) !== a.operation.text)
       assert.deepEqual(lost, [], `acknowledged edits missing from ${page.pageId}`)
+      const editor = editors.find((e) => e.pageId === page.pageId)
+      assert.equal(canonicalPageState(fresh.replica), canonicalPageState(editor.collaborator.replica), `a new session on ${page.pageId} shows the page the editors converged on`)
     } finally {
       await fresh.leave()
     }
