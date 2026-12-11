@@ -105,9 +105,19 @@ export const extensions = [
   }),
   createExtension({
     key: 'deleteKeepsBlocks',
-    // Before the code block of BlockNote, whose Delete removes an empty code block with the blocks nested in it
+    // Before the code block of BlockNote, whose Delete removes an empty code block with the blocks nested in it, also
+    // when a selection starts there: a selection goes as the Delete of BlockNote deletes it first
     runsBefore: ['code-block-keyboard-shortcuts'],
-    keyboardShortcuts: { Delete: ({ editor }) => joinsUnjoinable(editor.prosemirrorState) },
+    keyboardShortcuts: {
+      Delete: ({ editor }) => {
+        const state = editor.prosemirrorState
+        if (state.selection.empty) {
+          return joinsUnjoinable(state)
+        }
+        editor.transact((tr) => tr.deleteSelection())
+        return true
+      },
+    },
   }),
   createExtension({
     key: 'linkUrls',

@@ -743,6 +743,18 @@ test('Delete in an empty code block keeps it when blocks are nested in it, and r
   expect(e.editor.document.map((block) => block.type)).toEqual(['paragraph', 'codeBlock'])
 })
 
+test('Delete over a selection from an empty code block into a block nested in it deletes only the selection', () => {
+  const p = page('a', 'child')
+  const code = p.writer.insert(p.char('a', 0), { parent: null, key: keyBetween(p.place('a').key, p.place('child').key) }, { type: 'code' })
+  p.writer.move(p.block('child'), { parent: code.id, key: 'a0' })
+  const e = open(p.writer)
+  e.select(code.id, 0, p.block('child'), 2)
+  e.press('Delete')
+
+  expect(e.made()).toMatchObject([{ type: 'joinBlock', block: p.block('child') }, { type: 'deleteText' }])
+  expect(texts(e.replica.blocks())).toEqual(['a', 'ild'])
+})
+
 test('a selection across blocks deleted with Backspace joins the block it ends in also when the text looks the same', () => {
   const p = page('aaaa', 'aa')
   const e = open(p.writer)
