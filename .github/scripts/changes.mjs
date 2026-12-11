@@ -4,7 +4,8 @@
 //   whose api/ changed, those with a folder in its api/contracts/;
 // - site for docs/, compose for compose.yaml, system for deploy/compose/, compose.yaml, the report's Gherkin features, and any image that
 //   changed: those of the services and clients among those modules, and every image of a language when a file its images share changed;
-//   kubernetes for deploy/kubernetes/ and the action that builds the images it loads.
+//   kubernetes, which starts the kubernetes and install jobs, for deploy/kubernetes/, the action that builds the images they load and the helpers
+//   of the smoke test of install.
 // A change in the CI itself runs everything. It prints one output per line, as $GITHUB_OUTPUT takes them.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -53,8 +54,8 @@ export function jobs(files, modules) {
     compose: all || changed('compose.yaml'),
     // It builds every image and starts them, since an image that builds may still fail to start
     system: all || built.length > 0 || changed('compose.yaml', 'deploy/compose/', 'docs/_includes/features/'),
-    // The only job that builds the images with load
-    kubernetes: all || changed('deploy/kubernetes/', '.github/actions/image/'),
+    // The jobs that build the images with load, kubernetes and install; the smoke test of install takes its helpers from the tests of Compose
+    kubernetes: all || changed('deploy/kubernetes/', '.github/actions/image/', 'deploy/compose/tests/system.mjs'),
   };
 }
 

@@ -343,19 +343,26 @@ jobs:
       # An empty single-node cluster
       - uses: helm/kind-action@v1.15.2
       # The images of the pull request, since the cluster cannot pull from GHCR: built with the action of publish, then loaded into kind under that tag
-      - uses: ./.github/actions/image
+      - &account
+        uses: ./.github/actions/image
         with: { dir: services/account, load: "true" }
-      - uses: ./.github/actions/image
+      - &membership
+        uses: ./.github/actions/image
         with: { dir: services/membership, load: "true" }
-      - uses: ./.github/actions/image
+      - &editing
+        uses: ./.github/actions/image
         with: { dir: services/editing, load: "true" }
-      - uses: ./.github/actions/image
+      - &discussion
+        uses: ./.github/actions/image
         with: { dir: services/discussion, load: "true" }
-      - uses: ./.github/actions/image
+      - &notification
+        uses: ./.github/actions/image
         with: { dir: services/notification, load: "true" }
-      - uses: ./.github/actions/image
+      - &gateway
+        uses: ./.github/actions/image
         with: { dir: services/gateway, load: "true" }
-      - uses: ./.github/actions/image
+      - &web
+        uses: ./.github/actions/image
         with: { dir: client/web, load: "true" }
       - run: |
           for name in account membership editing discussion notification gateway web; do
@@ -422,6 +429,38 @@ jobs:
           kubectl get pods,pvc --namespace gotion
           for pod in $(kubectl get pods --namespace gotion -o name); do kubectl logs "$pod" --namespace gotion --all-containers --prefix; done
 
+  # The installation of the README on a clean runner, as an administrator runs it, then a smoke test through its HTTPS entry point.
+  # On every push to main, so publish pushes only the images of a commit that installs, and on a pull request that changes what kubernetes tests
+  install:
+    needs: changes
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.kubernetes == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      # The images of the commit, built as in kubernetes: publish pushes them to GHCR only after success
+      - *account
+      - *membership
+      - *editing
+      - *discussion
+      - *notification
+      - *gateway
+      - *web
+      # It creates the cluster, loads the images, waits for HTTPS and the initial administrator, and fails past its 600 s
+      - run: deploy/kubernetes/install.sh --local --tag "$GITHUB_SHA"
+      - run: kubectl --context kind-gotion get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$RUNNER_TEMP/gotion.crt"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - env:
+          GOTION_URL: https://localhost
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
+        run: node --test deploy/kubernetes/smoke.test.mjs
+      - if: failure()
+        run: |
+          kubectl --context kind-gotion get pods,pvc --all-namespaces
+          for pod in $(kubectl --context kind-gotion get pods --namespace gotion -o name); do kubectl --context kind-gotion logs "$pod" --namespace gotion --all-containers --prefix; done
+
   # On every push to main, since deploy publishes what it builds; on a pull request only if the report changed
   site:
     needs: changes
@@ -450,7 +489,7 @@ jobs:
           done
 
   success:
-    needs: [changes, test, go, go-lint, node, generated, licenses, compose, system, kubernetes, site, commits]
+    needs: [changes, test, go, go-lint, node, generated, licenses, compose, system, kubernetes, install, site, commits]
     if: always()
     runs-on: ubuntu-latest
     steps:

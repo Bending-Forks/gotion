@@ -1,4 +1,4 @@
-// Shared helpers for the tests that run against the whole system of deploy/compose/ through the gateway.
+// Shared helpers for the tests that run against the whole system through the gateway: those of deploy/compose/ and the smoke test of deploy/kubernetes/.
 import assert from 'node:assert/strict'
 import { execFile as execFileCallback, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'

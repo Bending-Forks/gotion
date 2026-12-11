@@ -48,4 +48,4 @@ The project of `compose.yaml` is named `gotion`, so every checkout and worktree 
 
 - Every container reaches ready, in Compose and on kind (`kubectl wait --for=condition=Ready pods --all`).
 - No service answers from outside the cluster except through the gateway.
-- QA-08: on a clean host, one documented command brings up a reachable instance within the response measure of the scenario.
+- QA-08: on a clean host, one documented command brings up a reachable instance within the response measure of the scenario; the `install` job of the CI checks it on a clean runner.

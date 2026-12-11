@@ -88,6 +88,10 @@ test('the report and the manifests run only their own job', () => {
   assert.deepEqual(jobs(['deploy/compose/nginx.conf'], repo), { ...none, system: true });
 });
 
+test('the helpers of the system tests also run the smoke test of the installation', () => {
+  assert.deepEqual(jobs(['deploy/compose/tests/system.mjs'], repo), { ...none, system: true, kubernetes: true });
+});
+
 test('a change to a Gherkin feature of the report also starts the system', () => {
   assert.deepEqual(jobs(['docs/_includes/features/US-03.feature'], repo), { ...started, site: true });
 });
