@@ -17,8 +17,10 @@ const execFile = promisify(execFileCallback)
 const KUBECTL = [...(process.env.KUBECTL_CONTEXT ? ['--context', process.env.KUBECTL_CONTEXT] : []), '--namespace', 'gotion']
 const NODEPORT = fileURLToPath(new URL('gateway-nodeport.yaml', import.meta.url))
 const RECOVERY_MS = 60_000
-// Keystrokes on a page of three editors arrive every few hundred milliseconds: a gap this long means the page stopped taking edits
-const MAX_GAP_MS = 5_000
+const EDITORS_PER_PAGE = 3
+const KEYSTROKES_PER_SECOND = 4
+// A page of editing-1 takes a keystroke every 1000 / 12 ms or so: twenty in a row without an acknowledgement mean it stopped taking edits
+const MAX_GAP_MS = (20 * 1_000) / (EDITORS_PER_PAGE * KEYSTROKES_PER_SECOND)
 
 const kubectl = async (...args) => (await execFile('kubectl', [...KUBECTL, ...args])).stdout.trim()
 
@@ -54,9 +56,12 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   const seed = process.env.CHAOS_SEED ?? `chaos-${randomUUID()}`
   t.diagnostic(`seed ${seed}`)
   const controller = new AbortController()
-  t.after(() => {
+  let workload
+  // The editors stop before the way in goes, so a failed run does not leave them retrying a deleted Service
+  t.after(async () => {
     controller.abort()
-    return kubectl('delete', '-f', NODEPORT, '--ignore-not-found')
+    await workload?.catch(() => {})
+    await kubectl('delete', '-f', NODEPORT, '--ignore-not-found')
   })
   const gateway = await exposeGateway()
 
@@ -69,14 +74,14 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
 
   let joined
   const ready = new Promise((resolve) => (joined = resolve))
-  const workload = runWorkload({
+  workload = runWorkload({
     url: gateway.url,
     origin: gateway.origin,
     pages,
     actors,
-    editorsPerPage: 3,
+    editorsPerPage: EDITORS_PER_PAGE,
     seed,
-    ratePerEditor: 4,
+    ratePerEditor: KEYSTROKES_PER_SECOND,
     durationMs: 10 * 60_000,
     editMode: 'keystroke',
     shards: 2,
@@ -97,10 +102,15 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   const other = await container('editing-1')
   assert.ok(before.ready && other.ready, 'both instances are ready before the crash')
 
-  // SIGKILL from the node, outside the PID namespace of the container, where PID 1 ignores it: the kernel closes the connections and
-  // the kubelet restarts the container in the same pod, which replays its pages before it is ready again
+  // The signals come from the node, outside the PID namespace of the container, where PID 1 ignores them. SIGSTOP first, so that every
+  // editor of editing-0 has an edit sent and not yet acknowledged when it dies; then SIGKILL: the kernel closes the connections and the
+  // kubelet restarts the container in the same pod, which replays its pages before it is ready again
+  const pid = (await execFile('docker', ['exec', before.node, 'crictl', 'inspect', '--output', 'go-template', '--template', '{{.info.pid}}', before.id])).stdout.trim()
+  assert.match(pid, /^\d+$/)
+  await execFile('docker', ['exec', before.node, 'kill', '-STOP', pid])
+  await until(() => crashed.every((e) => e.collaborator.pendingCount > 0), performance.now() + 5_000, 'an edit in flight on every page of editing-0')
   const killedAt = performance.now()
-  await execFile('docker', ['exec', before.node, 'sh', '-c', 'kill -KILL "$(crictl inspect --output go-template --template "{{.info.pid}}" "$1")"', '_', before.id])
+  await execFile('docker', ['exec', before.node, 'kill', '-KILL', pid])
   // editing-0 was surely down from when the kill returned until the start of the last poll that found it not yet ready again
   const signalledAt = performance.now()
   let readyAt
@@ -157,9 +167,11 @@ test('a crash of editing-0 under load keeps editing-1 writable, loses no acknowl
   const after = await container('editing-1')
   assert.deepEqual([after.uid, after.restarts], [other.uid, other.restarts], 'editing-1 kept running')
 
-  // The crash hit pages with acknowledged edits, and every editor converged with nothing refused or dropped
+  // The crash hit pages with acknowledged edits and edits in flight, which were acknowledged after the rejoin; every editor converged with
+  // nothing refused or dropped
   for (const page of report.pages.filter((p) => p.shard === 0)) {
     assert.ok(acknowledgedByPage.get(page.pageId).some((a) => a.ackedAt < killedAt), `page ${page.pageId} of editing-0 had acknowledged edits before the crash`)
+    assert.ok(acknowledgedByPage.get(page.pageId).some((a) => a.sentAt < killedAt && a.ackedAt > signalledAt), `page ${page.pageId} of editing-0 had edits in flight at the crash, acknowledged after it`)
   }
   assert.equal(report.converged, true)
   assert.equal(report.totals.refused, 0)
