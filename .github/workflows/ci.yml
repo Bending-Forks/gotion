@@ -447,6 +447,11 @@ jobs:
       - *notification
       - *gateway
       - *web
+      # A clean host has no kind or kubectl: install.sh downloads its own into GOTION_BIN_DIR, which the later steps use too
+      - run: |
+          sudo rm -f $(which -a kind kubectl)
+          echo "GOTION_BIN_DIR=$RUNNER_TEMP/gotion-bin" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/gotion-bin" >> "$GITHUB_PATH"
       # It creates the cluster, loads the images, waits for HTTPS and the initial administrator, and fails past its 600 s
       - run: deploy/kubernetes/install.sh --local --tag "$GITHUB_SHA"
       - run: kubectl --context kind-gotion get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$RUNNER_TEMP/gotion.crt"
@@ -456,7 +461,8 @@ jobs:
       - env:
           GOTION_URL: https://localhost
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
-        run: node --test deploy/kubernetes/smoke.test.mjs
+        # A request still waiting when a wait expires does not keep the process alive
+        run: node --test --test-force-exit deploy/kubernetes/smoke.test.mjs
       - if: failure()
         run: |
           kubectl --context kind-gotion get pods,pvc --all-namespaces

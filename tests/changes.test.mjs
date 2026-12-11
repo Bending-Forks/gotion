@@ -36,6 +36,7 @@ test('a change in a file that the images share starts the system and the install
 test('the Dockerfile of a module also starts the installation', () => {
   assert.deepEqual(jobs(['services/editing/Dockerfile'], repo), { ...started, node: ['services/editing'], install: true });
   assert.deepEqual(jobs(['client/web/Dockerfile'], repo), { ...started, node: ['client/web'], install: true });
+  assert.deepEqual(jobs(['services/editing/Dockerfile.dockerignore'], repo), { ...started, node: ['services/editing'], install: true });
 });
 
 test('a change in the manifests of one module starts the system, since every image of its language copies them all', () => {

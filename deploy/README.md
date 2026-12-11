@@ -70,7 +70,7 @@ kind delete cluster --name gotion
 The `install` job of the CI runs the same command on a clean runner, with the images of the commit and `--local`, then a smoke test through the HTTPS entry point: a new user registers, signs in and opens the root page of their first workspace. To run it on an installation, with Node.js 24 and the certificate saved above:
 
 ```sh
-GOTION_URL=https://localhost NODE_EXTRA_CA_CERTS=gotion.crt node --test deploy/kubernetes/smoke.test.mjs
+GOTION_URL=https://localhost NODE_EXTRA_CA_CERTS=gotion.crt node --test --test-force-exit deploy/kubernetes/smoke.test.mjs
 ```
 
 ### Applying the manifests to an existing cluster

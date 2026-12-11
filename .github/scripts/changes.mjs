@@ -58,7 +58,7 @@ export function jobs(files, modules) {
     // The jobs that build the images with load. install runs them as a fresh installation does, so a Dockerfile starts it too, and its
     // smoke test takes its helpers from the tests of Compose
     kubernetes,
-    install: kubernetes || changed(...IMAGES.go, ...IMAGES.node, ...deployables(modules).map((dir) => `${dir}/Dockerfile`), 'deploy/compose/tests/system.mjs'),
+    install: kubernetes || changed(...IMAGES.go, ...IMAGES.node, ...deployables(modules).flatMap((dir) => [`${dir}/Dockerfile`, `${dir}/Dockerfile.dockerignore`]), 'deploy/compose/tests/system.mjs'),
   };
 }
 

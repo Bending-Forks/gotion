@@ -19,6 +19,6 @@
 
 - The one-command installer is in `install.sh` (with unit tests in `tests/install.test.mjs`), supporting a single GHCR tag (plus optional `GHCR_TOKEN`), pre-built local images (`--local`), local content-hashed builds (`--build`), pre-flight validation of existing clusters and credentials, TLS-checksum Traefik rollouts, Docker fallbacks for `curl`/`openssl`, and verified initial administrator creation in `secret/initial-admin` with idempotent sign-in recovery.
 
-- The `install` job of the CI runs `install.sh --local` on a clean runner on every push to `main` and on the pull requests that start `kubernetes` or change a Dockerfile, then `smoke.test.mjs`.
+- The `install` job of the CI runs `install.sh --local` on a clean runner on every push to `main` and on the pull requests `changes.mjs` picks it for, after removing `kind` and `kubectl` from the runner, then `smoke.test.mjs`.
 
 - Missing: the NetworkPolicies that restrict the traffic between pods.
