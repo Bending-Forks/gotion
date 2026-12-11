@@ -92,6 +92,24 @@ The same commands update an installation. They delete the Job `kafka-topics` fir
 
 Inside the cluster Kafka is at `kafka:9092` and each database at `<service>-db:5432`, the same names as in Compose, and nothing is reachable from outside it. Editing answers REST requests on its headless Service at `editing:8080`, while the gateway opens each page's WebSocket on `editing-0.editing.gotion.svc.cluster.local.:8080` or `editing-1.editing.gotion.svc.cluster.local.:8080`, absolute names with the final dot, so that the resolver does not try the search domains of the host while an instance is down. A deleted or crashed Kafka or database pod comes back with its data on the volume of its StatefulSet, and a deleted Editing pod comes back under the same name (`editing-0` or `editing-1`) and replays its pages from `editing-db`; `kubectl delete namespace gotion` deletes the data too. The configuration of each service and of the gateway comes from a ConfigMap that `kustomization.yaml` generates, its credentials from the Secrets above.
 
+On a cluster whose DNS domain is not `cluster.local`, give the gateway and Editing the names in that domain with an overlay, as `install.sh` does for `PUBLIC_ORIGIN`, and change the routes of `traefik/dynamic.yaml` the same way if you install Traefik:
+
+```yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - <path to deploy/kubernetes>
+configMapGenerator:
+  - name: editing
+    behavior: merge
+    literals:
+      - EDITING_INSTANCES=http://editing-0.editing.gotion.svc.<domain>.:8080,http://editing-1.editing.gotion.svc.<domain>.:8080
+  - name: gateway
+    behavior: merge
+    literals:
+      - EDITING_INSTANCES=http://editing-0.editing.gotion.svc.<domain>.:8080,http://editing-1.editing.gotion.svc.<domain>.:8080
+```
+
 The Ingress is the only way in: over HTTPS, it leads `/v1` to the gateway and every other path to the client, and every Service in `gotion` is internal to the cluster. On an existing cluster with its own Ingress controller, `ingress.yaml` uses the cluster's default `IngressClass`; on `kind`, `install.sh` installs Traefik in the `traefik` namespace on `NodePort` 30443 mapped to the host HTTPS port through `extraPortMappings`, using the file provider with only `secret/tls` mounted and zero Kubernetes API RBAC so Account's signing key stays isolated, forwarding WebSockets with no extra setting. On a port other than 443, put it into `PUBLIC_ORIGIN` as well, or the gateway refuses the WebSocket of the client.
 
 It answers at `https://localhost`, with a certificate that no browser trusts until you add it: `kubectl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt` saves it, a certificate for `localhost` only and no authority, for the certificates of the system or the browser, or for `curl --cacert gotion.crt`. To serve the instance at another host on an existing cluster, put its origin in `PUBLIC_ORIGIN`, in the ConfigMap of the gateway in `kustomization.yaml`, its name in the two `localhost` of `ingress.yaml`, and its certificate in `tls`: delete the Secret, then `kubectl create secret tls tls --namespace gotion --cert <file> --key <file>`.
