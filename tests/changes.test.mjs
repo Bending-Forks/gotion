@@ -88,8 +88,8 @@ test('the report and the manifests run only their own job', () => {
   assert.deepEqual(jobs(['deploy/compose/nginx.conf'], repo), { ...none, system: true });
 });
 
-test('a change to the Gherkin in the functional requirements also starts the system', () => {
-  assert.deepEqual(jobs(['docs/_includes/functional-requirements.md'], repo), { ...started, site: true });
+test('a change to a Gherkin feature of the report also starts the system', () => {
+  assert.deepEqual(jobs(['docs/_includes/features/US-03.feature'], repo), { ...started, site: true });
 });
 
 test('a change in the CI runs everything', () => {
