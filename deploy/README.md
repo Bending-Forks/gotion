@@ -106,7 +106,7 @@ The images are those the CI publishes for a commit of `main`, all with the tag `
 KUBECTL_CONTEXT=kind-gotion node --test "deploy/kubernetes/tests/*.test.mjs"
 ```
 
-`CHAOS_SEED=<seed>` replays the seed a failed run printed, on a clean deployment, since the members of a seed exist only once.
+`CHAOS_SEED=<seed>` replays the seed a failed run printed, on a clean deployment, since the members of a seed exist only once. The kubelet waits longer before each restart of a container that crashed again within ten minutes (10 s, then 20 s, doubling up to five minutes), so a run soon after another measures a longer restart: wait ten minutes between runs, or delete the pod `editing-0` first.
 
 ## Load generator and reference dataset
 
