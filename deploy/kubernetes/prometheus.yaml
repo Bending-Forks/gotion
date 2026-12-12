@@ -40,7 +40,7 @@ spec:
           args:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus
-            # The 30 days of the SLOs, as long as the blocks of past days stay under 1.5 GiB (Prometheus counts MB in powers of 2), past which the oldest go first; the rest of the volume holds the log of the latest writes
+            # The 30 days of the SLOs, as long as the data stay under 1.5 GiB (Prometheus counts MB in powers of 2), past which the oldest days go first. The log of the latest writes counts towards it but is never deleted for it, so the volume leaves room above it
             - --storage.tsdb.retention.time=30d
             - --storage.tsdb.retention.size=1536MB
           ports:
