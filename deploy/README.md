@@ -25,7 +25,7 @@ Run the report's acceptance scenarios once the Compose services are ready. From 
 
 ## Kubernetes
 
-`deploy/kubernetes/` holds the Kubernetes manifests, built with Kustomize, which is part of `kubectl`. They run Kafka with its topics and the five PostgreSQL servers, each as a StatefulSet with its own volume, Editing as a StatefulSet of two replicas (`N = 2`, `editing-0` and `editing-1`) behind a headless Service, and Account, Membership, Discussion, Notification, the gateway and the client, each as a Deployment behind a Service, in the namespace `gotion` of a single-node cluster such as [kind](https://kind.sigs.k8s.io/).
+`deploy/kubernetes/` holds the Kubernetes manifests, built with Kustomize, which is part of `kubectl`. They run Kafka with its topics and the five PostgreSQL servers, each as a StatefulSet with its own volume, Editing as a StatefulSet of two replicas (`N = 2`, `editing-0` and `editing-1`) behind a headless Service, and Account, Membership, Discussion, Notification, the gateway and the client, each as a Deployment behind a Service, in the namespace `gotion` of a single-node cluster such as [kind](https://kind.sigs.k8s.io/). The monitoring stack runs there too: Prometheus as a StatefulSet with its own volume, Grafana as a Deployment ([Monitoring](#monitoring)).
 
 ### One-command installation
 
@@ -88,11 +88,11 @@ To install Traefik onto an existing cluster as well, create namespace `traefik` 
 
 The same commands update an installation. They delete the Job `kafka-topics` first because Kubernetes refuses any change to the pod template of an existing Job, so an update that brings a new Kafka image would fail on the old one. The new Job finds the topics already there and leaves them as they are (`--if-not-exists`).
 
-`secrets.sh` creates the Secret of each database, `<service>-db`, with the name of the service as user and database and a random password; `token`, the Ed25519 key pair of the sign-in token, whose private key only Account gets and whose public key only the gateway gets; and `tls`, the certificate the Ingress serves, self-signed for `TLS_HOST` (`localhost` by default, validated as a DNS hostname) and valid for a year. Set `KUBECTL_CONTEXT` to target a specific context. When host `openssl` is missing or lacks Ed25519 support (such as macOS LibreSSL), `secrets.sh` falls back to the pinned `alpine/openssl` container via Docker. It keeps a Secret that already exists, since a server takes its password only on its first start and a new key would sign every user out. No credential is in the repository: `kubectl get secret account-db --namespace gotion -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d` prints one.
+`secrets.sh` creates the Secret of each database, `<service>-db`, with the name of the service as user and database and a random password; `token`, the Ed25519 key pair of the sign-in token, whose private key only Account gets and whose public key only the gateway gets; `tls`, the certificate the Ingress serves, self-signed for `TLS_HOST` (`localhost` by default, validated as a DNS hostname) and valid for a year; and `grafana`, a random password for the `admin` of Grafana. Set `KUBECTL_CONTEXT` to target a specific context. When host `openssl` is missing or lacks Ed25519 support (such as macOS LibreSSL), `secrets.sh` falls back to the pinned `alpine/openssl` container via Docker. It keeps a Secret that already exists, since a server takes its password only on its first start and a new key would sign every user out. No credential is in the repository: `kubectl get secret account-db --namespace gotion -o jsonpath='{.data.POSTGRES_PASSWORD}' | base64 -d` prints one.
 
 Inside the cluster Kafka is at `kafka:9092` and each database at `<service>-db:5432`, the same names as in Compose, and nothing is reachable from outside it. Editing answers REST requests on its headless Service at `editing:8080`, while the gateway opens each page's WebSocket on `editing-0.editing.gotion.svc.cluster.local.:8080` or `editing-1.editing.gotion.svc.cluster.local.:8080`, absolute names with the final dot, so that the resolver does not try the search domains of the host while an instance is down. A deleted or crashed Kafka or database pod comes back with its data on the volume of its StatefulSet, and a deleted Editing pod comes back under the same name (`editing-0` or `editing-1`) and replays its pages from `editing-db`; `kubectl delete namespace gotion` deletes the data too. The configuration of each service and of the gateway comes from a ConfigMap that `kustomization.yaml` generates, its credentials from the Secrets above.
 
-On a cluster whose DNS domain is not `cluster.local`, give the gateway and Editing the names in that domain with an overlay, as `install.sh` does for `PUBLIC_ORIGIN`, and change the routes of `traefik/dynamic.yaml` the same way if you install Traefik:
+On a cluster whose DNS domain is not `cluster.local`, give the gateway and Editing the names in that domain with an overlay, as `install.sh` does for `PUBLIC_ORIGIN`, change the targets of Editing in `monitoring/prometheus.yml` the same way, and the routes of `traefik/dynamic.yaml` if you install Traefik:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -115,6 +115,22 @@ The Ingress is the only way in: over HTTPS, it leads `/v1` to the gateway and ev
 It answers at `https://localhost`, with a certificate that no browser trusts until you add it: `kubectl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt` saves it, a certificate for `localhost` only and no authority, for the certificates of the system or the browser, or for `curl --cacert gotion.crt`. To serve the instance at another host on an existing cluster, put its origin in `PUBLIC_ORIGIN`, in the ConfigMap of the gateway in `kustomization.yaml`, its name in the two `localhost` of `ingress.yaml`, and its certificate in `tls`: delete the Secret, then `kubectl create secret tls tls --namespace gotion --cert <file> --key <file>`.
 
 The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, pass `--tag <commit>` to `install.sh` or change every `newTag` in `kustomization.yaml`. The seven packages on GHCR are public, so a cluster pulls them without credentials; to authenticate anyway (for example against a private fork), pass `GHCR_TOKEN` (with `read:packages`), and for unpublished local commits use `deploy/kubernetes/install.sh --build` or build each image under `ghcr.io/bending-forks/gotion/<name>:<tag>` and pass `--local --tag <tag>`.
+
+### Monitoring
+
+Every installation runs Prometheus and Grafana in `gotion`, with no extra step. Prometheus (`prometheus.yaml`) pulls `/metrics` of every service and of the gateway every 15 s, and of each instance of Editing by its absolute name, as the targets of `monitoring/prometheus.yml` list them; it keeps 30 days of series on its volume, fewer if they outgrow 1.5 GB. Grafana (`grafana.yaml`) has Prometheus as its only data source (`monitoring/datasources.yaml`) and keeps no data: it loads its configuration from the files at every start, so a change made in its pages is lost when the pod restarts. Neither has a way in from outside the cluster; reach them with a port forward, then open <http://localhost:3000> and sign in as `admin`:
+
+```sh
+kubectl --context kind-gotion get secret grafana --namespace gotion -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d; echo
+kubectl --context kind-gotion port-forward --namespace gotion service/grafana 3000  # Grafana
+kubectl --context kind-gotion port-forward --namespace gotion prometheus-0 9090    # Prometheus, at http://localhost:9090
+```
+
+The `install` job of the CI checks the stack after the smoke test: every target up, the four measures of the client (`editing_client_seconds`, sent through the HTTPS entry point as a browser sends them) in Prometheus, and the data source of Grafana answering. On an installation, with the certificate saved above:
+
+```sh
+GOTION_URL=https://localhost NODE_EXTRA_CA_CERTS=gotion.crt KUBECTL_CONTEXT=kind-gotion node --test --test-force-exit deploy/kubernetes/monitoring.test.mjs
+```
 
 ### Chaos test
 
