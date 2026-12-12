@@ -118,7 +118,7 @@ The images are those the CI publishes for a commit of `main`, all with the tag `
 
 ### Monitoring
 
-Every installation runs Prometheus and Grafana in `gotion`, with no extra step. Prometheus (`prometheus.yaml`) pulls `/metrics` of every service and of the gateway every 15 s, and of each instance of Editing by its absolute name, as the targets of `monitoring/prometheus.yml` list them; it keeps 30 days of series on its volume, fewer if they outgrow 1.5 GB. Grafana (`grafana.yaml`) has Prometheus as its only data source (`monitoring/datasources.yaml`) and keeps no data: it loads its configuration from the files at every start, so a change made in its pages is lost when the pod restarts. Neither has a way in from outside the cluster; reach them with a port forward, then open <http://localhost:3000> and sign in as `admin`:
+Every installation runs Prometheus and Grafana in `gotion`, with no extra step. Prometheus (`prometheus.yaml`) pulls `/metrics` of every service and of the gateway every 15 s, and of each instance of Editing by its absolute name, as the targets of `monitoring/prometheus.yml` list them; it keeps 30 days of series on its 2 GiB volume, fewer if they pass 1.5 GiB. Grafana (`grafana.yaml`) has Prometheus as its only data source (`monitoring/datasources.yaml`) and keeps no data: it loads its configuration from the files at every start, so a change made in its pages is lost when the pod restarts. Neither has a way in from outside the cluster; reach them with a port forward, then open <http://localhost:3000> and sign in as `admin`:
 
 ```sh
 kubectl --context kind-gotion get secret grafana --namespace gotion -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d; echo
