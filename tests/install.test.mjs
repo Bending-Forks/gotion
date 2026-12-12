@@ -1027,6 +1027,7 @@ test('secrets.sh rejects invalid TLS_HOST and IP literals, honors KUBECTL_CONTEX
     const calls = s.calls();
     assert.match(calls, /^kubectl --context kind-custom apply -f /m);
     assert.match(calls, /^kubectl --context kind-custom create secret generic token --namespace gotion /m);
+    assert.match(calls, /^kubectl --context kind-custom create secret generic grafana --namespace gotion --from-file=GF_SECURITY_ADMIN_PASSWORD=/m);
     assert.match(calls, /openssl req .* -subj \/CN=gotion -addext subjectAltName=DNS:demo\.local/);
 
     // Verify with real host openssl (when installed) that a 73-character DNS hostname generates a valid cert
