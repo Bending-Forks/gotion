@@ -22,15 +22,17 @@ test('Prometheus pulls every service, the gateway and both instances of Editing'
   const want = [
     'account account:8080',
     'discussion discussion:8080',
-    'editing editing-0.editing.gotion.svc.cluster.local.:8080',
-    'editing editing-1.editing.gotion.svc.cluster.local.:8080',
+    'editing editing-0',
+    'editing editing-1',
     'gateway gateway:8080',
     'membership membership:8080',
     'notification notification:8080',
   ]
   let targets
   await eventually('every target up', async () => {
-    targets = (await prometheus('targets?state=active')).activeTargets.map((t) => `${t.labels.job} ${t.labels.instance} ${t.health}`).sort()
+    // An instance of Editing by its ordinal, whatever the domain of the cluster in its absolute name
+    targets = (await prometheus('targets?state=active')).activeTargets
+      .map((t) => `${t.labels.job} ${t.labels.instance.replace(/^(editing-\d+)\.editing\.gotion\.svc\..+\.:8080$/, '$1')} ${t.health}`).sort()
     return targets.every((t) => t.endsWith(' up')) && targets.length === want.length
   }, WAIT).catch((error) => assert.fail(`${error.message}: ${targets}`))
   assert.deepEqual(targets, want.map((t) => `${t} up`))
@@ -52,7 +54,8 @@ test('the four measures of the client reach Prometheus, and Grafana reads it', {
     const after = await counts()
     return measures.every((m) => after[m] > before[m])
   }, WAIT)
-  // The password of admin stays in the pod: the shell of the container reads it from the environment the Secret gives it
-  const health = JSON.parse(await exec('deploy/grafana', 'sh', '-c', 'wget -qO- "http://admin:$GF_SECURITY_ADMIN_PASSWORD@localhost:3000/api/datasources/uid/prometheus/health"'))
+  // The password of admin stays in the pod: the shell of the container reads it from the environment the Secret gives it, and sends it in a header, where any character may go
+  const health = JSON.parse(await exec('deploy/grafana', 'sh', '-c',
+    'wget -qO- --header "Authorization: Basic $(printf "admin:%s" "$GF_SECURITY_ADMIN_PASSWORD" | base64 | tr -d "\n")" http://localhost:3000/api/datasources/uid/prometheus/health'))
   assert.equal(health.status, 'OK', health.message)
 })
