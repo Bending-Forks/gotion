@@ -10,17 +10,17 @@
     "generate": "node generate.mjs"
   },
   "dependencies": {
-    "@confluentinc/kafka-javascript": "1.11.0",
+    "@confluentinc/kafka-javascript": "1.11.1",
     "@fastify/websocket": "11.3.8",
     "@gotion/crdt": "0.0.0",
     "fastify": "5.12.8",
     "fastify-metrics": "15.0.1",
-    "node-pg-migrate": "9.0.0",
+    "node-pg-migrate": "9.0.1",
     "opossum": "10.0.0",
     "pg": "8.23.1"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "@types/opossum": "8.1.9",
     "@types/pg": "8.23.1",
     "@types/ws": "8.18.2",

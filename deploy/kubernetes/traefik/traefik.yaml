@@ -42,7 +42,7 @@ spec:
         runAsGroup: 65532
       containers:
         - name: traefik
-          image: traefik:v3.8.1
+          image: traefik:v3.8.2
           args:
             - --global.checkNewVersion=false
             - --providers.file.filename=/etc/traefik/dynamic/dynamic.yaml
