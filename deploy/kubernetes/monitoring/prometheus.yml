@@ -1,0 +1,20 @@
+# What Prometheus pulls: /metrics of every service and of the gateway, each job named after its service. Editing is pulled instance by instance, by the same absolute names as EDITING_INSTANCES in kustomization.yaml: its headless Service resolves only to ready pods, and while a pod is not ready a short name would go on to the search domains of the host. A new instance of Editing joins both lists.
+global:
+  scrape_interval: 15s
+# ponytail: one target per Service of a stateless service, which holds while each runs one replica; to scale one out, discover its pods with kubernetes_sd_configs and a Role that lets Prometheus list them
+scrape_configs:
+  - job_name: account
+    static_configs: [{ targets: ["account:8080"] }]
+  - job_name: membership
+    static_configs: [{ targets: ["membership:8080"] }]
+  - job_name: editing
+    static_configs:
+      - targets:
+          - editing-0.editing.gotion.svc.cluster.local.:8080
+          - editing-1.editing.gotion.svc.cluster.local.:8080
+  - job_name: discussion
+    static_configs: [{ targets: ["discussion:8080"] }]
+  - job_name: notification
+    static_configs: [{ targets: ["notification:8080"] }]
+  - job_name: gateway
+    static_configs: [{ targets: ["gateway:8080"] }]

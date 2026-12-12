@@ -1,5 +1,5 @@
 #!/bin/sh
-# Creates in the cluster the Secrets of Gotion, so no credential is ever in the repository: <service>-db for each PostgreSQL server, with the user and database named after the service and a random password; token, the Ed25519 key pair of the sign-in token; tls, the certificate of the Ingress, self-signed for TLS_HOST (default localhost). A Secret that already exists is kept: PostgreSQL takes the password only when it creates its data directory, so a new one would lock the services out of their data, and a new key would sign every user out. Set KUBECTL_CONTEXT to target a specific kubectl context. Falls back to a pinned OpenSSL container via Docker when host openssl is missing or lacks Ed25519 support.
+# Creates in the cluster the Secrets of Gotion, so no credential is ever in the repository: <service>-db for each PostgreSQL server, with the user and database named after the service and a random password; token, the Ed25519 key pair of the sign-in token; tls, the certificate of the Ingress, self-signed for TLS_HOST (default localhost); grafana, a random password for the admin of Grafana. A Secret that already exists is kept: PostgreSQL takes the password only when it creates its data directory, so a new one would lock the services out of their data, and a new key would sign every user out. Set KUBECTL_CONTEXT to target a specific kubectl context. Falls back to a pinned OpenSSL container via Docker when host openssl is missing or lacks Ed25519 support.
 set -eu
 
 OPENSSL_IMAGE="alpine/openssl:3.5.4"
@@ -83,6 +83,11 @@ for service in account membership editing discussion notification; do
     --from-literal=POSTGRES_DB="$service" \
     --from-file=POSTGRES_PASSWORD="$dir/password"
 done
+
+if ! kept grafana; then
+  od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$dir/password"
+  kctl create secret generic grafana --namespace gotion --from-file=GF_SECURITY_ADMIN_PASSWORD="$dir/password"
+fi
 
 if ! kept token; then
   run_openssl genpkey -algorithm ed25519 -out "$dir/private"
