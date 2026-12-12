@@ -19,6 +19,9 @@ resources:
   - gateway.yaml
   - web.yaml
   - ingress.yaml
+  # The monitoring stack, part of every installation
+  - prometheus.yaml
+  - grafana.yaml
 
 # The configuration of each service and of the gateway as environment variables, the same as in deploy/compose/compose.yaml (plus EDITING_INSTANCES for the two replicas of Editing, by their absolute names with the final dot, since while a pod is not ready its name leaves the DNS and a short name would go on to the search domains of the host); the credentials and keys come from the Secrets of secrets.sh. A change gives the ConfigMap a new name, so its Deployment or StatefulSet rolls out with it.
 configMapGenerator:
@@ -53,6 +56,13 @@ configMapGenerator:
       - EDITING_INSTANCES=http://editing-0.editing.gotion.svc.cluster.local.:8080,http://editing-1.editing.gotion.svc.cluster.local.:8080
       - DISCUSSION_URL=http://discussion:8080
       - NOTIFICATION_URL=http://notification:8080
+  # The targets of Prometheus and the data source of Grafana, as files, which roll them out when they change
+  - name: prometheus
+    files:
+      - monitoring/prometheus.yml
+  - name: grafana-datasources
+    files:
+      - monitoring/datasources.yaml
 
 # The images that the job publish of the CI pushes to GHCR for a commit of main, all with the same tag, so that one commit names the whole system; an update changes every tag together
 images:

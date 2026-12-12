@@ -472,6 +472,12 @@ jobs:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
         # A request still waiting when a wait expires does not keep the process alive
         run: node --test --test-force-exit deploy/kubernetes/smoke.test.mjs
+      # The monitoring stack of the installation: Prometheus pulls every target, the measures of a browser reach it, and Grafana reads it
+      - env:
+          GOTION_URL: https://localhost
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
+          KUBECTL_CONTEXT: kind-gotion
+        run: node --test --test-force-exit deploy/kubernetes/monitoring.test.mjs
       - if: failure()
         run: |
           kubectl --context kind-gotion get pods,pvc --all-namespaces
