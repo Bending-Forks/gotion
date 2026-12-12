@@ -439,8 +439,8 @@ jobs:
           kubectl get pods,pvc --namespace gotion
           for pod in $(kubectl get pods --namespace gotion -o name); do kubectl logs "$pod" --namespace gotion --all-containers --prefix; done
 
-  # The installation of the README on a clean runner, as an administrator runs it, then a smoke test through its HTTPS entry point and a
-  # backup restored on a new installation.
+  # The installation of the README on a clean runner, as an administrator runs it, then a smoke test through its HTTPS entry point, the
+  # monitoring stack and a backup restored on a new installation.
   # On every push to main, so publish pushes only the images of a commit that installs, and on a pull request that changes the manifests or a Dockerfile
   install:
     needs: changes
@@ -473,6 +473,12 @@ jobs:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
         # A request still waiting when a wait expires does not keep the process alive
         run: node --test --test-force-exit deploy/kubernetes/smoke.test.mjs
+      # The monitoring stack of the installation: Prometheus pulls every target, the measures of a browser reach it, and Grafana reads it
+      - env:
+          GOTION_URL: https://localhost
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
+          KUBECTL_CONTEXT: kind-gotion
+        run: node --test --test-force-exit deploy/kubernetes/monitoring.test.mjs
       # A backup restored on a clean installation gives the same data back: what the users of restore.mjs read before the backup, they read
       # again after a new cluster, the restore and a second run of install.sh, which signs in the administrator of the backup
       - env:
