@@ -33,6 +33,8 @@ spec:
       containers:
         - name: grafana
           image: grafana/grafana:13.3.3
+          # Grafana ignores an empty password and keeps its default one, so the container refuses to start without a password before it runs the entrypoint of the image
+          command: ["sh", "-c", '[ -n "$GF_SECURITY_ADMIN_PASSWORD" ] || { echo "the Secret grafana has an empty GF_SECURITY_ADMIN_PASSWORD" >&2; exit 1; }; exec /run.sh']
           env:
             # From the Secret that secrets.sh creates, and required: without it Grafana would start with its default password. Grafana takes it at every start, since it keeps no data
             - name: GF_SECURITY_ADMIN_PASSWORD
