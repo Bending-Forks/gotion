@@ -33,11 +33,11 @@ spec:
       containers:
         - name: grafana
           image: grafana/grafana:13.3.3
-          # GF_SECURITY_ADMIN_PASSWORD, from the Secret that secrets.sh creates: Grafana takes it at every start, since it keeps no data
-          envFrom:
-            - secretRef:
-                name: grafana
           env:
+            # From the Secret that secrets.sh creates, and required: without it Grafana would start with its default password. Grafana takes it at every start, since it keeps no data
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: grafana, key: GF_SECURITY_ADMIN_PASSWORD }
             # A self-hosted instance sends no usage statistics and asks no server for updates, nor for the plugins Grafana would otherwise download at every start: the data source of Prometheus is built in
             - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
             - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
