@@ -1079,3 +1079,17 @@ test('Traefik manifests run with zero Kubernetes API RBAC, disabled token automo
   assert.match(dynamic, /certFile:\s*\/etc\/traefik\/tls\/tls\.crt/);
   assert.match(dynamic, /keyFile:\s*\/etc\/traefik\/tls\/tls\.key/);
 });
+
+test('Grafana refuses to start with an empty admin password, which it would replace with its default one', () => {
+  const grafana = readFileSync(join(k8sDir, 'grafana.yaml'), 'utf8');
+  const script = /command: \["sh", "-c", '(.+)'\]/.exec(grafana)?.[1];
+  assert.ok(script, 'grafana.yaml wraps the entrypoint in a shell check');
+  const run = (password) => spawnSync('sh', ['-c', script], { env: { PATH: '/usr/bin:/bin', GF_SECURITY_ADMIN_PASSWORD: password }, encoding: 'utf8' });
+
+  const empty = run('');
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /empty GF_SECURITY_ADMIN_PASSWORD/);
+  // With a password it goes on to the entrypoint of the image, which is missing here
+  assert.equal(run('a0b1c2').status, 127);
+  assert.match(grafana, /secretKeyRef: \{ name: grafana, key: GF_SECURITY_ADMIN_PASSWORD \}/);
+});
