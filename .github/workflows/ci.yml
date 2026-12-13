@@ -473,7 +473,7 @@ jobs:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
         # A request still waiting when a wait expires does not keep the process alive
         run: node --test --test-force-exit deploy/kubernetes/smoke.test.mjs
-      # A backup restored on a clean installation gives the same data back: what the users of restore.mjs read after the backup, they read
+      # A backup restored on a clean installation gives the same data back: what the users of restore.mjs read before the backup, they read
       # again after a new cluster, the restore and a second run of install.sh, which signs in the administrator of the backup
       - env:
           GOTION_URL: https://localhost
@@ -481,8 +481,8 @@ jobs:
           KUBECTL_CONTEXT: kind-gotion
         run: |
           node deploy/kubernetes/tests/restore.mjs seed "$RUNNER_TEMP/users.json"
-          deploy/kubernetes/backup.sh create "$RUNNER_TEMP/backup"
           node deploy/kubernetes/tests/restore.mjs read "$RUNNER_TEMP/users.json" > "$RUNNER_TEMP/backed-up.json"
+          deploy/kubernetes/backup.sh create "$RUNNER_TEMP/backup"
       - run: |
           kind delete cluster --name gotion
           deploy/kubernetes/install.sh --local --tag "$GITHUB_SHA"

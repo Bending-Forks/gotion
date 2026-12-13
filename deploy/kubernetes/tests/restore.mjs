@@ -1,7 +1,7 @@
 // Checks a backup of backup.sh restored on a clean installation, as the install job of the CI does (deploy/README.md), through the HTTPS
 // entry point in GOTION_URL with the certificate of the tls Secret in NODE_EXTRA_CA_CERTS. `seed <file>` writes data that each of the
-// five services keeps and saves in <file> who can read it; `read <file>` prints what they read, to compare after the backup and after
-// the restore.
+// five services keeps and saves in <file> who can read it; `read <file>` checks that they still read it and prints what they read, to
+// compare before the backup and after the restore.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { URL, call, closeSessions, eventually, joinWorkspace, rootPage, session, user } from '../../compose/tests/system.mjs'
@@ -54,6 +54,11 @@ async function read(file) {
     threads: await get(ownerIn, `/v1/pages/${page}/threads`),
     notifications: await get(memberIn, '/v1/notifications'),
   }
+  // What seed wrote, so that two reads that both lost it do not compare equal
+  assert.equal(data.members.members.length, 2, 'the two members')
+  assert.ok(data.page.snapshot?.operations.length > 0, 'the block of the page')
+  assert.equal(data.threads.threads.length, 1, 'the thread')
+  assert.ok(data.notifications.notifications.length > 0, 'the notification of the invitation')
   console.log(JSON.stringify(data, null, 2))
 }
 
