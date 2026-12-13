@@ -1,5 +1,5 @@
 #!/bin/sh
-# Backs up the data of the Gotion installation in namespace gotion, or puts a backup back (deploy/README.md). `backup.sh create <dir>` writes into the new folder <dir> a dump of each of the five databases, the Secret initial-admin, with which install.sh signs the administrator in, and the tag of the images; `backup.sh restore <dir>` puts the databases and initial-admin back, on the same installation or on a clean one. Both stop Gotion while they work: first the gateway, so that no request comes in, then, once every consumer group has read every event on Kafka, the services and the client, since Kafka is not in the backup and a new one holds none of the events in flight. Set KUBECTL_CONTEXT to target a specific kubectl context.
+# Backs up the data of the Gotion installation in namespace gotion, or puts a backup back (deploy/README.md). `backup.sh create <dir>` writes into the new folder <dir> a dump of each of the five databases, the Secret initial-admin, with which install.sh signs the administrator in, and the tag of the images; `backup.sh restore <dir>` puts the databases and initial-admin back, on the same installation or on a clean one. Both stop Gotion while they work: first the gateway, so that no request comes in, then, once every consumer group has read every event on Kafka, the services and the client, since Kafka is not in the backup and a new one holds none of the events in flight. Set KUBECTL_CONTEXT to target a specific kubectl context; otherwise the run keeps the current one.
 set -eu
 umask 077
 
@@ -11,11 +11,7 @@ WAIT=300
 SAVED=gotion.dev/backup-replicas
 
 kctl() {
-  if [ -n "${KUBECTL_CONTEXT:-}" ]; then
-    kubectl --context "$KUBECTL_CONTEXT" --namespace gotion "$@"
-  else
-    kubectl --namespace gotion "$@"
-  fi
+  kubectl --context "$KUBECTL_CONTEXT" --namespace gotion "$@"
 }
 
 die() {
@@ -35,6 +31,8 @@ if [ $# -ne 2 ] || { [ "$1" != create ] && [ "$1" != restore ]; }; then
 fi
 command=$1
 dir=$2
+# The context of the whole run, even if the current one changes meanwhile
+KUBECTL_CONTEXT=${KUBECTL_CONTEXT:-$(kubectl config current-context)}
 # One run at a time, since each one stops and starts the same workloads
 kctl create configmap backup-lock > /dev/null ||
   die "configmap backup-lock exists or cannot be created: if no other backup.sh is working on this installation, delete it and run again"
@@ -63,6 +61,9 @@ if [ "$command" = create ]; then
 else
   # tag is written last, so a backup without it is incomplete; each dump is read whole before any database is dropped, since a damaged one would leave its database empty
   [ -f "$dir/tag" ] || die "$dir is not a complete backup"
+  if [ -d "$dir/initial-admin" ]; then
+    [ -s "$dir/initial-admin/ADMIN_EMAIL" ] && [ -s "$dir/initial-admin/ADMIN_PASSWORD" ] || die "$dir/initial-admin lacks the email or the password"
+  fi
   for db in $DATABASES; do
     kctl exec -i "$db-db-0" -- pg_restore --file=/dev/null < "$dir/$db.dump" || die "$dir/$db.dump is not a whole dump of pg_dump"
   done
@@ -109,11 +110,15 @@ lag() {
     echo unknown
     return
   }
-  # A group that is missing or has no consumer lists only the partitions it committed on, so its lag is unknown; groups of other names, such as those of an older release, do not count
+  # A group that is missing, rebalancing or without a consumer on some partition lists only the partitions it committed on, so its lag is unknown; groups of other names, such as those of an older release, do not count
   printf '%s\n' "$groups" | awk -v expected="$CONSUMERS" '
-    /^Error/ || /has no active members/ { error = 1 }
+    /^Error/ || /has no active members/ || /rebalancing/ { error = 1 }
     $1 == "GROUP" { header = 1; for (i = 1; i <= NF; i++) column[$i] = i; next }
-    header && $column["PARTITION"] ~ /^[0-9]+$/ { seen[$column["GROUP"]] = 1; sum += ($column["LAG"] == "-" ? $column["LOG-END-OFFSET"] : $column["LAG"]) }
+    header && $column["PARTITION"] ~ /^[0-9]+$/ {
+      if ($column["LOG-END-OFFSET"] == "-" || $column["CONSUMER-ID"] == "-") error = 1
+      seen[$column["GROUP"]] = 1
+      sum += ($column["LAG"] == "-" ? $column["LOG-END-OFFSET"] : $column["LAG"])
+    }
     END {
       n = split(expected, group, " ")
       for (i = 1; i <= n; i++) if (!seen[group[i]]) error = 1
