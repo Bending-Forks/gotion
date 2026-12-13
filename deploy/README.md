@@ -75,7 +75,7 @@ GOTION_URL=https://localhost NODE_EXTRA_CA_CERTS=gotion.crt node --test --test-f
 
 ### Backup and restore
 
-`deploy/kubernetes/backup.sh` backs up the data of an installation and puts it back. Run it from the root of the repository, with `kubectl` pointing at the cluster or `KUBECTL_CONTEXT` naming its context:
+`deploy/kubernetes/backup.sh` backs up the data of an installation and puts it back. Run it from the root of the repository, with `KUBECTL_CONTEXT` naming the context of the cluster (`kind-gotion` for the one `install.sh` creates), or with `kubectl` pointing at it, a context the run keeps even if the current one changes meanwhile:
 
 ```sh
 deploy/kubernetes/backup.sh create <dir>   # <dir> must not exist yet
@@ -89,12 +89,12 @@ deploy/kubernetes/backup.sh restore <dir>
 ```sh
 git worktree add ../gotion-backup "$(cat <dir>/tag)"
 ../gotion-backup/deploy/kubernetes/install.sh --tag "$(cat <dir>/tag)"
-deploy/kubernetes/backup.sh restore <dir>
+KUBECTL_CONTEXT=kind-gotion deploy/kubernetes/backup.sh restore <dir>
 ```
 
 The backup keeps neither the key pair of the sign-in token nor the certificate of the Ingress, so on a new cluster everyone signs in again and the browsers have to trust the new certificate (`gotion.crt` above). The services bring the data of a backup up to their schema when they start, so a backup also goes onto a later commit than its own, but never onto an earlier one; `restore` warns when the tags differ.
 
-Only one run at a time works on an installation: while it works, it holds the ConfigMap `backup-lock` in namespace `gotion`, and another run refuses to start. Before stopping a workload, it saves its replicas in the annotation `gotion.dev/backup-replicas`. If the process is killed, Gotion may stay stopped and the lock stays behind: once no other run is working, delete it (`kubectl delete configmap backup-lock --namespace gotion`) and run the command again, which first starts every workload with the replicas saved on it.
+Only one run at a time works on an installation: while it works, it holds the ConfigMap `backup-lock` in namespace `gotion`, and another run refuses to start. Before stopping a workload, it saves its replicas in the annotation `gotion.dev/backup-replicas`. If the process is killed, Gotion may stay stopped and the lock stays behind: once no other run is working, delete it (`kubectl delete configmap backup-lock --namespace gotion`, in the context of the installation) and run the command again, `create` with a new folder and `restore` with the same backup, which first starts every workload with the replicas saved on it. Neither `install.sh` nor the commands that apply the manifests know about the lock, and applying `editing.yaml` starts Editing again: don't run them while `backup.sh` works or while `backup-partial` is there.
 
 The `install` job of the CI checks that a backup restored on a clean installation gives the same data back. After the smoke test, `deploy/kubernetes/tests/restore.mjs seed` writes data that each of the five services keeps, and `backup.sh create` backs it up. Then the job deletes the cluster, installs again, runs `backup.sh restore` and `install.sh` once more, and fails unless the same users read the same data as before (`restore.mjs read`).
 
@@ -103,7 +103,7 @@ The `install` job of the CI checks that a backup restored on a clean installatio
 An upgrade moves the whole system to one tag, a commit of `main` for which `publish` has pushed all seven images. It never upgrades one service at a time: the client and Editing share the CRDT and change together (ADR-04). Take a backup first, then check out the new commit, since `install.sh` applies the manifests of its own checkout, and install its tag on the same cluster, with the same `--cluster`, `--host` and `--port`:
 
 ```sh
-deploy/kubernetes/backup.sh create <dir>
+KUBECTL_CONTEXT=kind-gotion deploy/kubernetes/backup.sh create <dir>
 git checkout <commit>
 deploy/kubernetes/install.sh --tag <commit>
 ```
