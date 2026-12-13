@@ -5,6 +5,8 @@ umask 077
 
 DATABASES="account membership editing discussion notification"
 WAIT=300
+# Keeps on each workload the replicas to start it with while a run holds it stopped, so that the next run starts it again even if this one is killed
+SAVED=gotion.dev/backup-replicas
 
 kctl() {
   if [ -n "${KUBECTL_CONTEXT:-}" ]; then
@@ -19,62 +21,102 @@ die() {
   exit 1
 }
 
+kafka() {
+  tool=$1
+  shift
+  kctl exec kafka-0 -- env KAFKA_HEAP_OPTS=-Xmx64m "/opt/kafka/bin/$tool" --bootstrap-server kafka:9092 "$@"
+}
+
 if [ $# -ne 2 ] || { [ "$1" != create ] && [ "$1" != restore ]; }; then
   echo "usage: $0 create|restore <dir>" >&2
   exit 2
 fi
 command=$1
 dir=$2
+# One run at a time, since each one stops and starts the same workloads
+kctl create configmap backup-lock > /dev/null ||
+  die "configmap backup-lock exists or cannot be created: if no other backup.sh is working on this installation, delete it and run again"
+# stopped once stop has begun; partial while the databases hold part of the backup, when Gotion stays stopped since it would run on data of two different moments
+stopped=0
+partial=0
+finish() {
+  status=$?
+  if [ "$partial" = 1 ]; then
+    echo "backup.sh: the restore stopped halfway and Gotion stays stopped: run it again" >&2
+  elif [ "$stopped" = 1 ]; then
+    start || status=1
+  fi
+  kctl delete configmap backup-lock --ignore-not-found > /dev/null || true
+  exit "$status"
+}
+trap finish EXIT
+trap 'exit 130' INT TERM
+
 if [ "$command" = create ]; then
   mkdir "$dir"
 else
-  # Before any database is dropped: a dump whose table of contents cannot be read would leave its database empty
+  # Each dump is read whole before any database is dropped: a damaged one would leave its database empty
   for db in $DATABASES; do
-    kctl exec -i "$db-db-0" -- pg_restore --list < "$dir/$db.dump" > /dev/null || die "$dir/$db.dump is not a dump of pg_dump"
+    kctl exec -i "$db-db-0" -- pg_restore --file=/dev/null < "$dir/$db.dump" || die "$dir/$db.dump is not a whole dump of pg_dump"
   done
 fi
 
-# The client, the gateway, the services and Editing, each with its replicas, so that start puts it back as it was
-workloads="$(kctl get deployments -o jsonpath='{range .items[*]}deployment/{.metadata.name}={.spec.replicas} {end}') statefulset/editing=$(kctl get statefulset editing -o jsonpath='{.spec.replicas}')"
-for workload in $workloads; do
-  # Left by a run that was killed while Gotion was stopped: deploy/README.md says how to start it
-  [ "${workload#*=}" != 0 ] || die "${workload%=*} has no replicas: start Gotion first"
+# The client, the gateway, the services and Editing, each with its replicas, or with those a killed run saved on it
+deployments=$(kctl get deployments -o name) || die "cannot list the deployments"
+workloads=
+names=
+for workload in $deployments statefulset/editing; do
+  replicas=$(kctl get "$workload" -o jsonpath='{.spec.replicas}/{.metadata.annotations.gotion\.dev/backup-replicas}') || die "cannot read $workload"
+  count=${replicas%%/*}
+  [ "$count" != 0 ] || count=${replicas#*/}
+  [ -n "$count" ] || die "$workload has no replicas: scale it up first"
+  kctl annotate --overwrite "$workload" "$SAVED=$count" > /dev/null
+  workloads="$workloads $workload=$count"
+  names="$names${names:+,}${workload#*/}"
 done
-names=$(for workload in $workloads; do
-  name=${workload%=*}
-  printf '%s,' "${name#*/}"
-done)
-names=${names%,}
 
 # Waits until no pod of the workloads in $1, a list of names separated by commas, is left
 gone() {
   waited=0
-  while [ -n "$(kctl get pods --selector "app.kubernetes.io/name in ($1)" -o name)" ]; do
+  while :; do
+    pods=$(kctl get pods --selector "app.kubernetes.io/name in ($1)" -o name) || die "cannot list the pods of $1"
+    [ -n "$pods" ] || return 0
     [ "$waited" -lt "$WAIT" ] || die "the pods of $1 still run after $WAIT s"
     sleep 2
     waited=$((waited + 2))
   done
 }
 
-# The events on Kafka that a consumer group has not read yet: the sum of LAG, with the whole partition when the group has committed no offset there; unknown when kafka-0 does not answer
+# The end offset of every partition of every topic, sorted
+offsets() {
+  ends=$(kafka kafka-get-offsets.sh --exclude-internal-topics) || die "cannot read the offsets of the topics from kafka-0"
+  printf '%s\n' "$ends" | sort
+}
+
+# The events on Kafka that a running consumer group has not read yet: the sum of LAG, with the whole partition when the group has committed no offset there; unknown when the tool fails
 lag() {
-  groups=$(kctl exec kafka-0 -- env KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --all-groups 2> /dev/null) || {
+  groups=$(kafka kafka-consumer-groups.sh --describe --all-groups 2>&1) || {
     echo unknown
     return
   }
   printf '%s\n' "$groups" | awk '
-    $1 == "GROUP" { for (i = 1; i <= NF; i++) column[$i] = i; next }
-    column["PARTITION"] && $column["PARTITION"] ~ /^[0-9]+$/ { sum += ($column["LAG"] == "-" ? $column["LOG-END-OFFSET"] : $column["LAG"]) }
-    END { print sum + 0 }'
+    /^Error/ { error = 1 }
+    $1 == "GROUP" { header = 1; for (i = 1; i <= NF; i++) column[$i] = i; next }
+    header && $column["PARTITION"] ~ /^[0-9]+$/ { sum += ($column["LAG"] == "-" ? $column["LOG-END-OFFSET"] : $column["LAG"]) }
+    END { print (error || !header) ? "unknown" : sum + 0 }'
 }
 
 stop() {
   echo "Stopping Gotion"
+  stopped=1
   kctl scale deployment gateway --replicas=0 > /dev/null
   gone gateway
   waited=0
-  until [ "$(lag)" = 0 ]; do
-    [ "$waited" -lt "$WAIT" ] || die "the consumers still have $(lag) events to read after $WAIT s"
+  while :; do
+    # Read before the lag: once no group lags, every event up to these offsets has been read
+    before=$(offsets)
+    [ "$(lag)" != 0 ] || break
+    [ "$waited" -lt "$WAIT" ] || die "the consumers still have events to read after $WAIT s"
     sleep 2
     waited=$((waited + 2))
   done
@@ -82,9 +124,9 @@ stop() {
     kctl scale "${workload%=*}" --replicas=0 > /dev/null
   done
   gone "$names"
-  # A service may have published an event between the last check and its stop
-  left=$(lag)
-  [ "$left" = 0 ] || die "$left events to read reached Kafka while the services stopped: run the command again"
+  # A stopped group no longer lists the partitions it never committed on, so any event published meanwhile counts
+  after=$(offsets)
+  [ "$after" = "$before" ] || die "an event reached Kafka while the services stopped: run the command again"
 }
 
 start() {
@@ -94,14 +136,11 @@ start() {
   done
   for workload in $workloads; do
     kctl rollout status "${workload%=*}" --timeout="${WAIT}s" > /dev/null
+    kctl annotate "${workload%=*}" "$SAVED-" > /dev/null
   done
 }
 
 image=$(kctl get deployment gateway -o jsonpath='{.spec.template.spec.containers[0].image}')
-# Set while the databases hold part of the backup: Gotion then stays stopped, since it would run on data of two different moments
-partial=0
-trap 'status=$?; if [ "$partial" = 1 ]; then echo "backup.sh: the restore stopped halfway and Gotion stays stopped: run it again" >&2; else start; fi; exit $status' EXIT
-trap 'exit 130' INT TERM
 stop
 
 if [ "$command" = create ]; then
@@ -109,8 +148,9 @@ if [ "$command" = create ]; then
     echo "Dumping $db"
     kctl exec "$db-db-0" -- sh -c 'pg_dump --format=custom --username="$POSTGRES_USER" "$POSTGRES_DB"' > "$dir/$db.dump"
   done
-  # Missing when the manifests were applied without install.sh
-  if kctl get secret initial-admin > /dev/null 2>&1; then
+  admin=$(kctl get secret initial-admin --ignore-not-found -o name) || die "cannot read secret/initial-admin"
+  # None when the manifests were applied without install.sh
+  if [ -n "$admin" ]; then
     mkdir "$dir/initial-admin"
     for key in ADMIN_EMAIL ADMIN_PASSWORD; do
       kctl get secret initial-admin -o "go-template={{.data.$key | base64decode}}" > "$dir/initial-admin/$key"
