@@ -4,6 +4,8 @@ set -eu
 umask 077
 
 DATABASES="account membership editing discussion notification"
+# The consumer groups of the services, which must all be running and have read everything before the services stop
+CONSUMERS="account membership discussion notification editing-account editing-membership editing-pages"
 WAIT=300
 # Keeps on each workload the replicas to start it with while a run holds it stopped, so that the next run starts it again even if this one is killed
 SAVED=gotion.dev/backup-replicas
@@ -36,7 +38,7 @@ dir=$2
 # One run at a time, since each one stops and starts the same workloads
 kctl create configmap backup-lock > /dev/null ||
   die "configmap backup-lock exists or cannot be created: if no other backup.sh is working on this installation, delete it and run again"
-# stopped once stop has begun; partial while the databases hold part of the backup, when Gotion stays stopped since it would run on data of two different moments
+# stopped once stop has begun; partial while the databases hold part of a backup, when Gotion stays stopped since it would run on data of two different moments
 stopped=0
 partial=0
 finish() {
@@ -52,25 +54,33 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT TERM
 
+# A restore that stopped halfway leaves the ConfigMap backup-partial until a restore succeeds
+halfway=$(kctl get configmap backup-partial --ignore-not-found -o name) || die "cannot read configmap backup-partial"
+[ -z "$halfway" ] || partial=1
 if [ "$command" = create ]; then
+  [ "$partial" = 0 ] || die "a restore stopped halfway: run backup.sh restore again first"
   mkdir "$dir"
 else
-  # Each dump is read whole before any database is dropped: a damaged one would leave its database empty
+  # tag is written last, so a backup without it is incomplete; each dump is read whole before any database is dropped, since a damaged one would leave its database empty
+  [ -f "$dir/tag" ] || die "$dir is not a complete backup"
   for db in $DATABASES; do
     kctl exec -i "$db-db-0" -- pg_restore --file=/dev/null < "$dir/$db.dump" || die "$dir/$db.dump is not a whole dump of pg_dump"
   done
 fi
 
-# The client, the gateway, the services and Editing, each with its replicas, or with those a killed run saved on it
+# The client, the gateway, the services and Editing, each with its replicas, or with those a run that was killed saved on it
 deployments=$(kctl get deployments -o name) || die "cannot list the deployments"
 workloads=
 names=
+stranded=0
 for workload in $deployments statefulset/editing; do
   replicas=$(kctl get "$workload" -o jsonpath='{.spec.replicas}/{.metadata.annotations.gotion\.dev/backup-replicas}') || die "cannot read $workload"
   count=${replicas%%/*}
-  [ "$count" != 0 ] || count=${replicas#*/}
+  if [ "$count" = 0 ]; then
+    count=${replicas#*/}
+    stranded=1
+  fi
   [ -n "$count" ] || die "$workload has no replicas: scale it up first"
-  kctl annotate --overwrite "$workload" "$SAVED=$count" > /dev/null
   workloads="$workloads $workload=$count"
   names="$names${names:+,}${workload#*/}"
 done
@@ -93,54 +103,82 @@ offsets() {
   printf '%s\n' "$ends" | sort
 }
 
-# The events on Kafka that a running consumer group has not read yet: the sum of LAG, with the whole partition when the group has committed no offset there; unknown when the tool fails
+# The events on Kafka that the consumer groups have not read yet: the sum of LAG, with the whole partition when a group has committed no offset there; unknown when the tool fails
 lag() {
-  groups=$(kafka kafka-consumer-groups.sh --describe --all-groups 2>&1) || {
+  groups=$(kafka kafka-consumer-groups.sh --describe $(printf -- '--group %s ' $CONSUMERS) 2>&1) || {
     echo unknown
     return
   }
-  printf '%s\n' "$groups" | awk '
-    /^Error/ { error = 1 }
+  # A group that is missing or has no consumer lists only the partitions it committed on, so its lag is unknown; groups of other names, such as those of an older release, do not count
+  printf '%s\n' "$groups" | awk -v expected="$CONSUMERS" '
+    /^Error/ || /has no active members/ { error = 1 }
     $1 == "GROUP" { header = 1; for (i = 1; i <= NF; i++) column[$i] = i; next }
-    header && $column["PARTITION"] ~ /^[0-9]+$/ { sum += ($column["LAG"] == "-" ? $column["LOG-END-OFFSET"] : $column["LAG"]) }
-    END { print (error || !header) ? "unknown" : sum + 0 }'
+    header && $column["PARTITION"] ~ /^[0-9]+$/ { seen[$column["GROUP"]] = 1; sum += ($column["LAG"] == "-" ? $column["LOG-END-OFFSET"] : $column["LAG"]) }
+    END {
+      n = split(expected, group, " ")
+      for (i = 1; i <= n; i++) if (!seen[group[i]]) error = 1
+      print error ? "unknown" : sum + 0
+    }'
 }
 
+# After a restore that stopped halfway, the workloads were stopped once the consumers had read everything, and nothing has run since
 stop() {
   echo "Stopping Gotion"
   stopped=1
-  kctl scale deployment gateway --replicas=0 > /dev/null
-  gone gateway
-  waited=0
-  while :; do
-    # Read before the lag: once no group lags, every event up to these offsets has been read
-    before=$(offsets)
-    [ "$(lag)" != 0 ] || break
-    [ "$waited" -lt "$WAIT" ] || die "the consumers still have events to read after $WAIT s"
-    sleep 2
-    waited=$((waited + 2))
+  for workload in $workloads; do
+    kctl annotate --overwrite "${workload%=*}" "$SAVED=${workload#*=}" > /dev/null
   done
+  if [ "$partial" = 0 ]; then
+    kctl scale deployment gateway --replicas=0 > /dev/null
+    gone gateway
+    waited=0
+    while :; do
+      # Read before the lag: once no group lags, every event up to these offsets has been read
+      before=$(offsets)
+      [ "$(lag)" != 0 ] || break
+      [ "$waited" -lt "$WAIT" ] || die "the consumers still have events to read after $WAIT s"
+      sleep 2
+      waited=$((waited + 2))
+    done
+  fi
   for workload in $workloads; do
     kctl scale "${workload%=*}" --replicas=0 > /dev/null
   done
   gone "$names"
-  # A stopped group no longer lists the partitions it never committed on, so any event published meanwhile counts
-  after=$(offsets)
-  [ "$after" = "$before" ] || die "an event reached Kafka while the services stopped: run the command again"
+  if [ "$partial" = 0 ]; then
+    # A stopped group no longer lists the partitions it never committed on, so any event published meanwhile counts
+    after=$(offsets)
+    [ "$after" = "$before" ] || die "an event reached Kafka while the services stopped: run the command again"
+  fi
 }
 
+# Checks every command itself, since finish runs it where set -e does not apply; a workload keeps its saved replicas until it is back
 start() {
   echo "Starting Gotion"
+  failed=0
+  scaled=
   for workload in $workloads; do
-    kctl scale "${workload%=*}" --replicas="${workload#*=}" > /dev/null
+    if kctl scale "${workload%=*}" --replicas="${workload#*=}" > /dev/null; then
+      scaled="$scaled $workload"
+    else
+      failed=1
+    fi
   done
-  for workload in $workloads; do
-    kctl rollout status "${workload%=*}" --timeout="${WAIT}s" > /dev/null
-    kctl annotate "${workload%=*}" "$SAVED-" > /dev/null
+  for workload in $scaled; do
+    if kctl rollout status "${workload%=*}" --timeout="${WAIT}s" > /dev/null; then
+      kctl annotate "${workload%=*}" "$SAVED-" > /dev/null || failed=1
+    else
+      failed=1
+    fi
   done
+  return "$failed"
 }
 
 image=$(kctl get deployment gateway -o jsonpath='{.spec.template.spec.containers[0].image}')
+# Gotion left stopped by a run that was killed starts first, so that its consumers read what waits for them
+if [ "$stranded" = 1 ] && [ "$partial" = 0 ]; then
+  start || die "cannot start Gotion again"
+fi
 stop
 
 if [ "$command" = create ]; then
@@ -160,8 +198,9 @@ if [ "$command" = create ]; then
   echo "Backup of ${image##*:} in $dir"
 else
   # Migrations only go forward: the services of a later commit bring the data of the backup up to their schema, those of an earlier one cannot read it
-  backup=$(cat "$dir/tag" 2> /dev/null || true)
-  [ "$backup" = "${image##*:}" ] || echo "backup.sh: the backup comes from ${backup:-an unknown tag} and the installation runs ${image##*:}, which must be the same commit or a later one" >&2
+  backup=$(cat "$dir/tag")
+  [ "$backup" = "${image##*:}" ] || echo "backup.sh: the backup comes from $backup and the installation runs ${image##*:}, which must be the same commit or a later one" >&2
+  [ "$partial" = 1 ] || kctl create configmap backup-partial > /dev/null
   partial=1
   for db in $DATABASES; do
     echo "Restoring $db"
@@ -172,6 +211,7 @@ else
     kctl delete secret initial-admin --ignore-not-found > /dev/null
     kctl create secret generic initial-admin --from-file="$dir/initial-admin" > /dev/null
   fi
+  kctl delete configmap backup-partial > /dev/null
   partial=0
   echo "Restored $dir"
 fi
