@@ -439,13 +439,14 @@ jobs:
           kubectl get pods,pvc --namespace gotion
           for pod in $(kubectl get pods --namespace gotion -o name); do kubectl logs "$pod" --namespace gotion --all-containers --prefix; done
 
-  # The installation of the README on a clean runner, as an administrator runs it, then a smoke test through its HTTPS entry point.
+  # The installation of the README on a clean runner, as an administrator runs it, then a smoke test through its HTTPS entry point and a
+  # backup restored on a new installation.
   # On every push to main, so publish pushes only the images of a commit that installs, and on a pull request that changes the manifests or a Dockerfile
   install:
     needs: changes
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.install == 'true') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       # The images of the commit, built as in kubernetes: publish pushes them to GHCR only after success
@@ -472,6 +473,29 @@ jobs:
           NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
         # A request still waiting when a wait expires does not keep the process alive
         run: node --test --test-force-exit deploy/kubernetes/smoke.test.mjs
+      # A backup restored on a clean installation gives the same data back: what the users of restore.mjs read after the backup, they read
+      # again after a new cluster, the restore and a second run of install.sh, which signs in the administrator of the backup
+      - env:
+          GOTION_URL: https://localhost
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
+          KUBECTL_CONTEXT: kind-gotion
+        run: |
+          node deploy/kubernetes/tests/restore.mjs seed "$RUNNER_TEMP/users.json"
+          deploy/kubernetes/backup.sh create "$RUNNER_TEMP/backup"
+          node deploy/kubernetes/tests/restore.mjs read "$RUNNER_TEMP/users.json" > "$RUNNER_TEMP/backed-up.json"
+      - run: |
+          kind delete cluster --name gotion
+          deploy/kubernetes/install.sh --local --tag "$GITHUB_SHA"
+          kubectl --context kind-gotion get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > "$RUNNER_TEMP/gotion.crt"
+      - env:
+          GOTION_URL: https://localhost
+          NODE_EXTRA_CA_CERTS: ${{ runner.temp }}/gotion.crt
+          KUBECTL_CONTEXT: kind-gotion
+        run: |
+          deploy/kubernetes/backup.sh restore "$RUNNER_TEMP/backup"
+          deploy/kubernetes/install.sh --local --tag "$GITHUB_SHA"
+          node deploy/kubernetes/tests/restore.mjs read "$RUNNER_TEMP/users.json" > "$RUNNER_TEMP/restored.json"
+          diff -u "$RUNNER_TEMP/backed-up.json" "$RUNNER_TEMP/restored.json"
       - if: failure()
         run: |
           kubectl --context kind-gotion get pods,pvc --all-namespaces
