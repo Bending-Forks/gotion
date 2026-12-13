@@ -73,6 +73,55 @@ The `install` job of the CI runs the same command on a clean runner, with the im
 GOTION_URL=https://localhost NODE_EXTRA_CA_CERTS=gotion.crt node --test --test-force-exit deploy/kubernetes/smoke.test.mjs
 ```
 
+### Backup and restore
+
+`deploy/kubernetes/backup.sh` backs up the data of an installation and puts it back. Run it from the root of the repository, with `kubectl` pointing at the cluster or `KUBECTL_CONTEXT` naming its context:
+
+```sh
+deploy/kubernetes/backup.sh create <dir>   # <dir> must not exist yet
+deploy/kubernetes/backup.sh restore <dir>
+```
+
+`create` writes into the new folder `<dir>` a dump of each of the five databases (`<service>.dump`, in the custom format of `pg_dump`), the email and password of the initial administrator (`initial-admin/`) and the tag of the images (`tag`). The folder holds the data of every user and the password of the administrator, so the script makes it readable only by you: keep it, and every copy of it, private. Kafka is not in the backup, and a new Kafka would hold none of the events still waiting to be read. So both commands stop Gotion while they work, for a minute or two: they stop the gateway, so that no request comes in, wait until every consumer group has read every event on Kafka, stop the services and the client, and start everything again at the end. Run `create` when nobody is using Gotion, for example at night from `cron` with a folder named after the date; a page left open in a browser joins its session again once Gotion is back.
+
+`restore` replaces each database with its dump and `initial-admin` with the saved one, so the administrator signs in with the password of the backup, which `install.sh` checks on its next run. It reads every dump before it touches anything. If it fails once it has started replacing the databases, it leaves Gotion stopped, since the services would run on data from two different moments: run it again. On the installation the backup comes from, it takes the data back to the moment of the backup, and whatever was written since is lost. To restore onto a clean installation, install the tag of the backup first, with the `--host` and `--port` of the old installation:
+
+```sh
+deploy/kubernetes/install.sh --tag "$(cat <dir>/tag)"
+deploy/kubernetes/backup.sh restore <dir>
+```
+
+The backup keeps neither the key pair of the sign-in token nor the certificate of the Ingress, so on a new cluster everyone signs in again and the browsers have to trust the new certificate (`gotion.crt` above). The services bring the data of a backup up to their schema when they start, so a backup also goes onto a later commit than its own, but never onto an earlier one; `restore` warns when the tags differ.
+
+If the process of either command is killed while Gotion is stopped, nothing starts Gotion again, and the next run refuses to start. Start it by hand:
+
+```sh
+kubectl scale deployment --all --replicas=1 --namespace gotion
+kubectl scale statefulset editing --replicas=2 --namespace gotion
+```
+
+The `install` job of the CI checks that a backup restored on a clean installation gives the same data back. After the smoke test, `deploy/kubernetes/tests/restore.mjs seed` writes data that each of the five services keeps, and `backup.sh create` backs it up. Then the job deletes the cluster, installs again, runs `backup.sh restore` and `install.sh` once more, and fails unless the same users read the same data as before (`restore.mjs read`).
+
+### Upgrade
+
+An upgrade moves the whole system to one tag, a commit of `main` for which `publish` has pushed all seven images. It never upgrades one service at a time: the client and Editing share the CRDT and change together (ADR-04). Take a backup first, then install the new tag on the same cluster, with the same `--host` and `--port`:
+
+```sh
+deploy/kubernetes/backup.sh create <dir>
+deploy/kubernetes/install.sh --tag <commit>
+```
+
+`install.sh` keeps the cluster, its volumes, the Secrets and `initial-admin`, applies the manifests with the new tag, and waits until every rollout is done and the administrator signs in; each service migrates its schema when it starts. On another cluster, change every `newTag` of `kustomization.yaml` and run the commands of [Applying the manifests to an existing cluster](#applying-the-manifests-to-an-existing-cluster). Migrations only go forward, so going back means a clean installation of the old tag and a restore of the backup taken before the upgrade, which loses whatever was written since.
+
+A new major version of PostgreSQL cannot open the data of the old one. If the new commit changes the major version in `deploy/kubernetes/postgres/postgres.yaml` (`git diff <old commit> <new commit> -- deploy/kubernetes/postgres/postgres.yaml` shows it), the upgrade goes through a clean installation instead:
+
+```sh
+deploy/kubernetes/backup.sh create <dir>
+kind delete cluster --name gotion
+deploy/kubernetes/install.sh --tag <commit>
+deploy/kubernetes/backup.sh restore <dir>
+```
+
 ### Applying the manifests to an existing cluster
 
 From the root of the repository, with `kubectl` pointing at an existing cluster that already has an Ingress controller:
