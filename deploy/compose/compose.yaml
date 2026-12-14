@@ -1,5 +1,6 @@
 # The whole of Gotion on one host, with Docker Compose: the services, the gateway and the client, built from their Dockerfiles, on Kafka and one PostgreSQL server per service of their own. The commands are in the README.
 # The credentials are not here: secrets.sh writes them into .env next to this file, which Compose reads and git ignores.
+# A developer can add there SENTRY_DSN_GO and SENTRY_DSN_EDITING, to report the errors of the services to Sentry; without them nothing is sent.
 # Only the client is published, on 127.0.0.1, and its nginx forwards /v1 to the gateway, so the services are reachable only through it. GOTION_PORT_PREFIX goes in front of that port as in compose.yaml, for a second instance with its own COMPOSE_PROJECT_NAME.
 
 # Apart from the instance of compose.yaml, whose servers have the development credentials; COMPOSE_PROJECT_NAME overrides it
@@ -50,6 +51,7 @@ services:
     <<: *go
     build: { <<: *go-build, args: { SERVICE: account } }
     environment:
+      SENTRY_DSN: ${SENTRY_DSN_GO:-}
       DATABASE_URL: postgres://account:${ACCOUNT_DB_PASSWORD}@account-db:5432/account
       KAFKA_BROKERS: kafka:9092
       MEMBERSHIP_URL: http://membership:8080
@@ -62,6 +64,7 @@ services:
     <<: *go
     build: { <<: *go-build, args: { SERVICE: membership } }
     environment:
+      SENTRY_DSN: ${SENTRY_DSN_GO:-}
       DATABASE_URL: postgres://membership:${MEMBERSHIP_DB_PASSWORD}@membership-db:5432/membership
       KAFKA_BROKERS: kafka:9092
       ACCOUNT_URL: http://account:8080
@@ -74,6 +77,7 @@ services:
     build: { context: ../.., dockerfile: services/editing/Dockerfile }
     restart: on-failure
     environment:
+      SENTRY_DSN: ${SENTRY_DSN_EDITING:-}
       DATABASE_URL: postgres://editing:${EDITING_DB_PASSWORD}@editing-db:5432/editing
       KAFKA_BROKERS: kafka:9092
       MEMBERSHIP_URL: http://membership:8080
@@ -89,6 +93,7 @@ services:
     <<: *go
     build: { <<: *go-build, args: { SERVICE: discussion } }
     environment:
+      SENTRY_DSN: ${SENTRY_DSN_GO:-}
       DATABASE_URL: postgres://discussion:${DISCUSSION_DB_PASSWORD}@discussion-db:5432/discussion
       KAFKA_BROKERS: kafka:9092
       MEMBERSHIP_URL: http://membership:8080
@@ -101,6 +106,7 @@ services:
     <<: *go
     build: { <<: *go-build, args: { SERVICE: notification } }
     environment:
+      SENTRY_DSN: ${SENTRY_DSN_GO:-}
       DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification
       KAFKA_BROKERS: kafka:9092
     depends_on:
@@ -112,6 +118,7 @@ services:
     <<: *go
     build: { <<: *go-build, args: { SERVICE: gateway } }
     environment:
+      SENTRY_DSN: ${SENTRY_DSN_GO:-}
       TOKEN_PUBLIC_KEY: ${TOKEN_PUBLIC_KEY:?run deploy/compose/secrets.sh first}
       PUBLIC_ORIGIN: http://localhost:${GOTION_PORT_PREFIX:-}8080
       ACCOUNT_URL: http://account:8080

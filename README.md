@@ -77,6 +77,8 @@ The ports listen only on 127.0.0.1 and each password equals the user name, so us
 
 On rootless Podman, a Compose that goes through the Podman socket does not work yet: its containers inherit `oom_score_adj` 200 from `podman.service`, every `exec` into them fails, healthchecks included, and Kafka never becomes healthy.
 
+Errors can go to Sentry while you develop, and only then. Given a DSN, the Go services and Editing report their error logs and uncaught errors, and the client started by `npm run dev -w client/web` reports the failures its pages show; without one nothing is sent, and no file of the repository holds one. Each runtime has its project on Sentry, `gotion-go`, `gotion-editing` and `gotion-web`, whose DSN is in *Project Settings > Client Keys*, or printed by `sentry dsn list <org>/<project>` with the Sentry CLI. For the whole system in Compose, put `SENTRY_DSN_GO=` and `SENTRY_DSN_EDITING=` into the `.env` that `deploy/compose/secrets.sh` writes; for a service started on the host, set `SENTRY_DSN`; for the client, write `VITE_SENTRY_DSN=` into `client/web/.env.development.local`, which git ignores.
+
 ## Run the whole system
 
 [`deploy/README.md`](deploy/README.md) says how to run the system: with the one-command Kubernetes installation (`deploy/kubernetes/install.sh`) on a single-node kind cluster, with the Kubernetes manifests on an existing cluster, or with Docker Compose on one host next to the development environment.

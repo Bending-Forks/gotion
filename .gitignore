@@ -6,3 +6,4 @@ CLAUDE.local.md
 deploy/compose/.env*
 coverage/
 deploy/compose/tests/browser/test-results/
+.env*.local
