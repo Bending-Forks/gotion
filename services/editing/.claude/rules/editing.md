@@ -38,7 +38,7 @@
 
 - The REST API (`src/adapters/rest.ts`) serves Set title, icon, cover, the page tree of a workspace (`src/app/page-tree.ts`), the measures of the client and `GET /internal/v1/pages/{pageId}/workspace` for Discussion (`src/app/page-workspace.ts`).
 
-- The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`; `src/adapters/client-measures.test.ts` runs the session and the measure sender of the web client against the WebSocket adapter and the REST API and finds the times on `/metrics`, and `src/adapters/page-open.test.ts` times the open of a page of 500 blocks from PostgreSQL.
+- The metrics of the acks, the replays, the copy of the roles, the start and the measures of the client are in `src/adapters/metrics.ts`, which puts each measure of the client on `/metrics` at zero from the start (`src/adapters/metrics.test.ts`); `src/adapters/client-measures.test.ts` runs the session and the measure sender of the web client against the WebSocket adapter and the REST API and finds the times on `/metrics`, and `src/adapters/page-open.test.ts` times the open of a page of 500 blocks from PostgreSQL.
 
 - The image is `Dockerfile` in this folder, and reaches ready against PostgreSQL and Kafka.
 
