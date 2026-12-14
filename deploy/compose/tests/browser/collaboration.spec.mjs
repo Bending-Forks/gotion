@@ -1,4 +1,4 @@
-import { acknowledged, avatar, concurrently, converge, cursor, editor, expect, measures, name, pair, same, submits, test, texts, types, write } from './clients.mjs'
+import { acknowledged, avatar, compareIds, concurrently, converge, cursor, editor, expect, measures, name, pair, same, submits, submitted, test, texts, types, write } from './clients.mjs'
 
 const divide = (client, text, offset) => async () => {
   await cursor(client, text, offset)
@@ -57,11 +57,11 @@ test('concurrent changes to the same blocks keep the same effect for both collab
       await a.page.getByRole('button', { name: 'Open block menu' }).click()
       await a.page.getByRole('menuitem', { name: 'Delete' }).click()
       await cursor(a, 'two', 0)
-      await a.page.keyboard.press('Control+Alt+1')
+      await a.page.keyboard.press('ControlOrMeta+Alt+1')
       await cursor(a, 'four', 0)
       await a.page.keyboard.press('Backspace')
       await cursor(a, 'six')
-      await a.page.keyboard.press('Control+Shift+ArrowUp')
+      await a.page.keyboard.press('ControlOrMeta+Shift+ArrowUp')
       // Until the edits of Bob come, Alice sees only hers, and they reached Editing
       await expect.poll(() => texts(a.page)).toEqual(['two', 'threefour', 'six', 'five'])
       expect(await types(a.page)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph'])
@@ -71,11 +71,11 @@ test('concurrent changes to the same blocks keep the same effect for both collab
       await cursor(b, 'one')
       await b.page.keyboard.type('!')
       await cursor(b, 'two', 0)
-      await b.page.keyboard.press('Control+Shift+8')
+      await b.page.keyboard.press('ControlOrMeta+Shift+8')
       await cursor(b, 'four', 0)
-      await b.page.keyboard.press('Control+Alt+2')
+      await b.page.keyboard.press('ControlOrMeta+Alt+2')
       await cursor(b, 'six')
-      for (let i = 0; i < 5; i++) await b.page.keyboard.press('Control+Shift+ArrowUp')
+      for (let i = 0; i < 5; i++) await b.page.keyboard.press('ControlOrMeta+Shift+ArrowUp')
       await expect.poll(() => texts(b.page)).toEqual(['six', 'one!', 'two', 'three', 'four', 'five'])
       expect(await types(b.page)).toEqual(['paragraph', 'paragraph', 'bulletListItem', 'paragraph', 'heading', 'paragraph'])
       await submits(
@@ -95,7 +95,10 @@ test('concurrent changes to the same blocks keep the same effect for both collab
     ['two', 'threefour', 'six', 'five'],
     ['six', 'two', 'threefour', 'five'],
   ]).toContainEqual(blocks.texts)
-  expect(['heading', 'bulletListItem']).toContain(blocks.types[blocks.texts.indexOf('two')])
+  // Of the two types, the one whose operation has the greater identity
+  const [heading] = submitted(a).filter(({ type, content }) => type === 'updateBlock' && content.type === 'heading')
+  const [bullet] = submitted(b).filter(({ type, content }) => type === 'updateBlock' && content.type === 'bulletedList')
+  expect(blocks.types[blocks.texts.indexOf('two')]).toBe(compareIds(heading.id, bullet.id) > 0 ? 'heading' : 'bulletListItem')
   expect(blocks.types[blocks.texts.indexOf('threefour')]).toBe('paragraph')
 })
 
@@ -107,7 +110,7 @@ test('a move of a block that another collaborator joined moves only the blocks n
   await converge([a, b], ['one', 'two', '  child', 'three'])
   await concurrently([a, b], join(a, 'two'), async () => {
     await cursor(b, 'two', 0)
-    await b.page.keyboard.press('Control+Shift+ArrowDown')
+    await b.page.keyboard.press('ControlOrMeta+Shift+ArrowDown')
   })
   await converge([a, b], ['onetwo', 'three', 'child'])
 })
@@ -123,7 +126,7 @@ for (const { title, before, move, alice, bob, after } of [
     await write([a, b], before)
     if (move) {
       await cursor(a, move)
-      await a.page.keyboard.press('Control+Shift+ArrowUp')
+      await a.page.keyboard.press('ControlOrMeta+Shift+ArrowUp')
       const moved = [...before]
       const at = moved.indexOf(move)
       moved.splice(at - 1, 2, move, moved[at - 1])

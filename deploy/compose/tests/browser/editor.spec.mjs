@@ -1,4 +1,4 @@
-import { concurrently, converge, cursor, editor, expect, pair, relayed, submits, submitted, test, texts, user, workspace, write } from './clients.mjs'
+import { LINE_END, concurrently, converge, cursor, editor, expect, pair, relayed, submits, submitted, test, texts, user, workspace, write } from './clients.mjs'
 
 /** Two Editors of a new workspace, with its root page open, which holds `lines`: their clients. */
 async function editors(open, lines) {
@@ -17,7 +17,7 @@ test('the cursor, the selection and the focus stay where the user left them unde
   await b.page.keyboard.type('big ')
   await converge([a, b], ['Oh, Hello big world'])
 
-  await b.page.keyboard.press('Shift+End')
+  await b.page.keyboard.press(`Shift+${LINE_END}`)
   await a.page.keyboard.type('well, ')
   await converge([a, b], ['Oh, well, Hello big world'])
   await expect(editor(b.page)).toBeFocused()
@@ -36,7 +36,7 @@ test('undo takes back only the edits of the user', async ({ open }) => {
   await cursor(b, 'world')
   await b.page.keyboard.type('!')
   await converge([a, b], ['Oh, Hello there', 'world!'])
-  await a.page.keyboard.press('Control+z')
+  await a.page.keyboard.press('ControlOrMeta+z')
   await converge([a, b], ['Oh, Hello', 'world!'])
 })
 
@@ -55,7 +55,7 @@ test('a paste of several blocks divides the block while another collaborator typ
     [a, b],
     async () => {
       await cursor(a, 'Hello world', 6)
-      await a.page.keyboard.press('Control+v')
+      await a.page.keyboard.press('ControlOrMeta+v')
     },
     async () => {
       await cursor(b, 'Hello world')
@@ -97,9 +97,11 @@ test('a composition goes on while remote edits come into its block, which show o
 
 test('a sub-page opens from its page block and from the sidebar', async ({ open }) => {
   const alice = await user('alice')
-  const { workspaceId } = await workspace(alice)
+  const { workspaceId, root: rootId } = await workspace(alice)
   const a = await open(alice, `/workspaces/${workspaceId}`)
   const root = a.page.url()
+  const visited = []
+  a.page.on('framenavigated', (frame) => frame === a.page.mainFrame() && visited.push(frame.url()))
   await editor(a.page).locator('.bn-inline-content').first().click()
   a.hold()
   await a.page.keyboard.type('/Page')
@@ -109,7 +111,9 @@ test('a sub-page opens from its page block and from the sidebar', async ({ open 
   await submits(a, { content: expect.objectContaining({ type: 'pageBlock' }) })
   await block.click()
   await a.page.waitForTimeout(500)
-  await expect(a.page).toHaveURL(root)
+  // Neither the address nor a session ever went to the sub-page
+  expect(visited.filter((url) => url !== root)).toEqual([])
+  expect(a.sent.filter(({ page }) => page !== rootId)).toEqual([])
   a.release()
   const subPage = new RegExp(`/workspaces/${workspaceId}/pages/[0-9a-f-]{36}$`)
   await expect(async () => {

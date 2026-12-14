@@ -41,6 +41,9 @@ export async function pair(open, role = 'Editor') {
   return [await open(alice, path), await open(bob, path, { editable: role !== 'Viewer' })]
 }
 
+// The keys of the start and the end of a line, which macOS has on Meta and the arrows
+export const [LINE_START, LINE_END] = process.platform === 'darwin' ? ['Meta+ArrowLeft', 'Meta+ArrowRight'] : ['Home', 'End']
+
 const SESSION = /\/v1\/pages\/([^/]+)\/session$/
 
 /**
@@ -143,14 +146,19 @@ export const texts = (page) =>
 /** The type of each block of the page, in the same order. */
 export const types = (page) => editor(page).evaluate((root) => [...root.querySelectorAll('.bn-block-content')].map((block) => block.dataset.contentType))
 
-/** Waits until every client shows the blocks with `expected` texts and Editing has acknowledged all it sent. */
+/** Waits until every client shows the blocks with `expected` texts and Editing has acknowledged all it sent, then checks that all clients show them still. */
 export async function converge(clients, expected) {
-  for (const { page } of clients) await expect.poll(() => texts(page)).toEqual(expected)
+  const shown = () => Promise.all(clients.map(({ page }) => texts(page)))
+  await expect.poll(shown).toEqual(clients.map(() => expected))
   for (const client of clients) await acknowledged(client)
+  await expect.poll(shown).toEqual(clients.map(() => expected))
 }
 
 const key = (page, { replica, counter }) => `${page}/${replica}:${counter}`
 const submissions = ({ sent }) => sent.filter(({ type }) => type === 'submitEdit')
+
+/** Orders the identities of two operations as the CRDT does: by counter, then by replica. */
+export const compareIds = (a, b) => a.counter - b.counter || a.replica - b.replica
 
 /** Waits until Editing has acknowledged each operation the client sent, or relayed it back after a rejoin, and checks that it refused none. */
 export async function acknowledged(client) {
@@ -195,7 +203,7 @@ export async function same(clients) {
 /** Puts the cursor of `client` in the block with text `text`, after `offset` characters, as the user does with the keys. */
 export async function cursor({ page }, text, offset = text.length) {
   await page.locator('.bn-inline-content').filter({ hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).click()
-  await page.keyboard.press('Home')
+  await page.keyboard.press(LINE_START)
   for (let i = 0; i < offset; i++) await page.keyboard.press('ArrowRight')
 }
 
