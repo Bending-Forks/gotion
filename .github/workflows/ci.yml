@@ -310,7 +310,19 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
       - run: node --test --test-concurrency=1 "tests/*.test.mjs"
+      # The browser tests: several clients in Chromium, each in a context of its own, on the same pages
+      - run: npm ci
+        working-directory: .
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npx playwright test -c tests/browser
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-traces
+          path: deploy/compose/tests/browser/test-results/
+          if-no-files-found: ignore
       - if: failure()
         run: |
           docker compose ps --all
