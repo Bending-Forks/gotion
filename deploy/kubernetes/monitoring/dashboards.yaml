@@ -1,0 +1,11 @@
+# The dashboards of Grafana: the JSON files next to this one, in the folder Gotion. Grafana keeps no data, so a change made in its pages could not
+# survive a restart, and it refuses one; a change goes into the JSON file
+apiVersion: 1
+providers:
+  - name: gotion
+    folder: Gotion
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/dashboards

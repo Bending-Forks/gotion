@@ -1,4 +1,4 @@
-# Grafana, which reads the metrics only from Prometheus, with PromQL: a Deployment with no volume, since it loads its data source from monitoring/datasources.yaml at every start, and a change made in its pages is lost at the next one. It is reached with kubectl port-forward (deploy/README.md), as admin with the password of the Secret grafana, which secrets.sh creates.
+# Grafana, which reads the metrics only from Prometheus, with PromQL: a Deployment with no volume, since it loads its data source, the dashboard and the alerts of the SLOs from monitoring/ at every start, and a change made in its pages is lost at the next one. It is reached with kubectl port-forward (deploy/README.md), as admin with the password of the Secret grafana, which secrets.sh creates.
 apiVersion: v1
 kind: Service
 metadata:
@@ -68,7 +68,19 @@ spec:
             - name: datasources
               mountPath: /etc/grafana/provisioning/datasources
               readOnly: true
+            - name: dashboards
+              mountPath: /etc/grafana/provisioning/dashboards
+              readOnly: true
+            - name: alerting
+              mountPath: /etc/grafana/provisioning/alerting
+              readOnly: true
       volumes:
         - name: datasources
           configMap:
             name: grafana-datasources
+        - name: dashboards
+          configMap:
+            name: grafana-dashboards
+        - name: alerting
+          configMap:
+            name: grafana-alerting

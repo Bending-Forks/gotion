@@ -1,0 +1,65 @@
+# The alerts of the SLOs of slos.yml in Prometheus, with one instance per SLO: each fires when the error budget of 30 days burns fast enough over
+# a long window to spend a share of it that calls for a person, and still does over a short one, which ends the alert soon after the problem.
+# 14.4 times over an hour spends 2 % of the budget, 6 times over 6 hours 5 %. No contact point is provisioned, so a firing alert shows in the
+# Alerting pages of Grafana and in the panel of its burn rate.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: slo
+    folder: Gotion
+    interval: 1m
+    rules:
+      - uid: slo-fast-burn
+        title: SLO fast burn
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                (avg_over_time(slo:errors:rate5m[1h]) / avg_over_time(slo:events:rate5m[1h]) / (1 - slo:target) > 14.4)
+                and (slo:errors:rate5m / slo:events:rate5m / (1 - slo:target) > 14.4)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        dashboardUid: gotion-slos
+        panelId: 2
+        annotations:
+          summary: '{{ $labels.slo }} spends its error budget {{ with $values.A }}{{ humanize .Value }}{{ end }} times too fast over the last hour'
+      - uid: slo-slow-burn
+        title: SLO slow burn
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange: { from: 21600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                (avg_over_time(slo:errors:rate5m[6h]) / avg_over_time(slo:events:rate5m[6h]) / (1 - slo:target) > 6)
+                and (avg_over_time(slo:errors:rate5m[30m]) / avg_over_time(slo:events:rate5m[30m]) / (1 - slo:target) > 6)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions: [{ evaluator: { type: gt, params: [0] } }]
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        dashboardUid: gotion-slos
+        panelId: 3
+        annotations:
+          summary: '{{ $labels.slo }} spends its error budget {{ with $values.A }}{{ humanize .Value }}{{ end }} times too fast over the last 6 hours'

@@ -1,0 +1,37 @@
+# The unit tests of the rules of slos.yml, which monitoring.test.mjs runs with the promtool of the Prometheus of an installation, where the rules
+# are mounted. With the evaluation interval of prometheus.yml, an event stays in the 5 minutes of a rate for 19 evaluations, each of 1/300, so a
+# sum over the evaluations times 300/19 counts the events.
+rule_files: [/etc/prometheus/slos.yml]
+evaluation_interval: 15s
+fuzzy_compare: true
+
+tests:
+  - interval: 15s
+    input_series:
+      # One render in four over 50 ms
+      - series: editing_client_seconds_count{measure="render", instance="editing-0"}
+        values: 0+4x40
+      - series: editing_client_seconds_bucket{measure="render", le="0.05", instance="editing-0"}
+        values: 0+3x40
+      # editing-0 is never up for its first 2 minutes, as on a new installation, then goes down for 2 pulls (good) and later for 4 (good, as
+      # only the fifth failed pull is past 60 s); editing-1 goes down once for 5 pulls (bad)
+      - series: up{job="editing", instance="editing-0"}
+        values: 0x7 1x19 0x1 1x19 0x3 1x59
+      - series: up{job="editing", instance="editing-1"}
+        values: 1x29 0x4 1x79
+    promql_expr_test:
+      - expr: slo:errors:rate5m{slo="QA-01 local render within 50 ms"} / slo:events:rate5m{slo="QA-01 local render within 50 ms"}
+        eval_time: 10m
+        exp_samples:
+          - labels: '{slo="QA-01 local render within 50 ms"}'
+            value: 0.25
+      - expr: sum_over_time(slo:events:rate5m{slo="QA-04 Editing ready again within 60 s"}[30m]) * 300 / 19
+        eval_time: 28m
+        exp_samples:
+          - labels: '{slo="QA-04 Editing ready again within 60 s"}'
+            value: 3
+      - expr: sum_over_time(slo:errors:rate5m{slo="QA-04 Editing ready again within 60 s"}[30m]) * 300 / 19
+        eval_time: 28m
+        exp_samples:
+          - labels: '{slo="QA-04 Editing ready again within 60 s"}'
+            value: 1

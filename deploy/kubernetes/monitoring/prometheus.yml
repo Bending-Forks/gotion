@@ -1,6 +1,10 @@
 # What Prometheus pulls: /metrics of every service and of the gateway, each job named after its service. Editing is pulled instance by instance, by the same absolute names as EDITING_INSTANCES in kustomization.yaml: its headless Service resolves only to ready pods, and while a pod is not ready a short name would go on to the search domains of the host. A new instance of Editing joins both lists.
 global:
   scrape_interval: 15s
+  # The rules as often as the pulls, so that each event stays in the 5 minutes of a rate for as many evaluations as any other (slos.test.yml)
+  evaluation_interval: 15s
+# The SLOs of the runtime scenarios, which the dashboard and the alerts of Grafana read
+rule_files: [slos.yml]
 # ponytail: one target per Service of a stateless service, which holds while each runs one replica; to scale one out, discover its pods with kubernetes_sd_configs and a Role that lets Prometheus list them
 scrape_configs:
   - job_name: account
