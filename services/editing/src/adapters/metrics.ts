@@ -18,6 +18,8 @@ export function createMetrics(app: FastifyInstance) {
     buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60],
   });
   const client = new Histogram({ name: 'editing_client_seconds', help: 'The times the client measured and sent', labelNames: ['measure'], buckets: LATENCY });
+  // Each measure starts at zero, or the first one after a start would only create its series, which a rate cannot tell from one that was there.
+  for (const measure of CLIENT_MEASURES) client.zero({ measure });
   return {
     acked: (seconds: number) => ack.observe(seconds),
     replayed: (seconds: number) => replay.observe(seconds),

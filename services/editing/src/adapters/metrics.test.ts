@@ -22,6 +22,11 @@ const send = (body: unknown, user: string | null = alice, id = page) =>
 const series = async () => (await app.inject('/metrics')).body;
 const clientSeries = async () => (await series()).split('\n').filter((line) => line.startsWith('editing_client_seconds'));
 
+test('every measure of the client is on /metrics at zero before the first one arrives', async () => {
+  const text = await series();
+  for (const measure of ['render', 'ack', 'remoteRender', 'interactive']) assert.match(text, new RegExp(`^editing_client_seconds_count\\{measure="${measure}"\\} 0$`, 'm'));
+});
+
 test('a measure the client sends is on /metrics', async () => {
   const sent = await send({ measures: [{ measure: 'render', seconds: 0.02 }, { measure: 'render', seconds: 0.03 }, { measure: 'interactive', seconds: 1.2 }] });
   assert.equal(sent.statusCode, 204);
