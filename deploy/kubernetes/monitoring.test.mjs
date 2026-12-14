@@ -1,7 +1,7 @@
 // The check of the monitoring stack of an installation: Prometheus pulls every service and both instances of Editing, the measures a
 // browser sends through the HTTPS entry point reach it, the rules of the SLOs pass their tests and load, and Grafana reads it, with the
-// dashboard and the alerts of the SLOs. Run it once install.sh has finished, like smoke.test.mjs, with kubectl on the cluster, which
-// KUBECTL_CONTEXT picks (deploy/README.md)
+// dashboard and the alerts of the SLOs, which it makes fire. Run it once install.sh has finished, like smoke.test.mjs, with kubectl on the
+// cluster, which KUBECTL_CONTEXT picks (deploy/README.md), and only on an installation for testing, since it spends an error budget
 import assert from 'node:assert/strict'
 import { execFile as execFileCallback, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -74,9 +74,11 @@ test('the four measures of the client reach Prometheus, and Grafana reads it', {
 })
 
 test('the rules of the SLOs pass their tests with the promtool of Prometheus, and load there', { timeout: 2 * WAIT }, async () => {
-  // The tests reach the pod on its standard input, and test the rules mounted there
+  // The tests reach the pod on its standard input, and test the rules mounted there; the root of the container is read-only, so promtool
+  // keeps its temporary storage on the volume of Prometheus, and removes it at the end
   const tests = await readFile(new URL('monitoring/slos.test.yml', import.meta.url))
-  const run = spawnSync('kubectl', [...KUBECTL, 'exec', '-i', 'prometheus-0', '--', 'promtool', 'test', 'rules', '/dev/stdin'], { input: tests, encoding: 'utf8', timeout: 30_000 })
+  const run = spawnSync('kubectl', [...KUBECTL, 'exec', '-i', 'prometheus-0', '--', 'env', 'TMPDIR=/prometheus', 'promtool', 'test', 'rules', '/dev/stdin'],
+    { input: tests, encoding: 'utf8', timeout: 30_000 })
   assert.equal(run.status, 0, `${run.stdout}${run.stderr}${run.error ?? ''}`)
   let rules
   await eventually('every rule evaluated', async () => {
@@ -85,17 +87,22 @@ test('the rules of the SLOs pass their tests with the promtool of Prometheus, an
   }, WAIT).catch((error) => assert.fail(`${error.message}: ${JSON.stringify(rules.filter((rule) => rule.health !== 'ok'))}`))
 })
 
-test('Grafana has the dashboard of the SLOs with data in every query, the SLIs of the measures of the client, and the alerts evaluated', { timeout: 4 * WAIT }, async () => {
+test('Grafana shows a value in every panel of the dashboard of the SLOs, and an SLI for each SLO of the measures of the client', { timeout: 3 * WAIT }, async () => {
   const { dashboard } = await grafana('/api/dashboards/uid/gotion-slos')
-  const queries = dashboard.panels.flatMap((panel) => panel.targets.map((target) => ({ panel: panel.title, expr: target.expr })))
-  let empty
-  await eventually('a series for every query of the dashboard', async () => {
-    empty = []
-    for (const q of queries) if ((await query(q.expr)).length === 0) empty.push(q)
-    return empty.length === 0
-  }, WAIT).catch((error) => assert.fail(`${error.message}: ${JSON.stringify(empty)}`))
+  // A line of a panel may have no value yet, as the time of an ack in Editing before the first edit, but each panel must show one
+  let blank
+  await eventually('a value in every panel of the dashboard', async () => {
+    blank = []
+    for (const panel of dashboard.panels) {
+      const values = []
+      for (const target of panel.targets) values.push(...(await query(target.expr)).map((series) => series.value))
+      if (!values.some(Number.isFinite)) blank.push(panel.title)
+    }
+    return blank.length === 0
+  }, WAIT).catch((error) => assert.fail(`${error.message}: ${blank.join(', ')}`))
 
-  // The measures sent above make an SLI for each SLO of the client; QA-04 has one only after an instance of Editing went down and came back
+  // The measures sent above make an SLI for each SLO of the client; the one of the restarts of Editing has one only after an instance
+  // went down and came back
   const slos = (await query('slo:target')).map((series) => series.labels.slo).filter((slo) => !slo.startsWith('QA-04'))
   assert.equal(slos.length, 5, slos.join(', '))
   let missing
@@ -105,10 +112,20 @@ test('Grafana has the dashboard of the SLOs with data in every query, the SLIs o
     return missing.length === 0
   }, WAIT).catch((error) => assert.fail(`${error.message}: ${missing.join(', ')}`))
 
-  // Grafana evaluates each alert once a minute
+})
+
+test('both alerts of the SLOs fire for an SLO that spends its error budget too fast', { timeout: 5 * WAIT }, async () => {
+  // A hundred local renders of 1 s, against a target of 50 ms, spend the error budget of that SLO on this installation, on purpose: its
+  // SLI stays low for the 30 days Prometheus keeps, so run this test only on an installation for testing
+  const slo = 'QA-01 local render within 50 ms'
+  const browser = await user('monitoring')
+  const sent = await call(browser, 'POST', `/v1/pages/${randomUUID()}/measures`, { measures: Array.from({ length: 100 }, () => ({ measure: 'render', seconds: 1 })) })
+  assert.equal(sent.status, 204, sent.body)
+  // Prometheus pulls the measures and records their rates within 30 s, and Grafana evaluates each alert once a minute
   let rules
-  await eventually('both alerts of the SLOs evaluated with no error', async () => {
+  await eventually('both alerts firing for the local render', async () => {
     rules = (await grafana('/api/prometheus/grafana/api/v1/rules')).data.groups.flatMap((group) => group.rules)
-    return ['SLO fast burn', 'SLO slow burn'].every((name) => rules.some((rule) => rule.name === name && rule.health === 'ok' && !rule.lastEvaluation.startsWith('0001')))
-  }, 2 * WAIT).catch((error) => assert.fail(`${error.message}: ${JSON.stringify(rules?.map(({ name, health, lastError, lastEvaluation }) => ({ name, health, lastError, lastEvaluation })))}`))
+    return ['SLO fast burn', 'SLO slow burn'].every((name) => rules.some((rule) => rule.name === name && rule.health === 'ok' &&
+      rule.alerts?.some((alert) => alert.labels.slo === slo && /^Alerting/.test(alert.state))))
+  }, 4 * WAIT).catch((error) => assert.fail(`${error.message}: ${JSON.stringify(rules?.map(({ name, health, lastError, alerts }) => ({ name, health, lastError, alerts })))}`))
 })

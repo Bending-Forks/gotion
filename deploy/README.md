@@ -173,7 +173,7 @@ kubectl --context kind-gotion port-forward --namespace gotion service/grafana 30
 kubectl --context kind-gotion port-forward --namespace gotion prometheus-0 9090    # Prometheus, at http://localhost:9090
 ```
 
-The `install` job of the CI checks the stack after the smoke test: every target up, the four measures of the client (`editing_client_seconds`, sent through the HTTPS entry point as a browser sends them) in Prometheus, the data source of Grafana answering, the unit tests of the rules (`monitoring/slos.test.yml`, run by the `promtool` of the Prometheus pod), data in every query of the dashboard, an SLI for each SLO of the client and both alerts evaluated. On an installation, with the certificate saved above:
+The `install` job of the CI checks the stack after the smoke test: every target up, the four measures of the client (`editing_client_seconds`, sent through the HTTPS entry point as a browser sends them) in Prometheus, the data source of Grafana answering, the unit tests of the rules (`monitoring/slos.test.yml`, run by the `promtool` of the Prometheus pod), a value in every panel of the dashboard, an SLI for each SLO of the client, and both alerts firing for the SLO of the local render, which the test breaches on purpose with a hundred renders of 1 s. That SLO stays breached on the installation for the 30 days Prometheus keeps, so run the test only on an installation for testing. On an installation, with the certificate saved above:
 
 ```sh
 GOTION_URL=https://localhost NODE_EXTRA_CA_CERTS=gotion.crt KUBECTL_CONTEXT=kind-gotion node --test --test-force-exit deploy/kubernetes/monitoring.test.mjs
