@@ -1,5 +1,5 @@
-import { Form, Link, useActionData } from 'react-router'
-import { LogIn, UserPlus } from 'lucide-react'
+import { Form, Link, useActionData, useNavigation } from 'react-router'
+import { ArrowRight, Layers } from 'lucide-react'
 import type { Credentials } from '../api/types'
 
 // The email address and password a sign-in or a registration form sends (US-01)
@@ -11,21 +11,23 @@ export async function credentials(request: Request): Promise<Credentials> {
 // The form of Sign in, or of Sign up with signUp, with the problem its action returned
 export function CredentialsForm({ signUp = false }: { signUp?: boolean }) {
   const problem = useActionData<string>()
-  const Icon = signUp ? UserPlus : LogIn
+  const busy = useNavigation().state !== 'idle'
   return (
     <main className="auth">
-      <h1>{signUp ? 'Create your Gotion account' : 'Sign in to Gotion'}</h1>
+      <div className="wordmark">
+        <Layers aria-hidden size={24} /> Gotion
+      </div>
+      <h1>{signUp ? 'Create your account' : 'Welcome back'}</h1>
       <Form method="post">
         <label>
-          Email <input name="email" type="email" autoComplete="username" required />
+          Email <input name="email" type="email" placeholder="you@example.com" autoComplete="username" required />
         </label>
         <label>
-          Password{' '}
-          <input name="password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} required />
+          Password <input name="password" type="password" autoComplete={signUp ? 'new-password' : 'current-password'} required />
         </label>
         {problem && <p role="alert">{problem}</p>}
-        <button type="submit" className="primary">
-          <Icon aria-hidden size={16} /> {signUp ? 'Sign up' : 'Sign in'}
+        <button type="submit" className="primary" disabled={busy}>
+          {busy ? 'Opening…' : signUp ? 'Sign up' : 'Sign in'} <ArrowRight aria-hidden size={16} />
         </button>
       </Form>
       <p>

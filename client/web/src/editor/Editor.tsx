@@ -89,7 +89,7 @@ export function Editor({ editable, session, pageTree }: { editable: boolean; ses
     <div ref={frame} style={{ display: 'contents' }}>
       <SubPageOpens value={opens}>
         <SubPageTree value={pageTree}>
-          <BlockNoteView editor={editor} editable={editable} slashMenu={false} theme="light">
+          <BlockNoteView editor={editor} editable={editable} slashMenu={false}>
             <SuggestionMenuController triggerCharacter="/" getItems={async (query) => filterSuggestionItems(slashMenuItems(editor), query)} />
           </BlockNoteView>
         </SubPageTree>

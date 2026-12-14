@@ -76,7 +76,7 @@ export function Settings() {
       </section>
 
       <section>
-        <h2>Members</h2>
+        <h2>Members <span className="muted">{members.length}</span></h2>
         <ul className="rows">
           {members.map((m) => (
             <li key={m.userId}>
@@ -94,7 +94,7 @@ export function Settings() {
                   </Form>
                   <Form method="post" onSubmit={confirming('Remove this member from the workspace?')}>
                     <input type="hidden" name="memberId" value={m.userId} />
-                    <button type="submit" name="intent" value="remove">
+                    <button type="submit" name="intent" value="remove" className="remove-member">
                       Remove
                     </button>
                   </Form>
@@ -122,7 +122,7 @@ export function Settings() {
                 <option key={r}>{r}</option>
               ))}
             </select>
-            <button type="submit" name="intent" value="invite">
+            <button type="submit" name="intent" value="invite" className="primary">
               <UserPlus aria-hidden size={16} /> Invite
             </button>
           </Form>
@@ -142,7 +142,8 @@ export function Settings() {
 
       {admin && (
         <section>
-          <h2>Danger zone</h2>
+          <h2>Delete workspace</h2>
+          <p className="muted">Deleting this workspace permanently removes its pages and discussions.</p>
           <Form method="post" onSubmit={confirming(`Delete ${current.name} with all its pages and discussions?`)}>
             <button type="submit" name="intent" value="delete" className="danger">
               <Trash aria-hidden size={16} /> Delete workspace

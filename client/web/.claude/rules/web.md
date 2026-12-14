@@ -12,13 +12,13 @@
 
 ## State
 
-- Sign-in and registration, the Workspace directory, with the creation of a workspace, and the workspace with its sidebar, pages, settings and members.
+- Sign-in and registration, the Workspace directory, with the creation of a workspace, and the workspace with its sidebar, settings and members. The interface and editor follow the system colour scheme.
 
 - The page tree (`src/pageTree.ts`): the layout of the workspace (`src/routes/Workspace.tsx`) reads it at every page the user opens, and again every second while it has no root page, draws the sidebar from it, gives the pages the id of the root page and the tree itself, and leaves the workspace when the tree answers 404 or the sign-in expired. The page view (`src/routes/Page.tsx`) reads its title, icon and cover from the tree and saves changes through Set title, icon, cover, which updates the local copy once Editing answers and drops reads started before that answer; each page block (`src/editor/PageBlock.tsx`) shows the title, icon and cover of its sub-page from the tree, or Untitled when the tree does not hold it.
 
-- Missing: the threads of a page: the client does not call the client API of Discussion yet, so the comments show empty.
+- The comments panel (`src/components/Discussion.tsx`, `Comments.tsx`) reads page and block threads while open, posts comments and replies with mentions, and resolves threads.
 
-- Missing: the inbox: the client does not load the notifications yet.
+- The inbox (`src/components/Inbox.tsx`) loads notifications, opens mentions with comments visible and marks notifications read. The inbox, workspace switcher and empty directory load pending invitations from the directory and let the invitee accept or decline.
 
 - The adapter (`src/editor/adapter.ts`) turns the changes of the editor into operations applied first to the replica of the page, applies the remote operations to the replica and then to the editor, outside the undo history and with the cursor anchored to the characters of the CRDT, takes back the operations Editing refuses, and carries the styles both ways. Delete at the end of a block joins the block after it, the first one nested in it included, also into an empty block, except that BlockNote removes an empty block before a sibling of the same type; Delete does nothing next to a code block or a page block. A paste of several blocks divides the block where the selection ended, a long paste goes in several insertions and deletions that each fit in a Submit edit, and the remote operations wait while an input method composes, checked every 50 ms in `track`, and tell the session when they show or fail to apply.
 

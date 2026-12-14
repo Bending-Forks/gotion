@@ -1,18 +1,22 @@
 :root {
-  --text: #37352f;
-  --muted: rgba(55, 53, 47, 0.65);
-  --faint: rgba(55, 53, 47, 0.45);
-  --line: rgba(55, 53, 47, 0.09);
-  --hover: rgba(55, 53, 47, 0.06);
-  --sidebar: #f7f7f5;
-  --accent: #2383e2;
-  --danger: #eb5757;
-  --shadow: rgba(15, 15, 15, 0.05) 0 0 0 1px, rgba(15, 15, 15, 0.1) 0 3px 6px, rgba(15, 15, 15, 0.2) 0 9px 24px;
+  color-scheme: light dark;
+  --paper: light-dark(#fff, #191919);
+  --text: light-dark(#252522, #eeeeec);
+  --muted: light-dark(#63635f, #b5b5af);
+  --faint: light-dark(#706f6a, #a4a49f);
+  --line: light-dark(#eaeae7, #353535);
+  --edge: light-dark(#d9d9d5, #494949);
+  --hover: light-dark(#1818100d, #ffffff10);
+  --sidebar: light-dark(#f8f8f7, #202020);
+  --accent: light-dark(#176dc4, #83bcff);
+  --tint: light-dark(#e9f3ff, #213b54);
+  --danger: light-dark(#b63730, #ff938e);
+  --shadow: 0 4px 12px #0001, 0 12px 36px #0002;
   font-family: ui-sans-serif, system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.5;
   color: var(--text);
-  background: #fff;
+  background: var(--paper);
 }
 
 body {
@@ -41,30 +45,50 @@ select,
 textarea {
   border: 1px solid var(--line);
   border-radius: 6px;
-  padding: 4px 8px;
-  background: rgba(242, 241, 238, 0.6);
+  min-width: 0;
+  padding: 6px 10px;
+  border-color: var(--edge);
+  background: var(--paper);
 }
 
 button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
-  border: 0;
+  padding: 6px 10px;
+  border: 1px solid transparent;
   border-radius: 6px;
   background: none;
   cursor: pointer;
 }
 
-button:hover,
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button:where(:hover:not(:disabled)),
 button[aria-pressed='true'] {
   background: var(--hover);
 }
 
 button.primary {
-  background: var(--accent);
+  background: #176dc4;
   color: #fff;
   justify-content: center;
+}
+
+button.primary:hover:enabled {
+  background: #125da9;
 }
 
 button.danger {
@@ -95,6 +119,20 @@ button.danger {
   gap: 8px;
 }
 
+/* A borderless button that starts a line keeps its text in line with the content above it */
+.thread > button,
+.settings button[value='leave'],
+.inbox li .actions > button:first-child:not(.primary) {
+  justify-self: start;
+  margin-inline-start: -11px;
+}
+
+/* An empty list or row of actions takes no room in a grid */
+.inbox ul:empty,
+.actions:empty {
+  display: none;
+}
+
 /* A closed popover stays hidden whatever display its class gives it */
 [popover]:not(:popover-open) {
   display: none;
@@ -103,18 +141,50 @@ button.danger {
 /* A dropdown opened by its button: next to it where the browser can anchor it, centred otherwise */
 [popover].menu {
   position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-block, flip-inline;
   margin: 4px 0;
-  padding: 6px;
+  box-sizing: border-box;
+  max-height: 65dvh;
+  background: var(--paper);
+  color: var(--text);
+  padding: 8px;
   border: 0;
   border-radius: 8px;
   box-shadow: var(--shadow);
   min-width: 240px;
-  max-width: 320px;
+  max-width: min(340px, 94vw);
 }
 
-.menu ul {
+#workspaces form {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+.menu > .inbox {
+  padding: 0 0 8px;
+}
+
+.menu > .inbox:last-child {
+  padding-bottom: 0;
+}
+
+.menu > * + .inbox {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+/* In a menu, the titles of the inbox line up with the text of the links */
+.menu > .inbox > :is(h2, p) {
+  padding: 6px 8px 0;
+}
+
+.inline-form input {
+  flex: 1 1 140px;
+}
+
+.menu > ul {
   list-style: none;
-  margin: 0 0 6px;
+  margin: 0 0 8px;
   padding: 0;
 }
 
@@ -122,7 +192,7 @@ button.danger {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 6px 8px;
   border-radius: 6px;
   text-decoration: none;
 }
@@ -134,33 +204,101 @@ button.danger {
 /* Sign in and Register, and the empty Workspace directory */
 .auth,
 .directory {
-  max-width: 340px;
-  margin: 15vh auto 0;
+  max-width: 352px;
+  margin: clamp(48px, 18dvh, 180px) auto 0;
   padding: 0 16px;
   display: grid;
   gap: 16px;
 }
 
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+}
+
+.wordmark svg {
+  padding: 5px;
+  border-radius: 9px;
+  background: var(--text);
+  color: var(--paper);
+}
+
+.auth h1 {
+  font-size: 32px;
+  margin: 16px 0 8px;
+}
+
 .auth form {
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
 
 .auth label {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-weight: 500;
+  font-size: 13px;
+}
+
+.auth h1,
+.directory h1 {
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.auth input,
+.auth button {
+  padding: 10px 12px;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.auth button.primary {
+  margin-top: 8px;
+  font-weight: 600;
+  gap: 10px;
+  background: var(--text);
+  color: var(--paper);
+}
+
+.auth button.primary:hover:enabled {
+  background: var(--muted);
+}
+
+.auth > p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.auth a {
+  color: var(--accent);
 }
 
 .directory {
   max-width: 480px;
 }
 
+.directory > p,
+.settings p {
+  margin: 0;
+}
+
+.directory .inbox {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding: 24px 0 0;
+}
+
 /* The workspace: the sidebar, then the open page or the settings */
 .workspace {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: clamp(228px, 19vw, 272px) minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -172,11 +310,21 @@ button.danger {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 8px;
+  gap: 2px;
+  padding: 12px 8px;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
   color: var(--muted);
+}
+
+.sidebar > p {
+  margin: 4px 8px;
+  font-size: 13px;
+}
+
+.sidebar svg {
+  flex-shrink: 0;
+  stroke-width: 1.8;
 }
 
 .sidebar > button,
@@ -185,7 +333,9 @@ button.danger {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  font-weight: 500;
   border-radius: 6px;
   text-decoration: none;
   text-align: left;
@@ -198,24 +348,29 @@ button.danger {
   color: var(--text);
 }
 
+.sidebar > .nav-toggle {
+  display: none;
+}
+
 .sidebar .switcher {
   color: var(--text);
   font-weight: 600;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .workspace-mark {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  background: var(--hover);
-  font-size: 12px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: light-dark(#dce6fa, #324466);
+  color: light-dark(#345393, #cddfff);
+  font-size: 14px;
 }
 
 .sidebar > h2 {
-  margin: 16px 8px 4px;
+  margin: 24px 8px 4px;
   font-size: 12px;
   font-weight: 500;
 }
@@ -227,12 +382,36 @@ button.danger {
 }
 
 .page-tree .page-tree {
-  padding-left: 12px;
+  padding-left: 16px;
 }
 
 .page-tree summary {
   display: flex;
   align-items: center;
+}
+
+.page-tree summary::before {
+  content: '';
+  cursor: pointer;
+  margin: 0 6px;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.page-tree details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.page-tree a {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.page-tree svg {
+  flex-shrink: 0;
 }
 
 .page-tree summary > a {
@@ -258,9 +437,9 @@ button.danger {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 12px;
-  background: #fff;
+  min-height: 52px;
+  padding: 0 16px;
+  background: var(--paper);
 }
 
 .breadcrumb {
@@ -272,13 +451,52 @@ button.danger {
   white-space: nowrap;
 }
 
+.breadcrumb a {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.breadcrumb a:hover {
+  text-decoration: underline;
+}
+
+.breadcrumb svg {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.topbar button[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--tint);
+}
+
+.page-notice {
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--sidebar);
+  text-align: center;
+  font-size: 13px;
+}
+
+.page-notice svg {
+  vertical-align: middle;
+  margin-right: 8px;
+}
+
 .collaborators {
+  max-width: 30%;
+  overflow-x: auto;
   display: flex;
+  gap: 4px;
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
+.sr-only,
 .collaborators .user-name {
   position: absolute;
   clip-path: inset(50%);
@@ -297,23 +515,34 @@ button.danger {
 /* The title lines up with the text of the blocks, which BlockNote indents to leave room for its side menu */
 .page-title {
   box-sizing: border-box;
-  max-width: 708px;
+  max-width: 816px;
   margin: 0 auto;
-  padding: 72px 54px 8px;
+  padding: clamp(48px, 10vh, 96px) 54px 16px;
 }
 
 .page-header:has(.cover) .page-title {
-  padding-top: 24px;
+  padding-top: 32px;
 }
 
 .page-title > .page-icon {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 16px;
+  stroke-width: 1.5;
+  color: var(--accent);
+}
+
+.page-header:has(.cover) .page-title > .page-icon {
+  position: relative;
+  margin-top: -58px;
+  background: var(--paper);
+  border-radius: 16px;
+  padding: 8px;
 }
 
 .page-controls {
   display: flex;
   gap: 4px;
+  margin: 0 -10px 8px;
   color: var(--faint);
   opacity: 0;
   transition: opacity 0.1s;
@@ -336,6 +565,7 @@ button.danger {
   padding: 0;
   border: 0;
   background: none;
+  letter-spacing: -0.03em;
   font-size: 40px;
   font-weight: 700;
   line-height: 1.2;
@@ -343,11 +573,17 @@ button.danger {
 }
 
 .title::placeholder {
-  color: rgba(55, 53, 47, 0.2);
+  color: light-dark(#a1a19b, #848480);
+}
+
+.page .bn-container .bn-editor {
+  color: var(--text);
+  background: var(--paper);
+  font-family: inherit;
 }
 
 .page .bn-container {
-  max-width: 708px;
+  max-width: 816px;
   margin: 0 auto;
 }
 
@@ -360,7 +596,6 @@ button.danger {
 }
 
 .page-block-cover {
-  display: block;
   width: 240px;
   height: 80px;
   border-radius: 6px;
@@ -389,7 +624,8 @@ button.danger {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #e3e2e0;
+  background: var(--tint);
+  color: var(--accent);
   font-size: 11px;
   font-weight: 600;
 }
@@ -400,14 +636,51 @@ button.danger {
   top: 0;
   align-self: flex-start;
   box-sizing: border-box;
-  width: 320px;
-  height: 100vh;
+  width: clamp(312px, 25vw, 384px);
+  height: 100dvh;
+  background: var(--paper);
   overflow-y: auto;
-  padding: 12px 16px;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 16px 32px;
   border-left: 1px solid var(--line);
   display: grid;
   align-content: start;
-  gap: 12px;
+  gap: 16px;
+}
+
+.comments header {
+  position: sticky;
+  top: 0;
+  align-items: center;
+  background: var(--paper);
+  min-height: 52px;
+  border-bottom: 1px solid var(--line);
+}
+
+.empty-comments {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 13px;
+}
+
+.comment .user {
+  font-weight: 600;
+}
+
+.comment {
+  display: grid;
+  gap: 2px;
+}
+
+.comment p {
+  white-space: pre-wrap;
+  padding-left: 28px;
+}
+
+.thread > button {
+  justify-self: start;
+  color: var(--muted);
 }
 
 .comments h2,
@@ -419,7 +692,7 @@ button.danger {
 .thread {
   display: grid;
   gap: 8px;
-  padding-bottom: 12px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
 
@@ -434,15 +707,51 @@ button.danger {
 
 .composer {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+}
+
+.composer:focus-within {
+  border-color: var(--accent);
+}
+
+.composer textarea,
+.composer select {
+  min-width: 0;
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  resize: vertical;
+}
+
+.composer select {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.composer textarea:focus-visible {
+  outline: none;
+}
+
+.composer button {
+  align-self: center;
+  margin-left: auto;
+  padding: 5px;
+  border-radius: 50%;
 }
 
 .inbox {
   display: grid;
+  padding: 8px;
   gap: 8px;
 }
 
 .inbox ul {
+  display: grid;
+  gap: 4px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -450,9 +759,24 @@ button.danger {
 
 .inbox li {
   display: grid;
-  gap: 4px;
-  padding: 8px;
-  border-radius: 6px;
+  gap: 6px;
+  padding: 10px 8px;
+  border-radius: 8px;
+}
+
+/* A notification lines its text up with the name of its sender, after the avatar */
+.inbox li > .user ~ * {
+  padding-left: 28px;
+}
+
+.invitations li {
+  gap: 12px;
+  background: var(--sidebar);
+}
+
+.invitations .actions {
+  min-width: 0;
+  align-items: center;
 }
 
 .inbox li.unread {
@@ -465,28 +789,51 @@ button.danger {
 
 .actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
 }
 
 /* The settings and members of a workspace */
 .settings {
   box-sizing: border-box;
   width: 100%;
-  max-width: 708px;
+  max-width: 816px;
   margin: 0 auto;
-  padding: 48px 24px;
+  padding: 64px clamp(20px, 4vw, 54px) 96px;
   display: grid;
   align-content: start;
-  gap: 32px;
+  gap: 40px;
+}
+
+.settings h1 {
+  letter-spacing: -0.035em;
+  font-size: 32px;
+  line-height: 1.2;
+}
+
+.settings button[value='rename'] {
+  border: 1px solid var(--edge);
+}
+
+.settings h2 span {
+  font-size: 13px;
+  margin-left: 8px;
+}
+
+.settings .remove-member {
+  color: var(--muted);
+}
+
+.settings .remove-member:hover {
+  color: var(--danger);
 }
 
 .settings section {
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
 
 .settings h2 {
-  padding-bottom: 6px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--line);
   font-size: 16px;
   font-weight: 600;
@@ -502,17 +849,41 @@ button.danger {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 6px 0;
+  padding: 12px 0;
+}
+
+.rows li + li {
+  border-top: 1px solid var(--line);
 }
 
 .rows li > .user {
   flex: 1;
 }
 
-/* On a phone the sidebar goes above the page, and the comments below it */
+.rows li > form:last-child .remove-member {
+  margin-inline-end: -11px;
+}
+
+@media (hover: none) {
+  .page-controls {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 1000px) {
+  .comments {
+    position: fixed;
+    inset: 0 0 0 auto;
+    z-index: 5;
+    width: min(360px, 100vw);
+    box-shadow: var(--shadow);
+  }
+}
+
 @media (max-width: 720px) {
   .workspace {
-    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
@@ -520,25 +891,80 @@ button.danger {
     height: auto;
     border-right: 0;
     border-bottom: 1px solid var(--line);
+    max-height: 50dvh;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .page-view {
-    flex-direction: column;
+  .sidebar > .nav-toggle {
+    display: flex;
   }
 
-  .comments {
-    position: static;
-    width: auto;
-    height: auto;
-    border-left: 0;
-    border-top: 1px solid var(--line);
+  .sidebar > .switcher {
+    margin: 0;
+  }
+
+  .sidebar > :not(.switcher, .nav-toggle) {
+    grid-column: 1 / -1;
+  }
+
+  .sidebar:has(.nav-toggle[aria-expanded='false']) > :not(.nav-toggle, .switcher, [popover]) {
+    display: none;
+  }
+
+  .rows li,
+  .page-controls,
+  .topbar {
+    flex-wrap: wrap;
+  }
+
+  .topbar {
+    padding: 0 12px;
+    min-height: 44px;
+  }
+
+  .settings {
+    padding-top: 32px;
+    gap: 32px;
+  }
+
+  .rows li {
+    gap: 6px;
+  }
+
+  .sidebar > button,
+  .sidebar > a,
+  .page-tree a {
+    min-height: 40px;
+    box-sizing: border-box;
+  }
+
+  .auth input {
+    font-size: 16px;
   }
 
   .page-title {
-    padding-top: 32px;
+    padding: 32px 24px 12px;
+  }
+
+  .page .bn-container .bn-editor {
+    padding-inline: 24px;
   }
 
   .title {
     font-size: 32px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .comments {
+    animation: reveal-comments 160ms ease-out;
+  }
+
+  @keyframes reveal-comments {
+    from {
+      opacity: 0;
+      transform: translateX(10px);
+    }
   }
 }
