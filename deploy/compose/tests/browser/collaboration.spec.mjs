@@ -1,4 +1,4 @@
-import { collaborators, concurrently, converge, cursor, editor, expect, measures, name, pair, same, test, texts, types, write } from './clients.mjs'
+import { acknowledged, collaborators, concurrently, converge, cursor, editor, expect, measures, name, pair, same, test, texts, types, write } from './clients.mjs'
 
 const divide = (client, text, offset) => async () => {
   await cursor(client, text, offset)
@@ -16,14 +16,6 @@ const append = (client, text, typed) => async () => {
 test('collaborators see each other, merge their edits and send the measures of the browser', async ({ open }) => {
   const before = await measures()
   const [a, b] = await pair(open)
-  // The clients send their measures every 10 s, and when they leave the page
-  const sent = {}
-  for (const { context } of [a, b]) {
-    await context.route('**/v1/pages/*/measures', (route) => {
-      for (const { measure } of route.request().postDataJSON().measures) sent[measure] = (sent[measure] ?? 0) + 1
-      return route.continue()
-    })
-  }
   await expect(collaborators(a.page)).toContainText(name(b.who))
   await expect(collaborators(b.page)).toContainText(name(a.who))
 
@@ -43,12 +35,14 @@ test('collaborators see each other, merge their edits and send the measures of t
 
   await b.page.getByRole('link', { name: 'Settings and members' }).click()
   await expect(collaborators(a.page)).not.toContainText(name(b.who))
-  // Each measure the clients sent, and none other, is in the histograms of Editing, since no other test runs meanwhile
+  // The clients send their measures every 10 s, and when they leave the page; each one they sent, and none other, is in
+  // the histograms of Editing, since no other test runs meanwhile
   const kinds = ['render', 'ack', 'remoteRender', 'interactive']
-  await expect.poll(() => kinds.filter((kind) => sent[kind] > 0)).toEqual(kinds)
+  for (const client of [a, b]) await expect.poll(() => kinds.filter((kind) => client.measured.includes(kind))).toEqual(kinds)
   const missing = async () => {
     const after = await measures()
-    return Object.fromEntries(kinds.map((kind) => [kind, sent[kind] - ((after[kind] ?? 0) - (before[kind] ?? 0))]))
+    const sent = (kind) => [a, b].flatMap(({ measured }) => measured).filter((measure) => measure === kind).length
+    return Object.fromEntries(kinds.map((kind) => [kind, sent(kind) - ((after[kind] ?? 0) - (before[kind] ?? 0))]))
   }
   await expect.poll(missing).toEqual(Object.fromEntries(kinds.map((kind) => [kind, 0])))
 })
@@ -68,6 +62,9 @@ test('concurrent changes to the same blocks keep the same effect for both collab
       await a.page.keyboard.press('Backspace')
       await cursor(a, 'six')
       await a.page.keyboard.press('Control+Shift+ArrowUp')
+      // Until the edits of Bob come, Alice sees only hers
+      await expect.poll(() => texts(a.page)).toEqual(['two', 'threefour', 'six', 'five'])
+      expect(await types(a.page)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph'])
     },
     async () => {
       await cursor(b, 'one')
@@ -78,6 +75,8 @@ test('concurrent changes to the same blocks keep the same effect for both collab
       await b.page.keyboard.press('Control+Alt+2')
       await cursor(b, 'six')
       for (let i = 0; i < 5; i++) await b.page.keyboard.press('Control+Shift+ArrowUp')
+      await expect.poll(() => texts(b.page)).toEqual(['six', 'one!', 'two', 'three', 'four', 'five'])
+      expect(await types(b.page)).toEqual(['paragraph', 'paragraph', 'bulletListItem', 'paragraph', 'heading', 'paragraph'])
     },
   )
   // The edit of a deleted block is lost, one of the two types and one of the two moves win, and the type of a joined block changes nothing
@@ -85,6 +84,7 @@ test('concurrent changes to the same blocks keep the same effect for both collab
     ['two', 'threefour', 'six', 'five'],
     ['six', 'two', 'threefour', 'five'],
   ]).toContainEqual(await same([a, b], texts))
+  for (const client of [a, b]) await acknowledged(client)
   const kinds = await same([a, b], types)
   expect(['heading', 'bulletListItem']).toContain(kinds[(await texts(a.page)).indexOf('two')])
   expect(kinds[(await texts(a.page)).indexOf('threefour')]).toBe('paragraph')

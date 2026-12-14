@@ -31,10 +31,13 @@ export async function workspace(owner, members = []) {
   return { workspaceId, root, path: `/workspaces/${workspaceId}/pages/${root}` }
 }
 
-/** Alice, the Admin of a new workspace, and Bob, with `role` in it, each with its root page open through `open`: their clients. */
+/** Alice, an Editor of a new workspace, and Bob, with `role` in it, each with its root page open through `open`: their clients. */
 export async function pair(open, role = 'Editor') {
-  const [alice, bob] = [await user('alice'), await user('bob')]
-  const { path } = await workspace(alice, [[bob, role]])
+  const [admin, alice, bob] = [await user('admin'), await user('alice'), await user('bob')]
+  const { path } = await workspace(admin, [
+    [alice, 'Editor'],
+    [bob, role],
+  ])
   return [await open(alice, path), await open(bob, path, { editable: role !== 'Viewer' })]
 }
 
@@ -44,11 +47,17 @@ const SESSION = /\/v1\/pages\/[^/]+\/session$/
  * Signs `who` in, in a new context of `browser`, opens `path` and waits for the editor of the page. Its link to Editing
  * can be held (`hold`, then `release`: what Editing sends waits, so the edits made meanwhile are concurrent with those
  * of the others), lose what the client sends (`drop`, until `restore`) and be cut (`cut`, then `restore`: the
- * connection closes as a network failure would, and every new one fails until it is restored).
+ * connection closes as a network failure would, and every new one fails until it is restored). The client keeps the
+ * messages that reached Editing (`sent`) and the page (`received`), and the kind of each measure it sent (`measured`).
  */
 export async function open(browser, who, path, { editable = true } = {}) {
   const context = await browser.newContext({ baseURL: URL })
   const link = { held: false, dropped: false, cut: false, waiting: [], sockets: [] }
+  const [sent, received, measured] = [[], [], []]
+  const deliver = (ws, message) => {
+    received.push(JSON.parse(message))
+    ws.send(message)
+  }
   // Closing either side closes the other, since no handler of the close is set
   await context.routeWebSocket(SESSION, (ws) => {
     if (link.cut) {
@@ -56,8 +65,17 @@ export async function open(browser, who, path, { editable = true } = {}) {
     }
     const server = ws.connectToServer()
     link.sockets.push({ ws, server })
-    ws.onMessage((message) => link.dropped || server.send(message))
-    server.onMessage((message) => (link.held ? link.waiting.push([ws, message]) : ws.send(message)))
+    ws.onMessage((message) => {
+      if (!link.dropped) {
+        sent.push(JSON.parse(message))
+        server.send(message)
+      }
+    })
+    server.onMessage((message) => (link.held ? link.waiting.push([ws, message]) : deliver(ws, message)))
+  })
+  await context.route('**/v1/pages/*/measures', (route) => {
+    for (const { measure } of route.request().postDataJSON().measures) measured.push(measure)
+    return route.continue()
   })
   const page = await context.newPage()
   await page.goto('/sign-in')
@@ -71,10 +89,13 @@ export async function open(browser, who, path, { editable = true } = {}) {
     who,
     page,
     context,
+    sent,
+    received,
+    measured,
     hold: () => (link.held = true),
     release: () => {
       link.held = false
-      for (const [ws, message] of link.waiting.splice(0)) ws.send(message)
+      for (const [ws, message] of link.waiting.splice(0)) deliver(ws, message)
     },
     drop: () => (link.dropped = true),
     cut: () => {
@@ -117,10 +138,32 @@ export const texts = (page) =>
 /** The type of each block of the page, in the same order. */
 export const types = (page) => editor(page).evaluate((root) => [...root.querySelectorAll('.bn-block-content')].map((block) => block.dataset.contentType))
 
-/** Waits until every client shows the blocks with `expected` texts. */
+/** Waits until every client shows the blocks with `expected` texts and Editing has acknowledged all it sent. */
 export async function converge(clients, expected) {
   for (const { page } of clients) await expect.poll(() => texts(page)).toEqual(expected)
+  for (const client of clients) await acknowledged(client)
 }
+
+const key = ({ replica, counter }) => `${replica}:${counter}`
+
+/** Waits until Editing has acknowledged each operation the client sent, or relayed it back after a rejoin, and checks that it refused none. */
+export async function acknowledged({ sent, received }) {
+  const unacknowledged = () => {
+    const acknowledged = new Set(received.flatMap((message) => (message.type === 'ack' ? [key(message.id)] : message.type === 'relayed' ? [key(message.operation.id)] : [])))
+    return sent.filter(({ type, operation }) => type === 'submitEdit' && !acknowledged.has(key(operation.id))).map(({ operation }) => key(operation.id))
+  }
+  await expect.poll(unacknowledged).toEqual([])
+  expect(received.filter(({ type }) => type === 'refused')).toEqual([])
+}
+
+/** The operations of the others that Editing relayed to the client. */
+export const relayed = ({ sent, received }) => {
+  const own = new Set(sent.flatMap(({ type, operation }) => (type === 'submitEdit' ? [key(operation.id)] : [])))
+  return received.filter(({ type, operation }) => type === 'relayed' && !own.has(key(operation.id)))
+}
+
+/** The operations the client submitted. */
+export const submitted = ({ sent }) => sent.filter(({ type }) => type === 'submitEdit')
 
 /** Waits until every client shows the same `read` of its page, such as its `texts` or its `types`, and returns it. */
 export async function same(clients, read) {

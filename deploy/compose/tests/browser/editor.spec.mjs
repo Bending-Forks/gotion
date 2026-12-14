@@ -1,4 +1,4 @@
-import { concurrently, converge, cursor, editor, expect, pair, test, texts, user, workspace, write } from './clients.mjs'
+import { concurrently, converge, cursor, editor, expect, pair, relayed, submitted, test, texts, user, workspace, write } from './clients.mjs'
 
 /** Two Editors of a new workspace, with its root page open, which holds `lines`: their clients. */
 async function editors(open, lines) {
@@ -78,10 +78,12 @@ test('a composition goes on while remote edits come into its block, which show o
   await ime.send('Input.imeSetComposition', { text: 'ka', selectionStart: 2, selectionEnd: 2 })
   await converge([a, b], ['Hello worldka'])
 
+  const [seen, typed] = [relayed(a).length, submitted(b).length]
   await cursor(b, 'Hello worldka', 0)
   await b.page.keyboard.type('Oh ')
   await converge([b], ['Oh Hello worldka'])
-  // The edits of Bob reach Alice in a few milliseconds, and wait there
+  // The edits of Bob reach the page of Alice, and wait there while the composition goes on
+  await expect.poll(() => relayed(a).length - seen).toBe(submitted(b).length - typed)
   await a.page.waitForTimeout(500)
   expect(await texts(a.page)).toEqual(['Hello worldka'])
   await ime.send('Input.imeSetComposition', { text: 'かn', selectionStart: 2, selectionEnd: 2 })
@@ -95,12 +97,19 @@ test('a sub-page opens from its page block and from the sidebar', async ({ open 
   const alice = await user('alice')
   const { workspaceId } = await workspace(alice)
   const a = await open(alice, `/workspaces/${workspaceId}`)
+  const root = a.page.url()
   await editor(a.page).locator('.bn-inline-content').first().click()
+  a.hold()
   await a.page.keyboard.type('/Page')
   await a.page.getByRole('option', { name: /^Page/ }).click()
   const block = editor(a.page).locator('a.page-block')
+  // The page block opens nothing before Editing has acknowledged it
+  await expect.poll(() => submitted(a).length).toBeGreaterThan(0)
+  await block.click()
+  await a.page.waitForTimeout(500)
+  await expect(a.page).toHaveURL(root)
+  a.release()
   const subPage = new RegExp(`/workspaces/${workspaceId}/pages/[0-9a-f-]{36}$`)
-  // The page block opens its sub-page once Editing has acknowledged it, and does nothing before
   await expect(async () => {
     await block.click()
     await expect(a.page).toHaveURL(subPage, { timeout: 1_000 })
