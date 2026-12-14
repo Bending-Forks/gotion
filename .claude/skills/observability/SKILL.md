@@ -33,6 +33,6 @@ The design is in *Observability* (`docs/_includes/patterns.md`): which checks ea
 1. Start from the scenario and the user journey it protects.
 2. The SLI is the metric that tracks what the user experiences: a percentile of a latency, the share of successful requests.
 3. The SLO is the target and its window, taken from the response measure of the scenario.
-4. The dashboard and an alert on the error budget go into Grafana (*Monitoring* in `docs/implementation.md`).
+4. The dashboard and an alert on the error budget go into Grafana (*Monitoring* in `docs/implementation.md`). On Kubernetes an SLO is three recording rules in `deploy/kubernetes/monitoring/slos.yml`, labelled with its `slo`: the rate of its valid events, the rate of its bad ones and its target. The table of the dashboard and the burn-rate alerts read every SLO from them, so they need no change. A latency target must be a bound of the buckets of its histogram, written as Prometheus writes it (`1.0`, not `1`).
 
 A scenario whose target is 100 % is an invariant, checked by a test and not by an SLO (`test-strategy` skill).
