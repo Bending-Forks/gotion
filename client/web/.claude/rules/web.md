@@ -26,4 +26,6 @@
 
 - The session times `render` and `ack` from the `beforeinput` of a typed character that the editor stamps (`timedInput` of `src/editor/Editor.tsx`), `remoteRender`, and `interactive` from the start of the navigation that `src/main.tsx` stamps, and the page sends them to Editing in batches with `MeasureSender` (`src/measures.ts`).
 
+- Under `npm run dev` with a `VITE_SENTRY_DSN`, `src/main.tsx` starts `@sentry/react` before the router, without the breadcrumbs of the console; a build drops it. `src/routes/RouteError.tsx` passes to `reportError` what a loader or an action threw, except a refusal of the gateway (a status below 500), so that the SDK sees it.
+
 - The image, `Dockerfile` in this folder, serves the build with nginx.

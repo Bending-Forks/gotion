@@ -10,6 +10,17 @@ import { Settings, manage, settings } from './routes/Settings'
 import { RouteError } from './routes/RouteError'
 import { navigations } from './measures'
 
+// Only `npm run dev` with a VITE_SENTRY_DSN reports errors to Sentry: a build drops this branch, and the SDK with it. The
+// SDK starts before the router, whose first loader can already fail. The breadcrumbs leave the console out, where a page
+// could have written its content
+if (import.meta.env.DEV && import.meta.env.VITE_SENTRY_DSN) {
+  const Sentry = await import('@sentry/react')
+  Sentry.init({
+    dsn: import.meta.env.VITE_SENTRY_DSN,
+    integrations: (defaults) => defaults.filter((integration) => integration.name !== 'Console'),
+  })
+}
+
 // The page carries the editor, the bulk of the bundle, so it loads only when a page opens
 const page = { lazy: async () => ({ Component: (await import('./routes/Page')).Page }) }
 
