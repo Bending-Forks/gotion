@@ -9,8 +9,9 @@ import { outline, PageTree } from '../pageTree'
 export async function workspace({ params }: { params: Params }) {
   await call('POST', `/v1/workspaces/${params.workspaceId}/open`)
   const { workspaces } = await call<Directory>('GET', '/v1/directory')
-  // Open succeeded, so the user is a member and the directory lists the workspace
-  return { workspaces, current: workspaces.find((w) => w.workspaceId === params.workspaceId)! }
+  const current = workspaces.find((w) => w.workspaceId === params.workspaceId)
+  if (!current) throw new Error('This workspace is no longer available.')
+  return { workspaces, current }
 }
 
 // The workspace open in the layout, with the role of the user in it, for the routes inside

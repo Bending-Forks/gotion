@@ -1,8 +1,9 @@
-import { Link, NavLink } from 'react-router'
-import { Check, ChevronsUpDown, Inbox as InboxIcon, Settings } from 'lucide-react'
+import { useState } from 'react'
+import { Link, NavLink, useLocation } from 'react-router'
+import { Check, ChevronsUpDown, Inbox as InboxIcon, Menu, Settings } from 'lucide-react'
 import type { DirectoryEntry } from '../api/types'
 import { CreateWorkspace } from '../routes/Directory'
-import { Inbox } from './Inbox'
+import { Invitations, Notifications } from './Inbox'
 import type { PageNode } from '../pageTree'
 import { PageIcon } from './PageIcon'
 
@@ -11,8 +12,21 @@ type Props = { workspaces: DirectoryEntry[]; current: DirectoryEntry; root: Page
 
 // The workspace switcher (US-02), the inbox (US-10), the settings and members (US-03) and the page tree (US-04)
 export function Sidebar({ workspaces, current, root }: Props) {
+  const [expanded, setExpanded] = useState<string>()
+  const [switching, setSwitching] = useState(false)
+  const [inbox, setInbox] = useState(false)
+  const { key } = useLocation()
   return (
     <nav className="sidebar" aria-label="Workspace">
+      <button
+        type="button"
+        className="nav-toggle"
+        aria-label="Workspace navigation"
+        aria-expanded={expanded === key}
+        onClick={() => setExpanded(expanded === key ? undefined : key)}
+      >
+        <Menu size={18} />
+      </button>
       <button type="button" className="switcher" popoverTarget="workspaces">
         <span className="workspace-mark" aria-hidden>
           {current.name[0]?.toUpperCase()}
@@ -20,7 +34,7 @@ export function Sidebar({ workspaces, current, root }: Props) {
         <span className="grow">{current.name}</span>
         <ChevronsUpDown aria-hidden size={14} />
       </button>
-      <div id="workspaces" popover="auto" className="menu">
+      <div id="workspaces" popover="auto" className="menu" onToggle={(e) => setSwitching(e.newState === 'open')}>
         <ul>
           {workspaces.map((w) => (
             <li key={w.workspaceId}>
@@ -31,14 +45,20 @@ export function Sidebar({ workspaces, current, root }: Props) {
             </li>
           ))}
         </ul>
+        {switching && <Invitations />}
         <CreateWorkspace />
       </div>
 
       <button type="button" popoverTarget="inbox">
         <InboxIcon aria-hidden size={16} /> Inbox
       </button>
-      <div id="inbox" popover="auto" className="menu">
-        <Inbox notifications={[]} />
+      <div id="inbox" popover="auto" className="menu" onToggle={(e) => setInbox(e.newState === 'open')}>
+        {inbox && (
+          <>
+            <Invitations />
+            <Notifications />
+          </>
+        )}
       </div>
       <NavLink to="settings">
         <Settings aria-hidden size={16} /> Settings and members
@@ -57,7 +77,7 @@ function PageTree({ pages, root = false }: { pages: PageNode[]; root?: boolean }
       {pages.map((page) => {
         const link = (
           <NavLink to={root ? '.' : `pages/${page.pageId}`} end>
-            <PageIcon icon={page.icon} /> {page.title || 'Untitled'}
+            <PageIcon icon={page.icon} size={16} /> <span className="grow">{page.title || 'Untitled'}</span>
           </NavLink>
         )
         return (

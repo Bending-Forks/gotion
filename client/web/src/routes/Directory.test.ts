@@ -21,9 +21,11 @@ test('with no workspace the directory stays open, and empty', async () => {
 })
 
 test('a new workspace opens once created', async () => {
-  const fetch = stubFetch(201, { workspaceId: 'w3', name: 'Lab' })
+  const fetch = stubFetch(200, { workspaces: [{ ...research, workspaceId: 'w3' }] })
+    .mockResolvedValueOnce(Response.json({ workspaceId: 'w3', name: 'Lab' }, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ workspaces: [research] }))
   expect(await redirectedTo(createWorkspace({ request: form({ name: 'Lab' }) }))).toBe('/workspaces/w3')
-  expect(requests(fetch)).toEqual(['POST /v1/workspaces'])
+  expect(requests(fetch)).toEqual(['POST /v1/workspaces', 'GET /v1/directory', 'GET /v1/directory'])
   expect(fetch.mock.calls[0]![1]?.body).toBe(JSON.stringify({ name: 'Lab' }))
 })
 

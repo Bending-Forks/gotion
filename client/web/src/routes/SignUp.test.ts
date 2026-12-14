@@ -5,10 +5,13 @@ import { signUp } from './SignUp'
 const credentials = { email: 'alice@example.com', password: 'password123' }
 
 test('a registration signs the new user in and opens the directory (US-01)', async () => {
-  const fetch = stubFetch(201, { userId: 'u1' })
-  expect(await redirectedTo(signUp({ request: form(credentials) }))).toBe('/')
-  expect(requests(fetch)).toEqual(['POST /v1/users', 'POST /v1/sessions'])
-  expect(fetch.mock.calls.map(([, init]) => init?.body)).toEqual([JSON.stringify(credentials), JSON.stringify(credentials)])
+  const fetch = stubFetch(200, { workspaces: [{ workspaceId: 'first' }] })
+    .mockResolvedValueOnce(Response.json({ userId: 'u1' }, { status: 201 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ workspaces: [] }))
+  expect(await redirectedTo(signUp({ request: form(credentials) }))).toBe('/workspaces/first')
+  expect(requests(fetch)).toEqual(['POST /v1/users', 'POST /v1/sessions', 'GET /v1/directory', 'GET /v1/directory'])
+  expect(fetch.mock.calls.slice(0, 2).map(([, init]) => init?.body)).toEqual([JSON.stringify(credentials), JSON.stringify(credentials)])
 })
 
 test('an email address already in use stays on the form with its problem', async () => {

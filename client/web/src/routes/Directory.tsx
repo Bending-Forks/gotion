@@ -2,7 +2,7 @@ import { redirect, useFetcher } from 'react-router'
 import { Plus } from 'lucide-react'
 import { call, formAction } from '../api/client'
 import type { Directory as DirectoryBody, Workspace } from '../api/types'
-import { Inbox } from '../components/Inbox'
+import { Invitations, Notifications } from '../components/Inbox'
 
 // At login Gotion opens the main workspace or, with none, the first of the directory, which becomes main once open; with no workspace the directory stays (US-02)
 export async function directory() {
@@ -12,11 +12,23 @@ export async function directory() {
   return null
 }
 
+// Membership consumes Workspace Created asynchronously. Wait for the grant before calling Open.
+export async function openCreatedWorkspace(signal: AbortSignal, workspaceId?: string) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    signal.throwIfAborted()
+    const { workspaces } = await call<DirectoryBody>('GET', '/v1/directory')
+    const created = workspaceId ? workspaces.find((w) => w.workspaceId === workspaceId) : workspaces[0]
+    if (created) return redirect(`/workspaces/${created.workspaceId}`)
+    await new Promise((resolve) => setTimeout(resolve, Math.min(100 * 2 ** attempt, 1000)))
+  }
+  return redirect('/')
+}
+
 // The new workspace has the user as its first Admin and one root page (US-02)
 export const createWorkspace = formAction(async ({ request }: { request: Request }) => {
   const name = String((await request.formData()).get('name'))
   const { workspaceId } = await call<Workspace>('POST', '/v1/workspaces', { name })
-  return redirect(`/workspaces/${workspaceId}`)
+  return openCreatedWorkspace(request.signal, workspaceId)
 })
 
 // The empty Workspace directory, from which a user who belongs to no workspace creates one or accepts an invitation (US-01)
@@ -24,10 +36,10 @@ export function Directory() {
   return (
     <main className="directory">
       <h1>Welcome to Gotion</h1>
-      <p>You belong to no workspace yet: create one, or accept an invitation from your inbox.</p>
+      <p>Accept an invitation or create a workspace to get started.</p>
+      <Invitations />
       <CreateWorkspace />
-      {/* shortcut: the client does not load the notifications yet, so the inbox is empty here and in the sidebar; load them with GET /v1/notifications, and mark one read with POST /v1/notifications/{id}/read */}
-      <Inbox notifications={[]} />
+      <Notifications />
     </main>
   )
 }
@@ -38,8 +50,8 @@ export function CreateWorkspace() {
   return (
     <fetcher.Form method="post" action="/" className="inline-form">
       <input name="name" aria-label="Workspace name" placeholder="New workspace" required />
-      <button type="submit">
-        <Plus aria-hidden size={16} /> Create
+      <button type="submit" className="primary" disabled={fetcher.state !== 'idle'}>
+        <Plus aria-hidden size={16} /> {fetcher.state === 'idle' ? 'Create' : 'Opening…'}
       </button>
       {fetcher.data && <p role="alert">{fetcher.data}</p>}
     </fetcher.Form>

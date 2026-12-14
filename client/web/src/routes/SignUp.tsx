@@ -1,4 +1,4 @@
-import { redirect } from 'react-router'
+import { openCreatedWorkspace } from './Directory'
 import { call, formAction } from '../api/client'
 import { CredentialsForm, credentials } from '../components/CredentialsForm'
 
@@ -7,7 +7,7 @@ export const signUp = formAction(async ({ request }: { request: Request }) => {
   const registration = await credentials(request)
   await call('POST', '/v1/users', registration)
   await call('POST', '/v1/sessions', registration)
-  return redirect('/')
+  return openCreatedWorkspace(request.signal)
 })
 
 export function SignUp() {
