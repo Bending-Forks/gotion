@@ -27,7 +27,7 @@ export function uuidList(ids) {
   return ids.map((id) => `'${uuid(id)}'`).join(', ')
 }
 
-/** Registers and signs in a new user: their id and their sign-in cookie. */
+/** Registers and signs in a new user: their id, their credentials and their sign-in cookie. */
 export async function user(name) {
   const credentials = { email: `${name}-${randomUUID()}@example.com`, password: 'a long enough password' }
   const registered = await fetch(`${URL}/v1/users`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials) })
@@ -36,7 +36,7 @@ export async function user(name) {
   const signedIn = await fetch(`${URL}/v1/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(credentials) })
   assert.equal(signedIn.status, 204, `sign in ${name}`)
   const cookie = signedIn.headers.getSetCookie().map((set) => set.split(';')[0]).join('; ')
-  return { name, id: userId, email: credentials.email, cookie }
+  return { name, id: userId, email: credentials.email, password: credentials.password, cookie }
 }
 
 /** A request of `who` to the gateway: its status, content type and body, as bytes in hexadecimal and as text. */

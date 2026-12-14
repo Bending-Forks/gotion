@@ -12,6 +12,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@playwright/test": "1.66.0",
     "@redocly/openapi-core": "2.79.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
