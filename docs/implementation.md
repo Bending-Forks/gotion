@@ -301,7 +301,7 @@ Playwright sits on the WebSocket of each session (`routeWebSocket`), between the
 - it can drop what a client sends, so its edits never reach Editing and have no ack;
 - it can cut the connection, as a network failure would, and refuse every new one until it is restored.
 
-It also records the messages each client exchanges with Editing. When the clients converge, the tests wait for Editing to acknowledge every operation each client submitted, and fail if it refuses one. That includes the edits whose effect the merge cancels, since the scenario asks for them to be acknowledged. When the outcome alone cannot show an edit, as with an edit to a block the other client deleted, each client first shows its own edits while what Editing sends is held.
+It also records the messages each client exchanges with Editing. When the clients converge, the tests wait for Editing to acknowledge every operation each client submitted, and fail if it refuses one. That includes the edits whose effect the merge cancels, since the scenario asks for them to be acknowledged. When the outcome alone cannot show an edit, as with an edit to a block the other client deleted, each client must first show its own edits and submit them to Editing while what Editing sends back is held. An operation is matched to its ack by its identity and its page, since an identity is unique only within its page.
 
 The tests check that:
 

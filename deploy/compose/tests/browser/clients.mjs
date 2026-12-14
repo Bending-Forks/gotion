@@ -41,7 +41,7 @@ export async function pair(open, role = 'Editor') {
   return [await open(alice, path), await open(bob, path, { editable: role !== 'Viewer' })]
 }
 
-const SESSION = /\/v1\/pages\/[^/]+\/session$/
+const SESSION = /\/v1\/pages\/([^/]+)\/session$/
 
 /**
  * Signs `who` in, in a new context of `browser`, opens `path` and waits for the editor of the page. Its link to Editing
@@ -54,8 +54,10 @@ export async function open(browser, who, path, { editable = true } = {}) {
   const context = await browser.newContext({ baseURL: URL })
   const link = { held: false, dropped: false, cut: false, waiting: [], sockets: [] }
   const [sent, received, measured] = [[], [], []]
+  // The page of each message, since an operation is unique only in its page
+  const page = (ws) => ws.url().match(SESSION)[1]
   const deliver = (ws, message) => {
-    received.push(JSON.parse(message))
+    received.push({ page: page(ws), ...JSON.parse(message) })
     ws.send(message)
   }
   // Closing either side closes the other, since no handler of the close is set
@@ -67,7 +69,7 @@ export async function open(browser, who, path, { editable = true } = {}) {
     link.sockets.push({ ws, server })
     ws.onMessage((message) => {
       if (!link.dropped) {
-        sent.push(JSON.parse(message))
+        sent.push({ page: page(ws), ...JSON.parse(message) })
         server.send(message)
       }
     })
@@ -77,17 +79,17 @@ export async function open(browser, who, path, { editable = true } = {}) {
     for (const { measure } of route.request().postDataJSON().measures) measured.push(measure)
     return route.continue()
   })
-  const page = await context.newPage()
-  await page.goto('/sign-in')
-  await page.getByLabel('Email').fill(who.email)
-  await page.getByLabel('Password').fill(who.password)
-  await page.getByRole('button', { name: 'Sign in' }).click()
-  await page.waitForURL((url) => url.pathname !== '/sign-in')
-  await page.goto(path)
-  await expect(editor(page)).toHaveAttribute('contenteditable', String(editable))
+  const tab = await context.newPage()
+  await tab.goto('/sign-in')
+  await tab.getByLabel('Email').fill(who.email)
+  await tab.getByLabel('Password').fill(who.password)
+  await tab.getByRole('button', { name: 'Sign in' }).click()
+  await tab.waitForURL((url) => url.pathname !== '/sign-in')
+  await tab.goto(path)
+  await expect(editor(tab)).toHaveAttribute('contenteditable', String(editable))
   return {
     who,
-    page,
+    page: tab,
     context,
     sent,
     received,
@@ -115,6 +117,9 @@ export async function open(browser, who, path, { editable = true } = {}) {
 
 /** The avatars of the users who have the page open. */
 export const collaborators = (page) => page.getByRole('list', { name: 'Connected collaborators' })
+
+/** The avatar of `who` among the collaborators the page shows. */
+export const avatar = (page, who) => collaborators(page).getByRole('listitem').filter({ hasText: name(who) }).locator('.avatar')
 
 /** The name the client shows for `who`. */
 export const name = (who) => who.id.slice(0, 8)
@@ -144,32 +149,47 @@ export async function converge(clients, expected) {
   for (const client of clients) await acknowledged(client)
 }
 
-const key = ({ replica, counter }) => `${replica}:${counter}`
+const key = (page, { replica, counter }) => `${page}/${replica}:${counter}`
+const submissions = ({ sent }) => sent.filter(({ type }) => type === 'submitEdit')
 
 /** Waits until Editing has acknowledged each operation the client sent, or relayed it back after a rejoin, and checks that it refused none. */
-export async function acknowledged({ sent, received }) {
+export async function acknowledged(client) {
   const unacknowledged = () => {
-    const acknowledged = new Set(received.flatMap((message) => (message.type === 'ack' ? [key(message.id)] : message.type === 'relayed' ? [key(message.operation.id)] : [])))
-    return sent.filter(({ type, operation }) => type === 'submitEdit' && !acknowledged.has(key(operation.id))).map(({ operation }) => key(operation.id))
+    const acknowledged = new Set(
+      client.received.flatMap(({ page, type, id, operation }) => (type === 'ack' ? [key(page, id)] : type === 'relayed' ? [key(page, operation.id)] : [])),
+    )
+    return submissions(client)
+      .map(({ page, operation }) => key(page, operation.id))
+      .filter((sent) => !acknowledged.has(sent))
   }
   await expect.poll(unacknowledged).toEqual([])
-  expect(received.filter(({ type }) => type === 'refused')).toEqual([])
+  expect(client.received.filter(({ type }) => type === 'refused')).toEqual([])
 }
+
+/** The operations the client submitted that reached Editing. */
+export const submitted = (client) => submissions(client).map(({ operation }) => operation)
 
 /** The operations of the others that Editing relayed to the client. */
-export const relayed = ({ sent, received }) => {
-  const own = new Set(sent.flatMap(({ type, operation }) => (type === 'submitEdit' ? [key(operation.id)] : [])))
-  return received.filter(({ type, operation }) => type === 'relayed' && !own.has(key(operation.id)))
+export const relayed = (client) => {
+  const own = new Set(submissions(client).map(({ page, operation }) => key(page, operation.id)))
+  return client.received.filter(({ page, type, operation }) => type === 'relayed' && !own.has(key(page, operation.id))).map(({ operation }) => operation)
 }
 
-/** The operations the client submitted. */
-export const submitted = ({ sent }) => sent.filter(({ type }) => type === 'submitEdit')
+/** Waits until the client has submitted an operation with the fields of each of `operations`. */
+export async function submits(client, ...operations) {
+  await expect.poll(() => submitted(client)).toEqual(expect.arrayContaining(operations.map((operation) => expect.objectContaining(operation))))
+}
 
-/** Waits until every client shows the same `read` of its page, such as its `texts` or its `types`, and returns it. */
-export async function same(clients, read) {
-  const shown = () => Promise.all(clients.map(({ page }) => read(page)))
-  await expect.poll(async () => new Set((await shown()).map((list) => JSON.stringify(list))).size).toBe(1)
-  return (await shown())[0]
+/** Waits until every client shows the same blocks, and returns their texts and types as all clients showed them. */
+export async function same(clients) {
+  let shown
+  await expect
+    .poll(async () => {
+      shown = await Promise.all(clients.map(async ({ page }) => ({ texts: await texts(page), types: await types(page) })))
+      return new Set(shown.map((blocks) => JSON.stringify(blocks))).size
+    })
+    .toBe(1)
+  return shown[0]
 }
 
 /** Puts the cursor of `client` in the block with text `text`, after `offset` characters, as the user does with the keys. */

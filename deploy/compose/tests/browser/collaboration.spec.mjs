@@ -1,4 +1,4 @@
-import { acknowledged, collaborators, concurrently, converge, cursor, editor, expect, measures, name, pair, same, test, texts, types, write } from './clients.mjs'
+import { acknowledged, avatar, concurrently, converge, cursor, editor, expect, measures, name, pair, same, submits, test, texts, types, write } from './clients.mjs'
 
 const divide = (client, text, offset) => async () => {
   await cursor(client, text, offset)
@@ -16,8 +16,8 @@ const append = (client, text, typed) => async () => {
 test('collaborators see each other, merge their edits and send the measures of the browser', async ({ open }) => {
   const before = await measures()
   const [a, b] = await pair(open)
-  await expect(collaborators(a.page)).toContainText(name(b.who))
-  await expect(collaborators(b.page)).toContainText(name(a.who))
+  await expect(avatar(a.page, b.who)).toHaveText(name(b.who)[0].toUpperCase())
+  await expect(avatar(b.page, a.who)).toHaveText(name(a.who)[0].toUpperCase())
 
   await write([a, b], ['Hello'])
   await concurrently(
@@ -34,7 +34,7 @@ test('collaborators see each other, merge their edits and send the measures of t
   await converge([a, b], ['Oh, Hello world'])
 
   await b.page.getByRole('link', { name: 'Settings and members' }).click()
-  await expect(collaborators(a.page)).not.toContainText(name(b.who))
+  await expect(avatar(a.page, b.who)).toHaveCount(0)
   // The clients send their measures every 10 s, and when they leave the page; each one they sent, and none other, is in
   // the histograms of Editing, since no other test runs meanwhile
   const kinds = ['render', 'ack', 'remoteRender', 'interactive']
@@ -62,9 +62,10 @@ test('concurrent changes to the same blocks keep the same effect for both collab
       await a.page.keyboard.press('Backspace')
       await cursor(a, 'six')
       await a.page.keyboard.press('Control+Shift+ArrowUp')
-      // Until the edits of Bob come, Alice sees only hers
+      // Until the edits of Bob come, Alice sees only hers, and they reached Editing
       await expect.poll(() => texts(a.page)).toEqual(['two', 'threefour', 'six', 'five'])
       expect(await types(a.page)).toEqual(['heading', 'paragraph', 'paragraph', 'paragraph'])
+      await submits(a, { type: 'deleteBlock' }, { type: 'updateBlock', content: expect.objectContaining({ type: 'heading' }) }, { type: 'joinBlock' }, { type: 'moveBlock' })
     },
     async () => {
       await cursor(b, 'one')
@@ -77,17 +78,25 @@ test('concurrent changes to the same blocks keep the same effect for both collab
       for (let i = 0; i < 5; i++) await b.page.keyboard.press('Control+Shift+ArrowUp')
       await expect.poll(() => texts(b.page)).toEqual(['six', 'one!', 'two', 'three', 'four', 'five'])
       expect(await types(b.page)).toEqual(['paragraph', 'paragraph', 'bulletListItem', 'paragraph', 'heading', 'paragraph'])
+      await submits(
+        b,
+        { type: 'insertText', text: '!' },
+        { type: 'updateBlock', content: expect.objectContaining({ type: 'bulletedList' }) },
+        { type: 'updateBlock', content: expect.objectContaining({ type: 'heading' }) },
+        { type: 'moveBlock' },
+      )
     },
   )
-  // The edit of a deleted block is lost, one of the two types and one of the two moves win, and the type of a joined block changes nothing
+  // Editing acknowledges every edit; the edit of a deleted block is lost, one of the two types and one of the two moves
+  // win, and the type of a joined block changes nothing
+  for (const client of [a, b]) await acknowledged(client)
+  const blocks = await same([a, b])
   expect([
     ['two', 'threefour', 'six', 'five'],
     ['six', 'two', 'threefour', 'five'],
-  ]).toContainEqual(await same([a, b], texts))
-  for (const client of [a, b]) await acknowledged(client)
-  const kinds = await same([a, b], types)
-  expect(['heading', 'bulletListItem']).toContain(kinds[(await texts(a.page)).indexOf('two')])
-  expect(kinds[(await texts(a.page)).indexOf('threefour')]).toBe('paragraph')
+  ]).toContainEqual(blocks.texts)
+  expect(['heading', 'bulletListItem']).toContain(blocks.types[blocks.texts.indexOf('two')])
+  expect(blocks.types[blocks.texts.indexOf('threefour')]).toBe('paragraph')
 })
 
 test('a move of a block that another collaborator joined moves only the blocks nested in it', async ({ open }) => {
