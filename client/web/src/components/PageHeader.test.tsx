@@ -22,6 +22,7 @@ test('an Editor sets the title, the icon and the cover of a page (US-05)', () =>
   fireEvent.click(screen.getByRole('button', { name: 'FlaskConical', hidden: true }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Link to the cover image', hidden: true }), { target: { value: 'https://images.test/cover.png' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save', hidden: true }))
+  fireEvent.load(document.querySelector('form img')!)
   expect(onChange.mock.calls).toEqual([
     [{ title: 'Lab notebook' }],
     [{ title: 'Experiments', icon: 'FlaskConical' }],
@@ -53,4 +54,28 @@ test('an icon outside the set of the client stays when the title changes, and th
   expect(coverInput().value).toBe('https://images.test/cover.png')
   rerender(<PageHeader page={{ title: 'Experiments' }} onChange={onChange} />)
   expect(coverInput().value).toBe('')
+})
+
+test('a broken link keeps the previous cover and a corrected URL is encoded before saving', () => {
+  const onChange = vi.fn()
+  render(<PageHeader page={{ title: 'Notes', cover: 'https://images.test/old.png' }} onChange={onChange} />)
+  const input = screen.getByLabelText('Link to the cover image')
+  const save = screen.getByRole('button', { name: 'Save', hidden: true })
+  fireEvent.change(input, { target: { value: 'https://images.test/gallery' } })
+  fireEvent.click(save)
+  expect(onChange).not.toHaveBeenCalled()
+  fireEvent.error(document.querySelector('form img')!)
+  expect(screen.getByText(/direct image link/i)).toBeTruthy()
+  expect(document.querySelector('img.cover')?.getAttribute('src')).toBe('https://images.test/old.png')
+  fireEvent.change(input, { target: { value: 'https://images.test/caffè latte.png?size=large&v=1' } })
+  fireEvent.click(save)
+  fireEvent.load(document.querySelector('form img')!)
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ title: 'Notes', cover: 'https://images.test/caff%C3%A8%20latte.png?size=large&v=1' })
+})
+
+test('a saved image that no longer loads has a visible fallback', () => {
+  render(<PageHeader page={{ title: 'Notes', cover: 'https://images.test/old.png' }} />)
+  fireEvent.error(document.querySelector('img.cover')!)
+  expect(screen.getByText('Cover unavailable')).toBeTruthy()
+  expect(document.querySelector('img.cover')).toBeNull()
 })
