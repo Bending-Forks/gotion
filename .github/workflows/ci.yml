@@ -241,10 +241,13 @@ jobs:
           # Code under a compatible license, with something else alongside that is not linked into Gotion: the CC-BY-3.0 of goose and
           # structtag is the Go gopher drawn in their README and LICENSE.
           # json-schema-ref-parser says MIT, but GitHub also records the JSON license for it, which is not compatible: it is part of the
-          # generator of the types of Editing, which only runs on our machines and in the CI, and none of its code reaches those types
+          # generator of the types of Editing, which only runs on our machines and in the CI, and none of its code reaches those types.
+          # sentry is the Sentry CLI, under FSL-1.1-Apache-2.0, which @sentry/node pulls in for its bundler plugins, to upload source
+          # maps during a build: it is installed with Editing, in its image too, but Editing never loads or runs it. The FSL allows
+          # redistribution for any use but a product that competes with Sentry, which Gotion is not
           allow-dependencies-licenses: >-
             pkg:golang/github.com/pressly/goose/v3, pkg:golang/github.com/fatih/structtag,
-            pkg:npm/%40apidevtools/json-schema-ref-parser
+            pkg:npm/%40apidevtools/json-schema-ref-parser, pkg:npm/sentry
       # The action only lists a dependency whose license neither the dependency graph nor its GitHub repository knows: fail on it, so
       # someone checks it by hand. Our own modules and workspaces, at version 0.0.0, have no license of their own, and GitHub knows
       # none for the actions
