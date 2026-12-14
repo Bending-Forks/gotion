@@ -12,6 +12,6 @@
 
 - `internal/proxy/` forwards the REST requests, the page tree of a workspace included, and the session of each page to its instance of Editing.
 
-- `internal/directory/` answers `GET /v1/directory`; its contract tests compose the directory from the answers the gateway expects, in the `api/contracts/gateway/` of Membership and Account.
+- `internal/directory/` answers `GET /v1/directory` with memberships and pending invitations listed separately; its contract tests compose the directory from the answers the gateway expects, in the `api/contracts/gateway/` of Membership and Account.
 
 - The image builds from `services/go.Dockerfile`.

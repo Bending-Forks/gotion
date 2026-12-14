@@ -48,6 +48,26 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/DirectoryEntry'
+        invitations:
+          description: Pending invitations for the signed-in user
+          type: array
+          items:
+            $ref: '#/components/schemas/DirectoryInvitation'
+    DirectoryInvitation:
+      type: object
+      required: [workspaceId, name, role, inviteeId]
+      properties:
+        workspaceId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          type: string
+          enum: [Admin, Editor, Viewer]
+        inviteeId:
+          type: string
+          format: uuid
     DirectoryEntry:
       type: object
       required: [workspaceId, name, role, main]

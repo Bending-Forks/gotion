@@ -9,19 +9,40 @@ import (
 
 // Defines values for DirectoryEntryRole.
 const (
-	Admin  DirectoryEntryRole = "Admin"
-	Editor DirectoryEntryRole = "Editor"
-	Viewer DirectoryEntryRole = "Viewer"
+	DirectoryEntryRoleAdmin  DirectoryEntryRole = "Admin"
+	DirectoryEntryRoleEditor DirectoryEntryRole = "Editor"
+	DirectoryEntryRoleViewer DirectoryEntryRole = "Viewer"
 )
 
 // Valid indicates whether the value is a known member of the DirectoryEntryRole enum.
 func (e DirectoryEntryRole) Valid() bool {
 	switch e {
-	case Admin:
+	case DirectoryEntryRoleAdmin:
 		return true
-	case Editor:
+	case DirectoryEntryRoleEditor:
 		return true
-	case Viewer:
+	case DirectoryEntryRoleViewer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DirectoryInvitationRole.
+const (
+	DirectoryInvitationRoleAdmin  DirectoryInvitationRole = "Admin"
+	DirectoryInvitationRoleEditor DirectoryInvitationRole = "Editor"
+	DirectoryInvitationRoleViewer DirectoryInvitationRole = "Viewer"
+)
+
+// Valid indicates whether the value is a known member of the DirectoryInvitationRole enum.
+func (e DirectoryInvitationRole) Valid() bool {
+	switch e {
+	case DirectoryInvitationRoleAdmin:
+		return true
+	case DirectoryInvitationRoleEditor:
+		return true
+	case DirectoryInvitationRoleViewer:
 		return true
 	default:
 		return false
@@ -30,7 +51,9 @@ func (e DirectoryEntryRole) Valid() bool {
 
 // Directory defines model for Directory.
 type Directory struct {
-	Workspaces []DirectoryEntry `json:"workspaces"`
+	// Invitations Pending invitations for the signed-in user
+	Invitations *[]DirectoryInvitation `json:"invitations,omitempty"`
+	Workspaces  []DirectoryEntry       `json:"workspaces"`
 }
 
 // DirectoryEntry defines model for DirectoryEntry.
@@ -43,6 +66,17 @@ type DirectoryEntry struct {
 
 // DirectoryEntryRole defines model for DirectoryEntry.Role.
 type DirectoryEntryRole string
+
+// DirectoryInvitation defines model for DirectoryInvitation.
+type DirectoryInvitation struct {
+	InviteeId   openapi_types.UUID      `json:"inviteeId"`
+	Name        string                  `json:"name"`
+	Role        DirectoryInvitationRole `json:"role"`
+	WorkspaceId openapi_types.UUID      `json:"workspaceId"`
+}
+
+// DirectoryInvitationRole defines model for DirectoryInvitation.Role.
+type DirectoryInvitationRole string
 
 // Problem An error, as in RFC 9457
 type Problem struct {

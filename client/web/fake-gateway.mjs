@@ -17,6 +17,9 @@ const workspaces = [
     { userId: 'b0b00000-0000-4000-8000-000000000002', role: 'Admin' },
   ),
 ]
+const studio = workspace('0b4f3c1e-0000-4000-8000-000000000003', 'Studio', { userId: 'b0b00000-0000-4000-8000-000000000002', role: 'Admin' })
+studio.invitations.push({ inviteeId: alice, role: 'Viewer', invitedBy: studio.members[0].userId })
+workspaces.push(studio)
 let main = workspaces[0].workspaceId
 
 const send = (res, status, body, type = 'application/json') =>
@@ -88,8 +91,22 @@ export const server = createServer(async (req, res) => {
   }
   if (!req.headers.cookie?.split(/;\s*/).includes(`${cookie}=fake`)) return problem(res, 401, 'Sign in first')
   const mine = workspaces.filter((w) => roleOf(w))
-  if (req.method === 'GET' && pathname === '/v1/directory')
-    return send(res, 200, { workspaces: mine.map((w) => ({ workspaceId: w.workspaceId, name: w.name, role: roleOf(w), main: w.workspaceId === main })) })
+  if (req.method === 'GET' && pathname === '/v1/notifications') return send(res, 200, { notifications: [] })
+  if (req.method === 'GET' && pathname === '/v1/directory') {
+    const invitations = workspaces.flatMap(({ workspaceId, name, invitations }) =>
+      invitations.filter((i) => i.inviteeId === alice).map(({ inviteeId, role }) => ({ workspaceId, name, inviteeId, role })),
+    )
+    return send(res, 200, { invitations, workspaces: mine.map((w) => ({ workspaceId: w.workspaceId, name: w.name, role: roleOf(w), main: w.workspaceId === main })) })
+  }
+  const decision = pathname.match(/^\/v1\/workspaces\/([^/]+)\/invitations\/([^/]+)\/(accept|decline)$/)
+  if (req.method === 'POST' && decision) {
+    const target = workspaces.find((w) => w.workspaceId === decision[1])
+    const invitation = target?.invitations.find((i) => i.inviteeId === alice && i.inviteeId === decision[2])
+    if (!invitation) return problem(res, 404, 'No invitation')
+    target.invitations.splice(target.invitations.indexOf(invitation), 1)
+    if (decision[3] === 'accept') target.members.push({ userId: alice, role: invitation.role })
+    return send(res, 204)
+  }
   if (req.method === 'POST' && pathname === '/v1/workspaces') {
     if (blank(body?.name)) return problem(res, 400, 'The name is blank')
     const created = workspace(randomUUID(), body.name, { userId: alice, role: 'Admin' })

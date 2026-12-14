@@ -41,6 +41,12 @@ type Id = openapi_types.UUID
 // Role defines model for Role.
 type Role string
 
+// WorkspaceRole defines model for WorkspaceRole.
+type WorkspaceRole struct {
+	Role        Role `json:"role"`
+	WorkspaceId Id   `json:"workspaceId"`
+}
+
 // InviteeId defines model for InviteeId.
 type InviteeId = Id
 
@@ -239,19 +245,17 @@ type GetUserWorkspacesResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *struct {
-		Workspaces []struct {
-			Role        Role `json:"role"`
-			WorkspaceId Id   `json:"workspaceId"`
-		} `json:"workspaces"`
+		// Invitations Pending invitations for this user, separate from memberships
+		Invitations *[]WorkspaceRole `json:"invitations,omitempty"`
+		Workspaces  []WorkspaceRole  `json:"workspaces"`
 	}
 }
 
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetUserWorkspacesResponse) GetJSON200() *struct {
-	Workspaces []struct {
-		Role        Role `json:"role"`
-		WorkspaceId Id   `json:"workspaceId"`
-	} `json:"workspaces"`
+	// Invitations Pending invitations for this user, separate from memberships
+	Invitations *[]WorkspaceRole `json:"invitations,omitempty"`
+	Workspaces  []WorkspaceRole  `json:"workspaces"`
 } {
 	return r.JSON200
 }
@@ -314,10 +318,9 @@ func ParseGetUserWorkspacesResponse(rsp *http.Response) (*GetUserWorkspacesRespo
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest struct {
-			Workspaces []struct {
-				Role        Role `json:"role"`
-				WorkspaceId Id   `json:"workspaceId"`
-			} `json:"workspaces"`
+			// Invitations Pending invitations for this user, separate from memberships
+			Invitations *[]WorkspaceRole `json:"invitations,omitempty"`
+			Workspaces  []WorkspaceRole  `json:"workspaces"`
 		}
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err

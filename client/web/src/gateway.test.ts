@@ -91,3 +91,15 @@ test('the client routes are served by the SPA', async () => {
   expect(page.status).toBe(200)
   expect(await page.text()).toContain('<div id="root"></div>')
 })
+
+test('a pending workspace opens only after its invitee accepts', async () => {
+  const cookie = await signIn()
+  const { inviteeId, workspaceId } = (await directory(cookie)).invitations![0]!
+  const path = `/v1/workspaces/${workspaceId}`
+  expect((await post(`${path}/open`, undefined, cookie)).status).toBe(404)
+  expect((await post(`${path}/invitations/${inviteeId}/accept`, undefined, cookie)).status).toBe(204)
+  const result = await directory(cookie)
+  expect(result.invitations).toEqual([])
+  expect(result.workspaces.find((w) => w.workspaceId === workspaceId)?.role).toBe('Viewer')
+  expect((await post(`${path}/open`, undefined, cookie)).status).toBe(204)
+})

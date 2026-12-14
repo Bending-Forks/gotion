@@ -25,6 +25,17 @@ export interface components {
     schemas: {
         Directory: {
             workspaces: components["schemas"]["DirectoryEntry"][];
+            /** @description Pending invitations for the signed-in user */
+            invitations?: components["schemas"]["DirectoryInvitation"][];
+        };
+        DirectoryInvitation: {
+            /** Format: uuid */
+            workspaceId: string;
+            name: string;
+            /** @enum {string} */
+            role: "Admin" | "Editor" | "Viewer";
+            /** Format: uuid */
+            inviteeId: string;
         };
         DirectoryEntry: {
             /** Format: uuid */

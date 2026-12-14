@@ -22,6 +22,7 @@ type membership struct{ WorkspaceID, Role string }
 // fakes holds what the fake Membership and Account answer about Alice, and the batches of names Account was asked.
 type fakes struct {
 	memberships       []membership
+	invitations       []membership
 	names             map[string]string // a workspace without a name is deleted in Account
 	main              string
 	membershipFails   bool
@@ -50,7 +51,7 @@ func (f *fakes) membership(t *testing.T) *httptest.Server {
 		for _, m := range f.memberships {
 			workspaces = append(workspaces, map[string]string{"workspaceId": m.WorkspaceID, "role": m.Role})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"workspaces": workspaces})
+		_ = json.NewEncoder(w).Encode(map[string]any{"workspaces": workspaces, "invitations": f.invitations})
 	})
 }
 
@@ -140,6 +141,26 @@ func TestDirectoryJoinsTheMembershipsWithTheirNamesAndMarksTheMain(t *testing.T)
 	want := []entry{{workspaceID(1), "Alice", "Admin", false}, {workspaceID(2), "Product", "Editor", true}}
 	if !slices.Equal(workspaces, want) {
 		t.Fatalf("directory %+v, want %+v", workspaces, want)
+	}
+}
+
+func TestInvitationsDoNotGrantMembership(t *testing.T) {
+	f := &fakes{invitations: []membership{{workspaceID(1), "Viewer"}, {workspaceID(2), "Editor"}}, names: map[string]string{workspaceID(1): "Studio"}}
+	dir, err := directory.New(f.membership(t).URL, http.DefaultClient, f.account(t).URL, http.DefaultClient, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/directory", nil)
+	req.Header.Set("X-User-Id", alice)
+	rec := httptest.NewRecorder()
+	dir.ServeHTTP(rec, req)
+	var body directory.Directory
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil || len(body.Workspaces) != 0 || body.Invitations == nil || len(*body.Invitations) != 1 {
+		t.Fatalf("directory %s: %v", rec.Body, err)
+	}
+	got := (*body.Invitations)[0]
+	if got.InviteeId.String() != alice || got.WorkspaceId.String() != workspaceID(1) || got.Name != "Studio" || got.Role != "Viewer" {
+		t.Errorf("invitation %+v", got)
 	}
 }
 
