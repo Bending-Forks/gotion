@@ -14,7 +14,7 @@
 
 ## State
 
-- The chassis is wired in `src/main.ts`: the configuration from `DATABASE_URL`, `KAFKA_BROKERS`, `MEMBERSHIP_URL`, `PORT`, `LOG_LEVEL`, `EDITING_INSTANCES` and `HOSTNAME`, the logs, `/health/live`, `/health/ready` (the database, Kafka and the replay at start), `/metrics` and the migrations at start.
+- The chassis is wired in `src/main.ts`: the configuration from `DATABASE_URL`, `KAFKA_BROKERS`, `MEMBERSHIP_URL`, `PORT`, `LOG_LEVEL`, `EDITING_INSTANCES` and `HOSTNAME`, the logs, `/health/live`, `/health/ready` (the database, Kafka and the replay at start), `/metrics` and the migrations at start. Given a `SENTRY_DSN`, which only a developer sets, `src/main.ts` first starts `@sentry/node`, which reports the uncaught errors and the error logs of pino, without cookies, bodies or users.
 
 - `api/` has the OpenAPI specification, with Set title, icon, cover, the measures of the client, the page tree of a workspace and the workspace of a page, and the AsyncAPI specification, with Page Deleted and Block Deleted.
 

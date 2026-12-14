@@ -19,6 +19,16 @@ import { createSnapshotStore, SNAPSHOT_EVERY } from './adapters/snapshot-store.t
 import { registerSessions, SESSION_LIMITS } from './adapters/websocket.ts';
 import { EditingSessions } from './app/session.ts';
 
+// Only a developer sets SENTRY_DSN: then the uncaught errors and the error logs go to Sentry, without cookies or bodies of
+// requests; an installation has none, loads no SDK and reports nothing. The SDK reads the DSN from the environment
+if (process.env.SENTRY_DSN) {
+  const Sentry = await import('@sentry/node');
+  Sentry.init({
+    integrations: [Sentry.pinoIntegration({ log: { levels: [] }, error: { levels: ['error', 'fatal'] } })],
+    dataCollection: { cookies: false, httpBodies: [], userInfo: false },
+  });
+}
+
 const config = readConfig(process.env);
 let replayed = false;
 const ready = {
