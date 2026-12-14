@@ -14,7 +14,7 @@
 
 - The domain has the `WorkspaceMembership` aggregate with its members, roles and pending invitations, which raises Member Joined, Member Role Changed, Member Removed, Member Left, Workspace Membership Deleted, Member Invited and Invitation Declined.
 
-- `internal/app` has the policies on Workspace Created and Workspace Deleted; the commands Change member role, Remove member, Leave workspace, Invite member, Accept invitation and Decline invitation; the queries of the members and of the invitations for the client, and `RoleOf`, `MembersAmong` and `WorkspacesOfUser` for the other services.
+- `internal/app` has the policies on Workspace Created and Workspace Deleted; the commands Change member role, Remove member, Leave workspace, Invite member, Accept invitation and Decline invitation; the queries of the members and of the invitations for the client, and `RoleOf`, `MembersAmong` and `WorkspacesOfUser` for the other services. The last query includes pending invitations separately from memberships.
 
 - `internal/adapters/postgres` keeps the members and the invitations (sqlc), writes the events into the outbox and takes the lock of the workspace for every write.
 

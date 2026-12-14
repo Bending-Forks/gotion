@@ -118,7 +118,7 @@ func (s *Store) WorkspacesOf(ctx context.Context, user domain.UserID) ([]app.Wor
 		if err != nil {
 			return nil, fmt.Errorf("member %s of workspace %s: %w", user, row.WorkspaceID, err)
 		}
-		workspaces[i] = app.WorkspaceRole{Workspace: domain.WorkspaceID(row.WorkspaceID), Role: role}
+		workspaces[i] = app.WorkspaceRole{Workspace: domain.WorkspaceID(row.WorkspaceID), Role: role, Pending: row.Pending}
 	}
 	return workspaces, nil
 }

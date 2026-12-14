@@ -89,14 +89,18 @@ func (s *Server) GetUserWorkspaces(ctx context.Context, req GetUserWorkspacesReq
 	if err != nil {
 		return nil, err
 	}
-	body := GetUserWorkspaces200JSONResponse{}
-	body.Workspaces = make([]struct {
-		Role        Role `json:"role"`
-		WorkspaceId Id   `json:"workspaceId"`
-	}, len(workspaces))
-	for i, w := range workspaces {
-		body.Workspaces[i].Role = Role(w.Role.String())
-		body.Workspaces[i].WorkspaceId = uuid.MustParse(string(w.Workspace))
+	body := GetUserWorkspaces200JSONResponse{Workspaces: []WorkspaceRole{}}
+	var pending []WorkspaceRole
+	for _, w := range workspaces {
+		entry := WorkspaceRole{Role: Role(w.Role.String()), WorkspaceId: uuid.MustParse(string(w.Workspace))}
+		if w.Pending {
+			pending = append(pending, entry)
+		} else {
+			body.Workspaces = append(body.Workspaces, entry)
+		}
+	}
+	if len(pending) > 0 {
+		body.Invitations = &pending
 	}
 	return body, nil
 }

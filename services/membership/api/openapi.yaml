@@ -285,13 +285,12 @@ paths:
                   workspaces:
                     type: array
                     items:
-                      type: object
-                      required: [workspaceId, role]
-                      properties:
-                        workspaceId:
-                          $ref: '#/components/schemas/Id'
-                        role:
-                          $ref: '#/components/schemas/Role'
+                      $ref: '#/components/schemas/WorkspaceRole'
+                  invitations:
+                    description: Pending invitations for this user, separate from memberships
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/WorkspaceRole'
 components:
   parameters:
     XUserId:
@@ -357,6 +356,14 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
   schemas:
+    WorkspaceRole:
+      type: object
+      required: [workspaceId, role]
+      properties:
+        workspaceId:
+          $ref: '#/components/schemas/Id'
+        role:
+          $ref: '#/components/schemas/Role'
     Id:
       type: string
       format: uuid

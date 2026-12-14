@@ -74,6 +74,12 @@ type RoleBody struct {
 	Role Role `json:"role"`
 }
 
+// WorkspaceRole defines model for WorkspaceRole.
+type WorkspaceRole struct {
+	Role        Role `json:"role"`
+	WorkspaceId Id   `json:"workspaceId"`
+}
+
 // InviteeId defines model for InviteeId.
 type InviteeId = Id
 
@@ -937,10 +943,9 @@ type GetUserWorkspacesResponseObject interface {
 }
 
 type GetUserWorkspaces200JSONResponse struct {
-	Workspaces []struct {
-		Role        Role `json:"role"`
-		WorkspaceId Id   `json:"workspaceId"`
-	} `json:"workspaces"`
+	// Invitations Pending invitations for this user, separate from memberships
+	Invitations *[]WorkspaceRole `json:"invitations,omitempty"`
+	Workspaces  []WorkspaceRole  `json:"workspaces"`
 }
 
 func (response GetUserWorkspaces200JSONResponse) VisitGetUserWorkspacesResponse(w http.ResponseWriter) error {

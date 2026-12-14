@@ -202,6 +202,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        WorkspaceRole: {
+            workspaceId: components["schemas"]["Id"];
+            role: components["schemas"]["Role"];
+        };
         Id: string;
         Role: "Admin" | "Editor" | "Viewer";
         RoleBody: {
@@ -588,10 +592,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        workspaces: {
-                            workspaceId: components["schemas"]["Id"];
-                            role: components["schemas"]["Role"];
-                        }[];
+                        workspaces: components["schemas"]["WorkspaceRole"][];
+                        invitations?: components["schemas"]["WorkspaceRole"][];
                     };
                 };
             };

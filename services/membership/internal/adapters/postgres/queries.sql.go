@@ -123,12 +123,16 @@ func (q *Queries) ListMembers(ctx context.Context, workspaceID string) ([]ListMe
 }
 
 const listWorkspacesOfUser = `-- name: ListWorkspacesOfUser :many
-SELECT workspace_id, role FROM members WHERE user_id = $1 ORDER BY workspace_id
+SELECT workspace_id, role, false AS pending FROM members WHERE user_id = $1
+UNION ALL
+SELECT workspace_id, role, true AS pending FROM invitations WHERE invitee_id = $1
+ORDER BY workspace_id
 `
 
 type ListWorkspacesOfUserRow struct {
 	WorkspaceID string
 	Role        string
+	Pending     bool
 }
 
 func (q *Queries) ListWorkspacesOfUser(ctx context.Context, userID string) ([]ListWorkspacesOfUserRow, error) {
@@ -140,7 +144,7 @@ func (q *Queries) ListWorkspacesOfUser(ctx context.Context, userID string) ([]Li
 	var items []ListWorkspacesOfUserRow
 	for rows.Next() {
 		var i ListWorkspacesOfUserRow
-		if err := rows.Scan(&i.WorkspaceID, &i.Role); err != nil {
+		if err := rows.Scan(&i.WorkspaceID, &i.Role, &i.Pending); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

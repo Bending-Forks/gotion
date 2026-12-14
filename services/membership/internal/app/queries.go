@@ -9,15 +9,16 @@ import (
 	"github.com/Bending-Forks/gotion/services/membership/internal/domain"
 )
 
-// WorkspaceRole is a workspace of a user, with the role of the user in it.
+// WorkspaceRole is a membership or a pending invitation with its proposed role.
 type WorkspaceRole struct {
 	Workspace domain.WorkspaceID
 	Role      domain.Role
+	Pending   bool
 }
 
 // UserWorkspaces reads the memberships from the side of a user.
 type UserWorkspaces interface {
-	// WorkspacesOf returns every workspace the user is a member of, in the order of their identities.
+	// WorkspacesOf returns memberships and pending invitations for the user, in the order of their identities.
 	WorkspacesOf(ctx context.Context, user domain.UserID) ([]WorkspaceRole, error)
 }
 

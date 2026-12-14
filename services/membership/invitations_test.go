@@ -84,6 +84,9 @@ func TestAcceptAnInvitationWithNoWorkspace(t *testing.T) {
 	if r := invite(t, h, alice, "dave@example.com", "Viewer"); r.status != http.StatusCreated {
 		t.Fatalf("invite: %d with %s, want 201", r.status, r.raw)
 	}
+	if r := call(t, h, http.MethodGet, workspacesOfDave, "", ""); strings.TrimSpace(r.raw) != `{"invitations":[{"role":"Viewer","workspaceId":"`+research+`"}],"workspaces":[]}` {
+		t.Fatalf("pending invitation should not grant membership: %s", r.raw)
+	}
 	if r := answerInvitation(t, h, dave, dave, "accept"); r.status != http.StatusNoContent {
 		t.Fatalf("accept: %d with %s, want 204", r.status, r.raw)
 	}

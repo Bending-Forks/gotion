@@ -246,6 +246,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        WorkspaceRole: {
+            workspaceId: components["schemas"]["Id"];
+            role: components["schemas"]["Role"];
+        };
         /** Format: uuid */
         Id: string;
         /** @enum {string} */
@@ -673,10 +677,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        workspaces: {
-                            workspaceId: components["schemas"]["Id"];
-                            role: components["schemas"]["Role"];
-                        }[];
+                        workspaces: components["schemas"]["WorkspaceRole"][];
+                        /** @description Pending invitations for this user, separate from memberships */
+                        invitations?: components["schemas"]["WorkspaceRole"][];
                     };
                 };
             };
