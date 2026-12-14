@@ -414,6 +414,7 @@ test('changing a sub-page title, icon and cover updates the page, sidebar and pa
   fireEvent.click(screen.getByRole('button', { name: 'FlaskConical', hidden: true }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Link to the cover image', hidden: true }), { target: { value: cover } })
   fireEvent.click(screen.getByRole('button', { name: 'Save', hidden: true }))
+  fireEvent.load(document.querySelector('form img')!)
 
   await waitFor(() => {
     const sidebarLink = pageTree().getByRole('link', { name: 'Lab notebook' })
@@ -756,7 +757,7 @@ test('switching workspaces and returning while a metadata save is in flight keep
   act(() => screen.getByRole('link', { name: 'Teaching Viewer', hidden: true }).click())
   await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
   act(() => screen.getByRole('link', { name: 'Research Editor', hidden: true }).click())
-  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('RResearch'))
+  await waitFor(() => expect(pageTree().getByRole('link', { name: 'Experiments' })).toBeTruthy())
 
   act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
   await waitFor(() => expect(titleInput().value).toBe('Older edit'))
@@ -1050,4 +1051,40 @@ test('a save that fails after leaving a page keeps its alert until the user reop
   act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
   await waitFor(() => expect(titleInput().value).toBe('Experiments'))
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('comments retain a failed draft, post on a block, reply and resolve through Discussion', async () => {
+  const comment = { commentId: 'c1', authorId: alice, text: 'Check this', mentions: [] }
+  const thread = { threadId: 't1', pageId: 'p1', blockId: { replica: 1, counter: 1 }, resolved: false, comments: [comment] }
+  const fetch = stubFetch(200, { threads: [{ ...thread, resolved: true }] })
+    .mockResolvedValueOnce(Response.json({ members: [{ userId: alice }] }))
+    .mockResolvedValueOnce(Response.json({ threads: [] }))
+    .mockResolvedValueOnce(Response.json({ title: 'Try again', status: 503 }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ threads: [] }))
+    .mockResolvedValueOnce(Response.json(thread, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ threads: [thread] }))
+    .mockResolvedValueOnce(Response.json(comment, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ threads: [{ ...thread, comments: [comment, { ...comment, commentId: 'c2', text: 'OK' }] }] }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  open()
+  await joined()
+  fireEvent.click(screen.getByRole('button', { name: 'Comments' }))
+  await screen.findByText('No comments yet')
+  fireEvent.change(screen.getByLabelText('Comment on'), { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'Hello' }).value } })
+  fireEvent.change(screen.getByLabelText('Comment'), { target: { value: comment.text } })
+  const submit = screen.getByRole('button', { name: 'Comment' })
+  fireEvent.click(submit)
+  await screen.findByText('Try again')
+  expect(screen.getByDisplayValue(comment.text)).toBeTruthy()
+  fireEvent.click(submit)
+  await screen.findByLabelText('Reply')
+  expect(JSON.parse(String(fetch.mock.calls[4]![1]?.body))).toEqual({ text: comment.text, blockId: thread.blockId, mentions: [] })
+  fireEvent.change(screen.getByLabelText('Reply'), { target: { value: 'OK' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
+  await screen.findByText('OK')
+  fireEvent.click(screen.getByRole('button', { name: 'Resolve' }))
+  await screen.findByText('Hello, resolved')
+  expect(requests(fetch).filter((r) => r.startsWith('POST'))).toEqual([
+    'POST /v1/pages/p1/threads', 'POST /v1/pages/p1/threads', 'POST /v1/threads/t1/comments', 'POST /v1/threads/t1/resolve',
+  ])
 })

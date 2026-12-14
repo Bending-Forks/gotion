@@ -7,8 +7,8 @@ afterEach(cleanup)
 
 const bob = 'b0b00000-0000-4000-8000-000000000002'
 const threads: Thread[] = [
-  { threadId: 't1', resolved: false, comments: [{ commentId: 'c1', author: bob, text: 'Can we check this?', mentions: [] }] },
-  { threadId: 't2', blockId: 'b1', resolved: true, comments: [{ commentId: 'c2', author: bob, text: 'Done', mentions: [bob] }] },
+  { pageId: 'p1', threadId: 't1', resolved: false, comments: [{ commentId: 'c1', authorId: bob, text: 'Can we check this?', mentions: [] }] },
+  { pageId: 'p1', threadId: 't2', blockId: { replica: 1, counter: 1 }, resolved: true, comments: [{ commentId: 'c2', authorId: bob, text: 'Done', mentions: [bob] }] },
 ]
 
 test('a page without threads says so, and with no handler offers no command', () => {
@@ -33,7 +33,7 @@ test('a reply posts its text and its mention to its thread, and resolving names 
   const onResolve = vi.fn()
   render(<Comments threads={threads} members={[bob]} onPost={onPost} onResolve={onResolve} />)
   fireEvent.change(screen.getByRole('textbox', { name: 'Reply' }), { target: { value: 'Checked' } })
-  fireEvent.change(screen.getAllByRole('combobox', { name: 'Mention' })[0]!, { target: { value: bob } })
+  fireEvent.change(screen.getAllByRole('combobox', { name: 'Mention' })[1]!, { target: { value: bob } })
   fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
   await vi.waitFor(() => expect(onPost).toHaveBeenCalledWith({ threadId: 't1', text: 'Checked', mentions: [bob] }))
   fireEvent.click(screen.getByRole('button', { name: /Resolve/ }))

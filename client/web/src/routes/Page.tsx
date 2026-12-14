@@ -1,8 +1,8 @@
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
-import { useLocation, useNavigate, useNavigation, useParams } from 'react-router'
-import { MessageSquare } from 'lucide-react'
+import { Link, useLocation, useNavigate, useNavigation, useParams } from 'react-router'
+import { ChevronRight, MessageSquare, WifiOff } from 'lucide-react'
 import type { PageMetadata, PageTreeEntry } from '../api/types'
-import { Comments } from '../components/Comments'
+import { Discussion } from '../components/Discussion'
 import { PageHeader } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
 import { User } from '../components/User'
@@ -70,7 +70,6 @@ function useSession(pageId: string | undefined, writable: boolean): { session: S
   return current
 }
 
-// shortcut: there is no thread yet, since the client does not read the threads from Discussion yet; load them here once it does
 function PageView({ pageId }: { pageId: string | undefined }) {
   const { current } = useWorkspace()
   const tree = usePageTree()
@@ -88,7 +87,13 @@ function PageView({ pageId }: { pageId: string | undefined }) {
       void tree.setMetadata(pageId, next).catch(() => {})
     }
   }
-  const [comments, setComments] = useState(false)
+  const location = useLocation()
+  const [comments, setComments] = useState(location.state?.comments === true)
+  const [opened, setOpened] = useState(location.key)
+  if (opened !== location.key) {
+    setOpened(location.key)
+    if (location.state?.comments) setComments(true)
+  }
   const { session, state } = useSession(pageId, writable) ?? {}
   const status = state?.status
   const end = state?.end
@@ -102,7 +107,7 @@ function PageView({ pageId }: { pageId: string | undefined }) {
     if ((end === 'malformed' || end === 'unsupportedVersion') && sessionStorage.getItem(RELOADED) === null) {
       // Once: if they still do not understand each other after it, the page says Gotion is being upgraded
       sessionStorage.setItem(RELOADED, end)
-      location.reload()
+      window.location.reload()
     } else if (end === 'forbidden' && !going) {
       let left = false
       void leavingFor(current.workspaceId).then((path) => left || navigate(path, { replace: true }))
@@ -119,10 +124,11 @@ function PageView({ pageId }: { pageId: string | undefined }) {
       <main className="page">
         <header className="topbar">
           <span className="breadcrumb">
-            {current.name} / <PageIcon icon={page.icon} size={16} /> {page.title || 'Untitled'}
+            <Link to={`/workspaces/${current.workspaceId}`}>{current.name}</Link>
+            <ChevronRight aria-hidden size={14} />
+            <PageIcon icon={page.icon} size={16} />
+            <span className="grow">{page.title || 'Untitled'}</span>
           </span>
-          {notice && <p role="status">{notice}</p>}
-          {problem && <p role="alert">{problem}</p>}
           <ul className="collaborators" aria-label="Connected collaborators">
             {(state?.collaborators ?? []).map((userId) => (
               <li key={userId}>
@@ -130,17 +136,19 @@ function PageView({ pageId }: { pageId: string | undefined }) {
               </li>
             ))}
           </ul>
-          <button type="button" aria-pressed={comments} onClick={() => setComments(!comments)}>
-            <MessageSquare aria-hidden size={16} /> Comments
+          <button type="button" disabled={!pageId} aria-pressed={comments} onClick={() => setComments(!comments)}>
+            <MessageSquare aria-hidden size={16} /> <span>Comments</span>
           </button>
         </header>
+        {notice && <p className="page-notice" role="status">{status === 'reconnecting' && <WifiOff aria-hidden size={15} />}{notice}</p>}
+        {problem && <p className="page-notice" role="alert">{problem}</p>}
         {/* Read-only until the page tree answers for this opening with the page's metadata */}
         <PageHeader page={page} onChange={writable && fresh && stored !== undefined ? saveMetadata : undefined} />
         {session && state?.page && (
           <Editor key={state.page.number} editable={writable && status === 'joined'} session={{ ...state.page, attach: session.attach, opens: session.opens }} pageTree={tree} />
         )}
       </main>
-      {comments && <Comments threads={[]} />}
+      {comments && pageId && <Discussion workspaceId={current.workspaceId} pageId={pageId} replica={state?.page?.replica} close={() => setComments(false)} />}
     </div>
   )
 }
