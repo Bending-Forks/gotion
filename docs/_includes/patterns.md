@@ -27,6 +27,7 @@ The microservice patterns Gotion applies, gathered in one place. Most of them ar
 | Deployment | Service deployment platform | Kubernetes | The platform restarts, scales and routes the instances, with no script of our own (QA-04) | [Deployment](devops.html#deployment) |
 | Observability | Health Check API | Every service | Kubernetes restarts an instance that is stuck and sends traffic only to one that is ready (QA-04) | [Observability](#observability) |
 | Observability | Application Metrics | Every service and the client | The runtime scenarios are measured while the system runs (QA-01 to QA-04, QA-06, QA-07) | [Observability](#observability) |
+| Observability | Exception Tracking | Every service and the client, in development only | Unhandled errors reach the developers in one place, with their stack trace, and an installation calls no external service (BR-01) | [Observability](#observability) |
 
 ### Observability
 
@@ -56,7 +57,7 @@ The client sends its measures to Editing through the gateway, off the WebSocket 
 
 Account, Membership and Discussion also expose the number of pending outbox events and the age of the oldest one, so a stopped publisher or a Kafka outage is visible even when no event reaches a consumer.
 
-Log aggregation, distributed tracing, exception tracking and audit logging are left out of the prototype, since no scenario depends on them; each service writes structured logs to its standard output.
+Log aggregation, distributed tracing and audit logging are left out of the prototype, since no scenario depends on them; each service writes structured logs to its standard output. Exception tracking runs in development only. BR-01 binds an installation, which runs on the infrastructure of the adopting organization, not the developers' machines, where the data are those of the tests. There, given a DSN, the services and the client report their unhandled errors to Sentry, the hosted service. The DSN exists only in the developers' environment: no file of the repository and no image the CI publishes carries it, so an installation sends nothing. A server of our own would keep those errors in-house too, but it is one more system to run for data that need no such care. Sentry self-hosted needs at least 16 GB of memory and about thirty containers, while GlitchTip, which takes the same SDKs, needs one container and a PostgreSQL database.
 
 ### Event delivery
 
