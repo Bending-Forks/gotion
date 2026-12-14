@@ -69,12 +69,13 @@ else
   done
 fi
 
-# The client, the gateway, the services and Editing, each with its replicas, or with those a run that was killed saved on it
+# The client, the gateway, the services and Editing, each with its replicas, or with those a run that was killed saved on it; Grafana belongs to the monitoring stack and stays up with Prometheus
 deployments=$(kctl get deployments -o name) || die "cannot list the deployments"
 workloads=
 names=
 stranded=0
 for workload in $deployments statefulset/editing; do
+  [ "${workload#*/}" != grafana ] || continue
   replicas=$(kctl get "$workload" -o jsonpath='{.spec.replicas}/{.metadata.annotations.gotion\.dev/backup-replicas}') || die "cannot read $workload"
   count=${replicas%%/*}
   if [ "$count" = 0 ]; then

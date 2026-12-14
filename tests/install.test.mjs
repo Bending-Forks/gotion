@@ -1093,3 +1093,70 @@ test('Grafana refuses to start with an empty admin password, which it would repl
   assert.equal(run('a0b1c2').status, 127);
   assert.match(grafana, /secretKeyRef: \{ name: grafana, key: GF_SECURITY_ADMIN_PASSWORD \}/);
 });
+
+test('backup.sh leaves Grafana running while stopping and starting Gotion', () => {
+  const backupScript = join(k8sDir, 'backup.sh');
+  const dir = mkdtempSync(join(tmpdir(), 'gotion-backup-'));
+  const bin = join(dir, 'bin');
+  const log = join(dir, 'kubectl.log');
+  mkdirSync(bin);
+  const kubectl = join(bin, 'kubectl');
+  writeFileSync(kubectl, `#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "${log}"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --context|--namespace) shift 2 ;;
+    *) break ;;
+  esac
+done
+case "\${1:-} \${2:-}" in
+  "create configmap"|"delete configmap"|"annotate "*|"scale "*|"rollout status")
+    exit 0 ;;
+  "get configmap"|"get pods"|"get secret")
+    exit 0 ;;
+  "get deployments")
+    printf 'deployment.apps/%s\\n' account discussion gateway grafana membership notification web ;;
+  "get deployment.apps/grafana")
+    echo "backup.sh must not touch grafana" >&2
+    exit 1 ;;
+  "get statefulset/editing")
+    printf '2/' ;;
+  "get deployment.apps/"*)
+    printf '1/' ;;
+  "get deployment")
+    printf 'ghcr.io/bending-forks/gotion/gateway:abc1234' ;;
+  "exec kafka-0")
+    if [[ "$*" == *kafka-get-offsets.sh* ]]; then
+      printf 'events:0:1\\n'
+    else
+      printf 'GROUP TOPIC PARTITION CURRENT-OFFSET LOG-END-OFFSET LAG CONSUMER-ID\\n'
+      for g in account membership discussion notification editing-account editing-membership editing-pages; do
+        printf '%s events 0 1 1 0 c1\\n' "$g"
+      done
+    fi ;;
+  "exec "*-db-0)
+    printf 'PGDMP' ;;
+  *)
+    echo "unexpected kubectl call: $*" >&2
+    exit 1 ;;
+esac
+`);
+  chmodSync(kubectl, 0o755);
+  try {
+    const out = join(dir, 'backup');
+    const r = spawnSync('sh', [backupScript, 'create', out], {
+      cwd: root,
+      env: { PATH: `${bin}:/usr/bin:/bin`, KUBECTL_CONTEXT: 'kind-gotion' },
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readFileSync(join(out, 'tag'), 'utf8').trim(), 'abc1234');
+    const calls = readFileSync(log, 'utf8');
+    assert.doesNotMatch(calls, /grafana/);
+    assert.match(calls, /scale deployment\.apps\/account --replicas=0/);
+    assert.match(calls, /scale statefulset\/editing --replicas=2/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
