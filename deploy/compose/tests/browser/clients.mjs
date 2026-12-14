@@ -203,9 +203,26 @@ export async function same(clients) {
 /** Puts the cursor of `client` in the block with text `text`, after `offset` characters, as the user does with the keys. */
 export async function cursor({ page }, text, offset = text.length) {
   await page.locator('.bn-inline-content').filter({ hasText: new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) }).click()
-  await page.keyboard.press(LINE_START)
-  for (let i = 0; i < offset; i++) await page.keyboard.press('ArrowRight')
+  // Right after a click that focuses it, the editor can put the cursor back where the click left it, over the keys
+  // pressed meanwhile: move it again until it stays where the keys took it
+  await expect(async () => {
+    await page.keyboard.press(LINE_START)
+    for (let i = 0; i < offset; i++) await page.keyboard.press('ArrowRight')
+    expect(await caret(page)).toBe(offset)
+  }).toPass({ timeout: 15_000 })
 }
+
+/** How many characters of its block come before the cursor of `page`, -1 if the cursor is in no block. */
+const caret = (page) =>
+  page.evaluate(() => {
+    const { anchorNode, anchorOffset } = getSelection()
+    const block = (anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement)?.closest('.bn-inline-content')
+    if (!block) return -1
+    const before = document.createRange()
+    before.setStart(block, 0)
+    before.setEnd(anchorNode, anchorOffset)
+    return before.toString().length
+  })
 
 /** Types `lines` in the empty page of the first client, one block each, and waits until every client shows them. */
 export async function write(clients, lines) {
