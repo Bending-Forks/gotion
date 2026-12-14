@@ -3,10 +3,12 @@
 # it shows, so their ratio is the share of bad events in it, and divides that by the share the target allows (the error budget) for the burn
 # rate. A latency target is a bound of the buckets of editing_client_seconds (services/editing/src/adapters/metrics.ts): Prometheus writes
 # that bound as a float, 1 as 1.0. A new SLO adds its three rules here, and the dashboard and the alerts take it with no change.
+# ponytail: an average of 5-minute rates weighs the events of the first and last 5 minutes of its window less, so a burst counts in full
+# only 5 minutes later; record the rates of each window from the counters if that delay matters.
 groups:
   - name: slo
     rules:
-      # QA-01: a character rendered locally within 50 ms, at the 95th percentile
+      # A character rendered locally within 50 ms, at the 95th percentile
       - record: slo:events:rate5m
         labels: { slo: QA-01 local render within 50 ms }
         expr: sum(rate(editing_client_seconds_count{measure="render"}[5m]))
@@ -17,7 +19,7 @@ groups:
         labels: { slo: QA-01 local render within 50 ms }
         expr: vector(0.95)
 
-      # QA-01: the ack of a character back in the client within 500 ms, at the 95th percentile
+      # The ack of a character back in the client within 500 ms, at the 95th percentile
       - record: slo:events:rate5m
         labels: { slo: QA-01 ack within 500 ms }
         expr: sum(rate(editing_client_seconds_count{measure="ack"}[5m]))
@@ -28,7 +30,7 @@ groups:
         labels: { slo: QA-01 ack within 500 ms }
         expr: vector(0.95)
 
-      # QA-02: the edit of another collaborator rendered within 300 ms of its ack, at the 95th percentile
+      # The edit of another collaborator rendered within 300 ms of its ack, at the 95th percentile
       - record: slo:events:rate5m
         labels: { slo: QA-02 remote render within 300 ms }
         expr: sum(rate(editing_client_seconds_count{measure="remoteRender"}[5m]))
@@ -39,7 +41,7 @@ groups:
         labels: { slo: QA-02 remote render within 300 ms }
         expr: vector(0.95)
 
-      # QA-02: the same within 1 s, at the 99th percentile
+      # The same within 1 s, at the 99th percentile
       - record: slo:events:rate5m
         labels: { slo: QA-02 remote render within 1 s }
         expr: sum(rate(editing_client_seconds_count{measure="remoteRender"}[5m]))
@@ -50,7 +52,7 @@ groups:
         labels: { slo: QA-02 remote render within 1 s }
         expr: vector(0.99)
 
-      # QA-03: a page interactive within 1.5 s of opening it, at the 95th percentile
+      # A page interactive within 1.5 s of opening it, at the 95th percentile
       - record: slo:events:rate5m
         labels: { slo: QA-03 page interactive within 1.5 s }
         expr: sum(rate(editing_client_seconds_count{measure="interactive"}[5m]))
@@ -61,14 +63,15 @@ groups:
         labels: { slo: QA-03 page interactive within 1.5 s }
         expr: vector(0.95)
 
-      # QA-04: an instance of Editing that stops being ready is ready again within 60 s. Prometheus pulls it by a name that resolves only
+      # An instance of Editing that stops being ready is ready again within 60 s. Prometheus pulls it by a name that resolves only
       # while it is ready, so up is 0 while it accepts no edits. An event is a fall of up from 1 to 0, which leaves out the start of a new
       # installation, when the instance was never up; a bad one is a fall of "up at least once in the last 75 s", the fifth failed pull in a
-      # row, 60 s after the first. So an outage counts as bad only past 60 s, and one between 60 and 75 s may count as good. Each count over
-      # 5 minutes is divided by them, as a rate is
+      # row, 60 s after the first. So an outage counts as bad only past 60 s, and one between 60 and 75 s may count as good. An event is
+      # counted 60 s late, when it is known whether it is bad, so that a bad one enters and leaves the 5 minutes with its event. Each count
+      # over 5 minutes is divided by them, as a rate is
       - record: slo:events:rate5m
         labels: { slo: QA-04 Editing ready again within 60 s }
-        expr: sum(resets(up{job="editing"}[5m])) / 300
+        expr: sum(resets(up{job="editing"}[5m] offset 1m)) / 300
       - record: slo:errors:rate5m
         labels: { slo: QA-04 Editing ready again within 60 s }
         expr: sum(resets(max_over_time(up{job="editing"}[75s])[5m:15s])) / 300

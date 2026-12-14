@@ -35,3 +35,35 @@ tests:
         exp_samples:
           - labels: '{slo="QA-04 Editing ready again within 60 s"}'
             value: 1
+
+  # One instance down for 5 pulls from 2m30s: the bad event is known at 3m30s, and its event is counted from then, so both are in the
+  # 5 minutes from 3m30s to 8m15s, and neither before or after
+  - interval: 15s
+    input_series:
+      - series: up{job="editing", instance="editing-0"}
+        values: 1x9 0x4 1x40
+    promql_expr_test:
+      - expr: slo:events:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 3m15s
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 0 }]
+      - expr: slo:errors:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 3m15s
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 0 }]
+      - expr: slo:events:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 3m30s
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 1 }]
+      - expr: slo:errors:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 3m30s
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 1 }]
+      - expr: slo:events:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 8m
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 1 }]
+      - expr: slo:errors:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 8m
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 1 }]
+      - expr: slo:events:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 8m15s
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 0 }]
+      - expr: slo:errors:rate5m{slo="QA-04 Editing ready again within 60 s"} * 300
+        eval_time: 8m15s
+        exp_samples: [{ labels: '{slo="QA-04 Editing ready again within 60 s"}', value: 0 }]
