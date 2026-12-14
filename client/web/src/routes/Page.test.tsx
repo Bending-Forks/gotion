@@ -408,7 +408,10 @@ test('changing a sub-page title, icon and cover updates the page, sidebar and pa
   joinWith(0, { type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
 
   const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
-  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
 
   fireEvent.change(titleInput(), { target: { value: 'Lab notebook' } })
   fireEvent.click(screen.getByRole('button', { name: 'FlaskConical', hidden: true }))
@@ -608,7 +611,10 @@ test('when Editing refuses a metadata save, the page reverts to the page tree an
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
   const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
-  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
 
   fireEvent.change(titleInput(), { target: { value: 'Should revert' } })
   await waitFor(() => {
@@ -665,7 +671,10 @@ test('leaving and reopening a page while a rename is still in flight keeps the p
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
   const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
-  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
 
   fireEvent.change(titleInput(), { target: { value: 'Lab notebook' } })
   expect(saved).toEqual([{ title: 'Lab notebook' }])
@@ -712,7 +721,10 @@ test('a delayed 204 from a metadata save does not cancel leaving a workspace aft
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
   const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
-  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
 
   fireEvent.change(titleInput(), { target: { value: 'Before removal' } })
   // Reopen the page to trigger a tree read that returns 404 (membership revoked)
@@ -748,7 +760,10 @@ test('switching workspaces and returning while a metadata save is in flight keep
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
   const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
-  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Experiments')
+    expect(titleInput().readOnly).toBe(false)
+  })
 
   fireEvent.change(titleInput(), { target: { value: 'Older edit' } })
   expect(sent).toEqual([{ title: 'Older edit' }])
@@ -760,7 +775,10 @@ test('switching workspaces and returning while a metadata save is in flight keep
   await waitFor(() => expect(pageTree().getByRole('link', { name: 'Experiments' })).toBeTruthy())
 
   act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
-  await waitFor(() => expect(titleInput().value).toBe('Older edit'))
+  await waitFor(() => {
+    expect(titleInput().value).toBe('Older edit')
+    expect(titleInput().readOnly).toBe(false)
+  })
 
   fireEvent.change(titleInput(), { target: { value: 'Newer edit' } })
   expect(sent).toEqual([{ title: 'Older edit' }])
