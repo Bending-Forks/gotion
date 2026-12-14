@@ -174,9 +174,11 @@ exit 1`);
   s.file('.codex/models_cache.json', {
     fetched_at: '2026-11-26T10:00:00Z',
     models: [
-      { slug: 'gpt-6.1-terra', display_name: 'GPT-6.1-Terra', supported_reasoning_levels: levels('low', 'high') },
-      { slug: 'gpt-6.2-astra', display_name: 'GPT-6.2-Astra', supported_reasoning_levels: levels('low', 'medium', 'high', 'xhigh', 'max', 'ultra') },
-      { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', supported_reasoning_levels: levels('low', 'medium', 'high', 'xhigh', 'max', 'ultra') },
+      { slug: 'gpt-6.1-terra', display_name: 'GPT-6.1-Terra', visibility: 'list', priority: 5, supported_reasoning_levels: levels('low', 'high') },
+      { slug: 'gpt-6.2-astra', display_name: 'GPT-6.2-Astra', visibility: 'list', priority: 3, supported_reasoning_levels: levels('low', 'medium', 'high', 'xhigh', 'max', 'ultra') },
+      { slug: 'gpt-reserve', display_name: 'GPT-Reserve', visibility: 'hide', priority: 0, supported_reasoning_levels: levels('low', 'high') },
+      { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list', priority: 2, supported_reasoning_levels: levels('low', 'medium', 'high', 'xhigh', 'max', 'ultra') },
+      { slug: 'gpt-6.3-astra', display_name: 'GPT-6.3-Astra', visibility: 'list', priority: 1, supported_reasoning_levels: levels('low', 'medium', 'high', 'xhigh', 'max', 'ultra') },
     ],
   });
   if (!session) return;
@@ -219,10 +221,11 @@ test('reviewers lists the agents that are logged in, with their models, efforts 
       provider: 'codex',
       usage: { five_hour: 46, seven_day: 24, resets_at: 1795723059, status: null, as_of: '2026-11-26T16:23:32.656Z' },
       models: [
+        { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', efforts: allCodexEfforts },
         { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', efforts: allCodexEfforts },
         { id: 'gpt-6.2-astra', name: 'GPT-6.2-Astra', efforts: allCodexEfforts },
       ],
-      suggested: { model: 'gpt-6.2-sol', effort: 'high' },
+      suggested: { model: 'gpt-6.3-astra', effort: 'high' },
     },
   ]);
 });
@@ -271,6 +274,10 @@ test('check-reviewer accepts a model and effort that the agent has, and says wha
   const s = sandbox();
   fakeCodex(s);
   assert.equal(s.run(['check-reviewer', 'codex', 'gpt-6.2-sol', 'ultra']).status, 0);
+  assert.equal(s.run(['check-reviewer', 'codex', 'gpt-6.3-astra', 'xhigh']).status, 0);
+  // Only the first three models of the picker of Codex review
+  assert.equal(s.run(['check-reviewer', 'codex', 'gpt-6.1-terra', 'high']).status, 1);
+  assert.equal(s.run(['check-reviewer', 'codex', 'gpt-reserve', 'high']).status, 1);
   let r = s.run(['check-reviewer', 'codex', 'gpt-6.2-sol', 'minimal']);
   assert.equal(r.status, 1);
   assert.match(r.stderr, /minimal/);

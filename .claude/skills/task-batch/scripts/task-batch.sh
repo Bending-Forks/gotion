@@ -120,8 +120,9 @@ claude_entry() {
   rm -rf "$d"
 }
 
-# Codex keeps its models in models_cache.json and the usage of each session in the session's log; the newest log of the
-# last week that recorded the usage gives it, with its time.
+# Codex keeps its models in models_cache.json, where the first three it shows in its picker, by priority, are the reviewers;
+# the usage of each session is in the session's log, and the newest log of the last week that recorded the usage gives it,
+# with its time.
 codex_entry() {
   command -v codex >/dev/null && codex login status >/dev/null 2>&1 || return 0
   local home=${CODEX_HOME:-$HOME/.codex} f usage=null
@@ -135,10 +136,10 @@ codex_entry() {
     usage=null
   done < <(find "$home/sessions" -name '*.jsonl' -mtime -7 -exec ls -t {} + 2>/dev/null)
   jq -c --argjson usage "$usage" '(.models // .) as $all
-    | [["gpt-6.2-sol", "gpt-6.2-astra"][] as $s | $all[] | select(.slug == $s)
-       | {id: .slug, name: .display_name, efforts: [.supported_reasoning_levels[] | .effort // .]}] as $models
+    | [$all[] | select(.visibility == "list")] | sort_by(.priority) | .[:3]
+    | map({id: .slug, name: .display_name, efforts: [.supported_reasoning_levels[] | .effort // .]}) as $models
     | if $models == [] then empty
-      else {provider: "codex", usage: $usage, models: $models, suggested: {model: "gpt-6.2-sol", effort: "high"}} end' \
+      else {provider: "codex", usage: $usage, models: $models, suggested: {model: $models[0].id, effort: "high"}} end' \
     "$home/models_cache.json" 2>/dev/null
 }
 
