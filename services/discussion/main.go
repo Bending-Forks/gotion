@@ -37,6 +37,7 @@ func main() {
 	logger := logging.New("discussion")
 	if err := run(logger); err != nil {
 		logger.Error("Discussion stopped", "error", err)
+		logging.Flush()
 		os.Exit(1)
 	}
 	logger.Info("Discussion stopped")

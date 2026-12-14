@@ -26,6 +26,7 @@ The design is in *Observability* (`docs/_includes/patterns.md`): which checks ea
 ## Logs and configuration
 
 - JSON logs on the standard output (`log/slog` in Go, pino in Editing).
+- Exception tracking runs only in development (*Observability*): `SENTRY_DSN` turns it on in the Go chassis (`logging`) and in Editing (`src/main.ts`), `VITE_SENTRY_DSN` in the client under `npm run dev`. No file of the repository, manifest or image sets one, and a new error path reports by logging at Error level.
 - Configuration comes only from environment variables, read in `main`: the same image runs in Compose, on kind and in the CI. No configuration or secret is baked into an image or committed.
 
 ## SLIs and SLOs of a scenario

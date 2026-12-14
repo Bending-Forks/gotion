@@ -29,6 +29,7 @@ func main() {
 	logger := logging.New("notification")
 	if err := run(logger); err != nil {
 		logger.Error("Notification stopped", "error", err)
+		logging.Flush()
 		os.Exit(1)
 	}
 	logger.Info("Notification stopped")

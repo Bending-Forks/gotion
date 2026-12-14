@@ -33,6 +33,7 @@ func main() {
 	logger := logging.New("membership")
 	if err := run(logger); err != nil {
 		logger.Error("Membership stopped", "error", err)
+		logging.Flush()
 		os.Exit(1)
 	}
 	logger.Info("Membership stopped")

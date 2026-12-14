@@ -32,6 +32,7 @@ func main() {
 	logger := logging.New("gateway")
 	if err := run(logger); err != nil {
 		logger.Error("the gateway stopped", "error", err)
+		logging.Flush()
 		os.Exit(1)
 	}
 	logger.Info("the gateway stopped")

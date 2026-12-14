@@ -12,7 +12,7 @@
 
 - `server`: `Run` serves the handler of a service with its background tasks beside it, and the failure of any of them stops all; `BadRequest` and `Failed` answer as a Problem a request outside the specification and an unexpected failure of the strict server.
 
-- `health` and `logging` are implemented.
+- `health` and `logging` are implemented. Given a `SENTRY_DSN`, which only a developer sets, `logging.New` also reports each Error record to Sentry, its error wrapped in its message, and `logging.Flush`, which every `main.go` calls before `os.Exit`, sends what is left.
 
 - `config` reads `PORT`, `DATABASE_URL`, `KAFKA_BROKERS`, `<SERVICE>_URL` for the base URL of a service it queries, `<SERVICE>_INSTANCES` for the instances of a StatefulSet, the keys of the sign-in token from `TOKEN_PRIVATE_KEY` and `TOKEN_PUBLIC_KEY`, and `PUBLIC_ORIGIN`.
 

@@ -37,6 +37,7 @@ func main() {
 	logger := logging.New("account")
 	if err := run(logger); err != nil {
 		logger.Error("Account stopped", "error", err)
+		logging.Flush()
 		os.Exit(1)
 	}
 	logger.Info("Account stopped")
