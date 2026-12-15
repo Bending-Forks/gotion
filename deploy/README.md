@@ -206,10 +206,10 @@ node tests/load/cli.ts seed --url http://localhost:8080 --seed demo-1 --shards 1
   --members 5 --pages 30 --blocks 1500 --hot-pages 2 --hot-page-blocks 500 \
   --out /tmp/dataset.json
 
-# 3. Measured Kubernetes reference benchmark seed (50 members, 1 000 pages, 100 000 blocks, 10 hot pages of 500 blocks; ~7 min)
+# 3. Measured Kubernetes reference benchmark seed (50 members, 1 000 pages, 100 000 blocks, 10 hot pages of 500 blocks; ~7 min; use https://localhost:8443 if installed with --port 8443)
 NODE_EXTRA_CA_CERTS=gotion.crt node tests/load/cli.ts seed --url https://localhost --seed bench-ref-1 --shards 2 \
   --members 50 --pages 1000 --blocks 100000 --hot-pages 10 --hot-page-blocks 500 \
-  --concurrency 8 --out /tmp/dataset.json
+  --concurrency 8 --out /tmp/dataset-k8s.json
 
 # 4. Full CLI-default seed on Docker Compose (50 members, 10 000 pages, 1 000 000 blocks; ~20 min locally)
 node tests/load/cli.ts seed --url http://localhost:8080 --seed ref-1 --shards 1 \
@@ -225,8 +225,8 @@ node tests/load/cli.ts load --manifest /tmp/dataset.json --editors 5 --duration 
 node tests/load/cli.ts load --manifest /tmp/dataset.json --editors 5 --ops 25 --rate 10 \
   --edit-mode keystroke --send-measures --seed 1
 
-# 8. Measured Kubernetes keystroke workload (60 s, 5 editors, 2 ops/s/editor, forwarding acks)
-NODE_EXTRA_CA_CERTS=gotion.crt node tests/load/cli.ts load --url https://localhost --manifest /tmp/dataset.json \
+# 8. Measured Kubernetes keystroke workload (60 s, 5 editors, 2 ops/s/editor, forwarding acks; use https://localhost:8443 if installed with --port 8443)
+NODE_EXTRA_CA_CERTS=gotion.crt node tests/load/cli.ts load --url https://localhost --manifest /tmp/dataset-k8s.json \
   --edit-mode keystroke --editors 5 --duration 60 --rate 2 --send-measures --seed bench-load-1
 
 # 9. Seed and run a workload in one command (saving the manifest alongside)

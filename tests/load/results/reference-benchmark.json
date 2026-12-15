@@ -296,7 +296,8 @@
     },
     "qa03": {
       "browserColdCacheSidebarUnderLoad": {
-        "interaction": "sidebar-click-from-settings-cold-lazy-chunk",
+        "interaction": "sidebar-click-from-workspace-settings-cold-lazy-chunk",
+        "startRoute": "/workspaces/:workspaceId/settings",
         "clusterReadySeconds": 161,
         "seed": "bench-ref-1",
         "pagesTested": 10,
@@ -1423,6 +1424,7 @@
     },
     "editingReplaySeconds": {
       "count": 659,
+      "coverageNote": "Retained histogram observations across both Editing pods at session end; restarting and recreating editing-0 during chaos runs reset its process-local counter, so this subset excludes earlier replays on editing-0.",
       "quantilesSeconds": {
         "p50": 0.0257,
         "p95": 0.5154,
