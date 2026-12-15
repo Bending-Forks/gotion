@@ -13,3 +13,5 @@
 - Gateway HTTP/WebSocket client (`http.ts`, with an `origin` that overrides the `Origin` of the WebSocket upgrade when `baseUrl` reaches the gateway at another address), `Session`-backed headless collaborator (`collaborator.ts` with catch-up-aware `waitForJoined`/`waitForSeq`, drop tracking and `abort()`), and level-by-level clean-deployment seeder (`seeder.ts`, passing `origin` on) are in place.
 
 - Repeatable collaborative workload (`workload.ts` with isolated per-editor shadow schedules, `mixed`/`keystroke` modes, stall bounding, refusal withdrawal, fresh-snapshot rebuild, `AbortSignal` stopping, `origin` and convergence check), CLI (`cli.ts` with `plan`, `seed`, `load`, `run`), programmatic exports (`index.ts`), and automated tests (`tests/load.test.mjs`) are in place.
+
+- Reference deployment benchmark results on single-node `kind` (50 members, 1 000 pages, 100 000 blocks, 2 Editing shards) covering QA-01, QA-02, QA-03, QA-04, QA-06 and Prometheus histograms/SLOs are saved in `results/` (`load-keystroke-5editors.json`, `reference-benchmark.json`, `README.md`).

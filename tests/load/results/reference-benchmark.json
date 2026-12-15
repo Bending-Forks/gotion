@@ -1,0 +1,1095 @@
+{
+  "recordedAt": "2026-12-15",
+  "commit": "2db9dca356ff81998b5f85d4b95b73a11e38c383",
+  "imageTag": "local-4bae9b34875d",
+  "machine": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13650HX",
+    "cores": 14,
+    "threads": 20,
+    "ramGiB": 15.31,
+    "ramBytes": 16442064896,
+    "swapGiB": 8,
+    "os": "Bluefin (Version: 45.20261208.1)",
+    "kernel": "7.3.4-300.fc45.x86_64",
+    "docker": "29.10.1",
+    "kind": "v0.33.0",
+    "kubernetes": "v1.37.0",
+    "kubectl": "v1.37.4",
+    "node": "v24.24.0",
+    "browser": "Playwright Chromium headless shell (build 1259)"
+  },
+  "deployment": {
+    "installerCommand": "deploy/kubernetes/install.sh --build --cluster gotion-bench --port 8443 --timeout 600",
+    "readySeconds": 229,
+    "editingReplicas": 2,
+    "podResources": {
+      "goServicesAndGateway": {
+        "requests": {
+          "cpu": "50m",
+          "memory": "64Mi"
+        },
+        "limits": {
+          "cpu": "500m",
+          "memory": "128Mi"
+        }
+      },
+      "editingPerReplica": {
+        "requests": {
+          "cpu": "100m",
+          "memory": "256Mi"
+        },
+        "limits": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        }
+      },
+      "postgresPerService": {
+        "requests": {
+          "cpu": "100m",
+          "memory": "256Mi"
+        },
+        "limits": {
+          "cpu": "500m",
+          "memory": "256Mi"
+        },
+        "storage": "1Gi"
+      },
+      "kafka": {
+        "requests": {
+          "cpu": "250m",
+          "memory": "1Gi"
+        },
+        "limits": {
+          "cpu": "1",
+          "memory": "1Gi"
+        },
+        "storage": "2Gi"
+      },
+      "web": {
+        "requests": {
+          "cpu": "10m",
+          "memory": "16Mi"
+        },
+        "limits": {
+          "cpu": "200m",
+          "memory": "64Mi"
+        }
+      },
+      "traefik": {
+        "requests": {
+          "cpu": "50m",
+          "memory": "64Mi"
+        },
+        "limits": {
+          "cpu": "500m",
+          "memory": "128Mi"
+        }
+      },
+      "prometheus": {
+        "requests": {
+          "cpu": "100m",
+          "memory": "128Mi"
+        },
+        "limits": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        },
+        "storage": "2Gi"
+      },
+      "grafana": {
+        "requests": {
+          "cpu": "50m",
+          "memory": "256Mi"
+        },
+        "limits": {
+          "cpu": "500m",
+          "memory": "512Mi"
+        }
+      }
+    }
+  },
+  "dataset": {
+    "seed": "bench-ref-1",
+    "workspaceName": "Reference workspace 61d08037",
+    "counts": {
+      "members": 50,
+      "pages": 1000,
+      "blocks": 100000,
+      "hotPages": 10,
+      "hotPageBlocks": 500,
+      "maxFanout": 10,
+      "shards": 2,
+      "operationsSent": 201981,
+      "operationsPerSecond": 475.2
+    },
+    "roles": {
+      "Admin": 1,
+      "Editor": 39,
+      "Viewer": 10
+    },
+    "seedElapsedMs": 425001,
+    "editingDbSizeBytes": 122476223,
+    "editingDbSizePretty": "117 MB",
+    "editingSessionLogRows": 206854,
+    "hotPagesPerShard": {
+      "shard0": 5,
+      "shard1": 5
+    },
+    "scalingNote": "Scaled pages and blocks to 1/10 of the placeholder (1 000 pages, 100 000 blocks) while keeping all 50 members and all 10 hot pages of 500 blocks across 2 Editing shards; 1 000 000 blocks projects to ~1.17 GB in editing-db (exceeding the 1 GiB PVC in deploy/kubernetes/postgres/postgres.yaml) and ~70 minutes under the 500m CPU / 256Mi RAM database limits."
+  },
+  "scenarios": {
+    "qa01": {
+      "headlessFiveEditors": {
+        "file": "load-keystroke-5editors.json",
+        "seed": "bench-load-1",
+        "pageBlocks": 500,
+        "editors": 5,
+        "durationMs": 60000,
+        "ratePerEditor": 2,
+        "totals": {
+          "submitted": 587,
+          "acked": 587,
+          "refused": 0,
+          "dropped": 0,
+          "reconnects": 0,
+          "operationsPerSecond": 9.7
+        },
+        "converged": true,
+        "ackLatency": {
+          "count": 587,
+          "minMs": 1.648,
+          "meanMs": 8.144,
+          "p50Ms": 5.269,
+          "p95Ms": 17.675,
+          "p99Ms": 22.04,
+          "maxMs": 40.188
+        },
+        "joinLatency": {
+          "count": 5,
+          "minMs": 339.07,
+          "meanMs": 462.551,
+          "p50Ms": 471.019,
+          "p95Ms": 568.472,
+          "p99Ms": 568.472,
+          "maxMs": 568.472
+        },
+        "localApply": {
+          "count": 587,
+          "minMs": 0.01,
+          "meanMs": 0.027,
+          "p50Ms": 0.026,
+          "p95Ms": 0.041,
+          "p99Ms": 0.073,
+          "maxMs": 0.167
+        }
+      },
+      "browserSolo": {
+        "pageId": "3abcc03e-61a2-4ed4-9a86-7ab88de618f8",
+        "shard": 0,
+        "pageBlocks": 500,
+        "editors": 1,
+        "render": {
+          "count": 151,
+          "minMs": 24,
+          "meanMs": 33.831,
+          "p50Ms": 33,
+          "p95Ms": 43,
+          "p99Ms": 48.1,
+          "maxMs": 50.3
+        },
+        "ack": {
+          "count": 151,
+          "minMs": 24.9,
+          "meanMs": 39.05,
+          "p50Ms": 38.7,
+          "p95Ms": 50.4,
+          "p99Ms": 56.5,
+          "maxMs": 58.2
+        },
+        "within50msShare": 0.9934
+      },
+      "browserFiveEditors": {
+        "pageId": "ac354276-165d-4aca-a7f0-ca479ee3bd69",
+        "shard": 1,
+        "pageBlocks": 500,
+        "editors": 5,
+        "render": {
+          "count": 154,
+          "minMs": 20.7,
+          "meanMs": 39.178,
+          "p50Ms": 30.9,
+          "p95Ms": 74,
+          "p99Ms": 86.5,
+          "maxMs": 93.9
+        },
+        "ack": {
+          "count": 154,
+          "minMs": 20.8,
+          "meanMs": 47.228,
+          "p50Ms": 36.3,
+          "p95Ms": 112.7,
+          "p99Ms": 144.5,
+          "maxMs": 146.5
+        },
+        "within50msShare": 0.7013
+      }
+    },
+    "qa02": {
+      "headlessFiveEditors": {
+        "file": "load-keystroke-5editors.json",
+        "seed": "bench-load-1",
+        "pageBlocks": 500,
+        "editors": 5,
+        "remoteApplyWithRtt": {
+          "count": 2348,
+          "minMs": 1.582,
+          "meanMs": 10.167,
+          "p50Ms": 5.082,
+          "p95Ms": 17.604,
+          "p99Ms": 23.443,
+          "maxMs": 535.45
+        },
+        "sendToRemoteLatency": {
+          "count": 2348,
+          "minMs": 1.614,
+          "meanMs": 8.258,
+          "p50Ms": 5.354,
+          "p95Ms": 17.787,
+          "p99Ms": 21.875,
+          "maxMs": 40.66
+        },
+        "ackToRemoteApplyDelta": {
+          "count": 2348,
+          "minMs": 0,
+          "meanMs": 0.18,
+          "p50Ms": 0.11,
+          "p95Ms": 0.548,
+          "p99Ms": 0.829,
+          "maxMs": 7.286
+        }
+      },
+      "browserFiveEditors": {
+        "pageId": "ac354276-165d-4aca-a7f0-ca479ee3bd69",
+        "shard": 1,
+        "pageBlocks": 500,
+        "editors": 5,
+        "peerLoadSeed": "bench-browser-peers-1",
+        "peerTotals": {
+          "submitted": 527,
+          "acked": 527,
+          "refused": 0,
+          "dropped": 0,
+          "reconnects": 0,
+          "operationsPerSecond": 8.1
+        },
+        "peerConverged": true,
+        "remoteRender": {
+          "count": 527,
+          "minMs": 39.5,
+          "meanMs": 79.02,
+          "p50Ms": 75.2,
+          "p95Ms": 137.7,
+          "p99Ms": 182.3,
+          "maxMs": 210.9
+        }
+      }
+    },
+    "qa03": {
+      "browserColdCache": {
+        "pagesTested": 10,
+        "rounds": 2,
+        "pageBlocks": 500,
+        "interactiveLatency": {
+          "count": 20,
+          "minMs": 760.9,
+          "meanMs": 860.78,
+          "p50Ms": 803.7,
+          "p95Ms": 1031,
+          "p99Ms": 1426.7,
+          "maxMs": 1426.7
+        },
+        "samples": [
+          {
+            "round": 1,
+            "pageId": "b45150d8-0f53-4ded-8298-3c1bee6d3374",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 1026.7,
+            "wallMs": 1027.595
+          },
+          {
+            "round": 1,
+            "pageId": "ac354276-165d-4aca-a7f0-ca479ee3bd69",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 1426.7,
+            "wallMs": 1393.598
+          },
+          {
+            "round": 1,
+            "pageId": "3abcc03e-61a2-4ed4-9a86-7ab88de618f8",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 901.8,
+            "wallMs": 903.407
+          },
+          {
+            "round": 1,
+            "pageId": "cdb52b80-2356-4004-8c84-ad2fcc2c53ad",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 878.3,
+            "wallMs": 879.773
+          },
+          {
+            "round": 1,
+            "pageId": "b23e1fd0-955c-43e2-bfe9-57f01a8ff709",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 771.7,
+            "wallMs": 770.888
+          },
+          {
+            "round": 1,
+            "pageId": "e07d9c85-b983-496a-a0b7-c601627d1ed6",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 870.2,
+            "wallMs": 831.872
+          },
+          {
+            "round": 1,
+            "pageId": "e6295df5-ea58-4909-ad59-fa1dcf3ae0f9",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 767.1,
+            "wallMs": 763.818
+          },
+          {
+            "round": 1,
+            "pageId": "162d17df-8e35-4ed2-8f45-e822e2ede349",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 1031,
+            "wallMs": 1228.073
+          },
+          {
+            "round": 1,
+            "pageId": "71d95a45-d552-473c-9979-72ec584da102",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 762.9,
+            "wallMs": 764.517
+          },
+          {
+            "round": 1,
+            "pageId": "160a22db-3a0a-496a-978d-00337af8e503",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 780.7,
+            "wallMs": 781.522
+          },
+          {
+            "round": 2,
+            "pageId": "b45150d8-0f53-4ded-8298-3c1bee6d3374",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 803.7,
+            "wallMs": 803.599
+          },
+          {
+            "round": 2,
+            "pageId": "ac354276-165d-4aca-a7f0-ca479ee3bd69",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 826.1,
+            "wallMs": 823.347
+          },
+          {
+            "round": 2,
+            "pageId": "3abcc03e-61a2-4ed4-9a86-7ab88de618f8",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 808.6,
+            "wallMs": 809.58
+          },
+          {
+            "round": 2,
+            "pageId": "cdb52b80-2356-4004-8c84-ad2fcc2c53ad",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 789.8,
+            "wallMs": 791.302
+          },
+          {
+            "round": 2,
+            "pageId": "b23e1fd0-955c-43e2-bfe9-57f01a8ff709",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 789,
+            "wallMs": 785.723
+          },
+          {
+            "round": 2,
+            "pageId": "e07d9c85-b983-496a-a0b7-c601627d1ed6",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 807.5,
+            "wallMs": 804.501
+          },
+          {
+            "round": 2,
+            "pageId": "e6295df5-ea58-4909-ad59-fa1dcf3ae0f9",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 800.3,
+            "wallMs": 801.656
+          },
+          {
+            "round": 2,
+            "pageId": "162d17df-8e35-4ed2-8f45-e822e2ede349",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 839.7,
+            "wallMs": 841.232
+          },
+          {
+            "round": 2,
+            "pageId": "71d95a45-d552-473c-9979-72ec584da102",
+            "shard": 0,
+            "blocks": 500,
+            "interactiveMs": 772.9,
+            "wallMs": 769.823
+          },
+          {
+            "round": 2,
+            "pageId": "160a22db-3a0a-496a-978d-00337af8e503",
+            "shard": 1,
+            "blocks": 500,
+            "interactiveMs": 760.9,
+            "wallMs": 761.542
+          }
+        ]
+      }
+    },
+    "qa04": {
+      "runs": [
+        {
+          "phase": "baseline-before-seed",
+          "editingDbPretty": "11 MB",
+          "seed": "bench-chaos-baseline-1",
+          "recovery": {
+            "detectionMs": 88,
+            "restartWithReplayMs": 3201,
+            "clientRejoinMs": 2923,
+            "recoveryMs": 6134
+          },
+          "totals": {
+            "submitted": 513,
+            "acked": 513,
+            "refused": 0,
+            "dropped": 0,
+            "reconnects": 6,
+            "operationsPerSecond": 34.3
+          },
+          "pages": [
+            {
+              "pageId": "69734378-b85a-41fc-be78-8d25ef1b54ea",
+              "shard": 0,
+              "acked": 95,
+              "reconnects": 3,
+              "maxAckGapMs": 4530.596
+            },
+            {
+              "pageId": "1b742c25-9dca-456f-ad66-dfac2bc57013",
+              "shard": 1,
+              "acked": 156,
+              "reconnects": 0,
+              "maxAckGapMs": 264.217
+            },
+            {
+              "pageId": "fa329e02-baf1-4f17-b081-6529b45cfce4",
+              "shard": 0,
+              "acked": 107,
+              "reconnects": 3,
+              "maxAckGapMs": 4533.192
+            },
+            {
+              "pageId": "7871ae55-2dd6-402d-bafe-f163ed8a792c",
+              "shard": 1,
+              "acked": 155,
+              "reconnects": 0,
+              "maxAckGapMs": 245.716
+            }
+          ]
+        },
+        {
+          "phase": "post-seed-100k-blocks-run-1",
+          "editingDbPretty": "117 MB",
+          "seed": "bench-chaos-seeded-1",
+          "recovery": {
+            "detectionMs": 90,
+            "restartWithReplayMs": 3633,
+            "clientRejoinMs": 7770,
+            "recoveryMs": 11464
+          },
+          "totals": {
+            "submitted": 725,
+            "acked": 725,
+            "refused": 0,
+            "dropped": 0,
+            "reconnects": 6,
+            "operationsPerSecond": 36.4
+          },
+          "pages": [
+            {
+              "pageId": "999b8811-c949-4c09-84a3-90fd00284893",
+              "shard": 0,
+              "acked": 132,
+              "reconnects": 3,
+              "maxAckGapMs": 5454.011
+            },
+            {
+              "pageId": "646a382e-d488-433b-803d-3ba497c698e5",
+              "shard": 1,
+              "acked": 215,
+              "reconnects": 0,
+              "maxAckGapMs": 231.04
+            },
+            {
+              "pageId": "8cb15805-62f0-4a21-bbb0-c932431677c3",
+              "shard": 0,
+              "acked": 157,
+              "reconnects": 3,
+              "maxAckGapMs": 4572.083
+            },
+            {
+              "pageId": "0ca2c4a0-71cd-4813-a73f-32b6b97aea97",
+              "shard": 1,
+              "acked": 221,
+              "reconnects": 0,
+              "maxAckGapMs": 270.964
+            }
+          ]
+        },
+        {
+          "phase": "post-seed-100k-blocks-run-2",
+          "editingDbPretty": "117 MB",
+          "seed": "bench-chaos-seeded-2",
+          "recovery": {
+            "detectionMs": 86,
+            "restartWithReplayMs": 3682,
+            "clientRejoinMs": 5049,
+            "recoveryMs": 8784
+          },
+          "totals": {
+            "submitted": 621,
+            "acked": 621,
+            "refused": 0,
+            "dropped": 0,
+            "reconnects": 6,
+            "operationsPerSecond": 35.6
+          },
+          "pages": [
+            {
+              "pageId": "ca7fc026-d25e-4557-8cf7-04548f2827bb",
+              "shard": 0,
+              "acked": 117,
+              "reconnects": 3,
+              "maxAckGapMs": 5904.335
+            },
+            {
+              "pageId": "ec56ce14-8097-45b1-8af5-44ed2ecfadd6",
+              "shard": 1,
+              "acked": 191,
+              "reconnects": 0,
+              "maxAckGapMs": 255.779
+            },
+            {
+              "pageId": "46e68e0d-2060-4c06-a77d-07c42af4738b",
+              "shard": 0,
+              "acked": 125,
+              "reconnects": 3,
+              "maxAckGapMs": 5535.784
+            },
+            {
+              "pageId": "1cefef59-402d-454c-861e-56a7a9a003cb",
+              "shard": 1,
+              "acked": 188,
+              "reconnects": 0,
+              "maxAckGapMs": 253.454
+            }
+          ]
+        }
+      ]
+    },
+    "qa06": {
+      "outboxPollIntervalMs": 500,
+      "rounds": 5,
+      "membersCycled": 10,
+      "pages": [
+        {
+          "pageId": "71d95a45-d552-473c-9979-72ec584da102",
+          "shard": 0,
+          "blocks": 500
+        },
+        {
+          "pageId": "160a22db-3a0a-496a-978d-00337af8e503",
+          "shard": 1,
+          "blocks": 500
+        }
+      ],
+      "demotedToViewerRefusal": {
+        "count": 50,
+        "minMs": 46.303,
+        "meanMs": 324.517,
+        "p50Ms": 356.249,
+        "p95Ms": 502.549,
+        "p99Ms": 512.64,
+        "maxMs": 512.64
+      },
+      "removedMemberWsClose4403": {
+        "count": 50,
+        "minMs": 21.832,
+        "meanMs": 241.121,
+        "p50Ms": 225.498,
+        "p95Ms": 497.263,
+        "p99Ms": 521.838,
+        "maxMs": 521.838
+      },
+      "combined": {
+        "count": 100,
+        "minMs": 21.832,
+        "meanMs": 282.819,
+        "p50Ms": 277.63,
+        "p95Ms": 497.263,
+        "p99Ms": 512.64,
+        "maxMs": 521.838
+      },
+      "byShard": {
+        "demotedToViewer": {
+          "shard0": {
+            "count": 25,
+            "minMs": 46.303,
+            "meanMs": 341.196,
+            "p50Ms": 364.943,
+            "p95Ms": 502.727,
+            "p99Ms": 512.64,
+            "maxMs": 512.64
+          },
+          "shard1": {
+            "count": 25,
+            "minMs": 49.138,
+            "meanMs": 307.837,
+            "p50Ms": 323.022,
+            "p95Ms": 472.753,
+            "p99Ms": 492.861,
+            "maxMs": 492.861
+          }
+        },
+        "removedMember": {
+          "shard0": {
+            "count": 25,
+            "minMs": 21.832,
+            "meanMs": 230.11,
+            "p50Ms": 223.225,
+            "p95Ms": 497.838,
+            "p99Ms": 521.838,
+            "maxMs": 521.838
+          },
+          "shard1": {
+            "count": 25,
+            "minMs": 40.723,
+            "meanMs": 252.132,
+            "p50Ms": 254.469,
+            "p95Ms": 466.69,
+            "p99Ms": 497.263,
+            "maxMs": 497.263
+          }
+        }
+      }
+    }
+  },
+  "prometheus": {
+    "editingClientSeconds": {
+      "ack": {
+        "count": 892,
+        "buckets": [
+          {
+            "le": "0.005",
+            "count": 255
+          },
+          {
+            "le": "0.01",
+            "count": 407
+          },
+          {
+            "le": "0.025",
+            "count": 627
+          },
+          {
+            "le": "0.05",
+            "count": 830
+          },
+          {
+            "le": "0.1",
+            "count": 880
+          },
+          {
+            "le": "0.25",
+            "count": 892
+          },
+          {
+            "le": "0.3",
+            "count": 892
+          },
+          {
+            "le": "0.5",
+            "count": 892
+          },
+          {
+            "le": "1.0",
+            "count": 892
+          },
+          {
+            "le": "1.5",
+            "count": 892
+          },
+          {
+            "le": "2.5",
+            "count": 892
+          },
+          {
+            "le": "5.0",
+            "count": 892
+          },
+          {
+            "le": "10.0",
+            "count": 892
+          },
+          {
+            "le": "+Inf",
+            "count": 892
+          }
+        ]
+      },
+      "interactive": {
+        "count": 22,
+        "buckets": [
+          {
+            "le": "0.005",
+            "count": 0
+          },
+          {
+            "le": "0.01",
+            "count": 0
+          },
+          {
+            "le": "0.025",
+            "count": 0
+          },
+          {
+            "le": "0.05",
+            "count": 0
+          },
+          {
+            "le": "0.1",
+            "count": 0
+          },
+          {
+            "le": "0.25",
+            "count": 0
+          },
+          {
+            "le": "0.3",
+            "count": 0
+          },
+          {
+            "le": "0.5",
+            "count": 0
+          },
+          {
+            "le": "1.0",
+            "count": 19
+          },
+          {
+            "le": "1.5",
+            "count": 22
+          },
+          {
+            "le": "2.5",
+            "count": 22
+          },
+          {
+            "le": "5.0",
+            "count": 22
+          },
+          {
+            "le": "10.0",
+            "count": 22
+          },
+          {
+            "le": "+Inf",
+            "count": 22
+          }
+        ]
+      },
+      "remoteRender": {
+        "count": 527,
+        "buckets": [
+          {
+            "le": "0.005",
+            "count": 0
+          },
+          {
+            "le": "0.01",
+            "count": 0
+          },
+          {
+            "le": "0.025",
+            "count": 0
+          },
+          {
+            "le": "0.05",
+            "count": 101
+          },
+          {
+            "le": "0.1",
+            "count": 413
+          },
+          {
+            "le": "0.25",
+            "count": 527
+          },
+          {
+            "le": "0.3",
+            "count": 527
+          },
+          {
+            "le": "0.5",
+            "count": 527
+          },
+          {
+            "le": "1.0",
+            "count": 527
+          },
+          {
+            "le": "1.5",
+            "count": 527
+          },
+          {
+            "le": "2.5",
+            "count": 527
+          },
+          {
+            "le": "5.0",
+            "count": 527
+          },
+          {
+            "le": "10.0",
+            "count": 527
+          },
+          {
+            "le": "+Inf",
+            "count": 527
+          }
+        ]
+      },
+      "render": {
+        "count": 305,
+        "buckets": [
+          {
+            "le": "0.005",
+            "count": 0
+          },
+          {
+            "le": "0.01",
+            "count": 0
+          },
+          {
+            "le": "0.025",
+            "count": 47
+          },
+          {
+            "le": "0.05",
+            "count": 258
+          },
+          {
+            "le": "0.1",
+            "count": 305
+          },
+          {
+            "le": "0.25",
+            "count": 305
+          },
+          {
+            "le": "0.3",
+            "count": 305
+          },
+          {
+            "le": "0.5",
+            "count": 305
+          },
+          {
+            "le": "1.0",
+            "count": 305
+          },
+          {
+            "le": "1.5",
+            "count": 305
+          },
+          {
+            "le": "2.5",
+            "count": 305
+          },
+          {
+            "le": "5.0",
+            "count": 305
+          },
+          {
+            "le": "10.0",
+            "count": 305
+          },
+          {
+            "le": "+Inf",
+            "count": 305
+          }
+        ]
+      }
+    },
+    "editingClientQuantilesSeconds": {
+      "render": {
+        "p50": 0.0375,
+        "p95": 0.0838,
+        "p99": 0.0968
+      },
+      "ack": {
+        "p50": 0.0127,
+        "p95": 0.0674,
+        "p99": 0.1385
+      },
+      "remoteRender": {
+        "p50": 0.076,
+        "p95": 0.2153,
+        "p99": 0.2431
+      },
+      "interactive": {
+        "p50": 0.7895,
+        "p95": 1.3167,
+        "p99": 1.4633
+      }
+    },
+    "editingReplaySeconds": {
+      "count": 659,
+      "quantilesSeconds": {
+        "p50": 0.0257,
+        "p95": 0.5154,
+        "p99": 0.9031
+      },
+      "buckets": [
+        {
+          "le": "0.01",
+          "count": 278
+        },
+        {
+          "le": "0.05",
+          "count": 409
+        },
+        {
+          "le": "0.1",
+          "count": 527
+        },
+        {
+          "le": "0.5",
+          "count": 625
+        },
+        {
+          "le": "1.0",
+          "count": 659
+        },
+        {
+          "le": "2.5",
+          "count": 659
+        },
+        {
+          "le": "5.0",
+          "count": 659
+        },
+        {
+          "le": "10.0",
+          "count": 659
+        },
+        {
+          "le": "30.0",
+          "count": 659
+        },
+        {
+          "le": "60.0",
+          "count": 659
+        },
+        {
+          "le": "+Inf",
+          "count": 659
+        }
+      ]
+    },
+    "editingRolesLagSeconds": {
+      "count": 246,
+      "quantilesSeconds": {
+        "p50": 0.3343,
+        "p95": 0.4952,
+        "p99": 0.8633
+      },
+      "buckets": [
+        {
+          "le": "0.1",
+          "count": 28
+        },
+        {
+          "le": "0.25",
+          "count": 65
+        },
+        {
+          "le": "0.5",
+          "count": 237
+        },
+        {
+          "le": "1.0",
+          "count": 246
+        },
+        {
+          "le": "2.5",
+          "count": 246
+        },
+        {
+          "le": "5.0",
+          "count": 246
+        },
+        {
+          "le": "10.0",
+          "count": 246
+        },
+        {
+          "le": "30.0",
+          "count": 246
+        },
+        {
+          "le": "60.0",
+          "count": 246
+        },
+        {
+          "le": "+Inf",
+          "count": 246
+        }
+      ]
+    },
+    "sloSlisFinal": {
+      "QA-01 local render within 50 ms": 0.8456,
+      "QA-01 ack within 500 ms": 1,
+      "QA-02 remote render within 300 ms": 1,
+      "QA-02 remote render within 1 s": 1,
+      "QA-03 page interactive within 1.5 s": 1,
+      "QA-04 Editing ready again within 60 s": 1
+    }
+  }
+}
