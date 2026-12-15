@@ -136,6 +136,13 @@ test('for a user who is no member, a workspace and a page answer every command a
   assert.deepEqual([real.messages, none.messages], [[], []])
 })
 
+test('a member reads the profiles of the other members, a user who is no member of the workspace only their own', async () => {
+  const profiles = async (who, ...others) =>
+    JSON.parse((await call(who, 'GET', `/v1/users?${others.map((o) => `userId=${o.id}`).join('&')}`)).body).profiles.map((p) => p.email).sort()
+  assert.deepEqual(await profiles(viewer, admin, editor, outsider), [admin.email, editor.email].sort())
+  assert.deepEqual(await profiles(outsider, admin, outsider), [outsider.email])
+})
+
 test('a member removed while editing leaves the session, with the time from the change in Membership, and gets no operation after', async (t) => {
   await copied(removed)
   const opened = session(removed, page)

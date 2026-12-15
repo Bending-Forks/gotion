@@ -124,8 +124,8 @@ export const collaborators = (page) => page.getByRole('list', { name: 'Connected
 /** The avatar of `who` among the collaborators the page shows. */
 export const avatar = (page, who) => collaborators(page).getByRole('listitem').filter({ hasText: name(who) }).locator('.avatar')
 
-/** The name the client shows for `who`. */
-export const name = (who) => who.id.slice(0, 8)
+/** The name the client shows for `who`, a member of the same workspace with no first or last name: their email address. */
+export const name = (who) => who.email
 
 /** The content of the page, which takes the input of the user. */
 export const editor = (page) => page.locator('.bn-editor')
