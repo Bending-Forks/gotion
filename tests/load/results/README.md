@@ -38,15 +38,18 @@ The workspace was seeded with `tests/load/cli.ts seed --url https://localhost:84
 | QA-02 (5 editors, headless) | `headlessTimings.remoteApplyWithRtt` (network + CRDT + RTT) | 2 348 | 5.08 ms | 17.60 ms | 23.44 ms | 535.45 ms | Network/CRDT baseline |
 | QA-02 (5 editors, headless) | `sendToRemoteLatency` (author submit to peer CRDT apply) | 2 348 | 5.35 ms | 17.79 ms | 21.88 ms | 40.66 ms | Network/CRDT baseline |
 | QA-02 (5 editors, browser) | `remoteRender` (browser paint + RTT, 1 browser + 4 headless peers) | 527 | 75.2 ms | 137.7 ms | 182.3 ms | 210.9 ms | <= 300 ms (p95), <= 1 s (p99) |
-| QA-03 (cold browser cache) | `interactive` across all ten 500-block hot pages (2 rounds) | 20 | 803.7 ms | 1 031.0 ms | 1 426.7 ms | 1 426.7 ms | <= 1.5 s (p95) |
-| QA-06 (Membership lag) | Demoted to Viewer until edit refused (`forbidden`, 500 ms outbox poll) | 50 | 356.2 ms | 502.5 ms | 512.6 ms | 512.6 ms | <= 5 s (p99) placeholder |
-| QA-06 (Membership lag) | Removed member until WebSocket closed (`4403`, 500 ms outbox poll) | 50 | 225.5 ms | 497.3 ms | 521.8 ms | 521.8 ms | <= 5 s (p99) placeholder |
-| QA-06 (combined) | All Membership revocations across both Editing shards | 100 | 277.6 ms | 497.3 ms | 512.6 ms | 521.8 ms | <= 5 s (p99) placeholder |
+| QA-03 (sidebar under load, cold cache) | `interactive` via sidebar click across all ten 500-block hot pages (2 rounds) while `load` ran 10 editors on both shards | 20 | 928.4 ms | 1 048.0 ms | 1 118.0 ms | 1 118.0 ms | <= 1.5 s (p95) |
+| QA-03 (direct URL, cold cache, standalone) | `interactive` from direct document navigation across all ten 500-block hot pages (2 rounds, no concurrent `load`) | 20 | 803.7 ms | 1 031.0 ms | 1 426.7 ms | 1 426.7 ms | <= 1.5 s (p95) |
+| QA-04 (crash recovery, `chaos.test.mjs`) | Total recovery of `editing-0` after `SIGSTOP` + `SIGKILL` (nearest-rank, small sample `n = 3`) | 3 | 8 784 ms | 11 464 ms | 11 464 ms | 11 464 ms | <= 60 s, 0 lost edits |
+| QA-06 (Membership lag) | Demoted to Viewer until edit refused (`forbidden`, 500 ms outbox poll) | 50 | 356.2 ms | 502.5 ms | 512.6 ms | 512.6 ms | <= 1 s (p99) (replacing 5 s placeholder) |
+| QA-06 (Membership lag) | Removed member until WebSocket closed (`4403`, 500 ms outbox poll) | 50 | 225.5 ms | 497.3 ms | 521.8 ms | 521.8 ms | <= 1 s (p99) (replacing 5 s placeholder) |
+| QA-06 (combined) | All Membership revocations across both Editing shards | 100 | 277.6 ms | 497.3 ms | 512.6 ms | 521.8 ms | <= 1 s (p99) (replacing 5 s placeholder) |
 
-Notes on QA-01 and QA-02:
+Notes on QA-01, QA-02 and QA-03:
 
-- On a 500-block page with a single browser editor, 99.34 % (150/151) of local renders finished within 50 ms (p95 43.0 ms). Under five concurrent editors (~8 incoming remote operations per second that trigger BlockNote DOM updates on the same 500-block page), main-thread contention raised local `render` p95 to 74.0 ms (70.13 %, 108/154 within 50 ms) while `ack` stayed at 112.7 ms p95 and `remoteRender` stayed at 137.7 ms p95 / 182.3 ms p99.
+- On a 500-block page with a single browser editor, 99.34 % (150/151) of local renders finished within 50 ms (p95 43.0 ms, passing the 50 ms p95 target). Under five concurrent editors (one browser plus 4 headless peers at 2 ops/s each on Hot page 2), local `render` p95 rose to 74.0 ms (70.13 %, 108/154 within 50 ms, missing the 50 ms target), while browser `ack` stayed at 112.7 ms p95 and `remoteRender` stayed at 137.7 ms p95 / 182.3 ms p99. Because these runs used different hot pages, peer counts and RTT estimates with no browser performance trace or component breakdown, browser main-thread contention and Chromium/BlockNote DOM reconciliation are likely hypotheses rather than traced causes.
 - In the headless 5-editor run (`load-keystroke-5editors.json`), all 587 operations were acknowledged with 0 refused, 0 dropped, 0 reconnects, and full convergence; `joinLatency` was 471.0 ms (p50) and 568.5 ms (p95) across the 5 editors. The single 535.45 ms maximum in `headlessTimings.remoteApplyWithRtt` occurred on the first relay received before the peer's first edit ack updated the initial join-duration RTT estimate.
+- For QA-03, the sidebar-under-load run was recorded on a fresh `gotion-bench` cluster from the same `local-4bae9b34875d` images and `bench-ref-1` seed while `tests/load/cli.ts load --page-count 2 --editors 5 --rate 2 --edit-mode keystroke --duration 120 --seed bench-qa03-load-1` sustained 2 393/2 393 acked operations at 19.7 ops/s across Hot pages 1 and 2 (both shards, 0 refused, 0 dropped, converged). Each of the 20 fresh Playwright contexts landed on `/settings` (mounting the 1 000-page sidebar without fetching the lazy `Page`/BlockNote bundle), then clicked the target 500-block page in the sidebar (fetching 18 lazy JS/CSS assets on cold cache each time): 20/20 reached interactive input within 1.5 s (p50 928.4 ms, p95 1 048.0 ms, p99/max 1 118.0 ms; Prometheus `QA-03` SLI `1.0000`, 17/20 <= 1.0 s). The standalone direct-URL cold-navigation run (no concurrent `load`, timed from document load start) is kept separately above and in `reference-benchmark.json`.
 
 ## QA-04 crash recovery
 
@@ -58,18 +61,18 @@ Notes on QA-01 and QA-02:
 | Post-seed #1 | `bench-chaos-seeded-1` | 117 MB | 90 ms | 3 633 ms | 7 770 ms | 11 464 ms | 271.0 ms | 0 / 0 / 0 |
 | Post-seed #2 | `bench-chaos-seeded-2` | 117 MB | 86 ms | 3 682 ms | 5 049 ms | 8 784 ms | 255.8 ms | 0 / 0 / 0 |
 
-Server restart with replay remained between 3.2 s and 3.7 s whether `editing-db` held 2 100 blocks or 100 000 blocks. Crash recovery therefore replays only active page logs rather than the workspace. The spread in total recovery (6.1 s to 11.5 s, well within the 60 s bound) came from the clients' randomized exponential backoff (`SESSION_TIMING`). In every run, `editing-1` had zero reconnections and all replicas converged with zero lost acknowledged edits.
+Across the three runs (nearest-rank via `tests/load/stats.ts`, small sample `n = 3`), total recovery was 6 134 ms min, 8 784 ms p50, and 11 464 ms p95/p99/max (mean 8 794 ms), while `restartWithReplayMs` was 3 201 ms at 11 MB and 3 633–3 682 ms at 117 MB (p95/p99 3 682 ms). On startup, `SnapshotStore.behind()` (`services/editing/src/adapters/snapshot-store.ts`) groups the full `session_log` table against `page_snapshots` to find pages ahead of their last snapshot, and Editing then replays only qualifying pages belonging to its own shard (`services/editing/src/app/session.ts`). These timings establish the observed cost at 11 MB and 117 MB rather than proving independence from database size at larger scales. The spread in total recovery (6.1 s to 11.5 s, within the 60 s bound) came from the clients' randomized exponential backoff (`SESSION_TIMING`). In every run, `editing-1` had zero reconnections and all replicas converged with zero lost acknowledged edits.
 
 ## Prometheus histograms and SLOs
 
-All browser measures (`render`, `ack`, `remoteRender`, `interactive`) and the headless `--send-measures` `ack` series were scraped from both Editing replicas by Prometheus (`deploy/kubernetes/monitoring/slos.yml`). Bucket-interpolated quantiles are wider than the exact unbinned values above where samples fall inside coarse upper buckets (for example, `0.1` to `0.25` s for `remoteRender`, `1.0` to `1.5` s for `interactive`, and `0.5` to `1.0` s for `editing_roles_lag_seconds`).
+During the main benchmark session, browser measures (`render`, `ack`, `remoteRender`, `interactive`) and the headless `--send-measures` `ack` series were scraped from both Editing replicas by Prometheus (`deploy/kubernetes/monitoring/slos.yml`). Bucket-interpolated quantiles are wider than the exact unbinned values above where samples fall inside coarse upper buckets (for example, `0.1` to `0.25` s for `remoteRender`, `1.0` to `1.5` s for `interactive`, and `0.5` to `1.0` s for `editing_roles_lag_seconds`). These are single-run observations rather than 30-day SLO compliance.
 
-| Prometheus metric / SLO | Samples | Bucket-interpolated p50 / p95 / p99 | Observed SLO SLI |
+| Prometheus metric / SLO | Samples | Bucket-interpolated p50 / p95 / p99 | Observed SLO SLI (single run) |
 |---|---:|---|---|
-| `editing_client_seconds{measure="render"}` (`QA-01 local render within 50 ms`) | 305 (154 concurrent + 151 solo) | 37.5 ms / 83.8 ms / 96.8 ms | 0.8456 (0.9934 solo, 0.7013 under 5 editors) |
+| `editing_client_seconds{measure="render"}` (`QA-01 local render within 50 ms`) | 305 (154 concurrent + 151 solo) | 37.5 ms / 83.8 ms / 96.8 ms | 0.8456 combined (0.9934 solo pass, 0.7013 under 5 editors fail) |
 | `editing_client_seconds{measure="ack"}` (`QA-01 ack within 500 ms`) | 892 (587 headless + 305 browser) | 12.7 ms / 67.4 ms / 138.5 ms | 1.0000 |
 | `editing_client_seconds{measure="remoteRender"}` (`QA-02 remote render within 300 ms` / `1 s`) | 527 | 76.0 ms / 215.3 ms / 243.1 ms | 1.0000 / 1.0000 |
-| `editing_client_seconds{measure="interactive"}` (`QA-03 page interactive within 1.5 s`) | 22 | 789.5 ms / 1 316.7 ms / 1 463.3 ms | 1.0000 |
-| `up{job="editing"}` (`QA-04 Editing ready again within 60 s`) | 3 crash runs | Recovery 6.1–11.5 s | 1.0000 |
+| `editing_client_seconds{measure="interactive"}` (`QA-03 page interactive within 1.5 s`, main session) | 22 | 789.5 ms / 1 316.7 ms / 1 463.3 ms | 1.0000 (follow-up sidebar-under-load run: 20/20 <= 1.5 s, SLI 1.0000) |
+| `up{job="editing"}` (`QA-04 Editing ready again within 60 s`) | Unspecified (`resets(up)` denominator not logged) | — (15 s scrape resolution) | 1.0000 (separate from the 3 chaos-test runs above; 3.2–3.7 s restarts can slip between scrapes and pod recreations can add `up` transitions) |
 | `editing_replay_seconds` | 659 | 25.7 ms / 515.4 ms / 903.1 ms | 100 % <= 1.0 s |
 | `editing_roles_lag_seconds` | 246 | 334.3 ms / 495.2 ms / 863.3 ms | 96.3 % <= 0.5 s, 100 % <= 1.0 s |

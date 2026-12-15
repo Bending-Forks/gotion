@@ -295,7 +295,410 @@
       }
     },
     "qa03": {
-      "browserColdCache": {
+      "browserColdCacheSidebarUnderLoad": {
+        "interaction": "sidebar-click-from-settings-cold-lazy-chunk",
+        "clusterReadySeconds": 161,
+        "seed": "bench-ref-1",
+        "pagesTested": 10,
+        "rounds": 2,
+        "pageBlocks": 500,
+        "backgroundLoad": {
+          "command": "node tests/load/cli.ts load --url https://localhost:8443 --manifest <manifest> --page-count 2 --editors 5 --rate 2 --edit-mode keystroke --duration 120 --seed bench-qa03-load-1",
+          "config": {
+            "pages": 2,
+            "editorsPerPage": 5,
+            "ratePerEditor": 2,
+            "durationMs": 120000,
+            "opsPerEditor": null
+          },
+          "converged": true,
+          "totals": {
+            "submitted": 2393,
+            "acked": 2393,
+            "refused": 0,
+            "dropped": 0,
+            "reconnects": 0,
+            "operationsPerSecond": 19.7
+          },
+          "activeThroughoutBrowserRun": true
+        },
+        "interactiveLatency": {
+          "count": 20,
+          "minMs": 758.9,
+          "meanMs": 921.62,
+          "p50Ms": 928.4,
+          "p95Ms": 1048,
+          "p99Ms": 1118,
+          "maxMs": 1118
+        },
+        "within1500msShare": 1,
+        "prometheusInteractive": {
+          "count": 20,
+          "sli": 1,
+          "buckets": [
+            {
+              "le": "0.005",
+              "count": 0
+            },
+            {
+              "le": "0.01",
+              "count": 0
+            },
+            {
+              "le": "0.025",
+              "count": 0
+            },
+            {
+              "le": "0.05",
+              "count": 0
+            },
+            {
+              "le": "0.1",
+              "count": 0
+            },
+            {
+              "le": "0.25",
+              "count": 0
+            },
+            {
+              "le": "0.3",
+              "count": 0
+            },
+            {
+              "le": "0.5",
+              "count": 0
+            },
+            {
+              "le": "1.0",
+              "count": 17
+            },
+            {
+              "le": "1.5",
+              "count": 20
+            },
+            {
+              "le": "2.5",
+              "count": 20
+            },
+            {
+              "le": "5.0",
+              "count": 20
+            },
+            {
+              "le": "10.0",
+              "count": 20
+            },
+            {
+              "le": "+Inf",
+              "count": 20
+            }
+          ]
+        },
+        "samples": [
+          {
+            "round": 1,
+            "pageId": "b45150d8-0f53-4ded-8298-3c1bee6d3374",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": true,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 844.3,
+            "wallMs": 899.928
+          },
+          {
+            "round": 1,
+            "pageId": "ac354276-165d-4aca-a7f0-ca479ee3bd69",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": true,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 796.6,
+            "wallMs": 840.74
+          },
+          {
+            "round": 1,
+            "pageId": "3abcc03e-61a2-4ed4-9a86-7ab88de618f8",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 1010.5,
+            "wallMs": 1092.609
+          },
+          {
+            "round": 1,
+            "pageId": "cdb52b80-2356-4004-8c84-ad2fcc2c53ad",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 1048,
+            "wallMs": 1065.405
+          },
+          {
+            "round": 1,
+            "pageId": "b23e1fd0-955c-43e2-bfe9-57f01a8ff709",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 969.8,
+            "wallMs": 1015.169
+          },
+          {
+            "round": 1,
+            "pageId": "e07d9c85-b983-496a-a0b7-c601627d1ed6",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 928.4,
+            "wallMs": 1155.879
+          },
+          {
+            "round": 1,
+            "pageId": "e6295df5-ea58-4909-ad59-fa1dcf3ae0f9",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 929.1,
+            "wallMs": 977.776
+          },
+          {
+            "round": 1,
+            "pageId": "162d17df-8e35-4ed2-8f45-e822e2ede349",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 845.7,
+            "wallMs": 1086.862
+          },
+          {
+            "round": 1,
+            "pageId": "71d95a45-d552-473c-9979-72ec584da102",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 855.2,
+            "wallMs": 1097.471
+          },
+          {
+            "round": 1,
+            "pageId": "160a22db-3a0a-496a-978d-00337af8e503",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 977.1,
+            "wallMs": 1214.296
+          },
+          {
+            "round": 2,
+            "pageId": "b45150d8-0f53-4ded-8298-3c1bee6d3374",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": true,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 914.6,
+            "wallMs": 956.557
+          },
+          {
+            "round": 2,
+            "pageId": "ac354276-165d-4aca-a7f0-ca479ee3bd69",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": true,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 871.3,
+            "wallMs": 874.21
+          },
+          {
+            "round": 2,
+            "pageId": "3abcc03e-61a2-4ed4-9a86-7ab88de618f8",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 873.4,
+            "wallMs": 1107.566
+          },
+          {
+            "round": 2,
+            "pageId": "cdb52b80-2356-4004-8c84-ad2fcc2c53ad",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 1118,
+            "wallMs": 1133.587
+          },
+          {
+            "round": 2,
+            "pageId": "b23e1fd0-955c-43e2-bfe9-57f01a8ff709",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 949,
+            "wallMs": 1185.018
+          },
+          {
+            "round": 2,
+            "pageId": "e07d9c85-b983-496a-a0b7-c601627d1ed6",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 944.8,
+            "wallMs": 998.159
+          },
+          {
+            "round": 2,
+            "pageId": "e6295df5-ea58-4909-ad59-fa1dcf3ae0f9",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 984.5,
+            "wallMs": 1032.685
+          },
+          {
+            "round": 2,
+            "pageId": "162d17df-8e35-4ed2-8f45-e822e2ede349",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 850,
+            "wallMs": 1090.849
+          },
+          {
+            "round": 2,
+            "pageId": "71d95a45-d552-473c-9979-72ec584da102",
+            "shard": 0,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 963.2,
+            "wallMs": 1070.977
+          },
+          {
+            "round": 2,
+            "pageId": "160a22db-3a0a-496a-978d-00337af8e503",
+            "shard": 1,
+            "blocks": 500,
+            "underDirectLoad": false,
+            "lazyAssetsFetchedAfterClick": 18,
+            "lazyAssetSample": [
+              "200:/assets/Page-BSutkTl4.css",
+              "200:/assets/Page-C3GVEeO_.js",
+              "200:/assets/css-DgaLhXQH.js"
+            ],
+            "interactiveMs": 758.9,
+            "wallMs": 800.781
+          }
+        ]
+      },
+      "browserColdCacheDirectNavigation": {
+        "interaction": "direct-url-navigation-standalone-no-concurrent-load",
         "pagesTested": 10,
         "rounds": 2,
         "pageBlocks": 500,
@@ -473,6 +876,45 @@
       }
     },
     "qa04": {
+      "summary": {
+        "sampleNote": "Nearest-rank percentiles via tests/load/stats.ts over n = 3 chaos runs (p95 and p99 equal the maximum).",
+        "detectionMs": {
+          "count": 3,
+          "minMs": 86,
+          "meanMs": 88,
+          "p50Ms": 88,
+          "p95Ms": 90,
+          "p99Ms": 90,
+          "maxMs": 90
+        },
+        "restartWithReplayMs": {
+          "count": 3,
+          "minMs": 3201,
+          "meanMs": 3505.333,
+          "p50Ms": 3633,
+          "p95Ms": 3682,
+          "p99Ms": 3682,
+          "maxMs": 3682
+        },
+        "clientRejoinMs": {
+          "count": 3,
+          "minMs": 2923,
+          "meanMs": 5247.333,
+          "p50Ms": 5049,
+          "p95Ms": 7770,
+          "p99Ms": 7770,
+          "maxMs": 7770
+        },
+        "recoveryMs": {
+          "count": 3,
+          "minMs": 6134,
+          "meanMs": 8794,
+          "p50Ms": 8784,
+          "p95Ms": 11464,
+          "p99Ms": 11464,
+          "maxMs": 11464
+        }
+      },
       "runs": [
         {
           "phase": "baseline-before-seed",
@@ -1090,6 +1532,7 @@
       "QA-02 remote render within 1 s": 1,
       "QA-03 page interactive within 1.5 s": 1,
       "QA-04 Editing ready again within 60 s": 1
-    }
+    },
+    "qa04SliNote": "Observed 1 h SLI was 1.0000; exact Prometheus resets(up{job=\"editing\"}) event count was not separately logged. At 15 s scrape resolution, 3.2-3.7 s restarts can slip between scrapes while recreating editing-0 between chaos runs can add up transitions."
   }
 }
