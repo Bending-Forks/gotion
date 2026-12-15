@@ -28,6 +28,9 @@ async function reported(thrown: Error): Promise<unknown[]> {
   ])
   render(<Stub />)
   await screen.findByRole('alert')
+  // The alert shows at the commit, and the page reports in an effect after it: React runs the effects on Node in a setImmediate,
+  // which a timer of zero can overtake, so the listener waits for one queued after them
+  await new Promise((resolve) => setImmediate(resolve))
   window.removeEventListener('error', listener)
   return errors
 }
