@@ -3,7 +3,7 @@ info:
   title: Account
   version: 1.0.0
   description: >-
-    Users and workspaces (US-01, US-02). The client API under /v1 is forwarded by the API gateway,
+    Users, their profiles and workspaces (US-01, US-02). The client API under /v1 is forwarded by the API gateway,
     which sets X-User-Id from the sign-in token (ADR-09). The queries under /internal/v1 answer the
     other services and are never forwarded to a client.
 tags:
@@ -13,17 +13,57 @@ tags:
     description: The queries answered to other services
 paths:
   /v1/users:
+    get:
+      tags: [client]
+      operationId: listProfiles
+      summary: Profiles
+      description: >-
+        The email address and name of each user asked whom the signed-in user may read: themselves,
+        and the users who share a workspace with them, as Membership answers. The others are left
+        out, as users that do not exist.
+      parameters:
+        - $ref: '#/components/parameters/XUserId'
+        - name: userId
+          in: query
+          required: true
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items:
+              $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: The profiles the user may read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [profiles]
+                properties:
+                  profiles:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '503':
+          $ref: '#/components/responses/Unavailable'
     post:
       tags: [client]
       operationId: register
       summary: Register
-      description: Creates the user, then a policy creates their first workspace (US-01).
+      description: >-
+        Creates the user, with the first and last name if given, then a policy creates their first
+        workspace (US-01).
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Credentials'
+              $ref: '#/components/schemas/Registration'
       responses:
         '201':
           description: The user is registered
@@ -39,6 +79,44 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /v1/users/me:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+    get:
+      tags: [client]
+      operationId: getOwnProfile
+      summary: Own profile
+      responses:
+        '200':
+          description: The profile of the signed-in user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '404':
+          $ref: '#/components/responses/NoSuchUser'
+    put:
+      tags: [client]
+      operationId: changeName
+      summary: Change name
+      description: Replaces the first and last name of the signed-in user; an empty one removes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonName'
+      responses:
+        '200':
+          description: The profile with the new name
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NoSuchUser'
   /v1/sessions:
     post:
       tags: [client]
@@ -279,6 +357,12 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/Problem'
+    NoSuchUser:
+      description: The signed-in user is no longer registered
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     Unavailable:
       description: Membership did not answer, so the command is refused (fail closed)
       content:
@@ -303,6 +387,46 @@ components:
           type: string
           minLength: 8
           maxLength: 128
+    NamePart:
+      description: >-
+        A first or last name, empty when not given. The blanks around it are trimmed, and it holds no
+        control character.
+      type: string
+      maxLength: 100
+    PersonName:
+      type: object
+      required: [firstName, lastName]
+      properties:
+        firstName:
+          $ref: '#/components/schemas/NamePart'
+        lastName:
+          $ref: '#/components/schemas/NamePart'
+    Registration:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+        firstName:
+          $ref: '#/components/schemas/NamePart'
+        lastName:
+          $ref: '#/components/schemas/NamePart'
+    Profile:
+      type: object
+      required: [userId, email, firstName, lastName]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Id'
+        email:
+          $ref: '#/components/schemas/Email'
+        firstName:
+          $ref: '#/components/schemas/NamePart'
+        lastName:
+          $ref: '#/components/schemas/NamePart'
     RegisteredUser:
       type: object
       required: [userId]

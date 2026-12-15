@@ -22,7 +22,7 @@ func TestRegistration(t *testing.T) {
 		register := app.NewRegister(users, users, hasher)
 		firstWorkspace := app.NewCreateFirstWorkspace(users, workspaces, publisher)
 
-		registered, err := register.Handle(ctx, "alice@example.com", "a valid password")
+		registered, err := register.Handle(ctx, "alice@example.com", "a valid password", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,12 +52,12 @@ func TestRegistration(t *testing.T) {
 		hasher := &passwordHasher{}
 		register := app.NewRegister(users, users, hasher)
 
-		alice, err := register.Handle(ctx, "alice@example.com", "Alice's password")
+		alice, err := register.Handle(ctx, "alice@example.com", "Alice's password", "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		original := users[alice.UserID]
-		duplicate, err := register.Handle(ctx, "alice@example.com", "another password")
+		duplicate, err := register.Handle(ctx, "alice@example.com", "another password", "", "")
 
 		if !errors.Is(err, domain.ErrEmailInUse) || duplicate != (domain.UserRegistered{}) {
 			t.Fatalf("got (%+v, %v), want no event and an email already in use error", duplicate, err)

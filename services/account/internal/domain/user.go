@@ -1,18 +1,44 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 type UserID string
 
 var (
-	ErrInvalidUserID = errors.New("user ID must not be empty")
-	ErrUserNotFound  = errors.New("no such user")
+	ErrInvalidUserID     = errors.New("user ID must not be empty")
+	ErrUserNotFound      = errors.New("no such user")
+	ErrInvalidPersonName = errors.New("a first or last name must be at most 100 characters and must not contain control characters")
 )
+
+// PersonName is the first and last name of a user, each optional: the others see the email address of a user with neither.
+type PersonName struct {
+	first, last string
+}
+
+// NewPersonName trims the blanks around each part, so that a blank part is no part.
+func NewPersonName(first, last string) (PersonName, error) {
+	first, last = strings.TrimFunc(first, blank), strings.TrimFunc(last, blank)
+	for _, part := range []string{first, last} {
+		if !utf8.ValidString(part) || utf8.RuneCountInString(part) > 100 || strings.ContainsFunc(part, unicode.IsControl) {
+			return PersonName{}, ErrInvalidPersonName
+		}
+	}
+	return PersonName{first: first, last: last}, nil
+}
+
+func (n PersonName) First() string { return n.first }
+func (n PersonName) Last() string  { return n.last }
 
 type User struct {
 	id           UserID
 	email        Email
 	passwordHash PasswordHash
+	name         PersonName
 	// mainWorkspace is the workspace Gotion opens at sign-in, empty until the user opens one.
 	mainWorkspace WorkspaceID
 }
@@ -21,7 +47,7 @@ type UserRegistered struct {
 	UserID UserID
 }
 
-func RegisterUser(id UserID, email Email, hash PasswordHash) (*User, UserRegistered, error) {
+func RegisterUser(id UserID, email Email, hash PasswordHash, name PersonName) (*User, UserRegistered, error) {
 	switch {
 	case id == "":
 		return nil, UserRegistered{}, ErrInvalidUserID
@@ -30,18 +56,22 @@ func RegisterUser(id UserID, email Email, hash PasswordHash) (*User, UserRegiste
 	case hash == (PasswordHash{}):
 		return nil, UserRegistered{}, ErrInvalidPasswordHash
 	}
-	return &User{id: id, email: email, passwordHash: hash}, UserRegistered{UserID: id}, nil
+	return &User{id: id, email: email, passwordHash: hash, name: name}, UserRegistered{UserID: id}, nil
 }
 
 // RestoreUser rebuilds a user the repository has stored, raising no event.
-func RestoreUser(id UserID, email Email, hash PasswordHash, mainWorkspace WorkspaceID) *User {
-	return &User{id: id, email: email, passwordHash: hash, mainWorkspace: mainWorkspace}
+func RestoreUser(id UserID, email Email, hash PasswordHash, name PersonName, mainWorkspace WorkspaceID) *User {
+	return &User{id: id, email: email, passwordHash: hash, name: name, mainWorkspace: mainWorkspace}
 }
 
 func (u *User) ID() UserID                 { return u.id }
 func (u *User) Email() Email               { return u.email }
 func (u *User) PasswordHash() PasswordHash { return u.passwordHash }
+func (u *User) Name() PersonName           { return u.name }
 func (u *User) MainWorkspace() WorkspaceID { return u.mainWorkspace }
+
+// ChangeName replaces the name of the user; no other context keeps it, so it raises no event.
+func (u *User) ChangeName(name PersonName) { u.name = name }
 
 // MainWorkspaceChanged is raised by Set main workspace; MainWorkspaceID is empty when the main workspace is cleared.
 type MainWorkspaceChanged struct {

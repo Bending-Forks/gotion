@@ -38,6 +38,7 @@ var (
 	_ app.UserQueries          = (*Users)(nil)
 	_ app.UserTransactor       = (*Users)(nil)
 	_ app.UsersByMainWorkspace = (*Users)(nil)
+	_ app.UserProfiles         = (*Users)(nil)
 )
 
 func NewUsers(pool *pgxpool.Pool) *Users { return &Users{pool: pool} }
@@ -54,15 +55,51 @@ func (u *Users) FindByID(ctx context.Context, id domain.UserID) (*domain.User, e
 	if err != nil {
 		return nil, fmt.Errorf("load user %s: %w", id, err)
 	}
+	return restoreUser(row)
+}
+
+// Among returns the users among ids that are stored, in the order of ids.
+func (u *Users) Among(ctx context.Context, ids []domain.UserID) ([]*domain.User, error) {
+	asked := make([]string, len(ids))
+	for i, id := range ids {
+		asked[i] = string(id)
+	}
+	rows, err := queries(ctx, u.pool).ListUsersAmong(ctx, asked)
+	if err != nil {
+		return nil, fmt.Errorf("load the users among %v: %w", ids, err)
+	}
+	found := make(map[domain.UserID]*domain.User, len(rows))
+	for _, row := range rows {
+		user, err := restoreUser(row)
+		if err != nil {
+			return nil, err
+		}
+		found[user.ID()] = user
+	}
+	users := make([]*domain.User, 0, len(rows))
+	for _, id := range ids {
+		if user, ok := found[id]; ok {
+			users = append(users, user)
+		}
+	}
+	return users, nil
+}
+
+// restoreUser checks again the values a row holds, as the domain would have refused them.
+func restoreUser(row User) (*domain.User, error) {
 	email, err := domain.NewEmail(row.Email)
 	if err != nil {
-		return nil, fmt.Errorf("user %s: %w", id, err)
+		return nil, fmt.Errorf("user %s: %w", row.UserID, err)
 	}
 	hash, err := domain.NewPasswordHash(row.PasswordHash)
 	if err != nil {
-		return nil, fmt.Errorf("user %s: %w", id, err)
+		return nil, fmt.Errorf("user %s: %w", row.UserID, err)
 	}
-	return domain.RestoreUser(domain.UserID(row.UserID), email, hash, mainWorkspace(row.MainWorkspaceID)), nil
+	name, err := domain.NewPersonName(row.FirstName, row.LastName)
+	if err != nil {
+		return nil, fmt.Errorf("user %s: %w", row.UserID, err)
+	}
+	return domain.RestoreUser(domain.UserID(row.UserID), email, hash, name, mainWorkspace(row.MainWorkspaceID)), nil
 }
 
 // mainWorkspace turns the nullable column into the main workspace of a user, empty when unset.
@@ -92,7 +129,7 @@ func (u *Users) MainWorkspaceOf(ctx context.Context, user domain.UserID) (domain
 	return domain.WorkspaceID(*main), nil
 }
 
-// Save inserts a new user, or saves the main workspace of one that exists; the unique email constraint turns the second of two concurrent registrations into domain.ErrEmailInUse.
+// Save inserts a new user, or saves the main workspace and the name of one that exists; the unique email constraint turns the second of two concurrent registrations into domain.ErrEmailInUse.
 func (u *Users) Save(ctx context.Context, user *domain.User) error {
 	var main *string
 	if id := string(user.MainWorkspace()); id != "" {
@@ -103,6 +140,8 @@ func (u *Users) Save(ctx context.Context, user *domain.User) error {
 		Email:           user.Email().String(),
 		PasswordHash:    user.PasswordHash().String(),
 		MainWorkspaceID: main,
+		FirstName:       user.Name().First(),
+		LastName:        user.Name().Last(),
 	})
 	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.ConstraintName == "users_email_key" {
 		return domain.ErrEmailInUse

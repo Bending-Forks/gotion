@@ -24,11 +24,7 @@ func (u *Users) FindByEmail(ctx context.Context, email domain.Email) (*domain.Us
 	if err != nil {
 		return nil, fmt.Errorf("load the user by email: %w", err)
 	}
-	hash, err := domain.NewPasswordHash(row.PasswordHash)
-	if err != nil {
-		return nil, fmt.Errorf("user %s: %w", row.UserID, err)
-	}
-	return domain.RestoreUser(domain.UserID(row.UserID), email, hash, mainWorkspace(row.MainWorkspaceID)), nil
+	return restoreUser(row)
 }
 
 // SignInAttempts keeps the failed sign-ins in the database, so that every instance of Account counts the same ones.

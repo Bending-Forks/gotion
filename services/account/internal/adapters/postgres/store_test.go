@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -95,7 +96,11 @@ func registerAlice(t *testing.T) (*pgxpool.Pool, *postgres.Users, *postgres.Work
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, registered, err := domain.RegisterUser(alice, email, hash)
+	name, err := domain.NewPersonName("Alice", "Liddell")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, registered, err := domain.RegisterUser(alice, email, hash, name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,4 +186,49 @@ func (p failingDeletedPublisher) PublishWorkspaceDeleted(ctx context.Context, e 
 		return err
 	}
 	return errBroken
+}
+
+func TestTheNameOfAUserIsKeptAndChanged(t *testing.T) {
+	t.Parallel()
+	_, users, _, _ := registerAlice(t)
+	ctx := t.Context()
+	user, err := users.FindByID(ctx, alice)
+	if err != nil || user.Name().First() != "Alice" || user.Name().Last() != "Liddell" {
+		t.Fatalf("FindByID = %+v, %v; want Alice Liddell", user, err)
+	}
+	name, _ := domain.NewPersonName("Alice", "")
+	user.ChangeName(name)
+	if err := users.Save(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	if user, err := users.FindByEmail(ctx, user.Email()); err != nil || user.Name() != name {
+		t.Fatalf("FindByEmail = %+v, %v; want the new name %+v", user, err, name)
+	}
+}
+
+func TestUsersAmongThoseAskedComeInTheirOrder(t *testing.T) {
+	t.Parallel()
+	_, users, _, _ := registerAlice(t)
+	ctx := t.Context()
+	email, _ := domain.NewEmail("bob@example.com")
+	hash, _ := domain.NewPasswordHash("encoded-hash")
+	const bob = "5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"
+	user, _, err := domain.RegisterUser(bob, email, hash, domain.PersonName{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := users.Save(ctx, user); err != nil {
+		t.Fatal(err)
+	}
+	found, err := users.Among(ctx, []domain.UserID{bob, "8e9f0a1b-2c3d-4e5f-9a6b-7c8d9e0f1a2b", alice})
+	var ids []domain.UserID
+	for _, u := range found {
+		ids = append(ids, u.ID())
+	}
+	if err != nil || !slices.Equal(ids, []domain.UserID{bob, alice}) || found[1].Name().First() != "Alice" {
+		t.Fatalf("Among = %v, %v; want Bob and Alice, with her name", ids, err)
+	}
+	if found, err := users.Among(ctx, nil); err != nil || len(found) != 0 {
+		t.Fatalf("Among(nil) = %v, %v; want none", found, err)
+	}
 }

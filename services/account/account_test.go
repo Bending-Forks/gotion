@@ -61,6 +61,7 @@ func newAccount(t *testing.T) *account {
 	}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /internal/v1/workspaces/{workspaceId}/members/{memberId}/role", stub.role)
+	mux.HandleFunc("GET /internal/v1/users/{userId}/fellows", stub.fellows)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	members, err := membership.NewLookup(server.URL, queryclient.New(time.Second, "membership"))
@@ -178,6 +179,27 @@ func (m *membershipStub) role(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(`{"role":"` + role + `"}`))
+}
+
+// fellows answers the users asked who are members of a workspace of the user, as Membership would with no invitations.
+func (m *membershipStub) fellows(w http.ResponseWriter, r *http.Request) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.down {
+		http.Error(w, "down", http.StatusInternalServerError)
+		return
+	}
+	user, found := r.PathValue("userId"), []map[string]string{}
+	for _, asked := range r.URL.Query()["userId"] {
+		for key := range m.roles {
+			if _, shared := m.roles[[2]string{key[0], asked}]; key[1] == user && shared && asked != user {
+				found = append(found, map[string]string{"userId": asked})
+				break
+			}
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"fellows": found})
 }
 
 func (m *membershipStub) fail() {

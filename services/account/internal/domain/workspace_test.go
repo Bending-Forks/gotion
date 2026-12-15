@@ -17,7 +17,7 @@ func TestCreateWorkspaceRejectsInvalidNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, _, err := domain.RegisterUser("user-id", email, hash)
+	user, _, err := domain.RegisterUser("user-id", email, hash, domain.PersonName{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -117,9 +117,9 @@ func newFirstWorkspace(pool *pgxpool.Pool) func(ctx context.Context, e domain.Us
 	}
 }
 
-// newAPI builds the client API and the queries on the database of pool, hashing the passwords with hasher, asking members for the roles and signing the sign-in tokens with signer; its metrics go to registerer.
+// newAPI builds the client API and the queries on the database of pool, hashing the passwords with hasher, asking members for the roles and the fellows and signing the sign-in tokens with signer; its metrics go to registerer.
 // Once a user is committed, firstWorkspace runs in a transaction of its own. A failure there is logged with logger and leaves the user with no workspace until a later sign-in retries the idempotent policy or the user creates one by hand.
-func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error, members app.MembershipLookupService, signer *token.Signer, registerer prometheus.Registerer, logger *slog.Logger) *rest.Server {
+func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(context.Context, domain.UserRegistered) error, members *membership.Lookup, signer *token.Signer, registerer prometheus.Registerer, logger *slog.Logger) *rest.Server {
 	users, workspaces := pg.NewUsers(pool), pg.NewWorkspaces(pool)
 	registered := func(ctx context.Context, e domain.UserRegistered) {
 		// The user is already committed, so a client that goes away does not stop its first workspace.
@@ -136,6 +136,7 @@ func newAPI(pool *pgxpool.Pool, hasher app.PasswordHasher, firstWorkspace func(c
 		app.NewDeleteWorkspace(workspaces, workspaces, members, workspaces),
 		app.NewOpenWorkspace(users, workspaces, members, users),
 		app.NewFindUserByEmail(users), app.NewWorkspaceNamesOf(workspaces), app.NewMainWorkspaceOf(users),
+		app.NewProfiles(users, members), app.NewChangeName(users, users),
 		signer, registerer,
 	)
 }

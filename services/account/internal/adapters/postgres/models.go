@@ -24,6 +24,8 @@ type User struct {
 	Email           string
 	PasswordHash    string
 	MainWorkspaceID *string
+	FirstName       string
+	LastName        string
 }
 
 type UserRegisteredApplied struct {

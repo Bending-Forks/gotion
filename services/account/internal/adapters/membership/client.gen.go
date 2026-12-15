@@ -66,6 +66,14 @@ type WorkspaceId = Id
 // XUserId defines model for XUserId.
 type XUserId = Id
 
+// BadRequest An error, as in RFC 9457
+type BadRequest = Problem
+
+// FindFellowsParams defines parameters for FindFellows.
+type FindFellowsParams struct {
+	UserId []Id `form:"userId" json:"userId"`
+}
+
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
@@ -140,10 +148,34 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
+	// FindFellows Which of a set of users share a workspace with a user, for Account
+	//
+	// Answers the other users of the set who share a workspace with the user: both are members of it, or one is a member and the other is invited to it. Two invitees of the same workspace do not share it.
+	//
+	// Corresponds with GET /internal/v1/users/{userId}/fellows (the `FindFellows` operationId).
+	FindFellows(ctx context.Context, userId Id, params *FindFellowsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetRole The role of a user in a workspace, for Account and Editing
 	//
 	// Corresponds with GET /internal/v1/workspaces/{workspaceId}/members/{memberId}/role (the `GetRole` operationId).
 	GetRole(ctx context.Context, workspaceId WorkspaceId, memberId MemberId, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// FindFellows Which of a set of users share a workspace with a user, for Account
+//
+// Answers the other users of the set who share a workspace with the user: both are members of it, or one is a member and the other is invited to it. Two invitees of the same workspace do not share it.
+//
+// Corresponds with GET /internal/v1/users/{userId}/fellows (the `FindFellows` operationId).
+func (c *Client) FindFellows(ctx context.Context, userId Id, params *FindFellowsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFindFellowsRequest(c.Server, userId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // GetRole The role of a user in a workspace, for Account and Editing
@@ -159,6 +191,67 @@ func (c *Client) GetRole(ctx context.Context, workspaceId WorkspaceId, memberId 
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewFindFellowsRequest constructs an http.Request for the FindFellows method
+func NewFindFellowsRequest(server string, userId Id, params *FindFellowsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "userId", userId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: "uuid"})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/internal/v1/users/" + pathParam0 + "/fellows"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.UserId != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "userId", params.UserId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "array", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
 }
 
 // NewGetRoleRequest constructs an http.Request for the GetRole method
@@ -246,12 +339,77 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// FindFellowsWithResponse Which of a set of users share a workspace with a user, for Account
+	//
+	// Answers the other users of the set who share a workspace with the user: both are members of it, or one is a member and the other is invited to it. Two invitees of the same workspace do not share it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /internal/v1/users/{userId}/fellows (the `FindFellows` operationId).
+	FindFellowsWithResponse(ctx context.Context, userId Id, params *FindFellowsParams, reqEditors ...RequestEditorFn) (*FindFellowsResponse, error)
+
 	// GetRoleWithResponse The role of a user in a workspace, for Account and Editing
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /internal/v1/workspaces/{workspaceId}/members/{memberId}/role (the `GetRole` operationId).
 	GetRoleWithResponse(ctx context.Context, workspaceId WorkspaceId, memberId MemberId, reqEditors ...RequestEditorFn) (*GetRoleResponse, error)
+}
+
+type FindFellowsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *struct {
+		Fellows []struct {
+			UserId Id `json:"userId"`
+		} `json:"fellows"`
+	}
+	// ApplicationproblemJSON400 the response for an HTTP 400 `application/problem+json` response
+	ApplicationproblemJSON400 *BadRequest
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FindFellowsResponse) GetJSON200() *struct {
+	Fellows []struct {
+		UserId Id `json:"userId"`
+	} `json:"fellows"`
+} {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSON400 returns the response for an HTTP 400 `application/problem+json` response
+func (r FindFellowsResponse) GetApplicationproblemJSON400() *BadRequest {
+	return r.ApplicationproblemJSON400
+}
+
+// GetBody returns the raw response body bytes
+func (r FindFellowsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FindFellowsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FindFellowsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FindFellowsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type GetRoleResponse struct {
@@ -302,6 +460,21 @@ func (r GetRoleResponse) ContentType() string {
 	return ""
 }
 
+// FindFellowsWithResponse Which of a set of users share a workspace with a user, for Account
+//
+// Answers the other users of the set who share a workspace with the user: both are members of it, or one is a member and the other is invited to it. Two invitees of the same workspace do not share it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /internal/v1/users/{userId}/fellows (the `FindFellows` operationId).
+func (c *ClientWithResponses) FindFellowsWithResponse(ctx context.Context, userId Id, params *FindFellowsParams, reqEditors ...RequestEditorFn) (*FindFellowsResponse, error) {
+	rsp, err := c.FindFellows(ctx, userId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFindFellowsResponse(rsp)
+}
+
 // GetRoleWithResponse The role of a user in a workspace, for Account and Editing
 //
 // Returns a wrapper object for the known response body format(s).
@@ -313,6 +486,43 @@ func (c *ClientWithResponses) GetRoleWithResponse(ctx context.Context, workspace
 		return nil, err
 	}
 	return ParseGetRoleResponse(rsp)
+}
+
+// ParseFindFellowsResponse parses an HTTP response from a FindFellowsWithResponse call
+func ParseFindFellowsResponse(rsp *http.Response) (*FindFellowsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FindFellowsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest struct {
+			Fellows []struct {
+				UserId Id `json:"userId"`
+			} `json:"fellows"`
+		}
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest BadRequest
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSON400 = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseGetRoleResponse parses an HTTP response from a GetRoleWithResponse call

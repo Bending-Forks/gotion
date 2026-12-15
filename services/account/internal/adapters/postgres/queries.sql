@@ -2,15 +2,20 @@
 SELECT NOT EXISTS (SELECT 1 FROM users WHERE email = $1);
 
 -- name: GetUser :one
-SELECT user_id, email, password_hash, main_workspace_id
+SELECT user_id, email, password_hash, main_workspace_id, first_name, last_name
 FROM users
 WHERE user_id = $1;
 
--- The address and the password of a user never change, so saving a user that exists writes only its main workspace.
+-- name: ListUsersAmong :many
+SELECT user_id, email, password_hash, main_workspace_id, first_name, last_name
+FROM users
+WHERE user_id = ANY(@ids::uuid[]);
+
+-- The address and the password of a user never change, so saving a user that exists writes only its main workspace and its name.
 -- name: SaveUser :exec
-INSERT INTO users (user_id, email, password_hash, main_workspace_id)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (user_id) DO UPDATE SET main_workspace_id = EXCLUDED.main_workspace_id;
+INSERT INTO users (user_id, email, password_hash, main_workspace_id, first_name, last_name)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (user_id) DO UPDATE SET main_workspace_id = EXCLUDED.main_workspace_id, first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name;
 
 -- name: LockUser :exec
 SELECT pg_advisory_xact_lock(hashtextextended('user ' || @user_id::text, 0));
@@ -49,7 +54,7 @@ WHERE workspace_id = ANY(@ids::uuid[]) AND NOT deleted
 ORDER BY workspace_id;
 
 -- name: GetUserByEmail :one
-SELECT user_id, email, password_hash, main_workspace_id
+SELECT user_id, email, password_hash, main_workspace_id, first_name, last_name
 FROM users
 WHERE email = $1;
 

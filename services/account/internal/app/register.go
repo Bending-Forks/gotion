@@ -33,13 +33,17 @@ func NewRegister(users UserRepository, emails EmailAvailability, hasher Password
 	return &Register{users: users, emails: emails, hasher: hasher}
 }
 
-// Handle returns the local UserRegistered event for dispatch after the user transaction commits.
-func (r *Register) Handle(ctx context.Context, address, password string) (domain.UserRegistered, error) {
+// Handle returns the local UserRegistered event for dispatch after the user transaction commits; the first and last name may be empty.
+func (r *Register) Handle(ctx context.Context, address, password, first, last string) (domain.UserRegistered, error) {
 	email, err := domain.NewEmail(address)
 	if err != nil {
 		return domain.UserRegistered{}, err
 	}
 	if err := domain.CheckPassword(password); err != nil {
+		return domain.UserRegistered{}, err
+	}
+	name, err := domain.NewPersonName(first, last)
+	if err != nil {
 		return domain.UserRegistered{}, err
 	}
 	available, err := r.emails.IsAvailable(ctx, email)
@@ -54,7 +58,7 @@ func (r *Register) Handle(ctx context.Context, address, password string) (domain
 	if err != nil {
 		return domain.UserRegistered{}, fmt.Errorf("hash password: %w", err)
 	}
-	user, registered, err := domain.RegisterUser(domain.UserID(newID()), email, hash)
+	user, registered, err := domain.RegisterUser(domain.UserID(newID()), email, hash, name)
 	if err != nil {
 		return domain.UserRegistered{}, err
 	}

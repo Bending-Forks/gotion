@@ -4,7 +4,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,6 +117,68 @@ func TestTheContractWithMembership(t *testing.T) {
 			}
 			if want := example.Query.Response.Body.(map[string]any)["role"]; err != nil || string(role) != want {
 				t.Errorf("RoleOf = %q, %v; want %v", role, err, want)
+			}
+		})
+	}
+}
+
+// The fellows Account expects of Membership, in its api/contracts/account/: those among the users asked.
+func TestTheContractOfTheFellowsWithMembership(t *testing.T) {
+	t.Parallel()
+	path := regexp.MustCompile(`^/internal/v1/users/([^/?]+)/fellows\?(.+)$`)
+	for _, example := range contracttest.Examples(t, "../../../../membership/api/contracts/account/find-fellows*.json") {
+		t.Run(example.Name, func(t *testing.T) {
+			t.Parallel()
+			parts := path.FindStringSubmatch(example.Query.Request.Path)
+			if parts == nil {
+				t.Fatalf("the example asks %s, not the fellows of a user", example.Query.Request.Path)
+			}
+			query, err := url.ParseQuery(parts[2])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var among []domain.UserID
+			for _, id := range query["userId"] {
+				among = append(among, domain.UserID(id))
+			}
+			lookup, err := membership.NewLookup(contracttest.Stub(t, example).URL, queryclient.New(time.Second, "membership"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := lookup.FellowsAmong(t.Context(), domain.UserID(parts[1]), among)
+			var want []domain.UserID
+			for _, f := range example.Query.Response.Body.(map[string]any)["fellows"].([]any) {
+				want = append(want, domain.UserID(f.(map[string]any)["userId"].(string)))
+			}
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("FellowsAmong = %v, %v; want %v", got, err, want)
+			}
+		})
+	}
+}
+
+func TestFellowsOfAMembershipThatDoesNotAnswerAreUnavailable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, status, body string }{
+		{"a failing Membership", "500", `down`},
+		{"an answer without the fellows", "200", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if tc.status == "500" {
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(server.Close)
+			lookup, err := membership.NewLookup(server.URL, queryclient.New(100*time.Millisecond, "membership"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := lookup.FellowsAmong(t.Context(), alice, []domain.UserID{"5d2f8e4a-1c3b-4e6f-8a9d-7b0c2e4f6a81"}); !errors.Is(err, app.ErrUnavailable) {
+				t.Errorf("FellowsAmong = %v, %v; want ErrUnavailable", got, err)
 			}
 		})
 	}

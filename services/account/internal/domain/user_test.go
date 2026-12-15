@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Bending-Forks/gotion/services/account/internal/domain"
@@ -18,7 +19,7 @@ func alice(t *testing.T, main domain.WorkspaceID) *domain.User {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return domain.RestoreUser("alice", email, hash, main)
+	return domain.RestoreUser("alice", email, hash, domain.PersonName{}, main)
 }
 
 func TestOpeningAWorkspaceMakesItTheMainWorkspace(t *testing.T) {
@@ -54,5 +55,56 @@ func TestLosingAnotherWorkspaceKeepsTheMainOne(t *testing.T) {
 		if changed, ok := user.LoseWorkspace("research"); ok || changed != (domain.MainWorkspaceChanged{}) || user.MainWorkspace() != main {
 			t.Errorf("main %q: LoseWorkspace = (%+v, %v), main now %q, want no change", main, changed, ok, user.MainWorkspace())
 		}
+	}
+}
+
+func TestANameIsTrimmedAndMayBeEmpty(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ first, last, wantFirst, wantLast string }{
+		{" Alice ", "\tLiddell\ufeff", "Alice", "Liddell"},
+		{"", "", "", ""},
+		{"   ", "Liddell", "", "Liddell"},
+		{strings.Repeat("é", 100), "", strings.Repeat("é", 100), ""},
+	} {
+		name, err := domain.NewPersonName(c.first, c.last)
+		if err != nil || name.First() != c.wantFirst || name.Last() != c.wantLast {
+			t.Errorf("NewPersonName(%q, %q) = (%q, %q), %v; want (%q, %q)", c.first, c.last, name.First(), name.Last(), err, c.wantFirst, c.wantLast)
+		}
+	}
+}
+
+func TestANameIsRefusedWhenTooLongOrWithControlCharacters(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ first, last string }{
+		{strings.Repeat("a", 101), ""},
+		{"", strings.Repeat("a", 101)},
+		{"Al\nice", ""},
+		{"", "Lid\x00dell"},
+		{"\xff", ""},
+	} {
+		if _, err := domain.NewPersonName(c.first, c.last); !errors.Is(err, domain.ErrInvalidPersonName) {
+			t.Errorf("NewPersonName(%q, %q) = %v; want ErrInvalidPersonName", c.first, c.last, err)
+		}
+	}
+}
+
+func TestARegisteredUserKeepsTheirName(t *testing.T) {
+	t.Parallel()
+	email, _ := domain.NewEmail("alice@example.com")
+	hash, _ := domain.NewPasswordHash("encoded-hash")
+	name, _ := domain.NewPersonName("Alice", "Liddell")
+	user, _, err := domain.RegisterUser("alice", email, hash, name)
+	if err != nil || user.Name() != name {
+		t.Fatalf("RegisterUser = %+v, %v; want the name %+v", user, err, name)
+	}
+}
+
+func TestChangingTheNameReplacesIt(t *testing.T) {
+	t.Parallel()
+	user := alice(t, "research")
+	name, _ := domain.NewPersonName("Alice", "")
+	user.ChangeName(name)
+	if user.Name() != name || user.MainWorkspace() != "research" {
+		t.Fatalf("name %+v, main %q; want %+v and main unchanged", user.Name(), user.MainWorkspace(), name)
 	}
 }

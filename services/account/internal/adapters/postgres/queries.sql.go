@@ -59,7 +59,7 @@ func (q *Queries) GetMainWorkspace(ctx context.Context, userID string) (*string,
 }
 
 const getUser = `-- name: GetUser :one
-SELECT user_id, email, password_hash, main_workspace_id
+SELECT user_id, email, password_hash, main_workspace_id, first_name, last_name
 FROM users
 WHERE user_id = $1
 `
@@ -72,12 +72,14 @@ func (q *Queries) GetUser(ctx context.Context, userID string) (User, error) {
 		&i.Email,
 		&i.PasswordHash,
 		&i.MainWorkspaceID,
+		&i.FirstName,
+		&i.LastName,
 	)
 	return i, err
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT user_id, email, password_hash, main_workspace_id
+SELECT user_id, email, password_hash, main_workspace_id, first_name, last_name
 FROM users
 WHERE email = $1
 `
@@ -90,6 +92,8 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email string) (User, error
 		&i.Email,
 		&i.PasswordHash,
 		&i.MainWorkspaceID,
+		&i.FirstName,
+		&i.LastName,
 	)
 	return i, err
 }
@@ -155,6 +159,39 @@ func (q *Queries) ListFailedSignIns(ctx context.Context, userID string) ([]pgtyp
 			return nil, err
 		}
 		items = append(items, failed_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUsersAmong = `-- name: ListUsersAmong :many
+SELECT user_id, email, password_hash, main_workspace_id, first_name, last_name
+FROM users
+WHERE user_id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListUsersAmong(ctx context.Context, ids []string) ([]User, error) {
+	rows, err := q.db.Query(ctx, listUsersAmong, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []User
+	for rows.Next() {
+		var i User
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Email,
+			&i.PasswordHash,
+			&i.MainWorkspaceID,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -260,9 +297,9 @@ func (q *Queries) MarkUserRegisteredApplied(ctx context.Context, userID string) 
 }
 
 const saveUser = `-- name: SaveUser :exec
-INSERT INTO users (user_id, email, password_hash, main_workspace_id)
-VALUES ($1, $2, $3, $4)
-ON CONFLICT (user_id) DO UPDATE SET main_workspace_id = EXCLUDED.main_workspace_id
+INSERT INTO users (user_id, email, password_hash, main_workspace_id, first_name, last_name)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (user_id) DO UPDATE SET main_workspace_id = EXCLUDED.main_workspace_id, first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name
 `
 
 type SaveUserParams struct {
@@ -270,15 +307,19 @@ type SaveUserParams struct {
 	Email           string
 	PasswordHash    string
 	MainWorkspaceID *string
+	FirstName       string
+	LastName        string
 }
 
-// The address and the password of a user never change, so saving a user that exists writes only its main workspace.
+// The address and the password of a user never change, so saving a user that exists writes only its main workspace and its name.
 func (q *Queries) SaveUser(ctx context.Context, arg SaveUserParams) error {
 	_, err := q.db.Exec(ctx, saveUser,
 		arg.UserID,
 		arg.Email,
 		arg.PasswordHash,
 		arg.MainWorkspaceID,
+		arg.FirstName,
+		arg.LastName,
 	)
 	return err
 }

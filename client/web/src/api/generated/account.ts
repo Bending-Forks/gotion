@@ -6,13 +6,41 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Profiles
+         * @description The email address and name of each user asked whom the signed-in user may read: themselves, and the users who share a workspace with them, as Membership answers. The others are left out, as users that do not exist.
+         */
+        get: operations["listProfiles"];
         put?: never;
         /**
          * Register
-         * @description Creates the user, then a policy creates their first workspace (US-01).
+         * @description Creates the user, with the first and last name if given, then a policy creates their first workspace (US-01).
          */
         post: operations["register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/users/me": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** Own profile */
+        get: operations["getOwnProfile"];
+        /**
+         * Change name
+         * @description Replaces the first and last name of the signed-in user; an empty one removes it.
+         */
+        put: operations["changeName"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -176,6 +204,24 @@ export interface components {
             email: components["schemas"]["Email"];
             password: string;
         };
+        /** @description A first or last name, empty when not given. The blanks around it are trimmed, and it holds no control character. */
+        NamePart: string;
+        PersonName: {
+            firstName: components["schemas"]["NamePart"];
+            lastName: components["schemas"]["NamePart"];
+        };
+        Registration: {
+            email: components["schemas"]["Email"];
+            password: string;
+            firstName?: components["schemas"]["NamePart"];
+            lastName?: components["schemas"]["NamePart"];
+        };
+        Profile: {
+            userId: components["schemas"]["Id"];
+            email: components["schemas"]["Email"];
+            firstName: components["schemas"]["NamePart"];
+            lastName: components["schemas"]["NamePart"];
+        };
         RegisteredUser: {
             userId: components["schemas"]["Id"];
         };
@@ -225,6 +271,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description The signed-in user is no longer registered */
+        NoSuchUser: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /** @description Membership did not answer, so the command is refused (fail closed) */
         Unavailable: {
             headers: {
@@ -246,6 +301,35 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    listProfiles: {
+        parameters: {
+            query: {
+                userId: components["schemas"]["Id"][];
+            };
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profiles the user may read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        profiles: components["schemas"]["Profile"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
     register: {
         parameters: {
             query?: never;
@@ -255,7 +339,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["Credentials"];
+                "application/json": components["schemas"]["Registration"];
             };
         };
         responses: {
@@ -278,6 +362,59 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    getOwnProfile: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile of the signed-in user */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            404: components["responses"]["NoSuchUser"];
+        };
+    };
+    changeName: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PersonName"];
+            };
+        };
+        responses: {
+            /** @description The profile with the new name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NoSuchUser"];
         };
     };
     signIn: {

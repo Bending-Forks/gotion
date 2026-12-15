@@ -31,6 +31,8 @@ type Server struct {
 	findUser        *app.FindUserByEmail
 	workspaceNames  *app.WorkspaceNamesOf
 	mainWorkspace   *app.MainWorkspaceOf
+	profiles        *app.Profiles
+	changeName      *app.ChangeName
 	signer          *token.Signer
 	failed          prometheus.Counter
 	throttled       prometheus.Counter
@@ -39,7 +41,7 @@ type Server struct {
 var _ StrictServerInterface = (*Server)(nil)
 
 // NewServer registers on registerer the counters of the failed and the throttled sign-ins.
-func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), signIn *app.SignIn, createWorkspace *app.CreateWorkspace, renameWorkspace *app.RenameWorkspace, deleteWorkspace *app.DeleteWorkspace, openWorkspace *app.OpenWorkspace, findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf, signer *token.Signer, registerer prometheus.Registerer) *Server {
+func NewServer(register *app.Register, registered func(ctx context.Context, e domain.UserRegistered), signIn *app.SignIn, createWorkspace *app.CreateWorkspace, renameWorkspace *app.RenameWorkspace, deleteWorkspace *app.DeleteWorkspace, openWorkspace *app.OpenWorkspace, findUser *app.FindUserByEmail, workspaceNames *app.WorkspaceNamesOf, mainWorkspace *app.MainWorkspaceOf, profiles *app.Profiles, changeName *app.ChangeName, signer *token.Signer, registerer prometheus.Registerer) *Server {
 	s := &Server{
 		register:        register,
 		registered:      registered,
@@ -51,6 +53,8 @@ func NewServer(register *app.Register, registered func(ctx context.Context, e do
 		findUser:        findUser,
 		workspaceNames:  workspaceNames,
 		mainWorkspace:   mainWorkspace,
+		profiles:        profiles,
+		changeName:      changeName,
 		signer:          signer,
 		failed: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "account_failed_sign_ins_total",
@@ -88,9 +92,16 @@ func jsonOnly(next http.Handler) http.Handler {
 }
 
 func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (RegisterResponseObject, error) {
-	registered, err := s.register.Handle(ctx, req.Body.Email, req.Body.Password)
+	var first, last string
+	if req.Body.FirstName != nil {
+		first = *req.Body.FirstName
+	}
+	if req.Body.LastName != nil {
+		last = *req.Body.LastName
+	}
+	registered, err := s.register.Handle(ctx, req.Body.Email, req.Body.Password, first, last)
 	switch {
-	case errors.Is(err, domain.ErrInvalidEmail), errors.Is(err, domain.ErrInvalidPassword):
+	case errors.Is(err, domain.ErrInvalidEmail), errors.Is(err, domain.ErrInvalidPassword), errors.Is(err, domain.ErrInvalidPersonName):
 		return Register400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
 	case errors.Is(err, domain.ErrEmailInUse):
 		return Register409ApplicationProblemPlusJSONResponse(problem(http.StatusConflict, err.Error())), nil
@@ -100,6 +111,62 @@ func (s *Server) Register(ctx context.Context, req RegisterRequestObject) (Regis
 	s.registered(ctx, registered)
 	// The identity cannot be malformed: Register creates it as a UUID.
 	return Register201JSONResponse{UserId: uuid.MustParse(string(registered.UserID))}, nil
+}
+
+// maxUsers is the maxItems of the userId of listProfiles, which the generated code does not check.
+const maxUsers = 100
+
+func (s *Server) ListProfiles(ctx context.Context, req ListProfilesRequestObject) (ListProfilesResponseObject, error) {
+	if len(req.Params.UserId) > maxUsers {
+		return ListProfiles400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, fmt.Sprintf("at most %d users", maxUsers)))}, nil
+	}
+	ids := make([]domain.UserID, len(req.Params.UserId))
+	for i, id := range req.Params.UserId {
+		ids[i] = domain.UserID(id.String())
+	}
+	users, err := s.profiles.Handle(ctx, domain.UserID(req.Params.XUserId.String()), ids)
+	if errors.Is(err, app.ErrUnavailable) {
+		return ListProfiles503ApplicationProblemPlusJSONResponse{UnavailableApplicationProblemPlusJSONResponse(unavailable)}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	body := ListProfiles200JSONResponse{Profiles: make([]Profile, len(users))}
+	for i, u := range users {
+		body.Profiles[i] = profile(u)
+	}
+	return body, nil
+}
+
+func (s *Server) GetOwnProfile(ctx context.Context, req GetOwnProfileRequestObject) (GetOwnProfileResponseObject, error) {
+	me := domain.UserID(req.Params.XUserId.String())
+	// Reading only their own profile, the user asks nothing of Membership.
+	users, err := s.profiles.Handle(ctx, me, []domain.UserID{me})
+	if err != nil {
+		return nil, err
+	}
+	if len(users) == 0 {
+		return GetOwnProfile404ApplicationProblemPlusJSONResponse{NoSuchUserApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, domain.ErrUserNotFound.Error()))}, nil
+	}
+	return GetOwnProfile200JSONResponse(profile(users[0])), nil
+}
+
+func (s *Server) ChangeName(ctx context.Context, req ChangeNameRequestObject) (ChangeNameResponseObject, error) {
+	user, err := s.changeName.Handle(ctx, domain.UserID(req.Params.XUserId.String()), req.Body.FirstName, req.Body.LastName)
+	switch {
+	case errors.Is(err, domain.ErrInvalidPersonName):
+		return ChangeName400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, err.Error()))}, nil
+	case errors.Is(err, domain.ErrUserNotFound):
+		return ChangeName404ApplicationProblemPlusJSONResponse{NoSuchUserApplicationProblemPlusJSONResponse(problem(http.StatusNotFound, err.Error()))}, nil
+	case err != nil:
+		return nil, err
+	}
+	return ChangeName200JSONResponse(profile(user)), nil
+}
+
+func profile(u *domain.User) Profile {
+	// The identity cannot be malformed: the database keeps it as a UUID.
+	return Profile{UserId: uuid.MustParse(string(u.ID())), Email: u.Email().String(), FirstName: u.Name().First(), LastName: u.Name().Last()}
 }
 
 // SignIn sets the token of the user in token.Cookie, which lasts as long as the token, and retries the idempotent first-workspace policy in case it failed after registration.
