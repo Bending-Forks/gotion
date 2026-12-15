@@ -244,10 +244,12 @@ jobs:
           # generator of the types of Editing, which only runs on our machines and in the CI, and none of its code reaches those types.
           # sentry is the Sentry CLI, under FSL-1.1-Apache-2.0, which @sentry/node pulls in for its bundler plugins, to upload source
           # maps during a build: it is installed with Editing, in its image too, but Editing never loads or runs it. The FSL allows
-          # redistribution for any use but a product that competes with Sentry, which Gotion is not
+          # redistribution for any use but a product that competes with Sentry, which Gotion is not.
+          # ibm-plex-sans is the font of the client, under the OFL-1.1, which lets a font ship with software under any license as long
+          # as the font itself stays under the OFL: the client serves its files as they are
           allow-dependencies-licenses: >-
             pkg:golang/github.com/pressly/goose/v3, pkg:golang/github.com/fatih/structtag,
-            pkg:npm/%40apidevtools/json-schema-ref-parser, pkg:npm/sentry
+            pkg:npm/%40apidevtools/json-schema-ref-parser, pkg:npm/sentry, pkg:npm/%40fontsource-variable/ibm-plex-sans
       # The action only lists a dependency whose license neither the dependency graph nor its GitHub repository knows: fail on it, so
       # someone checks it by hand. Our own modules and workspaces, at version 0.0.0, have no license of their own, and GitHub knows
       # none for the actions
