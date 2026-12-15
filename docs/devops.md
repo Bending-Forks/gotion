@@ -157,7 +157,7 @@ While [Monitoring](implementation.html#monitoring) tracks the SLOs continuously 
 ### Machine, deployment and seeded workspace
 
 - **Host:** 13th Gen Intel Core i7-13650HX (14 cores / 20 threads), 15.31 GiB RAM (8.0 GiB swap), Bluefin 45.20261208.1 (Linux `7.3.4-300.fc45.x86_64`), Docker 29.10.1, `kind` v0.33.0, Kubernetes v1.37.0, `kubectl` v1.37.4, Node.js v24.24.0, Playwright Chromium headless shell (build 1259).
-- **Cluster installation (QA-08):** installed cleanly with `deploy/kubernetes/install.sh --build --cluster gotion-bench --port 8443 --timeout 600`; reachable with the initial administrator verified in **229 s** (including local builds of all seven images, well within the 600 s target of QA-08), running two Editing replicas (`editing-0`, `editing-1`), five Go services and the gateway, five PostgreSQL StatefulSets (`1Gi` volume and `256Mi` RAM limit each), Kafka KRaft (`1Gi` RAM limit), Traefik, Prometheus and Grafana.
+- **Cluster installation (QA-08):** installed cleanly with `deploy/kubernetes/install.sh --build --cluster gotion-bench --port 8443 --timeout 600`; reachable with the initial administrator verified in **229 s** (including local builds of all seven images, well within the 600 s target of QA-08), running two Node.js Editing replicas (`editing-0`, `editing-1`), four Go domain services (Account, Membership, Discussion, Notification), the Go API gateway, the `web` frontend, five PostgreSQL StatefulSets (`1Gi` volume and `256Mi` RAM limit each), Kafka KRaft (`1Gi` RAM limit), Traefik, Prometheus and Grafana.
 - **Seeded dataset (`bench-ref-1`):** populated through the public HTTPS and WebSocket routes (`tests/load/cli.ts seed --shards 2 --members 50 --pages 1000 --blocks 100000 --hot-pages 10 --hot-page-blocks 500 --concurrency 8`) with **50 members** (1 Admin, 39 Editors, 10 Viewers), **1 000 pages** across 4 levels, **100 000 blocks** and **10 hot pages of 500 blocks** (5 on `editing-0`, 5 on `editing-1`). Seeding persisted 201 981 operations in **425.0 s** (475.2 ops/s) and left `editing-db` at **117 MB** (99 MB across 206 854 rows of `session_log`, 8.6 MB in `page_snapshot_parts`). Scaling pages and blocks to 1/10 of the earlier placeholder kept all 50 members and all ten 500-block hot pages while staying within `editing-db`'s `1Gi` volume (1 000 000 blocks projects to ~1.17 GB and ~70 minutes under the `500m` CPU / `256Mi` RAM database limits).
 
 ### Runtime scenario results
@@ -166,19 +166,21 @@ While [Monitoring](implementation.html#monitoring) tracks the SLOs continuously 
 |---|---|---:|---:|---:|---:|---:|---|---|
 | QA-01 (solo browser) | Local `render` on 500-block page (1 editor) | 151 | 33.0 ms | 43.0 ms | 48.1 ms | 50.3 ms | <= 50 ms (p95) | Pass (99.34 % <= 50 ms) |
 | QA-01 (solo browser) | Browser `ack` on 500-block page (1 editor) | 151 | 38.7 ms | 50.4 ms | 56.5 ms | 58.2 ms | <= 500 ms (p95) | Pass (100 % <= 500 ms) |
-| QA-01 (5 editors, browser) | Local `render` with 4 headless peers at 2 ops/s each | 154 | 30.9 ms | 74.0 ms | 86.5 ms | 93.9 ms | <= 50 ms (p95) | 70.13 % <= 50 ms (main-thread contention) |
+| QA-01 (5 editors, browser) | Local `render` with 4 headless peers at 2 ops/s each | 154 | 30.9 ms | 74.0 ms | 86.5 ms | 93.9 ms | <= 50 ms (p95) | Fail under 5 concurrent editors (70.13 % <= 50 ms) |
 | QA-01 (5 editors, browser) | Browser `ack` with 4 headless peers | 154 | 36.3 ms | 112.7 ms | 144.5 ms | 146.5 ms | <= 500 ms (p95) | Pass (100 % <= 500 ms) |
 | QA-01 (5 editors, headless) | `ackLatency` (`--edit-mode keystroke`, 60 s, 2 ops/s/editor) | 587 | 5.27 ms | 17.68 ms | 22.04 ms | 40.19 ms | <= 500 ms (p95) | Pass (0 refused, 0 dropped, converged) |
 | QA-02 (5 editors, headless) | `headlessTimings.remoteApplyWithRtt` (network + CRDT + RTT) | 2 348 | 5.08 ms | 17.60 ms | 23.44 ms | 535.45 ms | Network/CRDT baseline | `sendToRemoteLatency` p95 17.79 ms, p99 21.88 ms |
 | QA-02 (5 editors, browser) | `remoteRender` (browser paint + RTT, 5 concurrent editors) | 527 | 75.2 ms | 137.7 ms | 182.3 ms | 210.9 ms | <= 300 ms (p95), <= 1 s (p99) | Pass (100 % <= 300 ms and <= 1 s) |
-| QA-03 (cold browser cache) | `interactive` across all ten 500-block hot pages (2 rounds) | 20 | 803.7 ms | 1 031.0 ms | 1 426.7 ms | 1 426.7 ms | <= 1.5 s (p95) | Pass (100 % <= 1.5 s) |
+| QA-03 (sidebar under load, cold cache) | `interactive` via sidebar click across all ten 500-block hot pages (2 rounds) while `load` ran 10 editors across both shards | 20 | 928.4 ms | 1 048.0 ms | 1 118.0 ms | 1 118.0 ms | <= 1.5 s (p95) | Pass (100 % <= 1.5 s) |
+| QA-03 (direct URL, cold cache, standalone) | `interactive` from direct navigation across all ten 500-block hot pages (2 rounds, no concurrent `load`) | 20 | 803.7 ms | 1 031.0 ms | 1 426.7 ms | 1 426.7 ms | <= 1.5 s (p95) | Pass (100 % <= 1.5 s) |
+| QA-04 (crash recovery, `chaos.test.mjs`) | Total recovery of `editing-0` after `SIGSTOP` + `SIGKILL` (small sample `n = 3`) | 3 | 8 784 ms | 11 464 ms | 11 464 ms | 11 464 ms | <= 60 s, 0 lost edits | Pass (0 lost edits, `editing-1` unaffected) |
 | QA-06 (Membership lag) | Demoted to Viewer until `refused/forbidden` (500 ms outbox poll) | 50 | 356.2 ms | 502.5 ms | 512.6 ms | 512.6 ms | <= 1 s (p99) | Pass (100 % <= 1 s) |
 | QA-06 (Membership lag) | Removed member until WebSocket `4403` (500 ms outbox poll) | 50 | 225.5 ms | 497.3 ms | 521.8 ms | 521.8 ms | <= 1 s (p99) | Pass (100 % <= 1 s) |
 | QA-08 (fresh install) | End-to-end `install.sh --build` to verified Admin sign-in | 1 | 229 s | — | — | 229 s | <= 600 s | Pass |
 
 ### QA-04 crash recovery
 
-`deploy/kubernetes/tests/chaos.test.mjs` killed `editing-0` with `SIGSTOP` followed by `SIGKILL` while edits were in flight on both Editing instances (recreating `editing-0` before each run so kubelet restart backoff started from zero). Running it once before seeding and twice after seeding confirmed that crash recovery replays only active page logs rather than the full workspace:
+`deploy/kubernetes/tests/chaos.test.mjs` killed `editing-0` with `SIGSTOP` followed by `SIGKILL` while edits were in flight on both Editing instances (recreating `editing-0` before each run so kubelet restart backoff started from zero). On startup, `SnapshotStore.behind()` (`services/editing/src/adapters/snapshot-store.ts`) groups the full `session_log` table against `page_snapshots` to find pages ahead of their last snapshot, and Editing then replays only qualifying pages assigned to its own shard (`services/editing/src/app/session.ts`). Across one run before seeding (11 MB `editing-db`) and two runs after seeding (117 MB `editing-db`), nearest-rank total recovery (`tests/load/stats.ts`, small sample `n = 3`) was p50 8 784 ms and p95 = p99 = max 11 464 ms, while `restartWithReplayMs` rose modestly from 3 201 ms to 3 633–3 682 ms; these numbers establish observed startup cost at those two sizes rather than independence from database size at larger scales:
 
 | Run | Seed | `editing-db` size | Detection | Restart + replay | Client rejoin | Total recovery | `editing-1` max ack gap | Lost / refused / dropped |
 |---|---|---:|---:|---:|---:|---:|---:|---|
@@ -188,16 +190,16 @@ While [Monitoring](implementation.html#monitoring) tracks the SLOs continuously 
 
 ### Observed Prometheus histograms and SLOs
 
-During the benchmark, Prometheus scraped all client measures and server histograms from both Editing pods and evaluated `deploy/kubernetes/monitoring/slos.yml`:
+During the main benchmark session, Prometheus scraped all client measures and server histograms from both Editing pods and evaluated `deploy/kubernetes/monitoring/slos.yml`. These figures are single-run observations rather than 30-day SLO compliance:
 
-| SLO / Prometheus metric | Samples | Observed SLI / bucket summary |
+| SLO / Prometheus metric | Samples | Observed SLI / bucket summary (single run) |
 |---|---:|---|
-| `QA-01 local render within 50 ms` (`editing_client_seconds{measure="render"}`) | 305 | SLI 0.8456 combined (0.9934 solo, 0.7013 under 5 concurrent editors) |
+| `QA-01 local render within 50 ms` (`editing_client_seconds{measure="render"}`) | 305 | SLI 0.8456 combined against 0.95 target (0.9934 solo pass; 0.7013 under 5 editors fail) |
 | `QA-01 ack within 500 ms` (`editing_client_seconds{measure="ack"}`) | 892 | SLI 1.0000 (587 headless + 305 browser) |
 | `QA-02 remote render within 300 ms` / `within 1 s` (`editing_client_seconds{measure="remoteRender"}`) | 527 | SLI 1.0000 / 1.0000 |
-| `QA-03 page interactive within 1.5 s` (`editing_client_seconds{measure="interactive"}`) | 22 | SLI 1.0000 |
-| `QA-04 Editing ready again within 60 s` (`up{job="editing"}`) | 3 crashes | SLI 1.0000 (all recoveries 6.1–11.5 s) |
+| `QA-03 page interactive within 1.5 s` (`editing_client_seconds{measure="interactive"}`) | 22 (main) / 20 (sidebar follow-up) | SLI 1.0000 in both runs (17/20 <= 1.0 s and 20/20 <= 1.5 s in the sidebar-under-load follow-up) |
+| `QA-04 Editing ready again within 60 s` (`up{job="editing"}`) | Unspecified (`resets(up)` count not logged) | SLI 1.0000 (separate from the 3 chaos-test runs above; 15 s scrapes can miss 3.2–3.7 s restarts and include pod recreations between runs) |
 | `editing_replay_seconds` | 659 | 100 % <= 1.0 s (bucket-interpolated p95 515.4 ms) |
 | `editing_roles_lag_seconds` | 246 | 96.3 % <= 0.5 s, 100 % <= 1.0 s |
 
-All six SLO targets in `deploy/kubernetes/monitoring/slos.yml` hold on the reference deployment in their stated environments and were kept unchanged: QA-01 solo typing met 50 ms at p95 (43.0 ms, 99.34 %), while keeping the 50 ms threshold makes sustained multi-editor main-thread contention show up in the error budget. QA-06's placeholder bound of 5 s (p99) was tightened to the measured bound of 1 s (p99) in [Quality Attributes](analysis.html#quality-attributes).
+In these single-run observations (which are distinct from 30-day production SLO compliance), five of the six SLOs in `deploy/kubernetes/monitoring/slos.yml` recorded 1.0000, whereas `QA-01 local render within 50 ms` passed only in solo editing (43.0 ms p95, 99.34 % <= 50 ms) and failed under 5 concurrent editors (74.0 ms p95, 70.13 % <= 50 ms; combined Prometheus SLI 84.56 % < 95 %). Because QA-01 does not restrict normal operation to solo typing and `slos.yml` counts every `render` sample together, the 50 ms / 95 % target was kept unchanged so sustained multi-editor input slowdowns spend error budget and remain visible on the dashboard instead of being masked by loosening the objective. QA-06's placeholder bound of 5 s (p99) was tightened to the measured bound of 1 s (p99) in [Quality Attributes](analysis.html#quality-attributes).

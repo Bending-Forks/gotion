@@ -195,7 +195,7 @@ KUBECTL_CONTEXT=kind-gotion node --test "deploy/kubernetes/tests/*.test.mjs"
 
 ## Load generator and reference dataset
 
-`tests/load/cli.ts` populates a clean deployment (Docker Compose or Kubernetes) with the reference workspace (50 members, 10 000 pages and 1 000 000 blocks, including 10 hot pages of 500 blocks balanced across the Editing shards) and runs repeatable collaborative WebSocket workloads from a seed. Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes, the default). From the root of the repository, after `npm install`:
+`tests/load/cli.ts` populates a clean deployment (Docker Compose or Kubernetes) with a deterministic workspace and runs repeatable collaborative WebSocket workloads from a seed. The CLI defaults to 50 members, 10 000 pages and 1 000 000 blocks (including 10 hot pages of 500 blocks balanced across the Editing shards); the measured Kubernetes reference benchmark scales pages and blocks to 1/10 (50 members, 1 000 pages, 100 000 blocks and ten 500-block hot pages, ~117 MB in `editing-db`) to stay within `editing-db`'s `1Gi` volume and `256Mi` RAM limits (full results and commands in [`tests/load/results/README.md`](../tests/load/results/README.md)). Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes, the default). From the root of the repository, after `npm install`:
 
 ```sh
 # 1. Inspect the deterministic plan without contacting a server
@@ -206,21 +206,30 @@ node tests/load/cli.ts seed --url http://localhost:8080 --seed demo-1 --shards 1
   --members 5 --pages 30 --blocks 1500 --hot-pages 2 --hot-page-blocks 500 \
   --out /tmp/dataset.json
 
-# 3. Full reference seed on Docker Compose (50 members, 10 000 pages, 1 000 000 blocks; ~20 min locally)
+# 3. Measured Kubernetes reference benchmark seed (50 members, 1 000 pages, 100 000 blocks, 10 hot pages of 500 blocks; ~7 min)
+NODE_EXTRA_CA_CERTS=gotion.crt node tests/load/cli.ts seed --url https://localhost --seed bench-ref-1 --shards 2 \
+  --members 50 --pages 1000 --blocks 100000 --hot-pages 10 --hot-page-blocks 500 \
+  --concurrency 8 --out /tmp/dataset.json
+
+# 4. Full CLI-default seed on Docker Compose (50 members, 10 000 pages, 1 000 000 blocks; ~20 min locally)
 node tests/load/cli.ts seed --url http://localhost:8080 --seed ref-1 --shards 1 \
   --concurrency 8 --out /tmp/dataset.json
 
-# 4. Print the Admin credentials and first 500-block hot page from the manifest
+# 5. Print the Admin credentials and first 500-block hot page from the manifest
 jq '{workspace: .workspace.name, admin: (.members[0] | {email, password, role}), hotPage: .hotPages[0]}' /tmp/dataset.json
 
-# 5. Timed collaborative workload (5 editors on the first hot page for 60 s at 2 ops/s each)
+# 6. Timed collaborative workload (5 editors on the first hot page for 60 s at 2 ops/s each)
 node tests/load/cli.ts load --manifest /tmp/dataset.json --editors 5 --duration 60 --rate 2 --seed 1
 
-# 6. Fixed-count keystroke workload forwarding headless server ack latencies to Editing
+# 7. Fixed-count keystroke workload forwarding headless server ack latencies to Editing
 node tests/load/cli.ts load --manifest /tmp/dataset.json --editors 5 --ops 25 --rate 10 \
   --edit-mode keystroke --send-measures --seed 1
 
-# 7. Seed and run a workload in one command (saving the manifest alongside)
+# 8. Measured Kubernetes keystroke workload (60 s, 5 editors, 2 ops/s/editor, forwarding acks)
+NODE_EXTRA_CA_CERTS=gotion.crt node tests/load/cli.ts load --url https://localhost --manifest /tmp/dataset.json \
+  --edit-mode keystroke --editors 5 --duration 60 --rate 2 --send-measures --seed bench-load-1
+
+# 9. Seed and run a workload in one command (saving the manifest alongside)
 node tests/load/cli.ts run --url http://localhost:8080 --seed smoke-1 --shards 1 \
   --members 5 --pages 20 --blocks 600 --hot-pages 1 --hot-page-blocks 200 \
   --editors 5 --ops 10 --manifest-out /tmp/dataset.json
