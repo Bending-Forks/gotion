@@ -1,7 +1,8 @@
 import { idKey } from '@gotion/crdt'
 import { ArrowUp, Check, MessageSquare, X } from 'lucide-react'
 import type { components } from '../api/generated/discussion'
-import { User, userName } from './User'
+import { useUserNames } from '../profiles'
+import { User } from './User'
 
 export type Thread = components['schemas']['Thread']
 type Post = components['schemas']['NewComment'] & { threadId?: string; blockId?: Thread['blockId'] }
@@ -18,6 +19,7 @@ type Props = {
 }
 
 export function Comments({ threads, members = [], blocks, busy, loading, error, close, onPost, onResolve }: Props) {
+  const userName = useUserNames(threads.flatMap((t) => t.comments.flatMap((c) => c.mentions)))
   return (
     <aside className="comments" aria-label="Comments">
       <header className="actions">
@@ -73,6 +75,7 @@ function Composer({
   busy,
   onPost,
 }: Pick<Props, 'blocks' | 'busy'> & { label: string; members: string[]; onPost: NonNullable<Props['onPost']> }) {
+  const userName = useUserNames(members)
   return (
     <form
       className="composer"

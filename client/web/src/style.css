@@ -237,6 +237,13 @@ button.danger {
   gap: 16px;
 }
 
+/* The first and last name of a registration, side by side */
+.auth .name-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
 .auth label {
   display: grid;
   gap: 6px;

@@ -8,6 +8,9 @@ import { requests, stubFetch } from '../testing'
 import { Page } from './Page'
 import { Workspace } from './Workspace'
 
+// The names of the users have tests of their own: here each one is the start of their id, and none is read
+vi.mock('../profiles', () => ({ useUserNames: () => (userId: string) => userId.slice(0, 8), useMe: () => undefined, showProfile: () => {} }))
+
 // jsdom has no Popover API, which every browser Gotion targets has
 HTMLElement.prototype.hidePopover ??= () => {}
 

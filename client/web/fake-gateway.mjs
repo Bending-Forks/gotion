@@ -1,12 +1,17 @@
 // A fake API gateway for development and the tests of the client, until the real one exists: `npm run fake-gateway`, then `npm run dev`.
-// Sign in as alice@example.com with the password "password123", or register. Whoever signs in sees the workspaces of Alice. It serves the client API of Account and Membership as their specifications describe it: Open workspace saves the main workspace, a workspace the user is not a member of answers 404, the commands of an Admin answer 403 to the other roles, and a workspace keeps at least one Admin (409). It has no Editing: the page tree answers 404, so a page waits for its id, and the editor opens only on the whole system (deploy/compose/).
+// Sign in as alice@example.com with the password "password123", or register. Whoever signs in is Alice, with her profile and her workspaces, and reads the profile of any registered user. It serves the client API of Account and Membership as their specifications describe it: Open workspace saves the main workspace, a workspace the user is not a member of answers 404, the commands of an Admin answer 403 to the other roles, and a workspace keeps at least one Admin (409). It has no Editing: the page tree answers 404, so a page waits for its id, and the editor opens only on the whole system (deploy/compose/).
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 
 const cookie = '__Host-gotion-token'
 const port = Number(process.env.PORT ?? 8080)
 const alice = 'a11ce000-0000-4000-8000-000000000001'
-const users = new Map([['alice@example.com', { userId: alice, password: 'password123' }]])
+const bob = 'b0b00000-0000-4000-8000-000000000002'
+const users = new Map([
+  ['alice@example.com', { userId: alice, password: 'password123', firstName: 'Alice', lastName: 'Liddell' }],
+  ['bob@example.com', { userId: bob, password: 'password123', firstName: '', lastName: '' }],
+])
+const profile = ([email, { userId, firstName, lastName }]) => ({ userId, email, firstName, lastName })
 const workspace = (workspaceId, name, ...members) => ({ workspaceId, name, members, invitations: [] })
 const workspaces = [
   workspace('0b4f3c1e-0000-4000-8000-000000000001', 'Alice', { userId: alice, role: 'Admin' }),
@@ -14,10 +19,10 @@ const workspaces = [
     '0b4f3c1e-0000-4000-8000-000000000002',
     'Product',
     { userId: alice, role: 'Editor' },
-    { userId: 'b0b00000-0000-4000-8000-000000000002', role: 'Admin' },
+    { userId: bob, role: 'Admin' },
   ),
 ]
-const studio = workspace('0b4f3c1e-0000-4000-8000-000000000003', 'Studio', { userId: 'b0b00000-0000-4000-8000-000000000002', role: 'Admin' })
+const studio = workspace('0b4f3c1e-0000-4000-8000-000000000003', 'Studio', { userId: bob, role: 'Admin' })
 studio.invitations.push({ inviteeId: alice, role: 'Viewer', invitedBy: studio.members[0].userId })
 workspaces.push(studio)
 let main = workspaces[0].workspaceId
@@ -75,12 +80,12 @@ const commands = {
 const adminOnly = ['PATCH ', 'DELETE ', 'POST /invitations', 'PUT /members/role', 'DELETE /members']
 
 export const server = createServer(async (req, res) => {
-  const { pathname } = new URL(req.url, 'http://gateway')
+  const { pathname, searchParams } = new URL(req.url, 'http://gateway')
   const body = await readJson(req)
   if (req.method === 'POST' && pathname === '/v1/users') {
     if (users.has(body?.email)) return problem(res, 409, 'The email address is already in use')
     const userId = randomUUID()
-    users.set(body?.email, { userId, password: body?.password })
+    users.set(body?.email, { userId, password: body?.password, firstName: body?.firstName?.trim() ?? '', lastName: body?.lastName?.trim() ?? '' })
     return send(res, 201, { userId })
   }
   if (req.method === 'POST' && pathname === '/v1/sessions') {
@@ -92,6 +97,16 @@ export const server = createServer(async (req, res) => {
   if (!req.headers.cookie?.split(/;\s*/).includes(`${cookie}=fake`)) return problem(res, 401, 'Sign in first')
   const mine = workspaces.filter((w) => roleOf(w))
   if (req.method === 'GET' && pathname === '/v1/notifications') return send(res, 200, { notifications: [] })
+  if (req.method === 'GET' && pathname === '/v1/users') {
+    const asked = searchParams.getAll('userId')
+    return send(res, 200, { profiles: [...users].filter(([, u]) => asked.includes(u.userId)).map(profile) })
+  }
+  const me = [...users].find(([, u]) => u.userId === alice)
+  if (req.method === 'GET' && pathname === '/v1/users/me') return send(res, 200, profile(me))
+  if (req.method === 'PUT' && pathname === '/v1/users/me') {
+    Object.assign(me[1], { firstName: String(body?.firstName ?? '').trim(), lastName: String(body?.lastName ?? '').trim() })
+    return send(res, 200, profile(me))
+  }
   if (req.method === 'GET' && pathname === '/v1/directory') {
     const invitations = workspaces.flatMap(({ workspaceId, name, invitations }) =>
       invitations.filter((i) => i.inviteeId === alice).map(({ inviteeId, role }) => ({ workspaceId, name, inviteeId, role })),

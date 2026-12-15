@@ -5,6 +5,9 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { stubFetch, requests } from '../testing'
 import { Inbox, Invitations, Notifications, type Notification } from './Inbox'
 
+// The names of the users have tests of their own: here each one is the start of their id, and none is read
+vi.mock('../profiles', () => ({ useUserNames: () => (userId: string) => userId.slice(0, 8), useMe: () => undefined, showProfile: () => {} }))
+
 afterEach(cleanup)
 
 const alice = 'a11ce000-0000-4000-8000-000000000001'

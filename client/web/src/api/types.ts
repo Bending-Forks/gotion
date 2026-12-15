@@ -26,3 +26,7 @@ export type PageTreeEntry = editing['schemas']['PageTreeEntry']
 
 // RFC 9457, the error body of every service
 export type Problem = account['schemas']['Problem']
+
+export type Profile = account['schemas']['Profile']
+
+export type Registration = account['schemas']['Registration']

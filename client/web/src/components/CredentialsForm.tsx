@@ -1,11 +1,18 @@
 import { Form, Link, useActionData, useNavigation } from 'react-router'
 import { ArrowRight, Layers } from 'lucide-react'
-import type { Credentials } from '../api/types'
+import type { Credentials, Registration } from '../api/types'
 
-// The email address and password a sign-in or a registration form sends (US-01)
+// The email address and password a sign-in form sends (US-01)
 export async function credentials(request: Request): Promise<Credentials> {
+  const { email, password } = await registration(request)
+  return { email, password }
+}
+
+// What a registration form sends: the credentials, and the first and last name, empty when not given (US-01)
+export async function registration(request: Request): Promise<Required<Registration>> {
   const form = await request.formData()
-  return { email: String(form.get('email')), password: String(form.get('password')) }
+  const field = (name: string) => String(form.get(name) ?? '')
+  return { email: field('email'), password: field('password'), firstName: field('firstName'), lastName: field('lastName') }
 }
 
 // The form of Sign in, or of Sign up with signUp, with the problem its action returned
@@ -19,6 +26,16 @@ export function CredentialsForm({ signUp = false }: { signUp?: boolean }) {
       </div>
       <h1>{signUp ? 'Create your account' : 'Welcome back'}</h1>
       <Form method="post">
+        {signUp && (
+          <div className="name-fields">
+            <label>
+              First name <input name="firstName" autoComplete="given-name" maxLength={100} />
+            </label>
+            <label>
+              Last name <input name="lastName" autoComplete="family-name" maxLength={100} />
+            </label>
+          </div>
+        )}
         <label>
           Email <input name="email" type="email" placeholder="you@example.com" autoComplete="username" required />
         </label>

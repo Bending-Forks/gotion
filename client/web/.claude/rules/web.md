@@ -16,6 +16,8 @@
 
 - The page tree (`src/pageTree.ts`): the layout of the workspace (`src/routes/Workspace.tsx`) reads it at every page the user opens, and again every second while it has no root page, draws the sidebar from it, gives the pages the id of the root page and the tree itself, and leaves the workspace when the tree answers 404 or the sign-in expired. The page view (`src/routes/Page.tsx`) reads its title, icon and cover from the tree and saves changes through Set title, icon, cover, which updates the local copy once Editing answers and drops reads started before that answer; each page block (`src/editor/PageBlock.tsx`) shows the title, icon and cover of its sub-page from the tree, or Untitled when the tree does not hold it.
 
+- The users show by name (`src/profiles.ts`, `src/components/User.tsx`): the profiles the components ask for while React commits go to Account in one `GET /v1/users`, stay cached while the app is open, and a user whom Account leaves out shows by the start of their id. Registration takes an optional first and last name; the profile page (`src/routes/Profile.tsx`), linked from the sidebar by the name of the user, changes it.
+
 - The comments panel (`src/components/Discussion.tsx`, `Comments.tsx`) reads page and block threads while open, posts comments and replies with mentions, and resolves threads.
 
 - The inbox (`src/components/Inbox.tsx`) loads notifications, opens mentions with comments visible and marks notifications read. The inbox, workspace switcher and empty directory load pending invitations from the directory and let the invitee accept or decline.

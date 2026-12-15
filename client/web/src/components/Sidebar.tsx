@@ -1,21 +1,24 @@
 import { useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router'
-import { Check, ChevronsUpDown, Inbox as InboxIcon, Menu, Settings } from 'lucide-react'
+import { Check, ChevronsUpDown, Inbox as InboxIcon, Menu, Settings, UserRound } from 'lucide-react'
 import type { DirectoryEntry } from '../api/types'
 import { CreateWorkspace } from '../routes/Directory'
 import { Invitations, Notifications } from './Inbox'
 import type { PageNode } from '../pageTree'
 import { PageIcon } from './PageIcon'
+import { useMe } from '../profiles'
+import { User } from './User'
 
 // The outline of the page tree, none until Editing gives it
 type Props = { workspaces: DirectoryEntry[]; current: DirectoryEntry; root: PageNode | undefined }
 
-// The workspace switcher (US-02), the inbox (US-10), the settings and members (US-03) and the page tree (US-04)
+// The workspace switcher (US-02), the inbox (US-10), the settings and members (US-03), the profile of the user and the page tree (US-04)
 export function Sidebar({ workspaces, current, root }: Props) {
   const [expanded, setExpanded] = useState<string>()
   const [switching, setSwitching] = useState(false)
   const [inbox, setInbox] = useState(false)
   const { key } = useLocation()
+  const me = useMe()
   return (
     <nav className="sidebar" aria-label="Workspace">
       <button
@@ -62,6 +65,15 @@ export function Sidebar({ workspaces, current, root }: Props) {
       </div>
       <NavLink to="settings">
         <Settings aria-hidden size={16} /> Settings and members
+      </NavLink>
+      <NavLink to="profile" aria-label="Profile">
+        {me ? (
+          <User userId={me} />
+        ) : (
+          <>
+            <UserRound aria-hidden size={16} /> Profile
+          </>
+        )}
       </NavLink>
 
       <h2>Pages</h2>

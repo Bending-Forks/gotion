@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, render, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { createRoutesStub } from 'react-router'
 import { afterEach, expect, test } from 'vitest'
 import type { PageNode } from '../pageTree'
+import { requests, stubFetch } from '../testing'
 import { Sidebar } from './Sidebar'
 
 afterEach(cleanup)
@@ -42,4 +43,11 @@ test('the switcher lists every workspace with the role of the user, and marks th
     ['Teaching Viewer', '/workspaces/w2'],
   ])
   expect(menu.getByLabelText('Open', { selector: 'svg' })).toBeTruthy()
+})
+
+test('the sidebar links the profile of the signed-in user, by their name', async () => {
+  const fetch = stubFetch(200, { userId: 'a11ce000-0000-4000-8000-000000000001', email: 'alice@example.com', firstName: 'Alice', lastName: '' })
+  sidebar()
+  expect((await screen.findByText('Alice')).closest('a')?.getAttribute('href')).toBe('/workspaces/w1/profile')
+  expect(requests(fetch)).toEqual(['GET /v1/users/me'])
 })

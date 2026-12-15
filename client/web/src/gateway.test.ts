@@ -103,3 +103,13 @@ test('a pending workspace opens only after its invitee accepts', async () => {
   expect(result.workspaces.find((w) => w.workspaceId === workspaceId)?.role).toBe('Viewer')
   expect((await post(`${path}/open`, undefined, cookie)).status).toBe(204)
 })
+
+test('the profile of the user is read and renamed, and the profiles of the others are read by their ids, as Account does', async () => {
+  const cookie = await signIn()
+  const me = await (await fetch(`${origin}/v1/users/me`, { headers: { cookie } })).json()
+  expect(me).toMatchObject({ email: 'alice@example.com', firstName: 'Alice', lastName: 'Liddell' })
+  const renamed = await fetch(`${origin}/v1/users/me`, { method: 'PUT', headers: { cookie }, body: JSON.stringify({ firstName: ' Alice ', lastName: '' }) })
+  expect(await renamed.json()).toMatchObject({ firstName: 'Alice', lastName: '' })
+  const { profiles } = await (await fetch(`${origin}/v1/users?userId=${me.userId}&userId=b0b00000-0000-4000-8000-000000000002`, { headers: { cookie } })).json()
+  expect(profiles.map((p: { email: string }) => p.email)).toEqual(['alice@example.com', 'bob@example.com'])
+})
