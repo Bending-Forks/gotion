@@ -80,6 +80,27 @@ A source counts even when no test runs it, at 0%. Go instruments every package o
 
 The tools count different things. `go test` counts statements; c8 and Vitest count the statements, branches, functions and lines of the JavaScript that V8 runs, mapped back to the TypeScript. Codecov reads both formats and counts lines: a line is hit, partial when only part of it ran, or missed, and a partial line does not count as covered. Its figure for a Go module is therefore close to the percentage of `go tool cover` but not the same, and `scripts/coverage.sh` prints the native figures of each tool. Coverage tells which code the tests run and nothing about whether they check what it does, so we read and comment on it and set no threshold: nothing blocks a merge, and the checks Codecov adds to a commit are informational. The smoke tests of the `compose`, `system`, `kubernetes` and `install` jobs, together with the authorization matrix, the acceptance scenarios, the cross-service cascade tests and the browser tests of `system`, which start the whole system and probe it from outside, do not enter the measure; their outcome is in the CI, which the CI/CD badge of the README shows for `main`.
 
+The figures are written here once, at the end of development, for commit [`49909b2`](https://app.codecov.io/gh/Bending-Forks/gotion/commit/49909b2eac17b5ff39eea18b8c8d59e11f8e3c20) of `main`, measured on 15 December 2026; every later commit changes them, and the badge and Codecov show the current ones. Codecov counts 89.8 % of the 11 272 lines of the system as covered: 10 119 hit, 310 partial and 843 missed. In the table, *Lines* is the number of lines Codecov counts in a module, and the last three columns are what `scripts/coverage.sh` printed for that commit in the run of `coverage.yml`.
+
+| Module | Lines | Codecov | `go test`, statements | c8 or Vitest, lines | c8 or Vitest, branches |
+|---|---:|---:|---:|---:|---:|
+| Account | 888 | 78.7 % | 82.9 % | | |
+| Membership | 627 | 78.1 % | 82.4 % | | |
+| Discussion | 567 | 75.7 % | 80.3 % | | |
+| Notification | 227 | 79.3 % | 79.4 % | | |
+| Gateway | 208 | 67.8 % | 70.2 % | | |
+| Chassis | 523 | 87.0 % | 91.2 % | | |
+| Editing | 2 967 | 94.9 % | | 95.8 % | 96.4 % |
+| CRDT package | 3 024 | 97.6 % | | 98.4 % | 96.7 % |
+| Web client | 2 241 | 87.4 % | | 92.9 % | 85.4 % |
+| **Total** | **11 272** | **89.8 %** | | | |
+
+Most of the code the tests miss is code they cannot reach from inside a module. In the four domain services and the gateway, 221 of the 423 missed lines are in `main.go`: the tests of package `main` build the service with the same functions as `main.go`, but `main()` and `run()`, which read the configuration, open the connections and start the server, run only in the smoke tests of the CI, outside the measure. The gateway has the lowest figure because its `main.go` holds 61 of its 208 lines. Of the other 202, 147 are in the adapters of the services and in the directory and the proxy of the gateway, and 118 of these only hand on an unexpected error, such as a failure of PostgreSQL: the integration tests run against servers that work, and take another service down on purpose only for a few calls. Editing is the same: `main.ts` holds 95 of its 146 missed lines; of the other 51, 24 are branches of the session that the tests do not reach, such as a connection that arrives as its session closes, and 27 are in the adapters. Like the chassis, the CRDT package counts only its own tests, so among its 65 missed lines are methods of the replica that only the client calls, such as `blockOf` and `hosts`: the tests of the client run them, but the client measures only its own sources, so neither module counts them.
+
+In the web client, 147 of the 171 missed lines are in the `.tsx` files, mostly parts of the interface that no Vitest test renders: the pages whose tests run only their loader and action, such as Settings and Profile, the sign-in and sign-up form, `main.tsx`, and the side menu of the editor, which needs a layout that jsdom does not compute. The browser tests of `system` sign in and open Settings and the block menu in Chromium, outside the measure. The client is also where Codecov and Vitest differ most, 87.4 % against 92.9 % of the lines: Codecov counts 2 241 lines where Vitest counts 2 127, and does not count the 112 partial ones as covered, 47 of them in `editor/adapter.ts`, where a condition has a side that no test takes.
+
+Bundle Analysis measures the build of the client at the same commit: 6.1 MB, 1.9 MB with gzip. More than half, 3.2 MB, is emoji data (their names in 24 languages), which BlockNote loads one language at a time when it needs it; another 0.8 MB is the grammars and the two themes of the syntax highlighting, loaded with the first code block. Opening a page takes the entry chunk (0.57 MB), the chunk of the page with the editor (1.2 MB) and the style sheets: 1.9 MB of JavaScript and CSS, 0.58 MB with gzip, before the fonts and the logo.
+
 ## CI/CD
 
 ![The jobs of the CI and CD, on a pull request and on a push to main]({{ '/assets/devops/ci-cd.svg' | relative_url }})
