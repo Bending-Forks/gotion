@@ -372,6 +372,31 @@ test('reopening a workspace shares the per-page write queue, pending draft and a
   expect(secondTree.pending('s')).toBeUndefined()
 })
 
+test('a read that a newer one overtook reports applied when the newer one brought its pages, and stale when a save discarded them', async () => {
+  const answers = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>(), Promise.withResolvers<Response>(), Promise.withResolvers<Response>()]
+  const fetch = vi.fn((path: string, _init?: RequestInit) =>
+    path.endsWith('/metadata') ? Promise.resolve(new Response(null, { status: 204 })) : answers[fetch.mock.calls.filter(([p]) => !p.endsWith('/metadata')).length - 1]!.promise,
+  )
+  vi.stubGlobal('fetch', fetch)
+  const tree = new PageTree('w1')
+
+  const older = tree.refresh()
+  const newer = tree.refresh()
+  answers[1]!.resolve(Response.json({ pages: [root] }))
+  expect(await newer).toBe('applied')
+  answers[0]!.resolve(Response.json({ pages: [root] }))
+  expect(await older).toBe('applied')
+
+  const overtaken = tree.refresh()
+  const discarded = tree.refresh()
+  tree.setMetadata('r', { title: 'Research' })
+  await vi.waitFor(() => expect(tree.page('r')?.title).toBe('Research'))
+  answers[3]!.resolve(Response.json({ pages: [root] }))
+  expect(await discarded).toBe('stale')
+  answers[2]!.resolve(Response.json({ pages: [root] }))
+  expect(await overtaken).toBe('stale')
+})
+
 test('an older 200 read arriving after a newer 404 read is dropped whole and does not overwrite the cached tree', async () => {
   const stale = Promise.withResolvers<Response>()
   const sub = { pageId: 's', parentId: 'r', title: 'Current' }

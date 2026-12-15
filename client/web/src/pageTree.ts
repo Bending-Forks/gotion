@@ -88,10 +88,11 @@ export class PageTree {
   #pages: readonly PageTreeEntry[] | undefined
   #byId: ReadonlyMap<string, PageTreeEntry> = new Map()
   #lost = false
-  /** Monotonic ticket for reads and answered metadata writes; `#readShown` governs reads and `#lost`, `#pagesShown` is the save barrier for `#pages`. */
+  /** Monotonic ticket for reads and answered metadata writes; `#readShown` governs reads and `#lost`, `#pagesShown` is the save barrier for `#pages`, `#pagesRead` the last read whose pages it holds. */
   #started = 0
   #readShown = 0
   #pagesShown = 0
+  #pagesRead = 0
 
   constructor(workspace: string) {
     this.workspace = workspace
@@ -140,9 +141,9 @@ export class PageTree {
   }
 
   /**
-   * Reads the tree again. Returns `'applied'` when the 200 answer updated the copy, `'stale'` when a 200 answer was
-   * discarded by a save that completed while the read was in flight, and `'failed'` on errors, access loss or when a
-   * newer read already superseded this one. A read that fails otherwise leaves the tree as it was.
+   * Reads the tree again. Returns `'applied'` when the copy holds the pages of this read or of a newer one that answered
+   * first, `'stale'` when a save that completed while the read was in flight discarded them, so the caller reads again,
+   * and `'failed'` on errors or access loss. A read that fails otherwise leaves the tree as it was.
    */
   async refresh(): Promise<RefreshOutcome> {
     const read = ++this.#started
@@ -156,7 +157,7 @@ export class PageTree {
       }
     }
     if (read < this.#readShown) {
-      return 'failed'
+      return this.#lost ? 'failed' : this.#pagesRead > read ? 'applied' : 'stale'
     }
     this.#readShown = read
     const nextLost = pages === undefined
@@ -165,6 +166,7 @@ export class PageTree {
     let applied = false
     if (pages !== undefined && read >= this.#pagesShown) {
       this.#pagesShown = read
+      this.#pagesRead = read
       this.#pages = pages
       this.#byId = new Map(pages.map((page) => [page.pageId.toLowerCase(), page]))
       changed = true

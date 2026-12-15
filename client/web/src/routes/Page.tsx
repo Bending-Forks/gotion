@@ -48,7 +48,10 @@ function useSession(pageId: string | undefined, writable: boolean, tree: PageTre
   const accepting = useEffectEvent(() => writable)
   const { key } = useLocation()
   const openedAt = useEffectEvent(() => navigations.get(key))
-  const treeChanged = useEffectEvent(() => void tree?.refresh())
+  // A read that a save of this window overtook brings nothing, so it goes again until one brings the change
+  const treeChanged = useEffectEvent(async () => {
+    while ((await tree?.refresh()) === 'stale');
+  })
   useEffect(() => {
     if (pageId === undefined) {
       return
@@ -57,7 +60,7 @@ function useSession(pageId: string | undefined, writable: boolean, tree: PageTre
     const opened = new Session(sessionUrl(pageId, location), {
       openedAt: openedAt(),
       measure: (measure, seconds) => (measure !== 'interactive' || accepting()) && measures.record(measure, seconds),
-      treeChanged,
+      treeChanged: () => void treeChanged(),
     })
     const stop = opened.subscribe(() => setCurrent({ session: opened, state: opened.state }))
     // A tab that goes to the background may never come back, and the cleanup does not run when it closes

@@ -480,6 +480,71 @@ test('a page renamed in another window shows its new title in the page and the s
   expect(pageTree().getByRole('link', { name: 'Lab notebook' }).querySelector('svg.lucide-flask-conical')).not.toBeNull()
 })
 
+test('the read when the page joined, answering before the read of the opening, leaves the header editable', async () => {
+  const opening = Promise.withResolvers<Response>()
+  let reads = 0
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string) => {
+      if (path === '/v1/workspaces/w1/pages' && ++reads === 1) return opening.promise
+      return Response.json(tree)
+    }),
+  )
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  await waitFor(() => expect(reads).toBe(1))
+  joinWith(0, { type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+
+  await act(async () => opening.resolve(Response.json(tree)))
+  await waitFor(() => expect(titleInput().readOnly).toBe(false))
+})
+
+test('a change of the tree whose read a save of this window overtook is read again, so it still shows', async () => {
+  const pages = new Map<string, PageTreeEntry>([
+    [rootPage, { pageId: rootPage, title: 'Research' }],
+    [subPage, { pageId: subPage, parentId: rootPage, title: 'Experiments' }],
+  ])
+  const held = Promise.withResolvers<void>()
+  let hold = false
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT' && path.endsWith('/metadata')) {
+        const pageId = path.slice('/v1/pages/'.length, -'/metadata'.length)
+        pages.set(pageId, { ...pages.get(pageId)!, ...(JSON.parse(String(init.body)) as PageMetadata) })
+        return new Response(null, { status: 204 })
+      }
+      if (path !== '/v1/workspaces/w1/pages') return new Response(null, { status: 204 })
+      const answer = Response.json({ pages: [...pages.values()] })
+      if (hold) {
+        hold = false
+        await held.promise
+      }
+      return answer
+    }),
+  )
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  const socket = joinWith(0, { type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().readOnly).toBe(false))
+
+  // Renamed by another window, while this one renames its own page before the read of the change answers
+  pages.set(rootPage, { pageId: rootPage, title: 'Lab' })
+  hold = true
+  socket.receive({ type: 'pageTreeChanged' })
+  await waitFor(() => expect(hold).toBe(false))
+  fireEvent.change(titleInput(), { target: { value: 'Trial' } })
+  await waitFor(() => expect(pages.get(subPage)!.title).toBe('Trial'))
+  await act(() => new Promise((resolve) => setTimeout(resolve)))
+  await act(async () => held.resolve())
+
+  await waitFor(() => expect(pageTree().getByRole('link', { name: 'Lab' })).toBeTruthy())
+  expect(titleInput().value).toBe('Trial')
+})
+
 test('removing the icon and cover of a sub-page clears them from the page, sidebar and parent page block', async () => {
   const cover = 'https://images.test/lab.png'
   const { puts } = stubEditingPages([
