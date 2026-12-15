@@ -39,7 +39,7 @@ language: [`gotion.cml`]({{ '/assets/context-map/gotion.cml' | relative_url }}) 
 |---|---|---|---|
 | Account | Membership | OHS, PL → CF | Workspace Created (*accept the creator as Admin*), Workspace Deleted (*delete its membership*); on request, the `UserId` registered with an email address (*invite member*) |
 | Account | Editing | OHS, PL → CF | Workspace Created (*create its root page*), Workspace Deleted (*delete its root page*) |
-| Membership | Account | OHS, PL → CF | The roles: only an Admin renames or deletes a workspace; opening a workspace requires membership. Member Removed, Member Left and Workspace Membership Deleted clear a lost main workspace |
+| Membership | Account | OHS, PL → CF | The roles: only an Admin renames or deletes a workspace; opening a workspace requires membership; only the users who share a workspace read each other's profile. Member Removed, Member Left and Workspace Membership Deleted clear a lost main workspace |
 | Membership | Editing | OHS, PL → ACL | The roles, read as whether a user may read or change the content |
 | Membership | Discussion | OHS, PL → CF | Who is a member: only members post, resolve and are mentioned, whatever their role |
 | Membership | Notification | OHS, PL → ACL | Member Invited (*send the invitation*) |

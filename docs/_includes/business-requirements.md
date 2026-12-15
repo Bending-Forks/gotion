@@ -41,7 +41,7 @@ follow the [Ubiquitous language](#ubiquitous-language); an Admin can also do eve
 
 **Alternative flows:**
 
-- A visitor registers with an unused email address and a valid password. Gotion creates the account and a first workspace and makes the user its Admin. The user can then sign in.
+- A visitor registers with an unused email address, a valid password and, if they wish, their first and last name. Gotion creates the account and a first workspace and makes the user its Admin. The user can then sign in.
 - A registered user with no workspaces can still sign in. Gotion shows an empty workspace directory, from which they can create a workspace or accept a pending invitation.
 - If the email address is already registered, Gotion refuses the registration and keeps the existing account unchanged.
 - If the credentials are incorrect, Gotion refuses the sign-in. Repeated failed attempts are throttled as specified in [QA-07](#security).

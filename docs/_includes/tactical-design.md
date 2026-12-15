@@ -38,10 +38,15 @@ classDiagram
       id: UserId
       email: Email
       password: PasswordHash
+      name: PersonName
       mainWorkspace: WorkspaceId [0..1]
       createWorkspace(name) Workspace
+      changeName(name)
     }
     class Email {
+      <<Value Object>>
+    }
+    class PersonName {
       <<Value Object>>
     }
     class PasswordHash {
@@ -66,7 +71,7 @@ classDiagram
   }
   class UserFactory {
     <<Factory>>
-    create(email, password) User
+    create(email, password, name) User
   }
   class EmailAvailability {
     <<Domain Service>>
@@ -78,6 +83,7 @@ classDiagram
   }
   User --> Email
   User --> PasswordHash
+  User --> PersonName
   Workspace --> WorkspaceName
   User ..> Workspace : mainWorkspace, by id
   UserRepository ..> User : stores
@@ -95,6 +101,8 @@ The identity that signs in (US-01), and the owner of the user's main workspace (
 - The email address is unique among users. The rule spans every User, so Register asks `EmailAvailability` to check the address against the `UserRepository` before the User factory creates the user. Checking and then creating is not atomic, so the store of the users also keeps the address unique, and of two concurrent registrations with the same address the second fails.
 - The password is kept only as a `PasswordHash`; signing in compares against it and changes no
   state.
+- The first and last name form a `PersonName`, given on registration or later on the profile. Each part is optional, trimmed, at most 100 characters and without control characters. No other context keeps the name, so changing it raises no event.
+- The profile of a user, their name and email address, is shown only to their fellows: those who share a workspace with them, as members or one of the two invited. Who shares a workspace is Membership's to know, so Account asks it ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)), and when Membership does not answer a user reads only their own profile.
 - Opening a workspace checks that it exists and that the user is a member, then sets it as the user's main workspace (see [Roles](#roles) and [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). If Membership does not answer, the opening is refused and main stays as it was. This check only decides what Account saves as main; the pages of the workspace are guarded by Editing.
 - At login the client opens the main workspace. When main is unset, or the user no longer belongs to it, the client opens the first workspace of the *Workspace directory* instead, and that one becomes main. A user with no workspaces sees an empty directory, from which they can create a workspace or accept an invitation.
 - If the user loses the workspace they are working in, Editing makes them leave its sessions and the client opens the first workspace of the *Workspace directory*, as at login, and that one becomes main.
@@ -104,6 +112,7 @@ The identity that signs in (US-01), and the owner of the user's main workspace (
 |---|---|---|
 | Register | Visitor | User Registered |
 | Sign in | User | None |
+| Change name | User | None |
 | Set main workspace | User, on opening a workspace; policy *when the user loses their main workspace, clear it* | Main Workspace Changed |
 
 The main workspace belongs to User, since login must remember it across sessions. Opening a workspace updates that one aggregate. The active workspace stays a navigation choice of each client, which takes the workspaces it can open from the *Workspace directory*, composed by the API gateway from Membership and Account ([API Composition](#api-composition)).
@@ -580,7 +589,7 @@ The table states which role each command requires; the relations that carry them
 | Set title, icon, cover; Submit edit | Editing | ✓ | ✓ | |
 | Join session | Editing | ✓ | ✓ | ✓ |
 
-Three more checks read Membership without a role: opening a workspace requires membership, only a member posts a comment or resolves a thread, and a mention names a member of the workspace.
+Four more checks read Membership without a role: opening a workspace requires membership, only a member posts a comment or resolves a thread, a mention names a member of the workspace, and only the fellows of a user read their profile.
 
 ### Changes from the board
 

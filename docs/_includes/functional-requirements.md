@@ -11,7 +11,7 @@ and what they should observe, including the cases where Gotion must refuse an ac
 
 #### Identity
 
-- **US-01 — Sign up and sign in**: As a user, I want to register and authenticate with my email address and password so that I can access Gotion.
+- **US-01 — Sign up and sign in**: As a user, I want to register and authenticate with my email address and password, and to give a first and last name that the people who share a workspace with me see, so that I can access Gotion and they recognise me.
 
 ```gherkin
 {% include features/US-01.feature -%}

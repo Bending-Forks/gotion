@@ -40,13 +40,13 @@ What each service offers and needs. The *client API* goes through the API gatewa
 
 | Aspect | Description |
 |---|---|
-| Responsibility | Users and workspaces (`User`, `Workspace`), US-01, US-02 |
-| Client API | Register, Sign in, Create, Rename, Open and Delete workspace. Sign in sets the token the gateway checks, a JWT in an `HttpOnly` cookie that carries only the identity of the user (ADR-03, ADR-09), and is rate limited per account (QA-07) |
+| Responsibility | Users, their profiles and workspaces (`User`, `Workspace`), US-01, US-02 |
+| Client API | Register, Sign in, Change name, the profile of the user and those of a batch of users, Create, Rename, Open and Delete workspace. Sign in sets the token the gateway checks, a JWT in an `HttpOnly` cookie that carries only the identity of the user (ADR-03, ADR-09), and is rate limited per account (QA-07) |
 | Answers | The `UserId` registered with an email address, to Membership; the names of a batch of workspaces and the main workspace of a user, to the gateway for the [Workspace directory](#api-composition) |
-| Asks | Membership: the role of the user in the workspace, which must be Admin before Rename and Delete workspace, and any role before Open workspace, which saves it as the main workspace |
+| Asks | Membership: the role of the user in the workspace, which must be Admin before Rename and Delete workspace, and any role before Open workspace, which saves it as the main workspace; which users of a batch share a workspace with the reader, before their profiles |
 | Publishes | Workspace Created, Workspace Deleted |
 | Consumes | Member Removed, Member Left and Workspace Membership Deleted, as a conformist, to clear a main workspace the user has lost |
-| Owns | The users and the workspaces, as current state; the store keeps the email address unique |
+| Owns | The users, with their names, and the workspaces, as current state; the store keeps the email address unique |
 
 #### Membership
 
@@ -54,7 +54,7 @@ What each service offers and needs. The *client API* goes through the API gatewa
 |---|---|
 | Responsibility | Members, roles and invitations (`Workspace Membership`), US-03 |
 | Client API | Invite member, Accept and Decline invitation, Change member role, Remove member, Leave workspace; the members and invitations of a workspace |
-| Answers | The role of a user in a workspace, to Account and Editing; which of a set of users are members of a workspace, to Discussion; the workspaces of a user with the role in each, to the gateway for the [Workspace directory](#api-composition). A workspace that does not exist is answered as one the user is not a member of (QA-06) |
+| Answers | The role of a user in a workspace, to Account and Editing; which of a set of users are members of a workspace, to Discussion; the workspaces of a user with the role in each, to the gateway for the [Workspace directory](#api-composition); which of a set of users share a workspace with a user, to Account. A workspace that does not exist is answered as one the user is not a member of (QA-06) |
 | Asks | Account: the `UserId` of an email address, before Invite member |
 | Publishes | Member Joined, Member Role Changed, Member Removed, Member Left, Workspace Membership Deleted, Member Invited |
 | Consumes | Workspace Created and Workspace Deleted, as a conformist, to create and delete the membership of a workspace |
@@ -106,18 +106,19 @@ When a user opens a workspace, the client reads its page tree over REST, `GET /v
 
 ### Dependencies at run time
 
-A synchronous call couples the caller to the callee in time: the caller's command can only complete while the callee is up, so the availability of the command is at most the product of the availabilities of the two services. An event couples them only eventually: the producer does not wait, and a consumer that is down reads the event from Kafka when it is back. Gotion keeps the synchronous calls between services to the five that check data owned by another context before a command:
+A synchronous call couples the caller to the callee in time: the caller's command can only complete while the callee is up, so the availability of the command is at most the product of the availabilities of the two services. An event couples them only eventually: the producer does not wait, and a consumer that is down reads the event from Kafka when it is back. Gotion keeps the synchronous calls between services to the six that check data owned by another context before a command or a read:
 
 | Caller | Callee | Query | Before | If the callee fails |
 |---|---|---|---|---|
 | Account | Membership | Role of a user | Rename, Open, Delete workspace | The command is refused; an unanswered Open leaves the main workspace as it was |
+| Account | Membership | Which users share a workspace with the reader | The profiles of other users | The profiles are not answered; the user still reads their own |
 | Membership | Account | `UserId` of an email address | Invite member | The command is refused |
 | Editing | Membership | Role of a user, only without a row in the local copy | Join session, Submit edit, Set title, icon, cover, the page tree | The command is denied; the page tree is not answered |
 | Discussion | Membership | Which users are members | Post comment, Resolve thread, the threads of a page that has some | The command is refused; the threads are not answered |
 | Discussion | Editing | The workspace of a page | Post comment that opens a thread | The command is refused |
 | API Gateway | Membership, then Account | The workspaces of a user with their roles; the names of those workspaces and the main workspace | Workspace directory | The request fails |
 
-Membership is the one service asked by three others and by the gateway. Editing is asked only by Discussion, for the workspace of a page, and no service calls Discussion or Notification. A crash of Membership therefore stops renaming and deleting workspaces, inviting, commenting, reading the comments of a page that has some and listing the workspaces of a user, but not the editing of the pages whose roles Editing already holds. A crash of Editing also stops opening threads, while comments on the threads already open go on. Account and Membership call each other, so each one's availability depends on the other's, as ADR-03 records.
+Membership is the one service asked by three others and by the gateway. Editing is asked only by Discussion, for the workspace of a page, and no service calls Discussion or Notification. A crash of Membership therefore stops renaming and deleting workspaces, inviting, commenting, reading the comments of a page that has some, listing the workspaces of a user and reading the profiles of the others, but not the editing of the pages whose roles Editing already holds. A crash of Editing also stops opening threads, while comments on the threads already open go on. Account and Membership call each other, so each one's availability depends on the other's, as ADR-03 records.
 
 Every call is made by the adapter of a port, before the command reaches the aggregate (see [Building blocks](#building-blocks)), so the policy for a failure lives in that adapter, and the domain never waits on the network:
 

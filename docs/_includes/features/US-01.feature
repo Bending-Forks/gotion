@@ -6,6 +6,22 @@ Feature: US-01 Sign up and sign in
     Then Gotion creates her account
     And she gets a first workspace as its Admin
 
+  Scenario: Register with a first and last name
+    Given no user has registered with "bob@example.com"
+    When Bob registers with that email address, a valid password and the name "Bob Builder"
+    Then the members of the workspaces he joins see him as "Bob Builder"
+    And a user with no name is seen by their email address
+
+  Scenario: Change the name on the profile
+    Given Alice has a registered account
+    When she changes her first and last name on her profile
+    Then those who share a workspace with her see the new name
+
+  Scenario: Show a profile only to those who share a workspace
+    Given Alice and Carol share no workspace, and neither is invited to a workspace of the other
+    When Carol asks for the profile of Alice
+    Then Gotion shows her neither the name nor the email address of Alice
+
   Scenario: Refuse an email address already in use
     Given Alice has registered with "alice@example.com"
     When someone tries to register with the same email address

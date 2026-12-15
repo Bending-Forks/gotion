@@ -8,7 +8,8 @@ This glossary records the ubiquitous language of Gotion. Following DDD, the lang
 
 | Term | Definition | Not to be confused with |
 |---|---|---|
-| User | A person registered in Gotion with an email address and a password (US-01). The identity that signs in. | *Member*, which is a user seen inside one workspace. |
+| User | A person registered in Gotion with an email address, a password and, if they give them, a first and last name (US-01). The identity that signs in. | *Member*, which is a user seen inside one workspace. |
+| Profile | What the others see of a user: their first and last name and their email address. Only the fellows of a user see it, and they show the name, or the email address while the user has none. | *User*, which also holds the credentials. |
 | Workspace | A separate space that contains pages, used to keep different projects or teams apart (US-02). A user's first workspace is created when the user registers. | *Workspace Membership*, which holds who belongs to the workspace. |
 | Main workspace | The workspace Gotion opens at login: the last one the user opened. It is cleared when the user loses access to it, and while it is unset, login opens the first workspace of the directory. A user with no workspaces has none and sees an empty directory (US-02, US-03). | *Active workspace*, which belongs to the current client session. |
 | Active workspace | The workspace the user is currently working in. Opening another one changes it and saves that one as the main workspace. | *Main workspace*, which is saved across sessions. |
@@ -25,6 +26,7 @@ This glossary records the ubiquitous language of Gotion. Following DDD, the lang
 | Viewer | The role that can read the pages of the workspace and take part in their discussions, but cannot change their content. | — |
 | Invitation | The request an Admin sends to a person to join a workspace. Accepting it turns the invitee into a member; declining it ends it. It does not expire. | *Notification*, which only delivers the invitation. |
 | Invitee | The person an invitation is addressed to, until they accept or decline it. | *Member*. |
+| Fellow | A user who shares a workspace with another: both members of it, or one a member and the other invited to it. Two invitees of the same workspace are not fellows until one of them joins. | *Member*, which belongs to one given workspace. |
 
 #### Editing
 
@@ -76,7 +78,7 @@ The same person takes a different name in each context, and each name carries on
 
 | Context | Name | What the context knows about them |
 |---|---|---|
-| Account | User | Email address, credentials, workspaces |
+| Account | User | Email address, name, credentials, workspaces |
 | Membership | Member (Admin, Editor or Viewer), Invitee | Role in one workspace |
 | Editing | Collaborator | Presence in the editing session of one page |
 | Notification | Recipient | Where and how to reach them |
