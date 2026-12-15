@@ -482,11 +482,51 @@ Two conclusions directly shaped the real implementation:
 
 ## Monitoring
 
-<!-- TODO SLO: the SLOs are the response measures of the runtime scenarios, measured over 30
-days: QA-01, QA-02, QA-03 and the recovery within 60 s of QA-04. For each one: the SLI as good
-events over valid events, the target, the error budget, the metric and its PromQL query, the
-Grafana dashboard and the alert (steps 4 and 5 of the lab notes "Quality Attributes in SRE").
-The local render of QA-01 and the remote render of QA-02 are measured in the client, and
-QA-02 adds the last round trip, each on the clock of the browser (Application Metrics). Say also why the other
-scenarios have no SLO: they are invariants (see Testing) or development time attributes (see
-CI/CD in DevOps). -->
+The runtime quality attributes of [Quality Attributes](analysis.html#quality-attributes) are tracked in production as Service Level Objectives (SLOs) over a rolling 30-day window. Each service exposes `/metrics` in Prometheus format through an observability adapter (`packages/chassis/metrics` in Go, `src/adapters/metrics.ts` in Editing), so domain code stays independent of Prometheus ([Observability](design.html#observability)). On Kubernetes, Prometheus scrapes every service, the gateway and both Editing pods (`editing-0` and `editing-1`, by their absolute headless DNS names) every 15 s (`deploy/kubernetes/monitoring/prometheus.yml`) and retains 30 days of samples (capped at 1.5 GiB on its 2 GiB volume).
+
+### Client-side timing and Editing histograms
+
+The local render and acknowledgement of QA-01, the remote render of QA-02 and the interactive page open of QA-03 are timed in the browser (`client/web/src/session.ts` and `client/web/src/measures.ts`), each on the browser's single monotonic clock (`performance.now`) without synchronizing clocks with Editing ([Editing client](#editing-client), [Observability](design.html#observability)). For `remoteRender`, where the client cannot observe when Editing sent an operation, the session adds its last measured round trip (from a `Submit edit` to its `ack`, or from `Join session` to `Session Joined` before the first edit) to the receive-to-paint interval. Measures are batched and sent over HTTPS to `POST /v1/pages/{pageId}/measures`, off the WebSocket of the session, and Editing records them in `editing_client_seconds{measure=...}`.
+
+Editing initializes all four `editing_client_seconds` series (`render`, `ack`, `remoteRender`, `interactive`) at zero on startup (`client.zero({ measure })` in `services/editing/src/adapters/metrics.ts`). Without that zero initialization, Prometheus would treat the first observation after a restart as the initial value of a newly created series, and `rate()` would ignore that first event. Every latency target (50 ms, 300 ms, 500 ms, 1 s and 1.5 s) is an explicit upper bound in `LATENCY`, so the share of events meeting an SLO is read from exact histogram buckets without interpolation.
+
+### SLIs, SLOs, error budgets and PromQL rules
+
+Prometheus evaluates `deploy/kubernetes/monitoring/slos.yml` every 15 s, matching the scrape interval so every sample stays inside a 5-minute rate window for the same number of evaluations. Every SLO exports three recording rules carrying the same `slo` label: the 5-minute rate of valid events (`slo:events:rate5m`), the 5-minute rate of bad events (`slo:errors:rate5m`) and the objective (`slo:target`). Any new SLO added as those three rules appears automatically in the Grafana dashboard and burn-rate alerts.
+
+| Scenario | SLO (`slo` label) | SLI (good events / valid events) | Target (30 d) | Error budget | PromQL for valid and bad event rates (`[5m]`) |
+|---|---|---|---|---|---|
+| QA-01 | `QA-01 local render within 50 ms` | Keystrokes painted locally in <= 50 ms (`measure="render"`) | 95 % | 5 % | Valid: `sum(rate(editing_client_seconds_count{measure="render"}[5m]))`; Bad: valid minus `sum(rate(editing_client_seconds_bucket{measure="render", le="0.05"}[5m]))` |
+| QA-01 | `QA-01 ack within 500 ms` | Keystrokes acknowledged by Editing in <= 500 ms (`measure="ack"`) | 95 % | 5 % | Valid: `sum(rate(editing_client_seconds_count{measure="ack"}[5m]))`; Bad: valid minus `sum(rate(editing_client_seconds_bucket{measure="ack", le="0.5"}[5m]))` |
+| QA-02 | `QA-02 remote render within 300 ms` | Remote edits painted (+ last RTT) in <= 300 ms (`measure="remoteRender"`) | 95 % | 5 % | Valid: `sum(rate(editing_client_seconds_count{measure="remoteRender"}[5m]))`; Bad: valid minus `sum(rate(editing_client_seconds_bucket{measure="remoteRender", le="0.3"}[5m]))` |
+| QA-02 | `QA-02 remote render within 1 s` | Remote edits painted (+ last RTT) in <= 1 s (`measure="remoteRender"`) | 99 % | 1 % | Valid: `sum(rate(editing_client_seconds_count{measure="remoteRender"}[5m]))`; Bad: valid minus `sum(rate(editing_client_seconds_bucket{measure="remoteRender", le="1.0"}[5m]))` |
+| QA-03 | `QA-03 page interactive within 1.5 s` | Page opens reaching interactive input in <= 1.5 s (`measure="interactive"`) | 95 % | 5 % | Valid: `sum(rate(editing_client_seconds_count{measure="interactive"}[5m]))`; Bad: valid minus `sum(rate(editing_client_seconds_bucket{measure="interactive", le="1.5"}[5m]))` |
+| QA-04 | `QA-04 Editing ready again within 60 s` | Readiness drops of an Editing pod that recover within 60 s (`up{job="editing"}`) | 99 % | 1 % | Valid: `sum(resets(up{job="editing"}[5m] offset 1m)) / 300`; Bad: `sum(resets(max_over_time(up{job="editing"}[75s])[5m:15s])) / 300` |
+
+Over 30 days, the SLI for every SLO is computed from the recorded rates as `1 - avg_over_time(slo:errors:rate5m[30d]) / avg_over_time(slo:events:rate5m[30d])`, and the remaining error budget fraction as `1 - (avg_over_time(slo:errors:rate5m[30d]) / avg_over_time(slo:events:rate5m[30d])) / (1 - slo:target)`. Averaging 5-minute rates weighs events near the two ends of the 30-day window slightly less than those in the middle, which is an accepted simplification kept documented in `slos.yml`.
+
+The latency SLO targets (95 % and 99 %) come directly from the percentiles in QA-01 to QA-03. For QA-04, where the scenario requires every process or pod crash to recover within 60 s, the SLO sets a 99 % objective rather than 100 % so the error budget is non-zero and burn-rate alerts remain defined. Because Prometheus scrapes `editing-0` and `editing-1` by headless names that resolve only while a pod is ready, `up{job="editing"}` is `0` whenever an instance cannot accept edits. A valid event is a drop of `up` from `1` to `0` (`resets(up{job="editing"}[5m] offset 1m)`), which excludes the initial boot of a fresh installation where the pod was never up. A bad event is a drop of `max_over_time(up{job="editing"}[75s])` from `1` to `0`: five consecutive failed 15 s scrapes, or more than 60 s down at 15 s scrape resolution (an outage between 60 s and 75 s may still count as good depending on scrape phase). Valid events are shifted by `offset 1m` so each crash enters and leaves the 5-minute window at the same time its pass/fail outcome is known.
+
+### Grafana dashboard and burn-rate alerts
+
+Grafana (`deploy/kubernetes/grafana.yaml`) loads Prometheus as its sole data source (`datasources.yaml`) and provisions the read-only **Gotion SLOs** dashboard (`deploy/kubernetes/monitoring/slos.json`) and alert rules (`alerts.yaml`) at startup:
+
+- **SLO overview and burn rates:** a summary table (`SLOs over the last 30 days`) showing target, 30-day SLI and remaining error budget for all six SLOs, followed by 1-hour and 6-hour burn-rate time series (`Burn rate over 1h`, `Burn rate over 6h`).
+- **Scenario percentile panels:** QA-01 (`render` and `ack` p95 alongside server-side `editing_ack_seconds` p95 to separate Editing commit latency from the network and browser), QA-02 (`remoteRender` p95 and p99), QA-03 (`interactive` p95), and QA-04 (per-pod `up{job="editing"}`, `editing_startup_seconds`, and `editing_replay_seconds` p95).
+- **Operational diagnostics:** pending outbox rows (`outbox_pending_events`), age of the oldest pending outbox event (`outbox_oldest_pending_event_age_seconds`), and failed/throttled sign-in rates (`account_failed_sign_ins_total`, `account_throttled_sign_ins_total`).
+
+Two multi-window burn-rate alerts live in `deploy/kubernetes/monitoring/alerts.yaml` and evaluate every minute (`for: 0s`) across every `slo` label:
+
+- **SLO fast burn:** fires when burn rate exceeds `14.4` over both the last 1 h and the last 5 m, which spends 2 % of the 30-day error budget in one hour while the fault is still active.
+- **SLO slow burn:** fires when burn rate exceeds `6` over both the last 6 h and the last 30 m, which spends 5 % of the 30-day error budget in six hours.
+
+No notification contact point is provisioned in the repository because every self-hosted installation runs on the adopter's own infrastructure (BR-01); alerts appear in Grafana's Alerting view and on the burn-rate panels until an administrator adds a contact point. The `install` CI job verifies the entire stack with `deploy/kubernetes/monitoring.test.mjs`: every Prometheus target up, client measures arriving over HTTPS, `promtool` unit tests on `slos.yml` (`slos.test.yml`), non-empty data in every dashboard panel, an SLI for every client SLO, and both burn-rate alerts firing after deliberately injecting 100 local renders of 1 s to exhaust the `QA-01 local render` budget.
+
+### Scenarios without an SLO
+
+The remaining quality attributes are not expressed as 30-day error budgets:
+
+- **100 % runtime invariants** belong to automated tests rather than SLOs ([Testing](#testing)): QA-04 zero loss of acknowledged edits (checked by the chaos test), QA-05 concurrent convergence (property-based CRDT and browser tests), QA-06 denial of unauthorized access (authorization matrix and revocation tests; `editing_roles_lag_seconds` is still scraped by Prometheus to monitor Membership propagation lag), and QA-07 brute-force throttling (rate-limit tests, with failed and throttled counters plotted on the dashboard).
+- **Installation and development-time attributes** belong to the delivery pipeline ([CI/CD](devops.html#cicd), [Quality Assurance](devops.html#quality-assurance)): QA-08 (one-command fresh installation within 10 minutes) is checked on clean runners by the `install` job, and QA-09 (adding a block type without changing synchronization or persistence) is enforced on pull requests by ESLint and dependency-cruiser fitness functions.
+
+Reference deployment observations for all six SLOs are reported in [Benchmark](devops.html#benchmark).
