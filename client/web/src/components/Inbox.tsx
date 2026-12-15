@@ -1,5 +1,5 @@
 import { Check, Inbox as InboxIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ApiError, call } from '../api/client'
 import type { Directory } from '../api/types'
 import { Link, useNavigate } from 'react-router'
@@ -89,32 +89,45 @@ export function Invitations() {
   )
 }
 
-export function Notifications() {
+export function Notifications({ onUnread }: { onUnread?: (count: number) => void }) {
   const [items, setItems] = useState<Notification[]>()
   const [error, setError] = useState('')
   const navigate = useNavigate()
+  // Marked read here: a read started before the mark answered would show them unread again
+  const marked = useRef(new Set<string>())
+  // Read again every 15 s, since nothing pushes notifications to the client, so new ones show while the inbox is open
   useEffect(() => {
     let active = true
-    void call<{ notifications: Notification[] }>('GET', '/v1/notifications').then(
-      ({ notifications }) => {
-        if (active) setItems(notifications)
-      },
-      (e) => {
-        if (!active) return
-        if (e instanceof Response) void navigate('/sign-in')
-        else setError('Could not load your inbox.')
-      },
-    )
+    const read = () =>
+      call<{ notifications: Notification[] }>('GET', '/v1/notifications').then(
+        ({ notifications }) => {
+          if (!active) return
+          setError('')
+          setItems(notifications.map((n) => (marked.current.has(n.notificationId) ? { ...n, read: true } : n)))
+        },
+        (e) => {
+          if (!active) return
+          if (e instanceof Response) void navigate('/sign-in')
+          else setError('Could not load your inbox.')
+        },
+      )
+    void read()
+    const timer = setInterval(read, 15_000)
     return () => {
       active = false
+      clearInterval(timer)
     }
   }, [navigate])
+  useEffect(() => {
+    if (items) onUnread?.(items.filter((n) => !n.read).length)
+  }, [items, onUnread])
 
   async function read(item: Notification) {
     setError('')
     try {
       await call('POST', `/v1/notifications/${item.notificationId}/read`)
-      setItems((current) => current?.map((n) => (n === item ? { ...n, read: true } : n)))
+      marked.current.add(item.notificationId)
+      setItems((current) => current?.map((n) => (n.notificationId === item.notificationId ? { ...n, read: true } : n)))
     } catch (e) {
       if (e instanceof Response) void navigate('/sign-in')
       else setError('Could not mark the notification as read.')
@@ -146,13 +159,11 @@ export function Inbox({ notifications, onRead }: Props) {
                 <Link to={`/workspaces/${n.workspaceId}/pages/${n.pageId}`}>comment</Link>
               </p>
             )}
-            <div className="actions">
-              {!n.read && onRead && (
-                <Button size="sm" variant="ghost" className="-ml-2.5 text-primary" onClick={() => onRead(n)}>
-                  <Check aria-hidden /> Mark as read
-                </Button>
-              )}
-            </div>
+            {!n.read && onRead && (
+              <Button size="icon-sm" variant="ghost" className="mark-read" title="Mark as read" aria-label="Mark as read" onClick={() => onRead(n)}>
+                <Check aria-hidden />
+              </Button>
+            )}
           </li>
         ))}
       </ul>

@@ -71,7 +71,27 @@ test('the inbox loads notifications and marks them read', async () => {
       <Notifications />
     </MemoryRouter>,
   )
-  fireEvent.click(await screen.findByText('Mark as read'))
-  await vi.waitFor(() => expect(screen.queryByText('Mark as read')).toBeNull())
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark as read' }))
+  await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Mark as read' })).toBeNull())
   expect(requests(fetch)).toEqual(['GET /v1/notifications', 'POST /v1/notifications/n1/read'])
+})
+
+test('the open inbox reads the notifications again by itself, and keeps one marked read while an older read answers', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  try {
+    const fetch = stubFetch(204).mockResolvedValueOnce(Response.json({ notifications: [invitation] }))
+    render(
+      <MemoryRouter>
+        <Notifications />
+      </MemoryRouter>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark as read' }))
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Mark as read' })).toBeNull())
+    fetch.mockResolvedValueOnce(Response.json({ notifications: [invitation, { ...mention, read: false }] }))
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(await screen.findByRole('link', { name: 'comment' })).toBeTruthy()
+    expect(screen.getAllByRole('button', { name: 'Mark as read' })).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+  }
 })

@@ -264,6 +264,18 @@ button.danger {
   white-space: nowrap;
 }
 
+.sidebar .badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
 .sidebar > a:hover, .page-tree a:hover, .page-row:hover, .switcher:hover {
   background: var(--hover);
   color: var(--foreground);
@@ -421,8 +433,8 @@ button.danger {
   color: var(--muted-foreground);
 }
 
-.profile a { flex: 1; }
-.profile .muted { font-size: 12px; }
+.profile a { flex: 1; align-items: center; gap: 6px; }
+.profile .muted { margin-left: auto; font-size: 12px; }
 .profile .user { gap: 10px; }
 .profile .avatar { width: 30px; height: 30px; font-size: 13px; }
 
@@ -879,6 +891,7 @@ button.danger {
 }
 
 .inbox li {
+  position: relative;
   display: grid;
   gap: 5px;
   padding: 14px;
@@ -899,6 +912,17 @@ button.danger {
   min-width: 0;
   align-items: center;
 }
+
+/* Mark as read sits at the top right of its notification */
+.inbox li > .mark-read {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 0;
+  color: var(--primary);
+}
+
+.inbox li:has(> .mark-read) { padding-right: 44px; }
 
 .inbox li.unread {
   border: 1px solid var(--accent);
@@ -1109,12 +1133,19 @@ body:has(.auth) {
   .collaborators .user:is(:hover, :focus-visible) { transform: translateY(-2px); }
   #inbox { --slide: -12px; animation: slide-in 180ms ease-out; }
   .thread { animation: appear 180ms ease-out; }
+  /* A notification that arrives drops into the list, and the count on the Inbox button bounces when it changes */
+  .inbox li { animation: drop-in 260ms ease-out; }
+  .sidebar .badge { animation: lift 340ms ease; }
   .thread[data-closing] { animation: close 200ms ease-in forwards; pointer-events: none; }
   .menu:not([hidden]), .name-tooltip > div, .auth, .directory, .page-title, .settings { animation: appear 185ms ease-out; }
 }
 
 @keyframes slide-in {
   from { opacity: 0; transform: translateX(var(--slide, 12px)); }
+}
+
+@keyframes drop-in {
+  from { opacity: 0; transform: translateY(-8px); }
 }
 
 @keyframes appear {

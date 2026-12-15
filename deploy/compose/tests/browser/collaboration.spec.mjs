@@ -33,7 +33,7 @@ test('collaborators see each other, merge their edits and send the measures of t
   )
   await converge([a, b], ['Oh, Hello world'])
 
-  await b.page.getByRole('link', { name: 'Settings and members' }).click()
+  await b.page.getByRole('link', { name: 'Settings' }).click()
   await expect(avatar(a.page, b.who)).toHaveCount(0)
   // The clients send their measures every 10 s, and when they leave the page; each one they sent, and none other, is in
   // the histograms of Editing, since no other test runs meanwhile

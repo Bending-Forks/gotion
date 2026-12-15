@@ -47,11 +47,11 @@ class FakeSocket {
 
 let sockets: FakeSocket[]
 
-// The page reads its threads and the members to mention: they answer with none, so each test stubs only the calls it checks
+// The page reads its threads and the members to mention, and the sidebar the notifications: they answer with none, so each test stubs only the calls it checks
 const discussed =
   (handler: (path: string, init?: RequestInit) => unknown) =>
   (path: string, init?: RequestInit) =>
-    path.endsWith('/threads') ? Promise.resolve(Response.json({ threads: [] })) : path.endsWith('/members') ? Promise.resolve(Response.json({ members: [] })) : handler(path, init)
+    path.endsWith('/threads') ? Promise.resolve(Response.json({ threads: [] })) : path === '/v1/notifications' ? Promise.resolve(Response.json({ notifications: [] })) : path.endsWith('/members') ? Promise.resolve(Response.json({ members: [] })) : handler(path, init)
 
 beforeEach(() => {
   sockets = []
@@ -152,7 +152,7 @@ test('a page the user may no longer read opens the first workspace of the direct
   socket.drop(CLOSE_CODES.forbidden)
   await screen.findByText('Root page of w2')
   // The measures of the page may leave too, as it closes, and the page reads its comments
-  expect(requests(fetch).filter((request) => !/\/(measures|threads|members)$/.test(request))).toEqual(['GET /v1/directory'])
+  expect(requests(fetch).filter((request) => !/\/(measures|threads|members|notifications)$/.test(request))).toEqual(['GET /v1/directory'])
 })
 
 test('a page the user may no longer read leaves for the root page of its workspace when the user is still in it', async () => {
@@ -300,7 +300,7 @@ test('a workspace whose page tree has no root page yet asks again until it has o
   try {
     const fetch = stubFetch(200, { pages: [] })
     openWorkspace()
-    await waitFor(() => expect(requests(fetch).filter((request) => !request.endsWith('/members'))).toEqual(['GET /v1/workspaces/w1/pages']))
+    await waitFor(() => expect(requests(fetch).filter((request) => !/\/(members|notifications)$/.test(request))).toEqual(['GET /v1/workspaces/w1/pages']))
     expect(screen.getByRole('status').textContent).toBe('Opening the page…')
     expect(sockets).toHaveLength(0)
     // What the user would set meanwhile would be lost once the page has its id

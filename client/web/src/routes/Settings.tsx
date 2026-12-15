@@ -79,7 +79,7 @@ export function Settings() {
   const submit = useSubmit()
   return (
     <main className="settings">
-      <h1>Settings and members</h1>
+      <h1>Settings</h1>
       {problem && <p role="alert">{problem}</p>}
 
       <section>
