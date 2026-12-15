@@ -404,6 +404,82 @@ Editing and the CRDT package run their TypeScript sources as they are: Node.js s
 
 ## Experiments
 
+Two groups of experiments guided the implementation and verified the completed system: four standalone editor prototypes run before writing production code to test [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations), and four runtime experiments run with the load generator, Playwright and the chaos harness against the single-node `kind` deployment (`tests/load/results/`).
+
+### Single-block collaboration without Yjs
+
+**Question.** Can two or more BlockNote clients edit the same block concurrently through our own CRDT adapter and WebSocket relay (without Yjs), keeping the local cursor, selection, focus and local-only undo intact while meeting QA-01, QA-02 and QA-05?
+
+**Method.** A standalone prototype paired BlockNote 0.56.0 with a minimal RGA text CRDT and a WebSocket relay that injected random delays of 0–500 ms. Three ways of applying remote edits were tested in Chromium with Playwright: **A0** (calling BlockNote's public `updateBlock` directly), **A** (`updateBlock` inside `editor.transact` with `addToHistory: false` and manual cursor offset restoration) and **B** (minimal ProseMirror `tr.insertText` and `tr.delete` steps inside `editor.transact` with `addToHistory: false`, so ProseMirror mapped the selection). Seven criteria checked remote insertions before, after and inside the cursor or selection (including repeated characters), focus retention across 20 consecutive remote edits, 2-client concurrent typing over 20 seeds (5 s each) and local undo (`Ctrl+Z`) after interleaved remote edits; each cursor test typed a trailing marker character to verify the real DOM caret rather than ProseMirror state alone. Strategy B was then scaled without code changes to 10 concurrent clients typing in the same block for 30 s over 20 seeds with 0–500 ms relay delay (QA-05), 5 clients over 5 seeds with zero added relay delay (QA-02), and 500 local keystrokes in a 2 000-character block with and without concurrent remote traffic (QA-01, measured from `keydown` to DOM mutation).
+
+**Result.** Strategy A0 failed two criteria: inserting an identical character before the cursor left the caret behind because `updateBlock`'s internal diff is ambiguous, and `Ctrl+Z` undid remote edits because `updateBlock` entered ProseMirror's undo stack. Strategies A and B passed every check (85/87 Playwright assertions across the three variants, the two failures being A0 alone) once the local `prevBlock -> block` diff used the post-edit cursor offset to disambiguate repeated characters. Strategy B required no fork of BlockNote, no Yjs peer dependencies and no manual cursor math; its only internal schema dependency (`blockContainer > paragraph`) sat in one position-mapping helper. At scale:
+
+- **QA-05 (10 clients, 20 seeds, 0–500 ms relay delay):** all 20 runs converged to identical text across every client and matched the CRDT state (3 236–3 484 typed characters per run, 0 lost or duplicated characters, 0 page errors) within 472–502 ms of the last keystroke, adding under 40 ms above the 500 ms relay ceiling.
+- **QA-01 (single 2 000-character block, DOM mutation):** local latency was p50 1.1–2.1 ms / p95 1.7–3.3 ms for bare BlockNote and p50 1.4–2.6 ms / p95 2.0–3.8 ms (max 10.3 ms) with the adapter under concurrent remote typing.
+- **QA-02 (5 clients, 5 seeds, zero added relay delay, 7 500–7 850 samples per seed):** sender `ws.send` to peer DOM update was p50 3.3 ms, p95 9.1–10.2 ms, p99 14.9–16.1 ms (max 26.5 ms).
+
+The experiment confirmed [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) and identified four pieces left for the production design: multi-block structure, inline styles, durable persistence with reconnection and sub-linear indexing in place of O(n) RGA scans.
+
+### Comparing BlockNote, Slate and plain ProseMirror behind one adapter
+
+**Question.** Once multi-block operations (Enter split, Backspace join, block type change, checklist toggle, Tab and Shift+Tab nesting, multi-line paste and local undo) are put behind the same CRDT protocol, does extracting local changes from low-level editor steps or operations produce a simpler and less fragile adapter in BlockNote, Slate or plain ProseMirror?
+
+**Method.** Three parallel prototypes implemented the same RGA-per-block and block-tree protocol over the same WebSocket relay and ran the same core Playwright scenarios in Chromium (typing with repeated characters, split and join, type and checkbox changes, Tab/Shift+Tab nesting, local undo over remote edits, multi-line paste and 3 s concurrent typing across 3 seeds with 0–300 ms relay delay), plus editor-specific edge cases. Each prototype used its editor's native low-level hook: BlockNote 0.56.0 listened to Tiptap's `transaction` event on `_tiptapEditor` (reading `ReplaceStep` for text and using `StepMap` to align changed `blockContainer`s for structural steps); Slate 0.146 (`slate-react` 0.147.3, `slate-history` 0.144) wrapped `editor.apply` over a `block > [content, ...children]` schema enforced by `normalizeNode`; plain ProseMirror (`prosemirror-view` 1.42.8, `-model` 1.25.12) intercepted `dispatchTransaction` over a custom `doc > block+` / `block > content block*` schema with hand-written block commands (`commands.ts`).
+
+**Result.** All three prototypes passed their automated suites (zero failures across repeated runs) and confirmed that reading low-level text steps removes repeated-character ambiguity without inspecting the cursor. On block structure, however, every editor introduced its own coupling:
+
+| Editor | Adapter size | Extraction hook and API risk | Structural findings | Playwright tests |
+|---|---|---|---|---|
+| BlockNote 0.56.0 (steps) | 256 lines (`adapter.ts`) | `_tiptapEditor.on('transaction')` (internal field), undocumented `blockGroup`/`blockContainer` schema, `UniqueID.options` getter override | Structural actions emit over a dozen multi-step shapes (`ReplaceStep` / `ReplaceAroundStep` / `AttrStep`); `text/plain` multi-line paste creates `hardBreak`s inside one block instead of new blocks | 10/10 passed |
+| Slate 0.146 | 329 lines (`local.ts`, `remote.ts`, `schema.ts`, `client.ts`) | Public `editor.apply` and `editor.operations`, but depends on internal `Transforms` op sequences and undocumented `slate-history` 0.144 rebase; Slate 0.x breaks often across minors | `insert_text`, `remove_text` and `move_node` map directly and local undo survived remote text and block insertions, but Enter and Backspace expand into 3–4 low-level ops plus extra normalizer ops; rich paste disabled to avoid duplicated block IDs | 13/13 passed |
+| Plain ProseMirror 1.42 | ~134 lines core adapter + 129 lines custom `commands.ts` | Public `dispatchTransaction` and own schema, but depends on undocumented step shapes produced by `prosemirror-view`/`-transform` | No first-class `move` (Tab/Shift+Tab are delete + re-insert paired by block ID); unrecognized multi-block selections must be discarded; all block UI (toolbars, menus, nested lists, code blocks) has to be built from scratch | 9/9 passed |
+
+Two conclusions directly shaped the real implementation:
+
+- **Split and join cannot copy text between per-block sequences.** In all three prototypes, Enter and Backspace deleted the moved text from one block's RGA and re-inserted it with fresh IDs in another, costing O(tail length) operations and dropping or misplacing concurrent edits in the moved tail (against QA-05). Gotion therefore uses one page-wide Fugue sequence with block markers ([ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)) and join points ([ADR-11](design.html#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before)) instead of per-block text sequences.
+- **BlockNote stays behind a state-reconciling adapter.** Because every rich editor expands structural commands into low-level step sequences anyway, Gotion kept BlockNote for its ready-made US-07 block suite and reconciled editor and replica state through public APIs without `_tiptapEditor` or `UniqueID` overrides. The local cursor is anchored to CRDT character IDs, and internal schema position mapping stays in two small functions ([Editing client](#editing-client)).
+
+### Workspace sizing and seeding footprint
+
+**Question.** What workspace size fits within the pod resource limits of the single-node Kubernetes deployment (`editing-db` limited to `500m` CPU, `256Mi` RAM and a `1Gi` volume; two Editing pods limited to `500m` CPU and `512Mi` RAM each), and what seeding rate does the full gateway-to-PostgreSQL write path sustain?
+
+**Method.** Populated a clean single-node `kind` cluster (Intel Core i7-13650HX, 14 cores / 20 threads, 15.31 GiB RAM, Bluefin Linux, installed via `deploy/kubernetes/install.sh --build` in 229 s) through `tests/load/cli.ts seed --shards 2 --concurrency 8` with seed `bench-ref-1`: 50 members (1 Admin, 39 Editors, 10 Viewers), 1 000 pages across 4 levels, 100 000 blocks and ten 500-block hot pages balanced 5/5 across `editing-0` and `editing-1`. Measured end-to-end seeding time and inspected PostgreSQL relation sizes in `editing-db`.
+
+**Result.** All 201 981 operations persisted in 425.0 s (475.2 ops/s) with zero refusals or drops. After seeding, `editing-db` occupied 117 MB (122 476 223 bytes): 99 MB in `session_log` (206 854 rows) and 8.6 MB in `page_snapshot_parts`. At ~1.17 KB per block, the placeholder 1 000 000-block workspace projects to ~1.17 GB, above `editing-db`'s `1Gi` volume in `deploy/kubernetes/postgres/postgres.yaml`, and roughly 70 minutes to seed under the `500m` / `256Mi` database limits. Scaling pages and blocks to 1/10 kept all 50 members and all ten 500-block hot pages while staying comfortably inside the deployment's declared resources (`tests/load/results/README.md`).
+
+### Headless network and CRDT latency versus browser paint on 500-block pages
+
+**Question.** On a 500-block page inside the 1 000-page workspace, how much of QA-01, QA-02 and QA-03 latency belongs to the network, gateway, Editing and CRDT versus browser rendering in BlockNote, and how does concurrent editing affect local input latency?
+
+**Method.** Against the seeded `kind` cluster, three workloads ran in sequence while Prometheus scraped both Editing replicas (`tests/load/results/reference-benchmark.json`):
+
+- **Headless 5-editor load (QA-01 ack, QA-02 network/CRDT):** `tests/load/cli.ts load --edit-mode keystroke --editors 5 --duration 60 --rate 2 --send-measures` on 500-block Hot page 1 (`tests/load/results/load-keystroke-5editors.json`).
+- **Cold-cache browser open (QA-03):** 20 fresh Playwright Chromium contexts (empty HTTP cache, auth cookie injected so timing starts at document navigation) opening all ten 500-block hot pages across two rounds and flushing `interactive` to Editing.
+- **Browser typing solo and under 5 concurrent editors (QA-01, QA-02):** Chromium typed 151 keystrokes solo on 500-block Hot page 3, and in a second run typed 154 keystrokes on 500-block Hot page 2 while 4 concurrent headless editors typed at 2 ops/s each (~8 remote edits/s), recording exact intercepted client measures (`render`, `ack`, `remoteRender`) alongside Prometheus histograms and SLO SLIs.
+
+**Result.** Server persistence, WebSocket relay and CRDT merge account for a small share of browser latency:
+
+- **Headless 5 editors (587 ops, 2 348 remote deliveries, 100 % converged):** `joinLatency` p50 471.0 ms / p95 568.5 ms; `ackLatency` p50 5.27 ms / p95 17.68 ms / p99 22.04 ms (max 40.19 ms); `headlessTimings.remoteApplyWithRtt` p50 5.08 ms / p95 17.60 ms / p99 23.44 ms (`sendToRemoteLatency` p95 17.79 ms / p99 21.88 ms).
+- **Cold-cache page open (20 browser opens):** `interactive` p50 803.7 ms, p95 1 031.0 ms, p99 and max 1 426.7 ms (20/20 within the 1.5 s target).
+- **Remote propagation with browser paint (5 concurrent editors, 527 remote edits):** `remoteRender` p50 75.2 ms, p95 137.7 ms, p99 182.3 ms, max 210.9 ms (527/527 within both the 300 ms p95 and 1 s p99 targets). Compared with the 17.6 ms headless p95, Chromium layout and BlockNote DOM reconciliation add roughly 60–120 ms on a 500-block page.
+- **Local typing solo versus 5 concurrent editors:** with a single browser editor on 500 blocks, local `render` was p50 33.0 ms / p95 43.0 ms / p99 48.1 ms (150/151, 99.34 % within 50 ms) and browser `ack` was p95 50.4 ms. Under 4 concurrent peers that sent about 8 remote updates per second to the same 500-block page, main-thread contention pushed local `render` p95 to 74.0 ms (108/154, 70.13 % within 50 ms) and browser `ack` p95 to 112.7 ms.
+
+### Crash recovery before and after seeding the workspace
+
+**Question.** Does recovery of `editing-0` after an ungraceful process crash (QA-04) grow with the size of `editing-db`, and which phase dominates total recovery time?
+
+**Method.** Executed `deploy/kubernetes/tests/chaos.test.mjs` (`SIGSTOP` until every editor of `editing-0` has an edit in flight, then `SIGKILL` from the `kind` node, recreating `editing-0` before each run so kubelet restart backoff starts from zero) once on the nearly empty cluster before seeding (11 MB `editing-db`) and twice after seeding the 100 000-block workspace (117 MB `editing-db`).
+
+**Result.** Server restart with replay changed little across a tenfold database increase: 3 201 ms before seeding (`bench-chaos-baseline-1`) against 3 633 ms (`bench-chaos-seeded-1`) and 3 682 ms (`bench-chaos-seeded-2`) after seeding. Crash recovery therefore replays only active page logs rather than scanning the workspace (Prometheus recorded all 659 page replays across the benchmark within 1.0 s, p95 515.4 ms). Detection took 86–90 ms in all three runs, while total recovery ranged from 6 134 ms to 11 464 ms (and 8 784 ms in the third run), well under the 60 s bound; the spread came from the clients' randomized exponential reconnect backoff (`clientRejoinMs` 2 923–7 770 ms). Every run kept `editing-1` writable with zero reconnections (`maxAckGapMs` 231–271 ms), lost zero acknowledged edits and converged cleanly. Earlier development runs of the same chaos harness also caught the short-DNS loopback bug fixed by using absolute names in `EDITING_INSTANCES` ([Chaos test of Editing](#chaos-test-of-editing)).
+
+### Membership event lag to Editing's role copy
+
+**Question.** How long does a role demotion or member removal in Membership take to propagate through the transactional outbox ([ADR-05](design.html#adr-05-go-publishers-use-a-transactional-outbox-with-polling)) and Kafka to Editing's local role copy ([ADR-03](design.html#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)) on the Kubernetes deployment?
+
+**Method.** On the seeded `kind` cluster, 10 active Editors were cycled through 5 rounds across 500-block hot pages on both `editing-0` and `editing-1`: 50 demotions to Viewer (timed from `PUT .../role` until Editing rejected an edit with `refused/forbidden`) and 50 removals (timed from `DELETE .../members/...` until Editing closed the open WebSocket with `4403`), after verifying each member was cached in Editing's `accesses` table. Results were checked against Prometheus `editing_roles_lag_seconds` (246 samples across seeding and revocations).
+
+**Result.** Demotions took effect at p50 356.2 ms, p95 502.5 ms and p99/max 512.6 ms; removals closed active sessions at p50 225.5 ms, p95 497.3 ms and p99/max 521.8 ms (combined 100 samples: p50 277.6 ms, p95 497.3 ms, p99 512.6 ms, max 521.8 ms, with identical behaviour across both Editing shards). Prometheus recorded 96.3 % of all role updates within 0.5 s and 100 % within 1.0 s. The measured lag follows a uniform distribution over the 500 ms outbox polling interval (`packages/chassis/outbox/outbox.go`) plus ~20 ms for Kafka delivery and Editing's write, almost ten times below the 5 s placeholder bound of QA-06. The full reference deployment numbers and SLO summary belong to [Benchmark](devops.html#benchmark).
+
 ## Monitoring
 
 <!-- TODO SLO: the SLOs are the response measures of the runtime scenarios, measured over 30
