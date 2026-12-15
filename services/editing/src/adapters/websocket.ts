@@ -67,6 +67,7 @@ export function connectionOf(
       send({ type: 'refused', ids, reason });
     },
     presence: (collaborators) => send({ type: 'presence', collaborators }),
+    treeChanged: () => send({ type: 'pageTreeChanged' }),
     pong: () => send({ type: 'pong' }),
     close,
   };

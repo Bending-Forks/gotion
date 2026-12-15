@@ -120,6 +120,7 @@ describe('the snapshots on PostgreSQL', { skip: !server && 'TEST_DATABASE_URL is
       relayed() {},
       refused: (ids, reason) => ids.forEach((id) => answers.get(id.counter)?.(reason)),
       presence() {},
+      treeChanged() {},
       close: (reason) => answers.forEach((answer) => answer(reason)),
     };
     const alice = (await sessions.join(connection, ALICE, PAGE, undefined))!;

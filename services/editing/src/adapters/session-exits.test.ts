@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import Fastify from 'fastify';
@@ -6,18 +7,21 @@ import { Pool } from 'pg';
 import { KeepAccesses } from '../app/access.ts';
 import { ALICE, BOB, memoryPorts, PAGE, WORKSPACE } from '../app/session-fixture.ts';
 import { EditingSessions, type CloseReason, type Connection } from '../app/session.ts';
+import { RootPage, SubPage } from '../domain/page.ts';
 import { createMigratedDatabase } from './database-fixture.ts';
 import { eventually } from './kafka-fixture.ts';
 import { proxy } from './proxy-fixture.ts';
+import { createPageRepository } from './page-store.ts';
 import { createAccessCopy, createAccessLookup } from './roles.ts';
 import { createSessionExits, LISTENER_TIMING, listenSessionExits, type ListenerTiming } from './session-exits.ts';
 
 // Integration test against a real PostgreSQL: TEST_DATABASE_URL names a server where it may create and drop a database.
 const server = process.env.TEST_DATABASE_URL;
 
-// A connection that remembers why it was closed.
-function connection(): Connection & { closed?: CloseReason } {
-  const recorder: Connection & { closed?: CloseReason } = {
+// A connection that remembers why it was closed, and counts the changes of the page tree it was told of.
+function connection(): Connection & { closed?: CloseReason; trees: number } {
+  const recorder: Connection & { closed?: CloseReason; trees: number } = {
+    trees: 0,
     get open() {
       return recorder.closed === undefined;
     },
@@ -26,6 +30,7 @@ function connection(): Connection & { closed?: CloseReason } {
     relayed() {},
     refused() {},
     presence() {},
+    treeChanged: () => void recorder.trees++,
     close: (reason) => void (recorder.closed ??= reason),
   };
   return recorder;
@@ -55,7 +60,12 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     listeners.push(
       listenSessionExits(
         listenTo,
-        { revoke: (workspace, user) => sessions.revoke(workspace, user), pageDeleted: (page) => sessions.pageDeleted(page), recheck: (deadline) => (checks++, sessions.recheck(deadline)) },
+        {
+          revoke: (workspace, user) => sessions.revoke(workspace, user),
+          pageDeleted: (page) => sessions.pageDeleted(page),
+          recheck: (deadline) => (checks++, sessions.recheck(deadline)),
+          treeChanged: (workspace) => sessions.treeChanged(workspace),
+        },
         Fastify().log,
         timing,
       ),
@@ -139,6 +149,40 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     assert.deepEqual([alice.closed, bob.closed], ['deleted', 'deleted']);
   });
 
+  test('a page created, renamed or deleted in a workspace reaches the sessions of its pages on every instance, only once its transaction commits', async () => {
+    await createAccessCopy(pool!).grant(ALICE, WORKSPACE, 'change');
+    await createAccessCopy(pool!).grant(BOB, WORKSPACE, 'change');
+    const [one, two] = [await instance(), await instance()];
+    const [alice, bob] = [await one.join(ALICE), await two.join(BOB)];
+    const told = () => [alice.trees, bob.trees];
+    const root = new RootPage(randomUUID(), WORKSPACE, { title: 'Research' });
+    await createPageRepository(pool!).add(root);
+    await eventually('a created page reaches both', async () => alice.trees === 1 && bob.trees === 1);
+
+    const tx = await pool!.connect();
+    try {
+      await tx.query('BEGIN');
+      root.setMetadata({ title: 'Lab notes' });
+      assert.ok(await createPageRepository(tx).save(root));
+      await sleep(200);
+      assert.deepEqual(told(), [1, 1], 'the page is renamed, but its transaction has not committed');
+      await tx.query('COMMIT');
+    } finally {
+      tx.release();
+    }
+    await eventually('a renamed page reaches both', async () => alice.trees === 2 && bob.trees === 2);
+
+    const sub = new SubPage(randomUUID(), WORKSPACE, root.id);
+    await createPageRepository(pool!).add(sub);
+    await createPageRepository(pool!).remove(sub.id);
+    await eventually('a created and a deleted page reach both', async () => alice.trees === 4 && bob.trees === 4);
+
+    // A page of another workspace is no news for these sessions.
+    await createPageRepository(pool!).add(new RootPage(randomUUID(), randomUUID()));
+    await sleep(200);
+    assert.deepEqual(told(), [4, 4]);
+  });
+
   test('after its connection drops, the listener connects again and checks every user with a page open, since what was notified meanwhile is lost', async () => {
     await createAccessCopy(pool!).grant(ALICE, WORKSPACE, 'change');
     await createAccessCopy(pool!).grant(BOB, WORKSPACE, 'change');
@@ -154,6 +198,8 @@ describe('the session exits on PostgreSQL', { skip: !server && 'TEST_DATABASE_UR
     assert.equal(bob.closed, 'forbidden');
     assert.equal(alice.closed, undefined);
     assert.ok(one.checks() >= 2);
+    // A change of the page tree notified meanwhile is lost as well: Alice reads the tree again.
+    assert.ok(alice.trees >= 1);
   });
 
   test('a listener whose connection stops answering without closing connects again, and checks every user with a page open', async () => {

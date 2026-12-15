@@ -16,10 +16,11 @@ type Message =
   | { type: 'refused'; ids: readonly Id[]; reason: RefusalReason }
   | { type: 'closed'; reason: CloseReason };
 
-// A connection that records what the session sends it, the presence apart; it stays open until the test or the session closes it.
+// A connection that records what the session sends it, the presence and the changes of the page tree apart; it stays open until the test or the session closes it.
 function connection() {
   const messages: Message[] = [];
   const presences: (readonly string[])[] = [];
+  let trees = 0;
   const recorder: Connection & { open: boolean } = {
     open: true,
     joined: (replica, seq, snapshot, missed) => {
@@ -30,12 +31,13 @@ function connection() {
     relayed: (seq, operation) => void messages.push({ type: 'relayed', seq, operation }),
     refused: (ids, reason) => void messages.push({ type: 'refused', ids, reason }),
     presence: (collaborators) => void presences.push([...collaborators]),
+    treeChanged: () => void trees++,
     close: (reason) => {
       recorder.open = false;
       messages.push({ type: 'closed', reason });
     },
   };
-  return { connection: recorder, messages, presences, of: <T extends Message['type']>(type: T) => messages.filter((m): m is Extract<Message, { type: T }> => m.type === type) };
+  return { connection: recorder, messages, presences, trees: () => trees, of: <T extends Message['type']>(type: T) => messages.filter((m): m is Extract<Message, { type: T }> => m.type === type) };
 }
 
 const SUB = '5f7b9d1e-4a6c-4e8f-ab3d-3c5e7a9f1d85';
@@ -688,6 +690,28 @@ test('a check of the users applies what it read only to the connections open whe
 
   assert.deepEqual(bob.messages.at(-1), { type: 'closed', reason: 'forbidden' });
   assert.equal(again.connection.open, true);
+});
+
+describe('A change of the page tree', () => {
+  test('reaches every connection of the pages of its workspace held here, and every connection when it names no workspace', async () => {
+    const { sessions, pageList } = memoryPorts();
+    const subPage = pageList[0]!.createSubPage('5f7b9d1e-4a6c-4e8a-9b3d-1c5e7a9b3d63');
+    pageList.push(subPage);
+    const session = sessions();
+    const alice = await joined(session, ALICE);
+    const bob = await joined(session, BOB);
+    const below = connection();
+    await session.join(below.connection, BOB, subPage.id, undefined);
+    const told = () => [alice, bob, below].map((each) => each.trees());
+
+    session.treeChanged('7a0d3c8f-1e5b-4d9f-8c4a-3b6e8f0d2c51');
+    assert.deepEqual(told(), [0, 0, 0], 'another workspace is no news for them');
+    session.treeChanged(WORKSPACE);
+    assert.deepEqual(told(), [1, 1, 1]);
+    session.treeChanged();
+    assert.deepEqual(told(), [2, 2, 2]);
+    assert.deepEqual(alice.messages.slice(1), [], 'it goes through no log');
+  });
 });
 
 describe('A member who loses the access', () => {

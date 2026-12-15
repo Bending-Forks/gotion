@@ -39,7 +39,7 @@ describe('the consumer of the events of Editing', { skip: (!brokers || !server) 
     handleAccountEvents(consumer, account, producer.publish);
     handleEditingEvents(consumer, editing, pool, producer.publish);
     let listening = false;
-    listener = listenSessionExits(url, { revoke: () => {}, pageDeleted: (page) => void closed.push(page), recheck: async () => void (listening = true) }, Fastify().log);
+    listener = listenSessionExits(url, { revoke: () => {}, pageDeleted: (page) => void closed.push(page), recheck: async () => void (listening = true), treeChanged: () => {} }, Fastify().log);
     await eventually('the instance listens to the session exits', async () => listening);
     await consumer.run();
   });

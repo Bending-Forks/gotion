@@ -26,6 +26,8 @@
 
 - Session Closed: `pageDeleted` of `EditingSessions` closes the session of a deleted page, which the `NOTIFY` of `src/adapters/session-exits.ts` brings to every instance, and the WebSocket adapter sends Session Closed and then closes with 1000.
 
+- Page Tree Changed: the trigger of the migration `page-trees` notifies the workspace of each row of `pages` written on `page_trees`, the listener of `src/adapters/session-exits.ts` hands it to `treeChanged` of `EditingSessions` (to every connection after each new connection of its own), and the WebSocket adapter sends Page Tree Changed to the connections of that workspace.
+
 - The sub-pages follow their page blocks through the policies of `src/app/sub-page.ts`, which the session calls.
 
 - The pages are in `src/adapters/page-store.ts`. The policies of `src/app/root-page.ts` create and delete the root page on Workspace Created and Workspace Deleted, which the consumer of `src/adapters/account-events/` hands them.

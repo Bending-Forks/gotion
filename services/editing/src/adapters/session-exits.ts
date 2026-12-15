@@ -11,6 +11,9 @@ import type { WorkspaceId } from '../domain/page.ts';
 // The channel of PostgreSQL that carries the exits to every instance of Editing: the users who lose the access to a workspace, and the sessions of the deleted pages.
 const CHANNEL = 'session_exits';
 
+// The channel on which the table `pages` notifies, from a trigger, the workspace of each page created, changed or deleted, as text (migration `page-trees`).
+const TREES = 'page_trees';
+
 type Exit = { workspace: WorkspaceId; user?: UserId } | { page: PageId };
 
 /**
@@ -38,13 +41,13 @@ export function createSessionExits(db: Pool | PoolClient): SessionExits & Sessio
 }
 
 /**
- * Listens to the session exits on a connection of its own, and makes the sessions of this instance
- * follow them. A notification sent while the connection is down is lost, so each time the connection
- * is made, the first included, the sessions check again every user with a page open, and every page
- * they hold. A connection that drops, or that stops answering without closing, as in a silent
+ * Listens to the session exits and to the changes of the page trees on a connection of its own, and
+ * makes the sessions of this instance follow them. A notification sent while the connection is down
+ * is lost, so each time the connection is made, the first included, the sessions check again every
+ * user with a page open and every page they hold, and tell every client to read its page tree again. A connection that drops, or that stops answering without closing, as in a silent
  * partition, is made again, until `close`.
  */
-export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSessions, 'revoke' | 'pageDeleted' | 'recheck'>, log: FastifyBaseLogger, timing: ListenerTiming = LISTENER_TIMING) {
+export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSessions, 'revoke' | 'pageDeleted' | 'recheck' | 'treeChanged'>, log: FastifyBaseLogger, timing: ListenerTiming = LISTENER_TIMING) {
   const stop = new AbortController();
   const listen = async () => {
     while (!stop.signal.aborted) {
@@ -56,7 +59,11 @@ export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSe
       stop.signal.addEventListener('abort', stopped);
       connection.on('error', drop);
       connection.on('end', stopped);
-      connection.on('notification', ({ payload }) => {
+      connection.on('notification', ({ channel, payload }) => {
+        if (channel === TREES) {
+          if (payload) sessions.treeChanged(payload);
+          return;
+        }
         try {
           const exit = JSON.parse(payload ?? '') as Exit;
           if ('page' in exit) sessions.pageDeleted(exit.page);
@@ -69,7 +76,8 @@ export function listenSessionExits(databaseUrl: string, sessions: Pick<EditingSe
       const heartbeat = setInterval(() => void connection.query('SELECT 1').catch(drop), timing.heartbeat);
       try {
         await connection.connect();
-        await connection.query(`LISTEN ${CHANNEL}`);
+        await connection.query(`LISTEN ${CHANNEL}; LISTEN ${TREES}`);
+        sessions.treeChanged();
         void sessions.recheck(timing.timeout).catch((err: unknown) => log.error({ err }, 'the users with a page open could not be checked again'));
         const err = await lost;
         if (!stop.signal.aborted) log.warn({ err }, 'lost the connection that listens to the session exits, connecting again');

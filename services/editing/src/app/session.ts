@@ -39,6 +39,8 @@ export interface Connection {
   refused(ids: readonly Id[], reason: RefusalReason): void;
   /** The presence: the users who have the page open, whole, each once. */
   presence(collaborators: readonly UserId[]): void;
+  /** The page tree of the workspace of the page changed, or may have changed unseen: the client reads it again. */
+  treeChanged(): void;
   /** Ends the session for this connection. */
   close(reason: CloseReason): void;
 }
@@ -310,6 +312,15 @@ export class EditingSessions {
     this.#open.delete(page);
     for (const connection of open.connections.values()) connection.close('deleted');
     open.connections.clear();
+  }
+
+  /**
+   * Tells every connection of the sessions held here of a page of `workspace` that its page tree
+   * changed, or every connection when `workspace` is undefined, for when changes may have been
+   * missed. It goes through no log: the page tree is not content of the page.
+   */
+  treeChanged(workspace?: WorkspaceId): void {
+    for (const [, , connection] of this.#connections((open) => workspace === undefined || open.session.workspace === workspace)) connection.treeChanged();
   }
 
   /**

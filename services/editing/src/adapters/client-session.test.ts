@@ -6,13 +6,15 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { idKey, type Id, type IdRange, type Operation } from '@gotion/crdt';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { Session, type SessionState } from '../../../../client/web/src/session.ts';
-import { ALICE, BOB, memoryPorts, PAGE, VIEWER } from '../app/session-fixture.ts';
+import { ALICE, BOB, memoryPorts, PAGE, VIEWER, WORKSPACE } from '../app/session-fixture.ts';
+import type { EditingSessions } from '../app/session.ts';
 import { proxy } from './proxy-fixture.ts';
 import { registerSessions } from './websocket.ts';
 
 const TIMING = { ping: 50, deadline: 150, retry: 20, maxRetry: 100 };
 
 let fakes: ReturnType<typeof memoryPorts>;
+let editing: EditingSessions;
 let app: FastifyInstance;
 let port: number;
 let base: string;
@@ -20,7 +22,8 @@ const sessions: Session[] = [];
 
 async function startEditing(at = 0) {
   app = Fastify();
-  registerSessions(app, fakes.sessions());
+  editing = fakes.sessions();
+  registerSessions(app, editing);
   await app.listen({ host: '127.0.0.1', port: at });
   port = (app.server.address() as { port: number }).port;
   base = `ws://127.0.0.1:${port}`;
@@ -47,8 +50,10 @@ async function until(what: string, done: () => boolean) {
  * applies what the session gives it to the replica, as the adapter of the editor does, and it types as the editor does.
  */
 async function client(user: string, at = base, inFlight?: number) {
+  let trees = 0;
   const session = new Session(`${at}/v1/pages/${PAGE}/session`, {
     timing: TIMING,
+    treeChanged: () => void trees++,
     ...(inFlight !== undefined && { inFlight }),
     connect: (url) => new WebSocket(url, { headers: { 'x-user-id': user } } as unknown as string[]),
   });
@@ -76,6 +81,8 @@ async function client(user: string, at = base, inFlight?: number) {
   return {
     session,
     made,
+    /** How many times the session said to read the page tree again. */
+    trees: () => trees,
     /** The text of the page. */
     text: () => replica().blocks().map((block) => block.text.map((span) => span.text).join('')),
     /** Inserts a block at the top of the page. */
@@ -254,4 +261,14 @@ test('a client that leaves with a backlog longer than the queue of the page send
     await sleep(5);
   }
   inTheLog(alice.made);
+});
+
+test('a change of the page tree reaches every client with a page of the workspace open, which reads the tree again', async () => {
+  const [alice, bob] = [await client(ALICE), await client(BOB)];
+  await until('both read the tree once joined', () => alice.trees() === 1 && bob.trees() === 1);
+
+  editing.treeChanged(WORKSPACE);
+
+  await until('both read the tree again', () => alice.trees() === 2 && bob.trees() === 2);
+  assert.equal(alice.session.state.status, 'joined');
 });
