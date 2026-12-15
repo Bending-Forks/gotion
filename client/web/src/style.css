@@ -244,7 +244,7 @@ button.danger {
   align-items: center;
   min-height: var(--bar);
   gap: 4px;
-  margin: 4px 0 10px;
+  margin: 0 0 10px;
 }
 
 .sidebar svg, .topbar svg {
@@ -258,6 +258,7 @@ button.danger {
   gap: 10px;
   min-height: 36px;
   padding: 6px 10px;
+  border: 0;
   font-weight: 480;
   border-radius: var(--radius);
   text-align: left;
@@ -387,7 +388,6 @@ button.danger {
 .page-tree a {
   flex: 1;
   min-width: 65px;
-  gap: 8px;
   margin-block: 1px;
 }
 
@@ -397,7 +397,7 @@ button.danger {
 }
 
 .pages-empty {
-  padding: 4px 10px 4px 30px;
+  padding: 4px 10px 4px 37px;
   font-size: 13px;
   color: var(--muted-foreground);
 }
@@ -417,7 +417,7 @@ button.danger {
 .profile a {
   min-width: 0;
   display: flex;
-  margin: -4px -6px;
+  margin: -4px 0;
   padding: 4px 6px;
   border-radius: var(--radius);
 }
@@ -945,7 +945,7 @@ button.danger {
   flex: 1;
   max-width: var(--paper);
   margin: 0 auto;
-  padding: 64px clamp(20px, 4vw, 54px) 96px;
+  padding: 64px var(--gutter) 96px;
   display: grid;
   align-content: start;
   gap: 40px;
@@ -1032,6 +1032,8 @@ body:has(.auth) {
 .directory h1 { font-size: 30px; }
 .settings section:last-child:has(.danger) h2 { color: var(--destructive); }
 .settings .avatar { width: 28px; height: 28px; }
+/* The controls of the settings and of the profile are as tall as the rows of the sidebar */
+.settings :is(input[data-slot], button) { min-height: 36px; }
 
 #inbox header > svg { color: var(--primary); }
 #inbox header button { padding: 7px; }
@@ -1094,7 +1096,7 @@ body:has(.auth) {
   .sidebar .collapse-toggle, .sidebar[data-mobile="false"] > :not(.sidebar-head) { display: none; }
   .sidebar[data-mobile="true"] { position: fixed; inset: 0; }
   .workspace:has(.sidebar[data-mobile="true"]) > :is(.settings, .page-view) { visibility: hidden; }
-  #inbox { left: auto; right: 0; }
+  #inbox { left: 0; width: 100%; }
   .topbar { top: calc(var(--bar) + 1px); }
   .settings { padding: 30px 18px 70px; gap: 24px; }
   .settings h1 { font-size: 27px; }

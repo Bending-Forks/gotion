@@ -145,7 +145,7 @@ export function Sidebar({ workspaces, current, root }: Props) {
 function PageLink({ page, to }: { page: PageNode; to: string }) {
   return (
     <NavLink title={page.title || 'Untitled'} to={to} end>
-      <PageIcon icon={page.icon} size={16} /> <span className="grow">{page.title || 'Untitled'}</span>
+      <PageIcon icon={page.icon} size={17} /> <span className="grow">{page.title || 'Untitled'}</span>
     </NavLink>
   )
 }
