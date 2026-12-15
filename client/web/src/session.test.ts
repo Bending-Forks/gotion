@@ -66,8 +66,9 @@ afterEach(() => vi.useRealTimers())
 
 const URL = 'ws://gotion.test/v1/pages/p/session'
 
-function start() {
+function start(treeChanged?: () => void) {
   return new Session(URL, {
+    treeChanged,
     connect: (url) => {
       const socket = new FakeSocket(url)
       sockets.push(socket)
@@ -178,6 +179,24 @@ test('the users of the last Presence are the collaborators', () => {
   const session = joined()
   last().receive({ type: 'presence', collaborators: ['alice', 'bob'] })
   expect(session.state.collaborators).toEqual(['alice', 'bob'])
+})
+
+test('the page tree is read again at each join, since a change may have come while the session was not joined, and at each Page Tree Changed', () => {
+  const treeChanged = vi.fn()
+  start(treeChanged)
+  last().open()
+  expect(treeChanged).not.toHaveBeenCalled()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  expect(treeChanged).toHaveBeenCalledTimes(1)
+
+  last().receive({ type: 'pageTreeChanged' })
+  expect(treeChanged).toHaveBeenCalledTimes(2)
+
+  last().drop()
+  vi.advanceTimersByTime(500)
+  last().open()
+  last().receive({ type: 'sessionJoined', replica: 2, seq: 0 })
+  expect(treeChanged).toHaveBeenCalledTimes(3)
 })
 
 test('a refusal takes back the refused operation and the operations of the user without an ack that build on it, also through others', () => {

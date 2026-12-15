@@ -232,21 +232,24 @@ test('a workspace opens on its root page, which joins its session once the page 
   expect(requests(fetch)).toContain('GET /v1/workspaces/w1/pages')
 })
 
-test('opening a page reads the page tree again, while the page joins its session', async () => {
+test('opening a page reads the page tree again, while the page joins its session, and once more when it joined', async () => {
   const fetch = stubFetch(200, tree)
   openWorkspace()
-  await joined()
+  await waitFor(() => expect(sockets).toHaveLength(1))
   const reads = () => requests(fetch).filter((request) => request === 'GET /v1/workspaces/w1/pages').length
   await waitFor(() => expect(reads()).toBe(1))
+  await joined()
+  // A change committed before the session joined reached no connection of this page
+  await waitFor(() => expect(reads()).toBe(2))
 
   act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
   await waitFor(() => expect(sockets).toHaveLength(2))
   expect(sockets[1]!.url).toMatch(new RegExp(`pages/${subPage}/session$`))
-  await waitFor(() => expect(reads()).toBe(2))
+  await waitFor(() => expect(reads()).toBe(3))
 
   // The page open already, opened again from the sidebar
   act(() => pageTree().getByRole('link', { name: 'Experiments' }).click())
-  await waitFor(() => expect(reads()).toBe(3))
+  await waitFor(() => expect(reads()).toBe(4))
   expect(sockets).toHaveLength(2)
 })
 
@@ -456,6 +459,25 @@ test('changing a sub-page title, icon and cover updates the page, sidebar and pa
     const sidebarLink = pageTree().getByRole('link', { name: 'Lab notebook' })
     expect(sidebarLink.querySelector('svg.lucide-flask-conical')).not.toBeNull()
   })
+})
+
+test('a page renamed in another window shows its new title in the page and the sidebar once Editing tells the tree changed, without a reload', async () => {
+  const { pages } = stubEditingPages([
+    { pageId: rootPage, title: 'Research' },
+    { pageId: subPage, parentId: rootPage, title: 'Experiments' },
+  ])
+  openWorkspace(`/workspaces/w1/pages/${subPage}`)
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  const socket = joinWith(0, { type: 'sessionJoined', replica: 2, seq: 0, snapshot: { operations: [] } })
+  const titleInput = () => screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement
+  await waitFor(() => expect(titleInput().value).toBe('Experiments'))
+
+  // Saved by the other window, which this one learns only from Editing
+  pages.set(subPage, { pageId: subPage, parentId: rootPage, title: 'Lab notebook', icon: 'FlaskConical' })
+  socket.receive({ type: 'pageTreeChanged' })
+
+  await waitFor(() => expect(titleInput().value).toBe('Lab notebook'))
+  expect(pageTree().getByRole('link', { name: 'Lab notebook' }).querySelector('svg.lucide-flask-conical')).not.toBeNull()
 })
 
 test('removing the icon and cover of a sub-page clears them from the page, sidebar and parent page block', async () => {

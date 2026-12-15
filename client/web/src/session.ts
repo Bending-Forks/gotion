@@ -93,6 +93,8 @@ export type SessionOptions = {
   rendered?: (then: () => void) => void
   /** When the tab was last in the background, on the clock of the measures, `Infinity` while it is: a time that overlaps it is not measured. */
   hiddenAt?: () => number
+  /** Called when the page tree of the workspace changed, and at each join, since a change may have come while the session was not joined. */
+  treeChanged?: () => void
 }
 
 // The session also runs on Node.js, in a test of Editing, with neither
@@ -131,6 +133,7 @@ export class Session {
   readonly #now: () => number
   readonly #rendered: (then: () => void) => void
   readonly #hiddenAt: () => number
+  readonly #treeChanged: () => void
   /** When the user opened the page, which the first attached view times as the page accepting input. */
   readonly #openedAt: number
   #interactive = false
@@ -183,6 +186,7 @@ export class Session {
     this.#now = options.now ?? (() => performance.now())
     this.#rendered = options.rendered ?? nextFrame
     this.#hiddenAt = options.hiddenAt ?? (() => hiddenAt)
+    this.#treeChanged = options.treeChanged ?? (() => {})
     this.#openedAt = options.openedAt ?? this.#now()
     this.#open()
   }
@@ -340,6 +344,7 @@ export class Session {
         this.#timed(this.#joinSentAt)
         this.#attempt = 0
         this.#joined = true
+        this.#treeChanged()
         if (message.snapshot === undefined) {
           // Resumed: what came after the seq of the rejoin follows as relays, which acknowledge the operations of the replica
           // they hold; the others go again after them, and Editing acknowledges again what it already holds
@@ -403,6 +408,9 @@ export class Session {
         return
       case 'sessionClosed':
         this.#end('closed')
+        return
+      case 'pageTreeChanged':
+        this.#treeChanged()
         return
       case 'pong':
         if (!this.#state.understood) {

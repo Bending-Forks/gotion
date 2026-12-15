@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react
 import { Link, useLocation, useNavigate, useNavigation, useParams } from 'react-router'
 import { ChevronRight, MessageSquare, WifiOff } from 'lucide-react'
 import type { PageMetadata, PageTreeEntry } from '../api/types'
+import type { PageTree } from '../pageTree'
 import { Discussion } from '../components/Discussion'
 import { PageHeader } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
@@ -41,12 +42,13 @@ const NOTICES: Partial<Record<SessionState['status'] | NonNullable<SessionState[
 }
 
 // The session of the page with Editing, for as long as the page is open, and its state from its first change on
-// A Viewer's page never accepts input, so it is not timed to it
-function useSession(pageId: string | undefined, writable: boolean): { session: Session; state: SessionState } | null {
+// A Viewer's page never accepts input, so it is not timed to it; the page tree is read again whenever the session says it changed
+function useSession(pageId: string | undefined, writable: boolean, tree: PageTree | undefined): { session: Session; state: SessionState } | null {
   const [current, setCurrent] = useState<{ session: Session; state: SessionState } | null>(null)
   const accepting = useEffectEvent(() => writable)
   const { key } = useLocation()
   const openedAt = useEffectEvent(() => navigations.get(key))
+  const treeChanged = useEffectEvent(() => void tree?.refresh())
   useEffect(() => {
     if (pageId === undefined) {
       return
@@ -55,6 +57,7 @@ function useSession(pageId: string | undefined, writable: boolean): { session: S
     const opened = new Session(sessionUrl(pageId, location), {
       openedAt: openedAt(),
       measure: (measure, seconds) => (measure !== 'interactive' || accepting()) && measures.record(measure, seconds),
+      treeChanged,
     })
     const stop = opened.subscribe(() => setCurrent({ session: opened, state: opened.state }))
     // A tab that goes to the background may never come back, and the cleanup does not run when it closes
@@ -94,7 +97,7 @@ function PageView({ pageId }: { pageId: string | undefined }) {
     setOpened(location.key)
     if (location.state?.comments) setComments(true)
   }
-  const { session, state } = useSession(pageId, writable) ?? {}
+  const { session, state } = useSession(pageId, writable, tree) ?? {}
   const status = state?.status
   const end = state?.end
   const understood = state?.understood
