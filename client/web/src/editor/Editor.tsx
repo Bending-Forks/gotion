@@ -1,4 +1,3 @@
-import '@blocknote/ariakit/style.css'
 import './editor.css'
 import { filterSuggestionItems, insertOrUpdateBlockForSlashMenu } from '@blocknote/core'
 import { BlockNoteView } from '@blocknote/ariakit'
