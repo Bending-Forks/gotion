@@ -682,7 +682,7 @@ Polling costs a read for each client every few seconds whether anything changed 
 - A trigger on the table `pages` sends the workspace of each row inserted, updated or deleted with `NOTIFY` on the channel `page_trees`. PostgreSQL delivers it once the transaction commits, in the order of the commits, never for a transaction rolled back, and once for each workspace in a transaction.
 - Every instance listens on `page_trees` on the connection where it listens to the session exits, and sends Page Tree Changed to each connection of its sessions of that workspace.
 - After each new connection to PostgreSQL, the first one included, an instance sends Page Tree Changed to all its connections, since a notification sent while the connection was down is lost.
-- The client reads the tree again at each Page Tree Changed and at each join, the first one included, and drops an answer older than what it shows, as for any read.
+- The client reads the tree again at each Page Tree Changed and at each join, the first one included, and drops an answer older than what it shows, as for any read; if a save of its own answered while the read was in flight and discarded it, it reads again.
 
 **Consequences.** On the good side:
 
@@ -699,4 +699,4 @@ On the bad side:
 **Compliance.**
 
 - The test of the session exits on PostgreSQL creates, renames and deletes pages, and checks that the sessions of the workspace on two instances hear of each change, only once its transaction commits, that a page of another workspace reaches none of them, and that after a dropped connection the sessions hear again.
-- A test of the session of the client against Editing checks that a change of the tree reaches every client of the workspace over the WebSocket; the tests of the client check the read at each join and at Page Tree Changed, and that a page renamed elsewhere shows its new title in the header and in the sidebar.
+- A test of the session of the client against Editing checks that a change of the tree reaches every client of the workspace over the WebSocket; the tests of the client check the read at each join and at Page Tree Changed, that a page renamed elsewhere shows its new title in the header and in the sidebar, and that the client repeats a read that a save discarded.
