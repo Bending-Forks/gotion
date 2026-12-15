@@ -25,6 +25,10 @@ import {
   type TreePlace,
 } from '@gotion/crdt'
 import { Fragment, Slice } from 'prosemirror-model'
+import { createElement } from 'react'
+import { flushSync } from 'react-dom'
+import { createRoot } from 'react-dom/client'
+import { MemoryRouter } from 'react-router'
 import { expect, test, vi } from 'vitest'
 import { Adapter, cursorOf, editorBlocks, selectionOf, track, type Editor } from './adapter'
 import { extensions, schema } from './schema'
@@ -130,6 +134,8 @@ function open(writer: Writer, own = false) {
     writer.operations.forEach((operation) => replica.apply(operation))
   }
   const editor: Editor = BlockNoteEditor.create({ schema, extensions, initialContent: editorBlocks(replica.blocks()) })
+  // BlockNote renders a page block to copy it, which BlockNoteView lets it do in the app
+  editor.elementRenderer = (node, container) => flushSync(() => createRoot(container).render(createElement(MemoryRouter, null, node)))
   editor.mount(document.body.appendChild(document.createElement('div')))
   const adapter = new Adapter(replica, 2)
   const made: Operation[] = []
@@ -196,6 +202,36 @@ function open(writer: Writer, own = false) {
       if (view.someProp('handleTextInput', (handle) => handle(view, from, to, text, typed)) !== true) {
         view.dispatch(typed())
       }
+    },
+    /** Shows the page block with the key of `block` as React does in the app: a link to its sub-page with its title. */
+    show: (block: Id, title: string, href: string) => {
+      tiptap.view.dom.querySelector(`[data-node-type="blockContainer"][data-id="${idKey(block)}"] > *`)!.innerHTML =
+        `<a class="page-block" contenteditable="false" href="${href}"><span class="page-block-title"><svg></svg> ${title}</span></a>`
+    },
+    /** Selects the block with the key of `block` whole, as a click on a page block does. */
+    selectBlock: (block: Id) => {
+      let at = -1
+      tiptap.state.doc.descendants((node, position) => {
+        if (node.type.name === 'blockContainer' && node.attrs['id'] === idKey(block)) {
+          at = position + 1
+        }
+        return at === -1
+      })
+      tiptap.commands.setNodeSelection(at)
+    },
+    /** Copies or cuts the selection, as the event of a browser does: what the editor wrote to the clipboard, by its type. */
+    clip: (kind: 'copy' | 'cut'): Record<string, string> => {
+      const data: Record<string, string> = {}
+      const clipboardData = {
+        get types() {
+          return Object.keys(data)
+        },
+        setData: (type: string, value: string) => (data[type] = value),
+        getData: (type: string) => data[type] ?? '',
+        clearData: () => Object.keys(data).forEach((type) => delete data[type]),
+      }
+      tiptap.view.dom.dispatchEvent(Object.assign(new Event(kind, { bubbles: true, cancelable: true }), { clipboardData }))
+      return data
     },
     /** Pastes `data`, the content of the clipboard by its type, as the paste event of a browser does. */
     paste: (data: Readonly<Record<string, string>>) => {
@@ -442,6 +478,147 @@ test('a block turned into a page block is deleted, and a page block inserted in 
     { type: 'deleteBlock', block: p.block('') },
   ])
   expect(e.replica.blocks().map((block) => block.content.type)).toEqual(['text', 'pageBlock', 'text'])
+})
+
+/** "abc", a page block of the sub-page `page-2`, "end" and the paragraphs `after`, typed by the writer. */
+function withPageBlock(...after: string[]) {
+  const p = page('abc', 'end', ...after)
+  const subPage = p.writer.insert(p.char('abc', 2), { parent: null, key: keyBetween(p.place('abc').key, p.place('end').key) }, { type: 'pageBlock', subPage: 'page-2' })
+  return { ...p, subPage: subPage.id }
+}
+
+const insertsPageBlock = expect.objectContaining({ type: 'insertBlock', content: expect.objectContaining({ type: 'pageBlock' }) })
+
+test('a copied page block pastes as a link to its sub-page, titled as the page block shows it, since a page block holds only a new sub-page', () => {
+  const p = withPageBlock()
+  const e = open(p.writer)
+  e.show(p.subPage, 'Experiments', '/workspaces/w1/pages/page-2')
+  e.selectBlock(p.subPage)
+  const clipboard = e.clip('copy')
+  e.cursor(p.block('end'), 3)
+  e.paste(clipboard)
+
+  expect(e.made()).not.toContainEqual(insertsPageBlock)
+  expect(e.editor.document.map((block) => block.type)).toEqual(['paragraph', 'pageBlock', 'paragraph', 'paragraph'])
+  expect(e.editor.document.at(-1)?.content).toEqual([
+    { type: 'link', href: `${location.origin}/workspaces/w1/pages/page-2`, content: [{ type: 'text', text: 'Experiments', styles: {} }] },
+  ])
+})
+
+test('a copied page block pasted before itself leaves the page block as it is', () => {
+  const p = withPageBlock()
+  const e = open(p.writer)
+  e.show(p.subPage, 'Experiments', '/workspaces/w1/pages/page-2')
+  e.selectBlock(p.subPage)
+  const clipboard = e.clip('copy')
+  e.cursor(p.block('abc'), 3)
+  e.paste(clipboard)
+
+  expect(e.made()).not.toContainEqual(expect.objectContaining({ block: p.subPage }))
+  expect(e.replica.blocks().map((block) => block.content.type)).toEqual(['text', 'text', 'pageBlock', 'text'])
+})
+
+test('a cut page block stays until it is pasted in the same page, where it moves with its sub-page', () => {
+  const p = withPageBlock('last')
+  const e = open(p.writer)
+  e.show(p.subPage, 'Experiments', '/workspaces/w1/pages/page-2')
+  e.selectBlock(p.subPage)
+  const clipboard = e.clip('cut')
+  expect(e.made()).toEqual([])
+  expect(texts(e.editor.document)).toEqual(['abc', '', 'end', 'last'])
+  expect(clipboard['blocknote/html']).toContain('data-sub-page="page-2"')
+
+  e.cursor(p.block('last'), 4)
+  e.paste(clipboard)
+  expect(e.made()).toMatchObject([{ type: 'moveBlock', block: p.subPage }])
+  expect(texts(e.editor.document)).toEqual(['abc', 'end', 'last', ''])
+  // Pasted again, it is a copy
+  e.cursor(p.block('abc'), 3)
+  e.paste(clipboard)
+  expect(e.made()).not.toContainEqual(insertsPageBlock)
+  expect(e.replica.blocks().map((block) => block.content.type)).toEqual(['text', 'text', 'text', 'text', 'pageBlock'])
+})
+
+test('a page block pasted from a clipboard that does not say where its sub-page is leaves an empty block in its place', () => {
+  const p = withPageBlock()
+  const e = open(p.writer)
+  e.selectBlock(p.subPage)
+  const clipboard = e.clip('copy')
+  e.cursor(p.block('end'), 3)
+  e.paste({ ...clipboard, 'gotion/sub-pages': '{"page-2":{"title":""}}' })
+
+  expect(e.made()).toMatchObject([{ type: 'insertBlock', content: { type: 'text' } }])
+  expect(texts(e.editor.document)).toEqual(['abc', '', 'end', ''])
+})
+
+test('a cut across text and a page block deletes the text and leaves the page block', () => {
+  const p = withPageBlock()
+  const e = open(p.writer)
+  e.select(p.block('abc'), 1, p.block('end'), 2)
+  e.clip('cut')
+
+  expect(e.made()).not.toContainEqual(expect.objectContaining({ block: p.subPage }))
+  expect(texts(e.editor.document)).toEqual(['a', '', 'd'])
+  expect(e.editor.document[1]?.type).toBe('pageBlock')
+})
+
+test('a cut of the whole page deletes its text and leaves its page blocks', () => {
+  const p = withPageBlock()
+  const e = open(p.writer)
+  e.editor._tiptapEditor.commands.selectAll()
+  e.clip('cut')
+
+  expect(e.made()).not.toContainEqual(expect.objectContaining({ block: p.subPage }))
+  expect(e.editor.document.map((block) => block.type)).toEqual(['pageBlock'])
+})
+
+test('a cut of text in a block nested in a page block cuts that text, and leaves the page block', () => {
+  const p = withPageBlock()
+  const nested = p.writer.block(p.subPage, { parent: p.subPage, key: keyBetween(null, null) }, 'nested')
+  const e = open(p.writer)
+  e.select(nested.block.id, 1, nested.block.id, 4)
+  e.clip('cut')
+
+  expect(e.made()).toMatchObject([{ type: 'deleteText' }])
+  expect(texts(e.editor.document)).toEqual(['abc', '', ['ned'], 'end'])
+})
+
+test('deleting a page block asks the user to confirm, since its sub-page goes with it for good', () => {
+  const p = withPageBlock()
+  const e = open(p.writer)
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  e.editor.removeBlocks([idKey(p.subPage)])
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(e.made()).toEqual([])
+  expect(e.editor.document[1]?.type).toBe('pageBlock')
+
+  confirm.mockReturnValue(true)
+  e.editor.removeBlocks([idKey(p.subPage)])
+  expect(e.made()).toMatchObject([{ type: 'deleteBlock', block: p.subPage }])
+})
+
+test('a page block someone else deletes asks the user nothing', () => {
+  const p = withPageBlock()
+  const e = open(p.writer, true)
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  p.writer.delete(p.subPage)
+  e.receive()
+  expect(confirm).not.toHaveBeenCalled()
+})
+
+test('undo of a deletion brings back the text but not a page block, whose sub-page is gone for good', () => {
+  const p = withPageBlock()
+  const e = open(p.writer)
+  vi.stubGlobal('confirm', () => true)
+  e.select(p.block('abc'), 1, p.block('end'), 2)
+  e.input('x')
+  expect(e.made()).toContainEqual(expect.objectContaining({ type: 'deleteBlock', block: p.subPage }))
+
+  e.editor.undo()
+  expect(e.made()).not.toContainEqual(insertsPageBlock)
+  expect(texts(e.editor.document)).toEqual(['abc', 'end'])
 })
 
 test('a block moved between two siblings with the same key first gives one of them a key of its own', () => {

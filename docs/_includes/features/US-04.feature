@@ -15,12 +15,30 @@ Feature: US-04 Manage pages and blocks
     And opens that page again
     Then she sees the text she added
 
+  Scenario: Copy a sub-page as a link
+    Given Alice is an Editor in "Research"
+    And "Experiments" is a sub-page of its root page
+    When she copies "Experiments" and pastes it in another page
+    Then that page shows a link to "Experiments", with its title
+    And "Experiments" is still one page, inside the root page
+
+  Scenario: Move a sub-page within its page by cutting and pasting it
+    Given Alice is an Editor in "Research"
+    And its root page holds "Experiments" between two blocks of text
+    When she cuts "Experiments"
+    Then "Experiments" stays where it was
+    When she pastes it after the second block of text
+    Then "Experiments" is after the second block of text, with its content
+
   Scenario: Delete a page and its descendants permanently
     Given Alice is an Editor in "Research"
     And "Experiments" is a sub-page with content and a sub-page named "Trial 1"
     When she deletes "Experiments"
+    Then Gotion asks her to confirm
+    When she confirms
     Then "Experiments", "Trial 1" and their content are permanently deleted
     And "Experiments" no longer appears in its parent page
+    And undoing the deletion does not bring "Experiments" back
 
   Scenario: Protect the root page
     Given Alice is an Admin of "Research"

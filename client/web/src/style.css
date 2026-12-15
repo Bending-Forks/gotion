@@ -625,6 +625,11 @@ button.danger {
   text-underline-offset: 3px;
 }
 
+/* BlockNote opens its formatting toolbar on a selected page block too, where it has no button to show */
+.bn-formatting-toolbar:empty {
+  display: none;
+}
+
 /* Users, shown by an avatar and a name */
 .user {
   display: inline-flex;

@@ -22,6 +22,7 @@ import { isLinkUrl } from '@gotion/crdt'
 import { Fragment, Slice, type Node, type NodeType } from 'prosemirror-model'
 import { Plugin, type EditorState } from 'prosemirror-state'
 import { pageBlock } from './PageBlock'
+import { pageBlocks } from './pageBlocks'
 
 // Keeps only the fields of a block type, as the CRDT does (packages/crdt/src/schema.ts): the colours and the alignment BlockNote gives every block are not Markdown (BR-03)
 function only<T extends string, P extends PropSchema, C extends 'inline' | 'none' | 'plain', K extends keyof P & string>(
@@ -67,6 +68,7 @@ export const schema = BlockNoteSchema.create({
  * makes of plain text too, read as Markdown. And no two blocks have the same id, which the adapter reads as one block:
  * BlockNote gives a block divided by a paste of nested blocks its id on both parts, and the later one takes a new id.
  * Delete does nothing where it would join a block whose text cannot join the other, which BlockNote removes instead.
+ * And a page block is copied, cut, pasted and undone as `pageBlocks` tells.
  */
 export const extensions = [
   createExtension({
@@ -80,6 +82,7 @@ export const extensions = [
       }),
     ],
   }),
+  pageBlocks,
   createExtension({
     key: 'blockIds',
     prosemirrorPlugins: [

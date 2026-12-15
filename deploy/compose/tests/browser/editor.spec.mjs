@@ -133,3 +133,54 @@ test('a sub-page opens from its page block and from the sidebar', async ({ open 
   await expect(editor(a.page)).toHaveAttribute('contenteditable', 'true')
   await converge([a], ['Inside'])
 })
+
+test('a page block copied pastes as a link to its sub-page, one cut moves where it is pasted, and deleting one asks first', async ({ open }) => {
+  const alice = await user('alice')
+  const { path } = await workspace(alice)
+  const a = await open(alice, path)
+  await a.context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await write([a], ['first', 'second', 'third'])
+  await cursor(a, 'first')
+  await a.page.keyboard.press('Enter')
+  await a.page.keyboard.type('/Page')
+  await a.page.getByRole('option', { name: /^Page/ }).click()
+  await converge([a], ['first', ' Untitled', 'second', 'third'])
+  const [{ id: pageBlock }] = submitted(a).filter(({ content }) => content?.type === 'pageBlock')
+  // The page block is selected from the start of the block after it, with no empty toolbar over it
+  const select = async (after) => {
+    await cursor(a, after, 0)
+    await a.page.keyboard.press('ArrowUp')
+  }
+  await select('second')
+  await expect(a.page.locator('.bn-formatting-toolbar')).toBeHidden()
+
+  await a.page.keyboard.press('ControlOrMeta+c')
+  await cursor(a, 'third')
+  await a.page.keyboard.press('ControlOrMeta+v')
+  await converge([a], ['first', ' Untitled', 'second', 'third', 'Untitled'])
+  const subPage = await editor(a.page).locator('a.page-block').evaluate((link) => link.href)
+  await expect(editor(a.page).locator('.bn-inline-content a')).toHaveAttribute('href', subPage)
+  // The cursor is in the link, whose toolbar closes with Escape
+  await a.page.keyboard.press('Escape')
+
+  await select('second')
+  await a.page.keyboard.press('ControlOrMeta+x')
+  await cursor(a, 'third')
+  await a.page.keyboard.press('ControlOrMeta+v')
+  await converge([a], ['first', 'second', 'third', ' Untitled', 'Untitled'])
+  await submits(a, { type: 'moveBlock', block: pageBlock })
+
+  const asked = []
+  a.page.on('dialog', (dialog) => {
+    asked.push(dialog.message())
+    return asked.length === 1 ? dialog.dismiss() : dialog.accept()
+  })
+  await select('Untitled')
+  await a.page.keyboard.press('Backspace')
+  await expect.poll(() => asked).toEqual(['Delete Untitled with all its pages and discussions?'])
+  await converge([a], ['first', 'second', 'third', ' Untitled', 'Untitled'])
+  await a.page.keyboard.press('Backspace')
+  await submits(a, { type: 'deleteBlock', block: pageBlock })
+  await converge([a], ['first', 'second', 'third', 'Untitled'])
+  expect(a.received.filter(({ type }) => type === 'refused')).toEqual([])
+})
