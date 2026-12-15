@@ -77,6 +77,8 @@ func TestEachRequestReachesTheServiceOfItsResource(t *testing.T) {
 	const th = "/v1/threads/7d000000-0000-4000-8000-000000000001"
 	for _, tt := range []struct{ method, uri, service string }{
 		{http.MethodPost, "/v1/users", "account"},
+		{http.MethodGet, "/v1/users?userId=" + alice, "account"},
+		{http.MethodPut, "/v1/users/me", "account"},
 		{http.MethodPost, "/v1/sessions", "account"},
 		{http.MethodPost, "/v1/workspaces", "account"},
 		{http.MethodPatch, w, "account"},

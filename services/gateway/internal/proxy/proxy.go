@@ -38,7 +38,7 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 		target   *url.URL
 		patterns []string
 	}{
-		{s.Account, []string{"/v1/users", "/v1/sessions", "/v1/workspaces", "/v1/workspaces/"}},
+		{s.Account, []string{"/v1/users", "/v1/users/", "/v1/sessions", "/v1/workspaces", "/v1/workspaces/"}},
 		{s.Membership, []string{
 			"/v1/workspaces/{workspaceId}/members", "/v1/workspaces/{workspaceId}/members/",
 			"/v1/workspaces/{workspaceId}/invitations", "/v1/workspaces/{workspaceId}/invitations/",
