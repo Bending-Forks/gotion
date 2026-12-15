@@ -2,6 +2,7 @@ package rest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -162,6 +163,23 @@ func (s *Server) ChangeName(ctx context.Context, req ChangeNameRequestObject) (C
 		return nil, err
 	}
 	return ChangeName200JSONResponse(profile(user)), nil
+}
+
+// UnmarshalJSON reads a name with both parts: an empty part removes it, while one left out or null, which the generated
+// type would read as empty, is refused, so a mistaken body does not erase the name.
+func (n *PersonName) UnmarshalJSON(data []byte) error {
+	var parts struct {
+		FirstName *NamePart `json:"firstName"`
+		LastName  *NamePart `json:"lastName"`
+	}
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return err
+	}
+	if parts.FirstName == nil || parts.LastName == nil {
+		return errors.New("a name has both firstName and lastName, empty to leave one out")
+	}
+	*n = PersonName{FirstName: *parts.FirstName, LastName: *parts.LastName}
+	return nil
 }
 
 func profile(u *domain.User) Profile {

@@ -18,7 +18,7 @@
 
 - Create, Rename, Delete and Open workspace work end to end, with Workspace Created and Workspace Deleted in the outbox.
 
-- The profiles work end to end: the `PersonName` of `domain/user.go`, given on registration and changed with `ChangeName`, the `Profiles` query of `app/profiles.go`, which asks Membership `findFellows` before it gives the profile of another user, and `GET /v1/users`, `GET` and `PUT /v1/users/me` (`profiles_test.go`).
+- The profiles work end to end: the `PersonName` of `domain/user.go`, given on registration and changed with `ChangeName`, the `Profiles` query of `app/profiles.go`, which asks Membership `findFellows` before it gives the profile of another user, and `GET /v1/users`, `GET` and `PUT /v1/users/me`, which refuses with 400 a name without both parts, since the generated type would read a missing one as empty (`profiles_test.go`).
 
 - `/internal/v1/` serves the queries of the other services: the user of an email address, the names of a batch of workspaces and the main workspace of a user.
 

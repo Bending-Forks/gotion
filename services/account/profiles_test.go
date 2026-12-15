@@ -39,10 +39,24 @@ func TestAUserReadsAndChangesTheirOwnProfile(t *testing.T) {
 func TestAnInvalidNameIsRefused(t *testing.T) {
 	t.Parallel()
 	a := newAccount(t)
-	for _, body := range []string{`{"firstName":"Al\nice","lastName":""}`, `{"firstName":"` + strings.Repeat("a", 101) + `","lastName":""}`} {
+	if r := a.do(t, http.MethodPut, "/v1/users/me", alice, `{"firstName":"Alice","lastName":"Liddell"}`); r.status != http.StatusOK {
+		t.Fatalf("PUT /v1/users/me = %d %v; want 200", r.status, r.body)
+	}
+	// An empty part removes it, while a part left out or null is a mistake of the client, which must not erase the name.
+	for _, body := range []string{
+		`{"firstName":"Al\nice","lastName":""}`,
+		`{"firstName":"` + strings.Repeat("a", 101) + `","lastName":""}`,
+		`{}`,
+		`null`,
+		`{"firstName":"Alice"}`,
+		`{"firstName":null,"lastName":""}`,
+	} {
 		if r := a.do(t, http.MethodPut, "/v1/users/me", alice, body); r.status != http.StatusBadRequest {
 			t.Errorf("PUT /v1/users/me %s = %d %v; want 400", body, r.status, r.body)
 		}
+	}
+	if r := a.do(t, http.MethodGet, "/v1/users/me", alice, ""); r.body["firstName"] != "Alice" || r.body["lastName"] != "Liddell" {
+		t.Errorf("GET /v1/users/me = %d %v; want the name as it was", r.status, r.body)
 	}
 }
 
