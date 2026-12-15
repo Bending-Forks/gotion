@@ -4,13 +4,7 @@ Non-functional requirements, expressed as six-part scenarios (*source, stimulus,
 artifact, environment, response, response measure*). Each scenario is testable:
 the response measure is the acceptance criterion.
 
-The reference deployment for every scenario is a **single self-hosted node with
-4 vCPU and 8 GB RAM**, serving a workspace of **50 members, 10 000 pages and
-1 000 000 blocks**, unless a scenario states otherwise.
-
-<!-- TODO reference deployment: these figures are a placeholder. Before delivery, replace them
-with the specifications of the machines the system was actually tested on, then update the
-response measures that depend on them, the Benchmark in DevOps and the SLOs in Monitoring. -->
+The reference deployment for every scenario is a **single-node Kubernetes (`kind`) cluster running on a laptop with an Intel Core i7-13650HX (14 cores / 20 threads) and 15.31 GiB RAM** (Bluefin 45, Linux 7.3.4; pod resource limits in [Deployment](devops.html#deployment)), serving a workspace of **50 members, 1 000 pages and 100 000 blocks** (including ten 500-block hot pages split evenly across the two Editing replicas), unless a scenario states otherwise.
 
 #### Performance
 

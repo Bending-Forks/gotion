@@ -358,7 +358,7 @@ This settles the store of the log that ADR-02 left open.
 On the bad side:
 
 - Every operation of a page waits for a commit before its ack: one write to the database on the path that QA-01 bounds, to be measured.
-- Five PostgreSQL servers run on the reference node of 8 GB, next to Kafka and the services, so their memory must be sized to fit.
+- Five PostgreSQL servers run on the single-node reference host, next to Kafka and the services, so their memory must be sized to fit (each limited to 256 MiB in the Kubernetes manifests).
 - The log grows with every operation, and needs the snapshots and the compaction that ADR-02 already lists.
 - An instance that starts with a new migration runs it before it becomes ready, so a long migration delays its readiness.
 - Each server is a single point of failure of its service. The reference deployment is a single node, so replicating the stores is out of scope.
@@ -562,7 +562,7 @@ On the bad side:
 - Changing `N` moves most pages to another instance, so scaling is planned, with Editing stopped, and never automatic.
 - A page never spreads over several instances: all its collaborators load one instance. QA-02 asks for five.
 - The pages are shared out by number, whatever their activity, so a few busy pages can load one instance more than the others.
-- Running `N = 2` on Kubernetes consumes memory for two Node.js processes on the 8 GB reference node, and on a single physical host isolates process or pod crashes rather than host failures.
+- Running `N = 2` on Kubernetes consumes memory for two Node.js processes on the single-node reference host (each limited to 512 MiB), and on a single physical host isolates process or pod crashes rather than host failures.
 - On a node failure or network partition, waiting for StatefulSet pod termination confirmation can exceed the 60 s recovery bound of QA-04.
 - Other single points of failure remain unreplicated in the single-node prototype: Editing's PostgreSQL (ADR-06), single-broker Kafka with replication factor 1, and the single-replica API gateway.
 - The gateway and Editing must agree on `N` and on the function. If they disagree, Editing closes the mismatched sessions with `4503` until both sides share the same configuration.

@@ -65,5 +65,4 @@ Every service follows the ports and adapters style. The inner hexagon is the app
 
 A service has only the ports its work needs. Account, Membership and Editing answer queries of other services, so only they have a Query API. Notification publishes nothing and asks no other context, so it has neither an outbox nor an HTTP client. Editing also writes the session log of ADR-02 and sends the operations to the collaborators over the WebSocket. The timeout, retry and circuit breaker of [Dependencies at run time](#dependencies-at-run-time) live in the HTTP client, and the anticorruption layers of the context map in the Kafka consumers, so changing them leaves the domain model untouched. In the tests, in-memory adapters take the place of the database and the broker.
 
-<!-- TODO SLO: the metrics are collected in the adapters (HTTP, WebSocket), where requests
-come in and acknowledgements go out, so the domain model does not depend on Prometheus. -->
+Metrics are collected in the HTTP and WebSocket adapters, where requests arrive and acknowledgements leave, so the domain model never depends on Prometheus ([Monitoring](implementation.html#monitoring)).
