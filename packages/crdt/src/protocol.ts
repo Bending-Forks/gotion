@@ -322,6 +322,13 @@ export type Presence = { readonly type: 'presence'; readonly collaborators: read
 /** The session is closed because its page was deleted; it accepts no more edits. */
 export type SessionClosed = { readonly type: 'sessionClosed' };
 
+/**
+ * The page tree of the workspace of the page changed: a page was created or deleted, or got new
+ * metadata. It names no page and carries no metadata: the client reads the page tree again, so a
+ * message lost or late costs nothing but the wait for the next one.
+ */
+export type PageTreeChanged = { readonly type: 'pageTreeChanged' };
+
 /** The answer to a {@link Ping}. */
 export type Pong = { readonly type: 'pong' };
 
@@ -329,7 +336,7 @@ export type Pong = { readonly type: 'pong' };
  * A message from Editing to the client. A client that cannot read one, for instance after Editing
  * was upgraded, reloads.
  */
-export type ServerMessage = SessionJoined | Ack | Refused | Relayed | Presence | SessionClosed | Pong;
+export type ServerMessage = SessionJoined | Ack | Refused | Relayed | Presence | SessionClosed | PageTreeChanged | Pong;
 
 /**
  * The codes Editing closes the WebSocket of a page with when it cannot go on with the session, in

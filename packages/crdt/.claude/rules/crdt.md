@@ -12,7 +12,7 @@
 
 ## State
 
-- The block schema, the identities and the protocol, version 2, with their JSON encoders and strict decoders; the messages include Ping and Pong, and `MAX_MESSAGE_BYTES` bounds a message.
+- The block schema, the identities and the protocol, version 2, with their JSON encoders and strict decoders; the messages include Ping and Pong, and Page Tree Changed, with no field, and `MAX_MESSAGE_BYTES` bounds a message.
 
 - The position keys.
 

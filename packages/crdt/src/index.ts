@@ -38,6 +38,7 @@ export {
   type LeaveSession,
   type MoveBlock,
   type Operation,
+  type PageTreeChanged,
   type Ping,
   type Pong,
   type Presence,

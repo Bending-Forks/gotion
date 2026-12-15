@@ -182,6 +182,7 @@ function serverMessage(value: unknown, path: string): ServerMessage {
       return { type, collaborators: collaborators(fields['collaborators'], `${path}.collaborators`) };
     }
     case 'sessionClosed':
+    case 'pageTreeChanged':
     case 'pong':
       object(value, path, ['type']);
       return { type };

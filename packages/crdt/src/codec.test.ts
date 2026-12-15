@@ -115,6 +115,7 @@ const serverMessages: { readonly [T in ServerMessage['type']]: Extract<ServerMes
   relayed: { type: 'relayed', seq: 413, operation: operations.moveBlock },
   presence: { type: 'presence', collaborators: ['alice', 'bob'] },
   sessionClosed: { type: 'sessionClosed' },
+  pageTreeChanged: { type: 'pageTreeChanged' },
   pong: { type: 'pong' },
 };
 
