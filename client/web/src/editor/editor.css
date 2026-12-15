@@ -24,6 +24,9 @@
 .bn-editor [data-content-type="heading"] { --level: 1.85em; }
 .bn-editor [data-content-type="heading"][data-level="2"] { --level: 1.5em; }
 .bn-editor [data-content-type="heading"][data-level="3"] { --level: 1.24em; }
+.bn-editor [data-content-type="heading"][data-level="4"] { --level: 1.1em; }
+.bn-editor [data-content-type="heading"][data-level="5"] { --level: 1em; }
+.bn-editor [data-content-type="heading"][data-level="6"] { --level: .9em; }
 
 .bn-editor [data-checked="true"] .bn-inline-content { color: var(--muted-foreground); }
 .bn-editor .bn-block-content[data-content-type="codeBlock"] {
