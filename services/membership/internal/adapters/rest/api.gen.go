@@ -107,6 +107,11 @@ type NotAdmin = Problem
 // NotFound An error, as in RFC 9457
 type NotFound = Problem
 
+// FindFellowsParams defines parameters for FindFellows.
+type FindFellowsParams struct {
+	UserId []Id `form:"userId" json:"userId"`
+}
+
 // FindMembersParams defines parameters for FindMembers.
 type FindMembersParams struct {
 	UserId []Id `form:"userId" json:"userId"`
@@ -174,6 +179,9 @@ type ChangeMemberRoleJSONRequestBody = RoleBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// FindFellows Which of a set of users share a workspace with a user, for Account
+	// (GET /internal/v1/users/{userId}/fellows)
+	FindFellows(w http.ResponseWriter, r *http.Request, userId Id, params FindFellowsParams)
 	// GetUserWorkspaces The workspaces of a user with the role in each, for the gateway
 	// (GET /internal/v1/users/{userId}/workspaces)
 	GetUserWorkspaces(w http.ResponseWriter, r *http.Request, userId Id)
@@ -217,6 +225,48 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// FindFellows operation middleware
+func (siw *ServerInterfaceWrapper) FindFellows(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "userId" -------------
+	var userId Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "userId", r.PathValue("userId"), &userId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FindFellowsParams
+
+	// ------------- Required query parameter "userId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "userId", r.URL.Query(), &params.UserId, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "userId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "userId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FindFellows(w, r, userId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetUserWorkspaces operation middleware
 func (siw *ServerInterfaceWrapper) GetUserWorkspaces(w http.ResponseWriter, r *http.Request) {
@@ -920,6 +970,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/workspaces/{workspaceId}/members/{memberId}/role", wrapper.GetRole)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/workspaces/{workspaceId}/members", wrapper.FindMembers)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/users/{userId}/workspaces", wrapper.GetUserWorkspaces)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/users/{userId}/fellows", wrapper.FindFellows)
 
 	return m
 }
@@ -933,6 +984,49 @@ type NoInvitationApplicationProblemPlusJSONResponse Problem
 type NotAdminApplicationProblemPlusJSONResponse Problem
 
 type NotFoundApplicationProblemPlusJSONResponse Problem
+
+type FindFellowsRequestObject struct {
+	UserId Id `json:"userId"`
+	Params FindFellowsParams
+}
+
+type FindFellowsResponseObject interface {
+	VisitFindFellowsResponse(w http.ResponseWriter) error
+}
+
+type FindFellows200JSONResponse struct {
+	Fellows []struct {
+		UserId Id `json:"userId"`
+	} `json:"fellows"`
+}
+
+func (response FindFellows200JSONResponse) VisitFindFellowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FindFellows400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response FindFellows400ApplicationProblemPlusJSONResponse) VisitFindFellowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestApplicationProblemPlusJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetUserWorkspacesRequestObject struct {
 	UserId Id `json:"userId"`
@@ -1594,6 +1688,9 @@ func (response ChangeMemberRole409ApplicationProblemPlusJSONResponse) VisitChang
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// FindFellows Which of a set of users share a workspace with a user, for Account
+	// (GET /internal/v1/users/{userId}/fellows)
+	FindFellows(ctx context.Context, request FindFellowsRequestObject) (FindFellowsResponseObject, error)
 	// GetUserWorkspaces The workspaces of a user with the role in each, for the gateway
 	// (GET /internal/v1/users/{userId}/workspaces)
 	GetUserWorkspaces(ctx context.Context, request GetUserWorkspacesRequestObject) (GetUserWorkspacesResponseObject, error)
@@ -1669,6 +1766,33 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// FindFellows operation middleware
+func (sh *strictHandler) FindFellows(w http.ResponseWriter, r *http.Request, userId Id, params FindFellowsParams) {
+	var request FindFellowsRequestObject
+
+	request.UserId = userId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.FindFellows(ctx, request.(FindFellowsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FindFellows")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FindFellowsResponseObject); ok {
+		if err := validResponse.VisitFindFellowsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetUserWorkspaces operation middleware

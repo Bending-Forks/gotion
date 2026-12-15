@@ -291,6 +291,52 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/WorkspaceRole'
+  /internal/v1/users/{userId}/fellows:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+    get:
+      tags: [queries]
+      operationId: findFellows
+      summary: Which of a set of users share a workspace with a user, for Account
+      description: >-
+        Answers the other users of the set who share a workspace with the user: both are members of
+        it, or one is a member and the other is invited to it. Two invitees of the same workspace do
+        not share it.
+      parameters:
+        - name: userId
+          in: query
+          required: true
+          style: form
+          explode: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items:
+              $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          description: The fellows among the users asked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fellows]
+                properties:
+                  fellows:
+                    type: array
+                    items:
+                      type: object
+                      required: [userId]
+                      properties:
+                        userId:
+                          $ref: '#/components/schemas/Id'
+        '400':
+          $ref: '#/components/responses/BadRequest'
 components:
   parameters:
     XUserId:

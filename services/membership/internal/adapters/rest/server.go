@@ -19,6 +19,7 @@ type Server struct {
 	roleOf       *app.RoleOf
 	membersAmong *app.MembersAmong
 	workspacesOf *app.WorkspacesOfUser
+	fellowsOf    *app.FellowsOf
 	listMembers  *app.ListMembers
 	changeRole   *app.ChangeMemberRole
 	remove       *app.RemoveMember
@@ -31,9 +32,9 @@ type Server struct {
 
 var _ StrictServerInterface = (*Server)(nil)
 
-func NewServer(roleOf *app.RoleOf, membersAmong *app.MembersAmong, workspacesOf *app.WorkspacesOfUser, listMembers *app.ListMembers, changeRole *app.ChangeMemberRole, remove *app.RemoveMember, leave *app.LeaveWorkspace,
+func NewServer(roleOf *app.RoleOf, membersAmong *app.MembersAmong, workspacesOf *app.WorkspacesOfUser, fellowsOf *app.FellowsOf, listMembers *app.ListMembers, changeRole *app.ChangeMemberRole, remove *app.RemoveMember, leave *app.LeaveWorkspace,
 	invitations *app.ListInvitations, invite *app.InviteMember, accept *app.AcceptInvitation, decline *app.DeclineInvitation) *Server {
-	return &Server{roleOf: roleOf, membersAmong: membersAmong, workspacesOf: workspacesOf, listMembers: listMembers, changeRole: changeRole, remove: remove, leave: leave,
+	return &Server{roleOf: roleOf, membersAmong: membersAmong, workspacesOf: workspacesOf, fellowsOf: fellowsOf, listMembers: listMembers, changeRole: changeRole, remove: remove, leave: leave,
 		invitations: invitations, invite: invite, accept: accept, decline: decline}
 }
 
@@ -101,6 +102,27 @@ func (s *Server) GetUserWorkspaces(ctx context.Context, req GetUserWorkspacesReq
 	}
 	if len(pending) > 0 {
 		body.Invitations = &pending
+	}
+	return body, nil
+}
+
+func (s *Server) FindFellows(ctx context.Context, req FindFellowsRequestObject) (FindFellowsResponseObject, error) {
+	if len(req.Params.UserId) > maxUsers {
+		return FindFellows400ApplicationProblemPlusJSONResponse{BadRequestApplicationProblemPlusJSONResponse(problem(http.StatusBadRequest, fmt.Sprintf("at most %d users", maxUsers)))}, nil
+	}
+	users := make([]domain.UserID, len(req.Params.UserId))
+	for i, u := range req.Params.UserId {
+		users[i] = domain.UserID(u.String())
+	}
+	fellows, err := s.fellowsOf.Handle(ctx, domain.UserID(req.UserId.String()), users)
+	if err != nil {
+		return nil, err
+	}
+	body := FindFellows200JSONResponse{Fellows: make([]struct {
+		UserId Id `json:"userId"`
+	}, len(fellows))}
+	for i, f := range fellows {
+		body.Fellows[i].UserId = uuid.MustParse(string(f))
 	}
 	return body, nil
 }

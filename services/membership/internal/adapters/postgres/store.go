@@ -201,3 +201,20 @@ func (s *Store) publish(ctx context.Context, eventType string, workspace domain.
 	}
 	return nil
 }
+
+// FellowsAmong returns the users among those asked who share a workspace with user, in the order of their identities.
+func (s *Store) FellowsAmong(ctx context.Context, user domain.UserID, among []domain.UserID) ([]domain.UserID, error) {
+	asked := make([]string, len(among))
+	for i, id := range among {
+		asked[i] = string(id)
+	}
+	rows, err := New(s.pool).ListFellowsAmong(ctx, ListFellowsAmongParams{UserID: string(user), Among: asked})
+	if err != nil {
+		return nil, fmt.Errorf("load the fellows of user %s: %w", user, err)
+	}
+	fellows := make([]domain.UserID, len(rows))
+	for i, id := range rows {
+		fellows[i] = domain.UserID(id)
+	}
+	return fellows, nil
+}

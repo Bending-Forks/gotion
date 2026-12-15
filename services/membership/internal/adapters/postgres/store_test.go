@@ -385,3 +385,61 @@ func TestStoreRunsACommandInATransactionOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+func TestStoreFindsTheFellowsOfAUser(t *testing.T) {
+	t.Parallel()
+	const (
+		dave  domain.UserID = "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d"
+		erin  domain.UserID = "3b4c5d6e-7f8a-4b9c-8d1e-2f3a4b5c6d7e"
+		frank domain.UserID = "4c5d6e7f-8a9b-4c0d-9e2f-3a4b5c6d7e8f"
+	)
+	pool := postgrestest.Open(t, migrations.FS)
+	store := postgres.NewStore(pool)
+	ctx := t.Context()
+	invitation := func(invitee, by domain.UserID) domain.Invitation {
+		t.Helper()
+		i, err := domain.NewInvitation(invitee, domain.Editor, by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i
+	}
+	// Carol is invited to research, where Alice and Bob are members, and to archive, where Dave is a member and Erin is invited too
+	for _, membership := range []*domain.WorkspaceMembership{
+		domain.RestoreWorkspaceMembership(research, []domain.Member{{User: alice, Role: domain.Admin}, {User: bob, Role: domain.Editor}}, invitation(carol, alice)),
+		domain.RestoreWorkspaceMembership(archive, []domain.Member{{User: dave, Role: domain.Admin}}, invitation(carol, dave), invitation(erin, dave)),
+	} {
+		if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+			ctx, err := postgres.WithTransaction(ctx, tx, membership.Workspace())
+			if err != nil {
+				return err
+			}
+			return store.Save(ctx, membership)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	everyone := []domain.UserID{alice, bob, carol, dave, erin, frank}
+	for _, tc := range []struct {
+		name string
+		user domain.UserID
+		want []domain.UserID
+	}{
+		{"a member's fellows are the other members and the invitees of their workspaces", alice, []domain.UserID{bob, carol}},
+		{"an invitee's fellows are the members of the workspaces they are invited to, not the other invitees", carol, []domain.UserID{alice, bob, dave}},
+		{"an invitee is a fellow of the members only", erin, []domain.UserID{dave}},
+		{"a user of no workspace has no fellows", frank, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := store.FellowsAmong(ctx, tc.user, everyone)
+			slices.Sort(got)
+			slices.Sort(tc.want)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Errorf("FellowsAmong(%s) = (%v, %v), want %v", tc.user, got, err, tc.want)
+			}
+		})
+	}
+	if got, err := store.FellowsAmong(ctx, alice, []domain.UserID{bob}); err != nil || !slices.Equal(got, []domain.UserID{bob}) {
+		t.Errorf("FellowsAmong(alice, [bob]) = (%v, %v), want only those asked", got, err)
+	}
+}

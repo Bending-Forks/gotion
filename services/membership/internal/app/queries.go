@@ -22,6 +22,12 @@ type UserWorkspaces interface {
 	WorkspacesOf(ctx context.Context, user domain.UserID) ([]WorkspaceRole, error)
 }
 
+// UserFellows reads who shares a workspace with a user.
+type UserFellows interface {
+	// FellowsAmong returns the other users among those asked who share a workspace with user, in the order of their identities.
+	FellowsAmong(ctx context.Context, user domain.UserID, among []domain.UserID) ([]domain.UserID, error)
+}
+
 // RoleOf is the query of the role of a user in a workspace, for Account and Editing.
 type RoleOf struct {
 	memberships WorkspaceMembershipRepository
@@ -75,4 +81,17 @@ func NewWorkspacesOfUser(workspaces UserWorkspaces) *WorkspacesOfUser {
 
 func (q *WorkspacesOfUser) Handle(ctx context.Context, user domain.UserID) ([]WorkspaceRole, error) {
 	return q.workspaces.WorkspacesOf(ctx, user)
+}
+
+// FellowsOf is the query of which of a set of users share a workspace with a user, for Account: both are members of it, or one is a member and the other is invited to it.
+type FellowsOf struct {
+	fellows UserFellows
+}
+
+func NewFellowsOf(fellows UserFellows) *FellowsOf {
+	return &FellowsOf{fellows: fellows}
+}
+
+func (q *FellowsOf) Handle(ctx context.Context, user domain.UserID, among []domain.UserID) ([]domain.UserID, error) {
+	return q.fellows.FellowsAmong(ctx, user, among)
 }

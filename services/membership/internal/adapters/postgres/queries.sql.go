@@ -63,6 +63,44 @@ func (q *Queries) InsertMember(ctx context.Context, arg InsertMemberParams) erro
 	return err
 }
 
+const listFellowsAmong = `-- name: ListFellowsAmong :many
+WITH mine AS (
+    SELECT workspace_id, false AS invited FROM members WHERE members.user_id = $1
+    UNION ALL
+    SELECT workspace_id, true AS invited FROM invitations WHERE invitee_id = $1
+)
+SELECT m.user_id FROM members m JOIN mine USING (workspace_id) WHERE m.user_id = ANY($2::uuid[]) AND m.user_id <> $1
+UNION
+SELECT i.invitee_id FROM invitations i JOIN mine USING (workspace_id) WHERE NOT mine.invited AND i.invitee_id = ANY($2::uuid[])
+ORDER BY 1
+`
+
+type ListFellowsAmongParams struct {
+	UserID string
+	Among  []string
+}
+
+// The other users among those asked who share a workspace with a user: both members of it, or one a member and the other invited to it.
+func (q *Queries) ListFellowsAmong(ctx context.Context, arg ListFellowsAmongParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listFellowsAmong, arg.UserID, arg.Among)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var user_id string
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInvitations = `-- name: ListInvitations :many
 SELECT invitee_id, role, invited_by FROM invitations WHERE workspace_id = $1 ORDER BY invitee_id
 `
