@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { signUp } from '../routes/SignUp'
 import { signIn } from '../routes/SignIn'
 import { form, requests, stubFetch } from '../testing'
-import { showProfile } from '../profiles'
+import { forgetProfiles, showProfile, useMe } from '../profiles'
 import { User } from './User'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  forgetProfiles()
+})
 
 const alice = 'a11ce000-0000-4000-8000-000000000001'
 const bob = 'b0b00000-0000-4000-8000-000000000002'
@@ -33,14 +36,77 @@ test('the users shown together are asked in one request, by their name, or their
   expect(requests(fetch)).toEqual([`GET /v1/users?userId=${alice}&userId=${bob}&userId=${carol}`])
 })
 
+const liddell = { userId: alice, email: 'alice@example.com', firstName: 'Alice', lastName: 'Liddell' }
+const kingsleigh = { ...liddell, lastName: 'Kingsleigh' }
+const settled = () => new Promise((resolve) => setTimeout(resolve))
+
 test('a profile already read is not asked again, and a changed one shows at once', async () => {
-  const fetch = stubFetch(200, { profiles: [] })
+  const fetch = stubFetch(200, { profiles: [liddell] })
   render(<User userId={alice} />)
   expect(await screen.findByText('Alice Liddell')).toBeTruthy()
+  cleanup()
+  render(<User userId={alice} />)
   showProfile({ userId: alice, email: 'alice@example.com', firstName: 'Alice', lastName: '' })
   expect(await screen.findByText('Alice')).toBeTruthy()
-  await new Promise((resolve) => setTimeout(resolve))
-  expect(fetch).not.toHaveBeenCalled()
+  await settled()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test('a read under way when another user signs in brings them nothing, and they ask again', async () => {
+  const first = Promise.withResolvers<Response>()
+  const fetch = vi.fn(async (_path: string, _init?: RequestInit) => (fetch.mock.calls.length === 1 ? first.promise : Response.json({ profiles: [] })))
+  vi.stubGlobal('fetch', fetch)
+  render(<User userId={alice} />)
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+  forgetProfiles()
+  first.resolve(Response.json({ profiles: [liddell] }))
+  cleanup()
+  render(<User userId={alice} />)
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+  await settled()
+  expect(screen.getByText('a11ce000')).toBeTruthy()
+})
+
+test('a read that started before a name was saved does not bring the old name back', async () => {
+  const answer = Promise.withResolvers<Response>()
+  const fetch = vi.fn((_path: string, _init?: RequestInit) => answer.promise)
+  vi.stubGlobal('fetch', fetch)
+  render(<User userId={alice} />)
+  await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+  showProfile(kingsleigh)
+  expect(await screen.findByText('Alice Kingsleigh')).toBeTruthy()
+  answer.resolve(Response.json({ profiles: [liddell] }))
+  await settled()
+  expect(screen.getByText('Alice Kingsleigh')).toBeTruthy()
+})
+
+test('the own profile read before a name was saved does not bring the old name back either', async () => {
+  const me = Promise.withResolvers<Response>()
+  vi.stubGlobal('fetch', (path: string) => (path === '/v1/users/me' ? me.promise : new Promise(() => {})))
+  function Me() {
+    const id = useMe()
+    return id ? <User userId={id} /> : null
+  }
+  render(<Me />)
+  showProfile(kingsleigh)
+  me.resolve(Response.json(liddell))
+  expect(await screen.findByText('Alice Kingsleigh')).toBeTruthy()
+  await settled()
+  expect(screen.getByText('Alice Kingsleigh')).toBeTruthy()
+})
+
+test('where two users with the same name must be told apart, a user with a name shows their email address too', async () => {
+  stubFetch(200, { profiles: [liddell, { userId: bob, email: 'bob@example.com', firstName: '', lastName: '' }] })
+  render(
+    <>
+      <User userId={alice} withEmail />
+      <User userId={bob} withEmail />
+      <User userId={alice} />
+    </>,
+  )
+  expect(await screen.findByText('Alice Liddell (alice@example.com)')).toBeTruthy()
+  expect(screen.getByText('bob@example.com')).toBeTruthy()
+  expect(screen.getByText('Alice Liddell').closest('.user')?.getAttribute('title')).toBe('Alice Liddell (alice@example.com)')
 })
 
 test('a user whom the reader may not read is asked again when shown again', async () => {

@@ -80,7 +80,7 @@ export function Settings() {
         <ul className="rows">
           {members.map((m) => (
             <li key={m.userId}>
-              <User userId={m.userId} />
+              <User userId={m.userId} withEmail />
               {admin ? (
                 <>
                   <Form method="post">
@@ -133,7 +133,7 @@ export function Settings() {
           <ul className="rows">
             {invitations.map((i) => (
               <li key={i.inviteeId}>
-                <User userId={i.inviteeId} /> <span className="muted">{i.role}, pending</span>
+                <User userId={i.inviteeId} withEmail /> <span className="muted">{i.role}, pending</span>
               </li>
             ))}
           </ul>

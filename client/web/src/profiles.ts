@@ -10,6 +10,14 @@ const asked = new Set<string>()
 const listeners = new Set<() => void>()
 let version = 0
 let batch: string[] = []
+// The ticks order the reads with the profiles shown and the sign-outs: a read keeps a profile only when neither came after it started
+let ticks = 0
+let forgotten = 0
+const shown = new Map<string, number>()
+
+function keep(profile: Profile, at: number) {
+  if (forgotten <= at && (shown.get(profile.userId) ?? 0) <= at) profiles.set(profile.userId, profile)
+}
 
 function changed() {
   version++
@@ -30,13 +38,14 @@ async function flush() {
   batch = []
   for (let i = 0; i < userIds.length; i += 100) {
     const chunk = userIds.slice(i, i + 100)
+    const at = ticks
     try {
       const body = await call<{ profiles: Profile[] }>('GET', `/v1/users?${chunk.map((id) => `userId=${id}`).join('&')}`)
-      body.profiles.forEach((p) => profiles.set(p.userId, p))
+      body.profiles.forEach((p) => keep(p, at))
     } catch {
       // The start of the id stays, as for a user the reader may not read
     } finally {
-      chunk.forEach((id) => asked.delete(id))
+      if (forgotten <= at) chunk.forEach((id) => asked.delete(id))
     }
   }
   changed()
@@ -44,13 +53,18 @@ async function flush() {
 
 // Shows a profile that the user just read or changed, their own on the profile page
 export function showProfile(profile: Profile) {
+  shown.set(profile.userId, ++ticks)
   profiles.set(profile.userId, profile)
   changed()
 }
 
-// Whoever signs in next on the same page sees only the users Account shows them
+// Whoever signs in next on the same page sees only the users Account shows them, and asks again those the user before asked
 export function forgetProfiles() {
+  forgotten = ++ticks
   profiles.clear()
+  shown.clear()
+  asked.clear()
+  batch = []
   changed()
 }
 
@@ -60,14 +74,17 @@ const subscribe = (listener: () => void) => {
 }
 
 // The name of each user: the first and last name, or the email address without them, or the start of the id while Account
-// has not answered or when the reader may not read the user
-export function useUserNames(userIds: string[]): (userId: string) => string {
+// has not answered or when the reader may not read the user; with the email address after the name where users with the
+// same name must be told apart
+export function useUserNames(userIds: string[]): (userId: string, withEmail?: boolean) => string {
   useSyncExternalStore(subscribe, () => version)
   const key = userIds.join('&')
   useEffect(() => ask(key ? key.split('&') : []), [key])
-  return (userId) => {
+  return (userId, withEmail = false) => {
     const p = profiles.get(userId)
-    return p ? `${p.firstName} ${p.lastName}`.trim() || p.email : userId.slice(0, 8)
+    if (!p) return userId.slice(0, 8)
+    const name = `${p.firstName} ${p.lastName}`.trim()
+    return !name ? p.email : withEmail ? `${name} (${p.email})` : name
   }
 }
 
@@ -76,9 +93,12 @@ export function useMe(): string | undefined {
   const [me, setMe] = useState<string>()
   useEffect(() => {
     // Without an answer, whoever shows the user does without their name
+    const at = ticks
     call<Profile>('GET', '/v1/users/me')
       .then((profile) => {
-        showProfile(profile)
+        if (forgotten > at) return
+        keep(profile, at)
+        changed()
         setMe(profile.userId)
       })
       .catch(() => {})

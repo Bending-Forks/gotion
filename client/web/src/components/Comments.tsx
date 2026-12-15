@@ -117,7 +117,7 @@ function Composer({
             <option value="">@ Mention</option>
             {members.map((m) => (
               <option key={m} value={m}>
-                @{userName(m)}
+                @{userName(m, true)}
               </option>
             ))}
           </select>

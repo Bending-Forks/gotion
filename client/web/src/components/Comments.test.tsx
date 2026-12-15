@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import { forgetProfiles, showProfile } from '../profiles'
 import { Comments, type Thread } from './Comments'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  forgetProfiles()
+})
 
 const bob = 'b0b00000-0000-4000-8000-000000000002'
 const threads: Thread[] = [
@@ -26,6 +30,15 @@ test('a thread shows its anchor, its comments and their mentions, and a resolved
   expect(screen.getAllByRole('button', { name: 'Reply' })).toHaveLength(1)
   expect(screen.getAllByRole('button', { name: /Resolve/ })).toHaveLength(1)
   expect(screen.getAllByRole('button', { name: 'Comment' })).toHaveLength(1)
+})
+
+test('the members to mention show their email address after their name, so two with the same name are told apart', () => {
+  const bob2 = 'b0b00000-0000-4000-8000-000000000003'
+  showProfile({ userId: bob, email: 'bob@example.com', firstName: 'Bob', lastName: 'Smith' })
+  showProfile({ userId: bob2, email: 'bob@example.org', firstName: 'Bob', lastName: 'Smith' })
+  render(<Comments threads={[]} members={[bob, bob2]} onPost={() => {}} />)
+  expect(screen.getByRole('option', { name: '@Bob Smith (bob@example.com)' })).toBeTruthy()
+  expect(screen.getByRole('option', { name: '@Bob Smith (bob@example.org)' })).toBeTruthy()
 })
 
 test('a reply posts its text and its mention to its thread, and resolving names the thread', async () => {
