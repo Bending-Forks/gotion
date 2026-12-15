@@ -7,6 +7,18 @@ CREATE TABLE members (
     PRIMARY KEY (workspace_id, user_id)
 );
 
+-- The workspaces of a user, which the gateway asks for every Workspace directory.
+CREATE INDEX members_user ON members (user_id);
+
+-- The pending invitations of a Workspace Membership, at most one per invitee; an answered invitation is deleted.
+CREATE TABLE invitations (
+    workspace_id uuid NOT NULL,
+    invitee_id uuid NOT NULL,
+    role text NOT NULL CHECK (role IN ('Admin', 'Editor', 'Viewer')),
+    invited_by uuid NOT NULL,
+    PRIMARY KEY (workspace_id, invitee_id)
+);
+
 -- outbox.Schema of the chassis, as it is.
 CREATE TABLE "watermill_outbox" (
 	"offset" BIGSERIAL,
@@ -34,4 +46,5 @@ CREATE TABLE applied_events (
 DROP TABLE applied_events;
 DROP TABLE "watermill_offsets_outbox";
 DROP TABLE "watermill_outbox";
+DROP TABLE invitations;
 DROP TABLE members;

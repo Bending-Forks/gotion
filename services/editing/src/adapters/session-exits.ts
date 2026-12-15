@@ -11,7 +11,7 @@ import type { WorkspaceId } from '../domain/page.ts';
 // The channel of PostgreSQL that carries the exits to every instance of Editing: the users who lose the access to a workspace, and the sessions of the deleted pages.
 const CHANNEL = 'session_exits';
 
-// The channel on which the table `pages` notifies, from a trigger, the workspace of each page created, changed or deleted, as text (migration `page-trees`).
+// The channel on which the table `pages` notifies, from a trigger, the workspace of each page created, changed or deleted, as text (trigger `pages_notify_page_tree` of the migration).
 const TREES = 'page_trees';
 
 type Exit = { workspace: WorkspaceId; user?: UserId } | { page: PageId };
