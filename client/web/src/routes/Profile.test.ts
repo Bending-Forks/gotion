@@ -10,6 +10,11 @@ test('the profile reads the user from Account', async () => {
   expect(requests(fetch)).toEqual(['GET /v1/users/me'])
 })
 
+test('an Account older than the profiles gives no profile, rather than an error', async () => {
+  stubFetch(404, { title: 'No such resource', status: 404 })
+  expect(await profile()).toBeNull()
+})
+
 test('saving the name sends the first and last name', async () => {
   const fetch = stubFetch(200, { ...alice, firstName: 'Alice', lastName: 'Liddell' })
   expect(await changeName({ request: form({ firstName: 'Alice', lastName: 'Liddell' }) })).toBeNull()

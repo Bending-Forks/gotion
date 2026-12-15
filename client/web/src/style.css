@@ -221,7 +221,7 @@ button.danger {
 }
 
 .workspace:has(.sidebar[data-collapsed="true"]) {
-  --rail: 60px;
+  --rail: 56px;
 }
 
 .sidebar {
@@ -294,6 +294,7 @@ button.danger {
 
 .sidebar .switcher {
   flex: 1;
+  padding-left: 4px;
   min-width: 0;
   color: var(--foreground);
   font-weight: 620;
@@ -396,7 +397,7 @@ button.danger {
   border-top: 1px solid var(--border);
   margin-top: auto;
   gap: 6px;
-  padding: 16px 6px;
+  padding: 12px 0;
   font-weight: 550;
   color: var(--foreground);
 }
@@ -411,6 +412,16 @@ button.danger {
 
 .profile a:hover { background: var(--hover); }
 .profile a.active { background: var(--accent); }
+.profile .collapse-toggle {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+  color: var(--muted-foreground);
+}
+
+.profile a { flex: 1; }
 .profile .muted { font-size: 12px; }
 .profile .user { gap: 10px; }
 .profile .avatar { width: 30px; height: 30px; font-size: 13px; }
@@ -449,27 +460,22 @@ button.danger {
     background: var(--accent);
   }
 
-  .sidebar[data-collapsed="true"] :is(.switcher, .page-tree a),
-  .sidebar[data-collapsed="true"] > :is(a, button) {
-    flex: none;
-    width: 36px;
+  /* The button that expands the sidebar stays where the one that collapsed it was, and the avatar goes above it */
+  .sidebar[data-collapsed="true"] .profile {
+    flex-direction: column-reverse;
+    align-items: flex-start;
+  }
+
+  .sidebar[data-collapsed="true"] .profile a {
+    margin: 0;
+    padding: 0 3px;
+  }
+
+  /* The rows keep their padding, so the icons stay where they are while the sidebar narrows */
+  .sidebar[data-collapsed="true"] .page-tree a {
     min-width: 0;
-    height: 36px;
-    min-height: 36px;
-    margin: 0 auto;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .sidebar[data-collapsed="true"] .sidebar-head {
-    flex-direction: column;
-    margin-top: 8px;
-  }
-
-  .sidebar[data-collapsed="true"] :is(.switcher, .profile),
-  .sidebar[data-collapsed="true"] > :is(a, button) {
-    padding-inline: 0;
-    justify-content: center;
+    margin-bottom: 1px;
+    padding-left: 10px;
   }
 }
 

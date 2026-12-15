@@ -1,14 +1,19 @@
 import { useEffect } from 'react'
 import { Form, useActionData, useLoaderData, useNavigation } from 'react-router'
-import { call, formAction } from '../api/client'
+import { ApiError, call, formAction } from '../api/client'
 import type { Profile as ProfileBody } from '../api/types'
 import { showProfile } from '../profiles'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 
-// The profile of the signed-in user
-export async function profile() {
-  return call<ProfileBody>('GET', '/v1/users/me')
+// The profile of the signed-in user, none from an Account older than the profiles, which answers 404
+export async function profile(): Promise<ProfileBody | null> {
+  try {
+    return await call<ProfileBody>('GET', '/v1/users/me')
+  } catch (e) {
+    if (e instanceof ApiError && e.problem.status === 404) return null
+    throw e
+  }
 }
 
 // Account trims the first and last name, and refuses one with a control character or more than 100 characters
@@ -23,7 +28,17 @@ export function Profile() {
   const me = useLoaderData<typeof profile>()
   const problem = useActionData<string>()
   const busy = useNavigation().state !== 'idle'
-  useEffect(() => showProfile(me), [me])
+  useEffect(() => {
+    if (me) showProfile(me)
+  }, [me])
+  if (!me) {
+    return (
+      <main className="settings">
+        <h1>Profile</h1>
+        <p className="muted">This Gotion keeps no profiles yet: once it is updated, you can give your name here.</p>
+      </main>
+    )
+  }
   return (
     <main className="settings">
       <h1>Profile</h1>

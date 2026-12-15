@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { signUp } from '../routes/SignUp'
 import { signIn } from '../routes/SignIn'
 import { form, requests, stubFetch } from '../testing'
-import { forgetProfiles, showProfile, useMe } from '../profiles'
+import { forgetProfiles, sawMe, showProfile, useMe } from '../profiles'
 import { User } from './User'
 
 afterEach(() => {
@@ -129,4 +129,17 @@ test.each([
   render(<User userId={alice} />)
   expect(screen.getByText('a11ce000')).toBeTruthy()
   await vi.waitFor(() => expect(requests(fetch)).toEqual([`GET /v1/users?userId=${alice}`]))
+})
+
+test('without an answer of Account, the own id is the one a page told, until the next sign-in', async () => {
+  vi.stubGlobal('fetch', (path: string) => Promise.resolve(path === '/v1/users/me' ? new Response(null, { status: 404 }) : Response.json({ profiles: [] })))
+  function Me() {
+    const id = useMe()
+    return id ? <User userId={id} /> : null
+  }
+  render(<Me />)
+  act(() => sawMe(alice))
+  expect(await screen.findByText('a11ce000')).toBeTruthy()
+  act(() => forgetProfiles())
+  expect(screen.queryByText('a11ce000')).toBeNull()
 })

@@ -73,11 +73,6 @@ export function Sidebar({ workspaces, current, root }: Props) {
               <CreateWorkspace />
             </PopoverContent>
           </Popover>
-          <Button className="collapse-toggle" aria-expanded={!collapsed}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            onClick={() => setCollapsed(!collapsed)}>
-            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
-          </Button>
         </div>
         <Button ref={trigger} title="Inbox" aria-label="Inbox" aria-expanded={showInbox}
           aria-controls={showInbox ? 'inbox' : undefined} onClick={() => setInbox(showInbox ? undefined : key)}>
@@ -99,8 +94,13 @@ export function Sidebar({ workspaces, current, root }: Props) {
           )}
         </section>
         <div className="profile">
+          <Button className="collapse-toggle" aria-expanded={!collapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={() => setCollapsed(!collapsed)}>
+            {collapsed ? <PanelLeftOpen aria-hidden size={17} /> : <PanelLeftClose aria-hidden size={17} />}
+          </Button>
           <NavLink to="profile" aria-label="Profile">
-            {me ? <User userId={me} /> : <span className="user"><span className="avatar"><UserRound aria-hidden size={14} /></span><span className="user-name">Profile</span></span>}
+            {me ? <User userId={me} /> : <span className="user"><span className="avatar"><UserRound aria-hidden size={14} /></span></span>}
           </NavLink>
           <span className="muted">{current.role}</span>
         </div>

@@ -9,6 +9,7 @@ import { useDiscussion } from '../components/Discussion'
 import { PageHeader } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
 import { User } from '../components/User'
+import { sawMe } from '../profiles'
 import { Editor } from '../editor/Editor'
 import { MeasureSender, navigations } from '../measures'
 import { Session, sessionUrl, type SessionState } from '../session'
@@ -136,6 +137,10 @@ function PageView({ pageId }: { pageId: string | undefined }) {
   const status = state?.status
   const end = state?.end
   const understood = state?.understood
+  const collaborators = state?.collaborators
+  useEffect(() => {
+    if (collaborators?.length === 1) sawMe(collaborators[0]!)
+  }, [collaborators])
 
   useEffect(() => {
     // Only once Editing answered a ping: an older Editing joins the client and then refuses its ping

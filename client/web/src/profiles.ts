@@ -61,6 +61,7 @@ export function showProfile(profile: Profile) {
 // Whoever signs in next on the same page sees only the users Account shows them, and asks again those the user before asked
 export function forgetProfiles() {
   forgotten = ++ticks
+  seen = undefined
   profiles.clear()
   shown.clear()
   asked.clear()
@@ -88,8 +89,19 @@ export function useUserNames(userIds: string[]): (userId: string, withEmail?: bo
   }
 }
 
-// The id of the signed-in user, once Account answers; their profile joins the others
+// The id of the signed-in user as a page tells it, for when Account cannot say who they are
+let seen: string | undefined
+
+// Presence counts the user too, so alone on a page they are its one collaborator
+export function sawMe(userId: string) {
+  if (seen === userId) return
+  seen = userId
+  changed()
+}
+
+// The id of the signed-in user, once Account answers or a page tells it; their profile joins the others
 export function useMe(): string | undefined {
+  const fallback = useSyncExternalStore(subscribe, () => seen)
   const [me, setMe] = useState<string>()
   useEffect(() => {
     // Without an answer, whoever shows the user does without their name
@@ -103,5 +115,5 @@ export function useMe(): string | undefined {
       })
       .catch(() => {})
   }, [])
-  return me
+  return me ?? fallback
 }
