@@ -1,3 +1,5 @@
+<p align="center"><img src="client/web/public/gotion.png" alt="Gotion" width="128" height="128"></p>
+
 # gotion
 
 [![CI/CD](https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml?query=branch%3Amain)

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { createRoutesStub } from 'react-router'
 import { afterEach, expect, test } from 'vitest'
 import type { PageNode } from '../pageTree'
@@ -43,6 +43,22 @@ test('the switcher lists every workspace with the role of the user, and marks th
     ['Teaching Viewer', '/workspaces/w2'],
   ])
   expect(menu.getByLabelText('Open', { selector: 'svg' })).toBeTruthy()
+})
+
+test('the sidebar collapses and the inbox opens beside the page tree and closes on Escape', async () => {
+  stubFetch(200, { notifications: [], invitations: [] })
+  sidebar()
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse sidebar' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+  const inbox = screen.getByRole('button', { name: 'Inbox' })
+  fireEvent.click(inbox)
+  expect(inbox.getAttribute('aria-expanded')).toBe('true')
+  const panel = screen.getByRole('complementary', { name: 'Inbox' })
+  expect(await within(panel).findByText('No notifications')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Trial 1' })).toBeTruthy()
+  fireEvent.keyDown(panel, { key: 'Escape' })
+  expect(inbox.getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(inbox)
 })
 
 test('the sidebar links the profile of the signed-in user, by their name', async () => {

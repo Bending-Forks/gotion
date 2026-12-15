@@ -135,7 +135,7 @@ export function Workspace() {
   const outlet = useMemo(() => ({ root: root?.pageId, tree, fresh }), [root?.pageId, tree, fresh])
   return (
     <div className="workspace">
-      <Sidebar key={current.workspaceId} workspaces={workspaces} current={current} root={root} />
+      <Sidebar workspaces={workspaces} current={current} root={root} />
       <Outlet context={outlet} />
     </div>
   )

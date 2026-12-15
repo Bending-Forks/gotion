@@ -1,5 +1,5 @@
 // Fails if the built client would load anything from another domain: Gotion calls no external service at run time (BR-01).
-// HTML and CSS must not name an absolute URL at all; in JavaScript, URLs inside strings (such as the links of React's error messages) are allowed, a fetch, WebSocket or import of one is not.
+// HTML and CSS must not name an absolute URL outside a comment of the CSS (such as the licence of Tailwind); in JavaScript, URLs inside strings (such as the links of React's error messages) are allowed, a fetch, WebSocket or import of one is not.
 // A URL built at run time escapes this check: the client refuses to call anything outside the API of the gateway (src/api/client.ts).
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,7 +18,10 @@ const files = readdirSync(dist, { recursive: true }).map(String)
 if (!files.includes('index.html')) throw new Error(`${dist} has no index.html: run the build first`)
 const offences = files.flatMap((file) => {
   const rule = rules[file.split('.').pop()]
-  return rule ? [...readFileSync(join(dist, file), 'utf8').matchAll(rule)].map((m) => `${file}: ${m[0]}`) : []
+  if (!rule) return []
+  const text = readFileSync(join(dist, file), 'utf8')
+  const code = file.endsWith('.css') ? text.replace(/\/\*[\s\S]*?\*\//g, '') : text
+  return [...code.matchAll(rule)].map((m) => `${file}: ${m[0]}`)
 })
 
 if (offences.length) {

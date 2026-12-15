@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
-import './style.css'
+import './index.css'
 import { SignIn, signIn } from './routes/SignIn'
 import { SignUp, signUp } from './routes/SignUp'
 import { Directory, createWorkspace, directory } from './routes/Directory'

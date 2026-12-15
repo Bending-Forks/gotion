@@ -21,6 +21,9 @@ import {
 import { isLinkUrl } from '@gotion/crdt'
 import { Fragment, Slice, type Node, type NodeType } from 'prosemirror-model'
 import { Plugin, type EditorState } from 'prosemirror-state'
+import { SyntaxHighlightingExtension, type SyntaxHighlightingOptions } from '@blocknote/core/extensions'
+import { createHighlighterCore } from 'shiki/core'
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import { pageBlock } from './PageBlock'
 import { pageBlocks } from './pageBlocks'
 
@@ -71,6 +74,29 @@ export const schema = BlockNoteSchema.create({
  * And a page block is copied, cut, pasted and undone as `pageBlocks` tells.
  */
 export const extensions = [
+  // The colours of the code in a code block, from the languages and the two themes in the bundle, loaded with the first code block
+  SyntaxHighlightingExtension({
+    createHighlighter: () =>
+      createHighlighterCore({
+        engine: createJavaScriptRegexEngine(),
+        themes: [import('shiki/themes/github-light.mjs'), import('shiki/themes/github-dark.mjs')],
+        langs: [
+          import('shiki/langs/bash.mjs'),
+          import('shiki/langs/css.mjs'),
+          import('shiki/langs/go.mjs'),
+          import('shiki/langs/html.mjs'),
+          import('shiki/langs/java.mjs'),
+          import('shiki/langs/javascript.mjs'),
+          import('shiki/langs/json.mjs'),
+          import('shiki/langs/markdown.mjs'),
+          import('shiki/langs/python.mjs'),
+          import('shiki/langs/sql.mjs'),
+          import('shiki/langs/typescript.mjs'),
+          import('shiki/langs/yaml.mjs'),
+        ],
+        // The highlighter of shiki/core takes only the languages and themes above, where BlockNote types any
+      }) as ReturnType<SyntaxHighlightingOptions['createHighlighter']>,
+  }),
   createExtension({
     key: 'pastedText',
     prosemirrorPlugins: [

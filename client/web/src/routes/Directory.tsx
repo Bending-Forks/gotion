@@ -3,6 +3,8 @@ import { Plus, UserRound } from 'lucide-react'
 import { call, formAction } from '../api/client'
 import type { Directory as DirectoryBody, Workspace } from '../api/types'
 import { Invitations, Notifications } from '../components/Inbox'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 
 // At login Gotion opens the main workspace or, with none, the first of the directory, which becomes main once open; with no workspace the directory stays (US-02)
 export async function directory() {
@@ -53,10 +55,10 @@ export function CreateWorkspace() {
   const fetcher = useFetcher<string>()
   return (
     <fetcher.Form method="post" action="/" className="inline-form">
-      <input name="name" aria-label="Workspace name" placeholder="New workspace" required />
-      <button type="submit" className="primary" disabled={fetcher.state !== 'idle'}>
-        <Plus aria-hidden size={16} /> {fetcher.state === 'idle' ? 'Create' : 'Opening…'}
-      </button>
+      <Input name="name" aria-label="Workspace name" placeholder="New workspace" required />
+      <Button type="submit" disabled={fetcher.state !== 'idle'}>
+        <Plus aria-hidden /> {fetcher.state === 'idle' ? 'Create' : 'Opening…'}
+      </Button>
       {fetcher.data && <p role="alert">{fetcher.data}</p>}
     </fetcher.Form>
   )

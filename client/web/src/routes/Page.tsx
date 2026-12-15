@@ -1,9 +1,11 @@
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
+import { idKey, type Id } from '@gotion/crdt'
 import { Link, useLocation, useNavigate, useNavigation, useParams } from 'react-router'
-import { ChevronRight, MessageSquare, WifiOff } from 'lucide-react'
+import { ChevronRight, WifiOff } from 'lucide-react'
 import type { PageMetadata, PageTreeEntry } from '../api/types'
 import type { PageTree } from '../pageTree'
-import { Discussion } from '../components/Discussion'
+import { Threads, type Thread } from '../components/Comments'
+import { useDiscussion } from '../components/Discussion'
 import { PageHeader } from '../components/PageHeader'
 import { PageIcon } from '../components/PageIcon'
 import { User } from '../components/User'
@@ -87,19 +89,49 @@ function PageView({ pageId }: { pageId: string | undefined }) {
   const stored = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.page(pageId) : undefined))
   const pending = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.pending(pageId) : undefined))
   const problem = useSyncExternalStore(tree?.subscribe ?? noopSubscribe, () => (pageId !== undefined ? tree?.error(pageId) : undefined))
+  const ancestors: PageTreeEntry[] = []
+  const visited = new Set([pageId])
+  let parent = stored?.parentId
+  while (parent && !visited.has(parent)) {
+    const entry = tree?.page(parent)
+    if (!entry) break
+    visited.add(parent)
+    ancestors.push(entry)
+    parent = entry.parentId
+  }
   const page = pending ?? (stored ? metadataOf(stored) : { title: '' })
   const saveMetadata = (next: PageMetadata) => {
     if (tree !== undefined && pageId !== undefined) {
       void tree.setMetadata(pageId, next).catch(() => {})
     }
   }
-  const location = useLocation()
-  const [comments, setComments] = useState(location.state?.comments === true)
-  const [opened, setOpened] = useState(location.key)
-  if (opened !== location.key) {
-    setOpened(location.key)
-    if (location.state?.comments) setComments(true)
+  // The open threads of the page above its title, and those of each block at its right (US-09)
+  const discussion = useDiscussion(current.workspaceId, pageId)
+  const [commentingPage, setCommentingPage] = useState(false)
+  const [commentingBlock, setCommentingBlock] = useState<Id>()
+  const open = (discussion.threads ?? []).filter((t) => !t.resolved)
+  const byBlock = new Map<string, { block: Id; threads: Thread[] }>()
+  for (const block of [...open.flatMap((t) => (t.blockId ? [t.blockId] : [])), ...(commentingBlock ? [commentingBlock] : [])]) {
+    byBlock.set(idKey(block), { block, threads: open.filter((t) => t.blockId && idKey(t.blockId) === idKey(block)) })
   }
+  const threadsOf = (label: string, threads: Thread[], adding: boolean, done: () => void, block?: Id) => (
+    <Threads
+      label={label}
+      threads={threads}
+      adding={adding}
+      onDone={done}
+      members={discussion.members}
+      busy={discussion.busy}
+      onPost={(post) => discussion.post({ ...post, ...(!post.threadId && block && { blockId: block }) })}
+      onResolve={discussion.resolve}
+    />
+  )
+  const margin = [...byBlock].map(([key, { block, threads }]) => ({
+    key,
+    block,
+    node: threadsOf('Comments on the block', threads, commentingBlock !== undefined && idKey(commentingBlock) === key, () => setCommentingBlock(undefined), block),
+  }))
+  const pageThreads = open.filter((t) => !t.blockId)
   const { session, state } = useSession(pageId, writable, tree) ?? {}
   const status = state?.status
   const end = state?.end
@@ -129,32 +161,48 @@ function PageView({ pageId }: { pageId: string | undefined }) {
     <div className="page-view">
       <main className="page">
         <header className="topbar">
-          <span className="breadcrumb">
-            <Link to={`/workspaces/${current.workspaceId}`}>{current.name}</Link>
-            <ChevronRight aria-hidden size={14} />
-            <PageIcon icon={page.icon} size={16} />
-            <span className="grow">{page.title || 'Untitled'}</span>
-          </span>
+          <nav className="breadcrumb" aria-label="Page path">
+            <div dir="ltr">
+              <Link to={`/workspaces/${current.workspaceId}`}>{current.name}</Link>
+              {ancestors.reverse().map((entry) => (
+                <Fragment key={entry.pageId}>
+                  <ChevronRight aria-hidden size={13} />
+                  <Link to={`/workspaces/${current.workspaceId}${entry.parentId ? `/pages/${entry.pageId}` : ''}`}>
+                    <PageIcon icon={entry.icon} size={15} />{entry.title || 'Untitled'}
+                  </Link>
+                </Fragment>
+              ))}
+              <ChevronRight aria-hidden size={13} />
+              <PageIcon icon={page.icon} size={16} />
+              <span aria-current="page">{page.title || 'Untitled'}</span>
+            </div>
+          </nav>
           <ul className="collaborators" aria-label="Connected collaborators">
             {(state?.collaborators ?? []).map((userId) => (
               <li key={userId}>
-                <User userId={userId} />
+                <User userId={userId} presence />
               </li>
             ))}
           </ul>
-          <button type="button" disabled={!pageId} aria-pressed={comments} onClick={() => setComments(!comments)}>
-            <MessageSquare aria-hidden size={16} /> <span>Comments</span>
-          </button>
         </header>
         {notice && <p className="page-notice" role="status">{status === 'reconnecting' && <WifiOff aria-hidden size={15} />}{notice}</p>}
         {problem && <p className="page-notice" role="alert">{problem}</p>}
         {/* Read-only until the page tree answers for this opening with the page's metadata */}
-        <PageHeader page={page} onChange={writable && fresh && stored !== undefined ? saveMetadata : undefined} />
+        <PageHeader page={page} onChange={writable && fresh && stored !== undefined ? saveMetadata : undefined} onComment={pageId === undefined ? undefined : () => setCommentingPage(true)}>
+          {(pageThreads.length > 0 || commentingPage) && threadsOf('Comments on the page', pageThreads, commentingPage, () => setCommentingPage(false))}
+          {discussion.error && <p role="alert">{discussion.error}</p>}
+        </PageHeader>
         {session && state?.page && (
-          <Editor key={state.page.number} editable={writable && status === 'joined'} session={{ ...state.page, attach: session.attach, opens: session.opens }} pageTree={tree} />
+          <Editor
+            key={state.page.number}
+            editable={writable && status === 'joined'}
+            session={{ ...state.page, attach: session.attach, opens: session.opens }}
+            pageTree={tree}
+            onComment={setCommentingBlock}
+            margin={margin}
+          />
         )}
       </main>
-      {comments && pageId && <Discussion workspaceId={current.workspaceId} pageId={pageId} replica={state?.page?.replica} close={() => setComments(false)} />}
     </div>
   )
 }

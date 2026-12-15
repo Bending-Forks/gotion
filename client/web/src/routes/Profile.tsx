@@ -3,6 +3,8 @@ import { Form, useActionData, useLoaderData, useNavigation } from 'react-router'
 import { call, formAction } from '../api/client'
 import type { Profile as ProfileBody } from '../api/types'
 import { showProfile } from '../profiles'
+import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
 
 // The profile of the signed-in user
 export async function profile() {
@@ -33,11 +35,11 @@ export function Profile() {
       <section>
         <h2>Name</h2>
         <Form method="post" className="inline-form" key={`${me.firstName} ${me.lastName}`}>
-          <input name="firstName" aria-label="First name" placeholder="First name" defaultValue={me.firstName} maxLength={100} />
-          <input name="lastName" aria-label="Last name" placeholder="Last name" defaultValue={me.lastName} maxLength={100} />
-          <button type="submit" disabled={busy}>
+          <Input name="firstName" aria-label="First name" placeholder="First name" defaultValue={me.firstName} maxLength={100} />
+          <Input name="lastName" aria-label="Last name" placeholder="Last name" defaultValue={me.lastName} maxLength={100} />
+          <Button type="submit" variant="outline" disabled={busy}>
             Save
-          </button>
+          </Button>
         </Form>
         <p className="muted">The members of your workspaces see your name, or your email address while you have none.</p>
       </section>

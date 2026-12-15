@@ -182,6 +182,17 @@ export class PageTree {
   }
 
   /**
+   * Reads the tree again until it no longer holds `pageId`, at most `tries` times `every` ms apart: Editing deletes a
+   * sub-page only after it applies the deletion of its page block, so the first read may still hold it.
+   */
+  async refreshUntilGone(pageId: string, { tries = 10, every = 300 } = {}): Promise<void> {
+    for (let i = 0; i < tries && this.page(pageId) !== undefined; i++) {
+      await new Promise((resolve) => setTimeout(resolve, every))
+      await this.refresh()
+    }
+  }
+
+  /**
    * Saves the metadata of a page with Set title, icon, cover, and once Editing answers writes it into every live copy
    * of this workspace and drops any read started before that answer. Calls on the same page go one at a time across
    * workspace navigations, coalescing intermediate changes while a request is in flight so an older change never

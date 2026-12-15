@@ -1,0 +1,169 @@
+/* BlockNote and its floating Ariakit controls load together with the page route. */
+.page .bn-container {
+  max-width: var(--paper);
+  margin: 0 auto;
+}
+
+.page .bn-container .bn-editor {
+  font: 400 16px/1.65 var(--font-sans);
+  padding-inline: var(--gutter);
+  background: var(--background);
+  color: var(--foreground);
+  caret-color: var(--primary);
+}
+
+.bn-editor .bn-block-outer { line-height: 1.65; }
+.bn-editor ::selection { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+.bn-editor .bn-block-content[data-content-type="heading"] {
+  font-weight: 615;
+  letter-spacing: -.025em;
+  line-height: 1.3;
+  color: var(--foreground);
+}
+
+.bn-editor [data-content-type="heading"] { --level: 1.85em; }
+.bn-editor [data-content-type="heading"][data-level="2"] { --level: 1.5em; }
+.bn-editor [data-content-type="heading"][data-level="3"] { --level: 1.24em; }
+
+.bn-editor [data-checked="true"] .bn-inline-content { color: var(--muted-foreground); }
+.bn-editor .bn-block-content[data-content-type="codeBlock"] {
+  margin-block: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: light-dark(#f6f8f9, #10161a);
+  color: var(--foreground);
+}
+
+.bn-editor .bn-block-content[data-content-type="codeBlock"] > pre {
+  padding: 16px 18px;
+  font: 13.5px/1.65 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  scrollbar-width: thin;
+}
+
+/* The two themes of the highlighter, as the colour scheme picks */
+.bn-editor [data-content-type="codeBlock"] span[style*="--shiki-light"] { color: light-dark(var(--shiki-light), var(--shiki-dark)); }
+
+/* The language goes on the Select of CodeLanguage.tsx, not on the native select of BlockNote */
+.bn-editor .bn-block-content[data-content-type="codeBlock"] > div:has(> select) { display: none; }
+.code-language { position: absolute; z-index: 3; }
+
+/* The checkbox of a to-do drawn as the checkbox of the interface, not the one of the browser; the tick is in base64,
+   whose SVG namespace is no address the bundle loads */
+/* The box sits on the middle of the first line of the text */
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div:has(> input) {
+  display: flex;
+  align-items: center;
+  height: calc(1em * 1.65);
+}
+
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input {
+  appearance: none;
+  flex: none;
+  margin: 0 10px 0 2px;
+  padding: 0;
+  display: grid;
+  place-content: center;
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  aspect-ratio: 1;
+  border: 1px solid var(--input);
+  border-radius: 4px;
+  background: var(--background);
+  cursor: pointer;
+}
+
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input:checked {
+  border-color: var(--primary);
+  background: var(--primary) url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAyNCAyNCcgZmlsbD0nbm9uZScgc3Ryb2tlPSd3aGl0ZScgc3Ryb2tlLXdpZHRoPSczJyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnPjxwYXRoIGQ9J00yMCA2IDkgMTdsLTUtNScvPjwvc3ZnPg==") center / 12px no-repeat;
+}
+
+.bn-editor .bn-inline-content code {
+  font: .9em ui-monospace, monospace;
+  background: var(--muted);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.bn-editor .bn-inline-content a { color: var(--primary); text-underline-offset: 3px; }
+.bn-editor .page-block { padding: 5px 8px; margin-left: -8px; border-radius: var(--radius); max-width: 100%; }
+.bn-editor .page-block:hover { background: var(--muted); }
+.bn-editor .page-block-title { overflow-wrap: anywhere; }
+.bn-editor .page-block-title svg { color: var(--primary); flex: none; }
+.bn-editor .page-block-cover { max-width: 100%; }
+.bn-editor .bn-inline-content:has(> .ProseMirror-trailingBreak:only-child)::before {
+  color: var(--muted-foreground);
+  font-style: normal;
+}
+
+.bn-ariakit :is(.bn-ak-popover, .bn-ak-toolbar, .bn-ak-menu, .bn-ak-select-popover) {
+  box-shadow: var(--elevation);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover);
+  color: var(--foreground);
+  font: 400 14px/1.4 var(--font-sans);
+  padding: 5px;
+  max-width: calc(100vw - 16px);
+}
+
+.bn-ariakit .bn-suggestion-menu { width: min(340px, calc(100vw - 16px)); }
+.bn-ariakit .bn-ak-menu-item { border-radius: 7px; gap: 10px; padding: 7px 9px; cursor: pointer; }
+.bn-ariakit .bn-ak-suggestion-menu-item-title { font-weight: 550; }
+.bn-ariakit .bn-ak-suggestion-menu-item-subtitle { color: var(--muted-foreground); font-size: 12px; }
+.bn-ariakit .bn-ak-suggestion-menu-item-section[data-position="left"] {
+  padding: 7px;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.bn-ariakit .bn-ak-suggestion-menu-item-section[data-position="right"] {
+  box-shadow: none;
+  color: var(--muted-foreground);
+  font: 12px ui-monospace, monospace;
+}
+
+.bn-ariakit .bn-ak-button {
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+  border-radius: 6px;
+  padding-inline: 7px;
+}
+
+.bn-ariakit .bn-side-menu .bn-ak-button {
+  color: var(--muted-foreground);
+  min-width: 24px;
+  min-height: 26px;
+  padding: 2px;
+}
+
+.bn-ariakit .bn-ak-menu-item:is([aria-selected="true"], :hover, [data-active-item]),
+.bn-ariakit .bn-ak-button:is(:hover, [data-selected], [data-active]) {
+  background: var(--accent);
+  color: var(--primary);
+  box-shadow: none;
+}
+
+@container (max-width: 640px) {
+  .page .bn-container .bn-editor { padding-inline: 54px 22px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bn-ariakit .bn-ak-button { transition: background-color 130ms, color 130ms; }
+  .bn-ariakit .bn-ak-popover { animation: appear 135ms ease-out; }
+}
+
+/* The block whose drag handle menu is open, tinted as in Notion */
+.bn-container {
+  position: relative;
+}
+
+.chosen-block {
+  position: absolute;
+  z-index: 1;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  pointer-events: none;
+}

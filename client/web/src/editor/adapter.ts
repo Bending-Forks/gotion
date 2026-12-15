@@ -960,6 +960,22 @@ export class Adapter {
     return this.#view
   }
 
+  /** The block of the replica that the editor block `id` stands for, if the replica shows it. */
+  blockOf(id: string): Id | undefined {
+    return this.#shown().byKey.get(this.#made.get(id) ?? id)?.block.block
+  }
+
+  /** The id of the editor block that stands for `block` of the replica. */
+  editorIdOf(block: Id): string {
+    const key = idKey(block)
+    for (const [id, made] of this.#made) {
+      if (made === key) {
+        return id
+      }
+    }
+    return key
+  }
+
   /** The key of the block of `block`: the one inserted for it, or its id. */
   #key(block: EditorBlock): string {
     return this.#made.get(block.id) ?? block.id

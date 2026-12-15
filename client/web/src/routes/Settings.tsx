@@ -1,12 +1,17 @@
-import type { FormEvent } from 'react'
+import type { ReactElement } from 'react'
+import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { Form, redirect, useActionData, useLoaderData, useSubmit, type Params } from 'react-router'
 import { LogOut, Trash, UserPlus } from 'lucide-react'
 import { call, formAction } from '../api/client'
 import type { Invitation, Member, Role } from '../api/types'
 import { User } from '../components/User'
+import { useUserNames } from '../profiles'
+import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
+import { Select } from '../components/ui/select'
 import { useWorkspace } from './Workspace'
 
-const roles: Role[] = ['Admin', 'Editor', 'Viewer']
+const roles = (['Admin', 'Editor', 'Viewer'] satisfies Role[]).map((role) => ({ value: role, label: role }))
 
 // The members and the pending invitations of the workspace (US-03)
 export async function settings({ params }: { params: Params }) {
@@ -47,11 +52,27 @@ export const manage = formAction(async ({ params, request }: { params: Params; r
   throw new Error(`${field('intent')} is not a command of the settings`)
 })
 
-// Asks before a command that cannot be undone
-const confirming = (question: string) => (e: FormEvent) => confirm(question) || e.preventDefault()
+function Confirm({ children, question, onConfirm }: { children: ReactElement; question: string; onConfirm: () => void }) {
+  return (
+    <AlertDialog.Root>
+      <AlertDialog.Trigger render={children} />
+      <AlertDialog.Portal>
+        <AlertDialog.Backdrop className="fixed inset-0 z-50 bg-black/40" />
+        <AlertDialog.Popup className="fixed top-1/2 left-1/2 z-50 w-[min(28rem,92vw)] -translate-1/2 rounded-xl border bg-popover p-6 text-popover-foreground shadow-lg">
+          <AlertDialog.Title className="text-lg font-semibold wrap-anywhere">{question}</AlertDialog.Title>
+          <div className="mt-6 flex justify-end gap-2">
+            <AlertDialog.Close render={<Button variant="outline" />}>Cancel</AlertDialog.Close>
+            <AlertDialog.Close render={<Button variant="destructive" />} onClick={onConfirm}>Confirm</AlertDialog.Close>
+          </div>
+        </AlertDialog.Popup>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
+  )
+}
 
 export function Settings() {
   const { members, invitations } = useLoaderData<typeof settings>()
+  const userName = useUserNames(members.map((m) => m.userId))
   const problem = useActionData<string>()
   const { current } = useWorkspace()
   const admin = current.role === 'Admin'
@@ -65,10 +86,10 @@ export function Settings() {
         <h2>Workspace</h2>
         {admin ? (
           <Form method="post" className="inline-form">
-            <input name="name" aria-label="Workspace name" defaultValue={current.name} required />
-            <button type="submit" name="intent" value="rename">
+            <Input name="name" aria-label="Workspace name" defaultValue={current.name} required />
+            <Button type="submit" variant="outline" name="intent" value="rename">
               Rename
-            </button>
+            </Button>
           </Form>
         ) : (
           <p>{current.name}</p>
@@ -83,21 +104,18 @@ export function Settings() {
               <User userId={m.userId} withEmail />
               {admin ? (
                 <>
-                  <Form method="post">
-                    <input type="hidden" name="intent" value="role" />
-                    <input type="hidden" name="memberId" value={m.userId} />
-                    <select name="role" aria-label="Role" defaultValue={m.role} onChange={(e) => submit(e.currentTarget.form)}>
-                      {roles.map((r) => (
-                        <option key={r}>{r}</option>
-                      ))}
-                    </select>
-                  </Form>
-                  <Form method="post" onSubmit={confirming('Remove this member from the workspace?')}>
-                    <input type="hidden" name="memberId" value={m.userId} />
-                    <button type="submit" name="intent" value="remove" className="remove-member">
-                      Remove
-                    </button>
-                  </Form>
+                  <Select
+                    aria-label="Role"
+                    options={roles}
+                    value={m.role}
+                    onValueChange={(role) => submit({ intent: 'role', memberId: m.userId, role }, { method: 'post' })}
+                  />
+                  <Confirm
+                    question={`Remove ${userName(m.userId)} from this workspace?`}
+                    onConfirm={() => submit({ intent: 'remove', memberId: m.userId }, { method: 'post' })}
+                  >
+                    <Button variant="ghost" className="remove-member">Remove</Button>
+                  </Confirm>
                 </>
               ) : (
                 <span className="muted">{m.role}</span>
@@ -105,26 +123,22 @@ export function Settings() {
             </li>
           ))}
         </ul>
-        <Form method="post" onSubmit={confirming('Leave this workspace?')}>
-          <button type="submit" name="intent" value="leave">
+        <Confirm question="Leave this workspace?" onConfirm={() => submit({ intent: 'leave' }, { method: 'post' })}>
+          <Button variant="ghost" value="leave" className="justify-self-start">
             <LogOut aria-hidden size={16} /> Leave workspace
-          </button>
-        </Form>
+          </Button>
+        </Confirm>
       </section>
 
       <section>
         <h2>Invitations</h2>
         {admin && (
           <Form method="post" className="inline-form">
-            <input name="email" type="email" aria-label="Email of the invitee" placeholder="Email" required />
-            <select name="role" aria-label="Role of the invitee" defaultValue="Editor">
-              {roles.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </select>
-            <button type="submit" name="intent" value="invite" className="primary">
+            <Input name="email" type="email" aria-label="Email of the invitee" placeholder="Email" required />
+            <Select name="role" aria-label="Role of the invitee" defaultValue="Editor" options={roles} />
+            <Button type="submit" name="intent" value="invite">
               <UserPlus aria-hidden size={16} /> Invite
-            </button>
+            </Button>
           </Form>
         )}
         {invitations.length === 0 ? (
@@ -144,11 +158,14 @@ export function Settings() {
         <section>
           <h2>Delete workspace</h2>
           <p className="muted">Deleting this workspace permanently removes its pages and discussions.</p>
-          <Form method="post" onSubmit={confirming(`Delete ${current.name} with all its pages and discussions?`)}>
-            <button type="submit" name="intent" value="delete" className="danger">
+          <Confirm
+            question={`Delete ${current.name} with all its pages and discussions?`}
+            onConfirm={() => submit({ intent: 'delete' }, { method: 'post' })}
+          >
+            <Button variant="destructive" className="danger justify-self-start">
               <Trash aria-hidden size={16} /> Delete workspace
-            </button>
-          </Form>
+            </Button>
+          </Confirm>
         </section>
       )}
     </main>

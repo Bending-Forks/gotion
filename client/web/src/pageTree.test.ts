@@ -496,3 +496,23 @@ test('refresh reports stale when a save answered while the read was in flight, a
   expect(tree.page(upper)).toEqual({ pageId: lower, parentId: 'r', title: 'New' })
   expect(paths).toEqual([`/v1/pages/${lower}/metadata`])
 })
+
+test('refreshUntilGone reads the tree again until the deleted page leaves it, and gives up after its tries', async () => {
+  const sub = { pageId: 's', parentId: 'r', title: 'Notes' }
+  const tree = new PageTree('w-gone')
+  stubFetch(200, { pages: [root, sub] })
+  await tree.refresh()
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ pages: [root, sub] }))
+    .mockResolvedValueOnce(Response.json({ pages: [root] }))
+  vi.stubGlobal('fetch', fetch)
+  await tree.refreshUntilGone('s', { every: 0 })
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(tree.page('s')).toBeUndefined()
+
+  stubFetch(200, { pages: [root, sub] })
+  await tree.refresh()
+  const stuck = stubFetch(200, { pages: [root, sub] })
+  await tree.refreshUntilGone('s', { tries: 3, every: 0 })
+  expect(stuck).toHaveBeenCalledTimes(3)
+})

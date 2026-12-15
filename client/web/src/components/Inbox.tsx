@@ -1,7 +1,9 @@
+import { Check, Inbox as InboxIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ApiError, call } from '../api/client'
 import type { Directory } from '../api/types'
 import { Link, useNavigate } from 'react-router'
+import { Button } from './ui/button'
 import { User } from './User'
 
 // An in-app notification of an invitation or a mention (US-10), as the client shows it
@@ -73,12 +75,12 @@ export function Invitations() {
               <span className="muted">{item.role}</span>
             </div>
             <div className="actions">
-              <button type="button" className="primary" disabled={busy} onClick={() => answer(item, 'accept')}>
+              <Button size="sm" disabled={busy} onClick={() => answer(item, 'accept')}>
                 Accept
-              </button>
-              <button type="button" disabled={busy} onClick={() => answer(item, 'decline')}>
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => answer(item, 'decline')}>
                 Decline
-              </button>
+              </Button>
             </div>
           </li>
         ))}
@@ -130,8 +132,8 @@ export function Notifications() {
 export function Inbox({ notifications, onRead }: Props) {
   return (
     <section className="inbox" aria-label="Inbox">
-      <h2>Inbox</h2>
-      {notifications.length === 0 && <p className="muted">No notifications</p>}
+      <h2>Notifications</h2>
+      {notifications.length === 0 && <p className="muted empty-inbox"><InboxIcon size={26} aria-hidden />No notifications</p>}
       <ul>
         {notifications.map((n) => (
           <li key={n.notificationId} className={n.read ? 'read' : 'unread'}>
@@ -141,20 +143,14 @@ export function Inbox({ notifications, onRead }: Props) {
             ) : (
               <p>
                 mentioned you in a{' '}
-                <Link
-                  state={{ comments: true }}
-                  onClick={(e) => e.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover()}
-                  to={`/workspaces/${n.workspaceId}/pages/${n.pageId}`}
-                >
-                  comment
-                </Link>
+                <Link to={`/workspaces/${n.workspaceId}/pages/${n.pageId}`}>comment</Link>
               </p>
             )}
             <div className="actions">
               {!n.read && onRead && (
-                <button type="button" onClick={() => onRead(n)}>
-                  Mark as read
-                </button>
+                <Button size="sm" variant="ghost" className="-ml-2.5 text-primary" onClick={() => onRead(n)}>
+                  <Check aria-hidden /> Mark as read
+                </Button>
               )}
             </div>
           </li>

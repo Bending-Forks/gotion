@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { createRoutesStub, Link, Outlet, useNavigate, useParams } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { PageMetadata, PageTreeEntry } from '../api/types'
+import type { Thread } from '../components/Comments'
 import { requests, stubFetch } from '../testing'
 import { Page } from './Page'
 import { Workspace } from './Workspace'
@@ -13,6 +14,12 @@ vi.mock('../profiles', () => ({ useUserNames: () => (userId: string) => userId.s
 
 // jsdom has no Popover API, which every browser Gotion targets has
 HTMLElement.prototype.hidePopover ??= () => {}
+// Nor ResizeObserver, by which the margin of the page follows the size of its threads
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
 
 /** The WebSocket of the browser, driven by the test. */
 class FakeSocket {
@@ -40,6 +47,12 @@ class FakeSocket {
 
 let sockets: FakeSocket[]
 
+// The page reads its threads and the members to mention: they answer with none, so each test stubs only the calls it checks
+const discussed =
+  (handler: (path: string, init?: RequestInit) => unknown) =>
+  (path: string, init?: RequestInit) =>
+    path.endsWith('/threads') ? Promise.resolve(Response.json({ threads: [] })) : path.endsWith('/members') ? Promise.resolve(Response.json({ members: [] })) : handler(path, init)
+
 beforeEach(() => {
   sockets = []
   vi.stubGlobal('WebSocket', FakeSocket)
@@ -47,6 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   sessionStorage.clear()
+  localStorage.clear()
 })
 
 const research = { workspaceId: 'w1', name: 'Research', role: 'Editor' as const, main: true }
@@ -137,8 +151,8 @@ test('a page the user may no longer read opens the first workspace of the direct
   const socket = await joined()
   socket.drop(CLOSE_CODES.forbidden)
   await screen.findByText('Root page of w2')
-  // The measures of the page may leave too, as it closes
-  expect(requests(fetch).filter((request) => !request.endsWith('/measures'))).toEqual(['GET /v1/directory'])
+  // The measures of the page may leave too, as it closes, and the page reads its comments
+  expect(requests(fetch).filter((request) => !/\/(measures|threads|members)$/.test(request))).toEqual(['GET /v1/directory'])
 })
 
 test('a page the user may no longer read leaves for the root page of its workspace when the user is still in it', async () => {
@@ -151,7 +165,7 @@ test('a page the user may no longer read leaves for the root page of its workspa
 
 test('a page left while it looks for where to go after a 4403 stays where the user went', async () => {
   let answer: (response: Response) => void = () => {}
-  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))))
+  vi.stubGlobal('fetch', vi.fn(discussed(() => new Promise<Response>((resolve) => (answer = resolve)))))
   open()
   const socket = await joined()
   socket.drop(CLOSE_CODES.forbidden)
@@ -175,7 +189,7 @@ test('after a reload because Editing did not understand the client, the page rel
 
 test('a workspace the user opens while the page looks for where to go after a 4403 opens, even while its loader still runs', async () => {
   let answer: (response: Response) => void = () => {}
-  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))))
+  vi.stubGlobal('fetch', vi.fn(discussed(() => new Promise<Response>((resolve) => (answer = resolve)))))
   let loaded: () => void = () => {}
   open(new Promise<void>((resolve) => (loaded = resolve)))
   const socket = await joined()
@@ -278,7 +292,7 @@ test('the way out of a workspace whose page tree answers 404 is dropped once the
   // Research is not in this answer, which came before the user opened the root page: it would take them to Archive
   await act(async () => directory.resolve(Response.json({ workspaces: [archive] })))
   await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
-  expect(document.querySelector('.switcher')?.textContent).toBe('RResearch')
+  expect(document.querySelector('.switcher:not([aria-busy="true"])')?.textContent).toBe('Research')
 })
 
 test('a workspace whose page tree has no root page yet asks again until it has one', async () => {
@@ -286,7 +300,7 @@ test('a workspace whose page tree has no root page yet asks again until it has o
   try {
     const fetch = stubFetch(200, { pages: [] })
     openWorkspace()
-    await waitFor(() => expect(requests(fetch)).toEqual(['GET /v1/workspaces/w1/pages']))
+    await waitFor(() => expect(requests(fetch).filter((request) => !request.endsWith('/members'))).toEqual(['GET /v1/workspaces/w1/pages']))
     expect(screen.getByRole('status').textContent).toBe('Opening the page…')
     expect(sockets).toHaveLength(0)
     // What the user would set meanwhile would be lost once the page has its id
@@ -310,7 +324,7 @@ test('a workspace whose page tree Editing no longer shows the user, since they l
   )
   vi.stubGlobal('fetch', fetch)
   openWorkspace()
-  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+  await waitFor(() => expect(document.querySelector('.switcher:not([aria-busy="true"])')?.textContent).toBe('Teaching'))
   expect(requests(fetch)).toContain('GET /v1/directory')
 })
 
@@ -331,9 +345,9 @@ test('a workspace the user opens while the layout looks for where to go after a 
   // Research is no longer in the directory: without the user, the layout would leave for Archive
   await act(async () => directory.resolve(Response.json({ workspaces: [archive, teaching] })))
   await act(async () => loaded.resolve())
-  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+  await waitFor(() => expect(document.querySelector('.switcher:not([aria-busy="true"])')?.textContent).toBe('Teaching'))
   await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching')
+  expect(document.querySelector('.switcher:not([aria-busy="true"])')?.textContent).toBe('Teaching')
 })
 
 const withPageBlock = (block: string): ServerMessage => ({
@@ -510,7 +524,7 @@ test('a change of the tree whose read a save of this window overtook is read aga
   let hold = false
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (path: string, init?: RequestInit) => {
+    vi.fn(discussed(async (path: string, init?: RequestInit) => {
       if (init?.method === 'PUT' && path.endsWith('/metadata')) {
         const pageId = path.slice('/v1/pages/'.length, -'/metadata'.length)
         pages.set(pageId, { ...pages.get(pageId)!, ...(JSON.parse(String(init.body)) as PageMetadata) })
@@ -523,7 +537,7 @@ test('a change of the tree whose read a save of this window overtook is read aga
         await held.promise
       }
       return answer
-    }),
+    })),
   )
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
   await waitFor(() => expect(sockets).toHaveLength(1))
@@ -583,7 +597,7 @@ test('a page block whose sub-page is not in the page tree shows as Untitled unti
   let pages: PageTreeEntry[] = [{ pageId: rootPage, title: 'Research' }]
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (path: string) => (path.endsWith('/measures') ? new Response(null, { status: 204 }) : Response.json({ pages }))),
+    vi.fn(discussed(async (path: string) => (path.endsWith('/measures') ? new Response(null, { status: 204 }) : Response.json({ pages })))),
   )
 
   openWorkspace('/workspaces/w1')
@@ -625,14 +639,14 @@ test('a read of the page tree started before a metadata change answered does not
   ]
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (init?.method === 'PUT') return put.promise
       reads++
       if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
       if (reads === 2) return staleRead.promise
       return retryRead.promise
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -687,7 +701,7 @@ test('a Viewer reads the metadata from the page tree in the page, sidebar and pa
 test('when Editing refuses a metadata save, the page reverts to the page tree and shows an alert', async () => {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (path: string, init?: RequestInit) => {
+    vi.fn(discussed(async (path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return new Response(null, { status: 204 })
       if (init?.method === 'PUT') {
         return Response.json(
@@ -696,7 +710,7 @@ test('when Editing refuses a metadata save, the page reverts to the page tree an
         )
       }
       return Response.json(tree)
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -718,7 +732,7 @@ test('a page header stays read-only until the page tree loads its metadata', asy
   const firstRead = Promise.withResolvers<Response>()
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string) => (path.endsWith('/measures') ? Promise.resolve(new Response(null, { status: 204 })) : firstRead.promise)),
+    vi.fn(discussed((path: string) => (path.endsWith('/measures') ? Promise.resolve(new Response(null, { status: 204 })) : firstRead.promise))),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -744,7 +758,7 @@ test('leaving and reopening a page while a rename is still in flight keeps the p
   let current = initial
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body)) as PageMetadata
@@ -756,7 +770,7 @@ test('leaving and reopening a page while a rename is still in flight keeps the p
         })
       }
       return Promise.resolve(Response.json({ pages: current }))
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -796,7 +810,7 @@ test('a delayed 204 from a metadata save does not cancel leaving a workspace aft
   let treeReads = 0
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (path === '/v1/directory') return directory.promise
       if (init?.method === 'PUT') return put.promise
@@ -806,7 +820,7 @@ test('a delayed 204 from a metadata save does not cancel leaving a workspace aft
         return Promise.resolve(Response.json({ title: 'Not Found', status: 404 }, { status: 404, headers: { 'Content-Type': 'application/problem+json' } }))
       }
       return Promise.resolve(Response.json({ pages: [{ pageId: rootPage, title: 'Teaching' }] }))
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -824,7 +838,7 @@ test('a delayed 204 from a metadata save does not cancel leaving a workspace aft
   // Delayed 204 arrives before the directory check finishes
   await act(async () => put.resolve(new Response(null, { status: 204 })))
   await act(async () => directory.resolve(Response.json({ workspaces: [teaching] })))
-  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+  await waitFor(() => expect(document.querySelector('.switcher:not([aria-busy="true"])')?.textContent).toBe('Teaching'))
 })
 
 test('switching workspaces and returning while a metadata save is in flight keeps writes ordered on Editing', async () => {
@@ -833,7 +847,7 @@ test('switching workspaces and returning while a metadata save is in flight keep
   let w1Title = 'Experiments'
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (init?.method === 'PUT') {
         const body = JSON.parse(String(init.body)) as PageMetadata
@@ -845,7 +859,7 @@ test('switching workspaces and returning while a metadata save is in flight keep
       }
       if (path === '/v1/workspaces/w2/pages') return Promise.resolve(Response.json({ pages: [{ pageId: rootPage, title: 'Teaching' }] }))
       return Promise.resolve(Response.json({ pages: [{ pageId: rootPage, title: 'Research' }, { pageId: subPage, parentId: rootPage, title: w1Title }] }))
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -860,7 +874,7 @@ test('switching workspaces and returning while a metadata save is in flight keep
 
   // Switch to Teaching and back to Research while the first PUT is still in flight
   act(() => screen.getByRole('link', { name: 'Teaching Viewer', hidden: true }).click())
-  await waitFor(() => expect(document.querySelector('.switcher')?.textContent).toBe('TTeaching'))
+  await waitFor(() => expect(document.querySelector('.switcher:not([aria-busy="true"])')?.textContent).toBe('Teaching'))
   act(() => screen.getByRole('link', { name: 'Research Editor', hidden: true }).click())
   await waitFor(() => expect(pageTree().getByRole('link', { name: 'Experiments' })).toBeTruthy())
 
@@ -895,7 +909,7 @@ test('reopening a page keeps metadata controls read-only until the fresh read an
   ]
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (init?.method === 'PUT') {
         puts.push(JSON.parse(String(init.body)) as PageMetadata)
@@ -904,7 +918,7 @@ test('reopening a page keeps metadata controls read-only until the fresh read an
       reads++
       if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
       return reopenRead.promise
-    }),
+    })),
   )
 
   openWorkspace('/workspaces/w1')
@@ -932,11 +946,11 @@ test('a reopened page shows the alert when a pending rename started before leavi
   const put = Promise.withResolvers<Response>()
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (init?.method === 'PUT') return put.promise
       return Promise.resolve(Response.json(tree))
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -985,7 +999,7 @@ test('a save on another page completing during a navigation read retries the rea
   ]
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (init?.method === 'PUT') {
         puts.push({ path, body: JSON.parse(String(init.body)) as PageMetadata })
@@ -995,7 +1009,7 @@ test('a save on another page completing during a navigation read retries the rea
       if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
       if (reads === 2) return discardedRead.promise
       return freshRead.promise
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -1041,13 +1055,13 @@ test('returning via Back to a reused history key after a failed read keeps metad
   ]
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string) => {
+    vi.fn(discussed((path: string) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       reads++
       if (reads === 1) return Promise.resolve(Response.json({ pages: initial }))
       if (reads === 2) return Promise.resolve(Response.json({ title: 'Service Unavailable', status: 503 }, { status: 503, headers: { 'Content-Type': 'application/problem+json' } }))
       return backRead.promise
-    }),
+    })),
   )
 
   function WorkspaceWithBack() {
@@ -1118,11 +1132,11 @@ test('a save that fails after leaving a page keeps its alert until the user reop
   const put = Promise.withResolvers<Response>()
   vi.stubGlobal(
     'fetch',
-    vi.fn((path: string, init?: RequestInit) => {
+    vi.fn(discussed((path: string, init?: RequestInit) => {
       if (path.endsWith('/measures')) return Promise.resolve(new Response(null, { status: 204 }))
       if (init?.method === 'PUT') return put.promise
       return Promise.resolve(Response.json(tree))
-    }),
+    })),
   )
 
   openWorkspace(`/workspaces/w1/pages/${subPage}`)
@@ -1161,38 +1175,77 @@ test('a save that fails after leaving a page keeps its alert until the user reop
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-test('comments retain a failed draft, post on a block, reply and resolve through Discussion', async () => {
+test('page comments go above the title and block threads at the right of their block, and a failed draft stays (US-09)', async () => {
   const comment = { commentId: 'c1', authorId: alice, text: 'Check this', mentions: [] }
-  const thread = { threadId: 't1', pageId: 'p1', blockId: { replica: 1, counter: 1 }, resolved: false, comments: [comment] }
-  const fetch = stubFetch(200, { threads: [{ ...thread, resolved: true }] })
-    .mockResolvedValueOnce(Response.json({ members: [{ userId: alice }] }))
-    .mockResolvedValueOnce(Response.json({ threads: [] }))
-    .mockResolvedValueOnce(Response.json({ title: 'Try again', status: 503 }, { status: 503 }))
-    .mockResolvedValueOnce(Response.json({ threads: [] }))
-    .mockResolvedValueOnce(Response.json(thread, { status: 201 }))
-    .mockResolvedValueOnce(Response.json({ threads: [thread] }))
-    .mockResolvedValueOnce(Response.json(comment, { status: 201 }))
-    .mockResolvedValueOnce(Response.json({ threads: [{ ...thread, comments: [comment, { ...comment, commentId: 'c2', text: 'OK' }] }] }))
-    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  let threads: Thread[] = [{ threadId: 't1', pageId: 'p1', blockId: { replica: 1, counter: 1 }, resolved: false, comments: [comment] }]
+  let refuse = true
+  const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+    const body = init?.body === undefined ? undefined : JSON.parse(String(init.body))
+    if (path.endsWith('/members')) return Response.json({ members: [{ userId: alice }] })
+    if (path === '/v1/pages/p1/threads' && init?.method === 'POST') {
+      if (refuse) {
+        refuse = false
+        return Response.json({ title: 'Try again', status: 503 }, { status: 503 })
+      }
+      const thread = { threadId: 't2', pageId: 'p1', resolved: false, comments: [{ ...comment, commentId: 'c2', text: body.text }] }
+      threads = [...threads, thread]
+      return Response.json(thread, { status: 201 })
+    }
+    if (path === '/v1/pages/p1/threads') return Response.json({ threads })
+    if (path === '/v1/threads/t1/comments') {
+      threads = threads.map((t) => (t.threadId === 't1' ? { ...t, comments: [...t.comments, { ...comment, commentId: 'c3', text: body.text }] } : t))
+      return Response.json(comment, { status: 201 })
+    }
+    if (path === '/v1/threads/t1/resolve') {
+      threads = threads.map((t) => (t.threadId === 't1' ? { ...t, resolved: true } : t))
+    }
+    return new Response(null, { status: 204 })
+  })
+  vi.stubGlobal('fetch', fetch)
   open()
   await joined()
-  fireEvent.click(screen.getByRole('button', { name: 'Comments' }))
-  await screen.findByText('No comments yet')
-  fireEvent.change(screen.getByLabelText('Comment on'), { target: { value: screen.getByRole<HTMLOptionElement>('option', { name: 'Hello' }).value } })
-  fireEvent.change(screen.getByLabelText('Comment'), { target: { value: comment.text } })
-  const submit = screen.getByRole('button', { name: 'Comment' })
-  fireEvent.click(submit)
+  const block = await screen.findByRole('region', { name: 'Comments on the block' })
+  expect(within(block).getByText('Check this')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Comment' }), { target: { value: 'About the page' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
   await screen.findByText('Try again')
-  expect(screen.getByDisplayValue(comment.text)).toBeTruthy()
-  fireEvent.click(submit)
-  await screen.findByLabelText('Reply')
-  expect(JSON.parse(String(fetch.mock.calls[4]![1]?.body))).toEqual({ text: comment.text, blockId: thread.blockId, mentions: [] })
-  fireEvent.change(screen.getByLabelText('Reply'), { target: { value: 'OK' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Reply' }))
-  await screen.findByText('OK')
-  fireEvent.click(screen.getByRole('button', { name: 'Resolve' }))
-  await screen.findByText('Hello, resolved')
+  expect(screen.getByDisplayValue('About the page')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+  await screen.findByText('About the page')
+  const onPage = screen.getByRole('region', { name: 'Comments on the page' })
+  expect(within(onPage).getByText('About the page')).toBeTruthy()
+  expect(screen.queryByRole('textbox', { name: 'Comment' })).toBeNull()
+  // Above the title
+  expect(onPage.compareDocumentPosition(screen.getByRole('textbox', { name: 'Title' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+  fireEvent.change(within(block).getByRole('textbox', { name: 'Reply' }), { target: { value: 'OK' } })
+  fireEvent.click(within(block).getByRole('button', { name: 'Reply' }))
+  await within(block).findByText('OK')
+  fireEvent.click(within(block).getByRole('button', { name: 'Resolve' }))
+  // Once the thread has closed
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Comments on the block' })).toBeNull(), { timeout: 3000 })
   expect(requests(fetch).filter((r) => r.startsWith('POST'))).toEqual([
     'POST /v1/pages/p1/threads', 'POST /v1/pages/p1/threads', 'POST /v1/threads/t1/comments', 'POST /v1/threads/t1/resolve',
   ])
+  const opened = fetch.mock.calls.filter(([path, init]) => path === '/v1/pages/p1/threads' && init?.method === 'POST')
+  expect(JSON.parse(String(opened[1]![1]?.body))).toEqual({ text: 'About the page', mentions: [] })
+})
+
+test('the path links every ancestor', async () => {
+  stubEditingPages([
+    { pageId: rootPage, title: 'Start' },
+    { pageId: 'middle', parentId: rootPage, title: 'Notes' },
+    { pageId: subPage, parentId: 'middle', title: 'Trial' },
+  ])
+  openWorkspace('/workspaces/w1/pages/' + subPage)
+  const socket = await joined()
+  const path = within(screen.getByRole('navigation', { name: 'Page path' }))
+  expect(path.getAllByRole('link').map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+    ['Research', '/workspaces/w1'], ['Start', '/workspaces/w1'], ['Notes', '/workspaces/w1/pages/middle'],
+  ])
+  expect(path.getByText('Trial').getAttribute('aria-current')).toBe('page')
+  socket.receive({ type: 'presence', collaborators: [bob, alice] })
+  expect(collaborators()).toEqual(['Bb0b00000', 'Aa11ce000'])
 })

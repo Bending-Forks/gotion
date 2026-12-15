@@ -27,6 +27,7 @@ test.each<[string, boolean, Record<string, string>]>([
   ['a fetch of an external URL', false, { 'index.js': 'fetch("https://api.example.com/x")' }],
   ['an external image in a srcset', false, { 'index.html': '<img srcset="/a.png 1x, https://cdn.example.com/a.png 2x">' }],
   ['a protocol-relative stylesheet', false, { 'index.html': '<link rel="stylesheet" href="//cdn.example.com/a.css">' }],
+  ['a URL in a comment of the CSS', true, { 'index.css': '/*! tailwindcss | MIT License | https://tailwindcss.com */a{color:red}' }],
   ['an external font in the CSS', false, { 'index.css': '@font-face{src:url(https://cdn.example.com/inter.woff2)}' }],
 ])('%s passes: %s', (_case, expected, files) => {
   expect(passes(files)).toBe(expected)

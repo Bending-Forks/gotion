@@ -1,26 +1,29 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { idKey, type Replica, type ShownBlock } from '@gotion/crdt'
 import { call } from '../api/client'
 import type { Member } from '../api/types'
-import { Comments, type Thread } from './Comments'
+import type { Post, Thread } from './Comments'
 
-type Props = { workspaceId: string; pageId: string; replica?: Replica; close: () => void }
-
-export function Discussion({ workspaceId, pageId, replica, close }: Props) {
+/**
+ * The threads of a page, read again every 5 s while the page is open and after each command, the members who can
+ * be mentioned, and the commands that post a comment, open a thread and resolve one (US-09). Without a page, none.
+ */
+export function useDiscussion(workspaceId: string, pageId: string | undefined) {
   const navigate = useNavigate()
-  const path = `/v1/pages/${pageId}/threads`
+  const path = pageId && `/v1/pages/${pageId}/threads`
   const [threads, setThreads] = useState<Thread[]>()
   const [members, setMembers] = useState<string[]>([])
   const [error, setError] = useState('')
   const [offline, setOffline] = useState(false)
   const [busy, setBusy] = useState(false)
+  // Counts the commands that answered, so the threads are read again after each, also when its busy state never rendered
+  const [sent, setSent] = useState(0)
 
   useEffect(() => {
     let active = true
     void call<{ members: Member[] }>('GET', `/v1/workspaces/${workspaceId}/members`).then(
       ({ members }) => {
-        if (active) setMembers(members.map((m) => m.userId))
+        if (active) setMembers(members?.map((m) => m.userId) ?? [])
       },
       (e) => {
         if (!active) return
@@ -34,12 +37,12 @@ export function Discussion({ workspaceId, pageId, replica, close }: Props) {
   }, [workspaceId, navigate])
 
   useEffect(() => {
-    if (busy) return
+    if (busy || !path) return
     let active = true
     let timer: ReturnType<typeof setTimeout>
     async function refresh() {
       try {
-        const result = await call<{ threads: Thread[] }>('GET', path)
+        const result = await call<{ threads: Thread[] }>('GET', path!)
         if (active) {
           setThreads(result.threads)
           setOffline(false)
@@ -55,13 +58,14 @@ export function Discussion({ workspaceId, pageId, replica, close }: Props) {
       active = false
       clearTimeout(timer)
     }
-  }, [path, busy, navigate])
+  }, [path, busy, sent, navigate])
 
   async function send(url: string, body?: unknown) {
     setBusy(true)
     setError('')
     try {
       await call('POST', url, body)
+      setSent((n) => n + 1)
       return true
     } catch (e) {
       if (e instanceof Response) void navigate('/sign-in')
@@ -72,31 +76,12 @@ export function Discussion({ workspaceId, pageId, replica, close }: Props) {
     }
   }
 
-  const blocks = new Map<string, { id: ShownBlock['block']; label: string }>()
-  function visit(nodes: readonly ShownBlock[]) {
-    for (const { block, text, children } of nodes) {
-      const label = text
-        .map((span) => span.text)
-        .join('')
-        .trim()
-        .slice(0, 60)
-      blocks.set(idKey(block), { id: block, label: label || `Block ${blocks.size + 1}` })
-      visit(children)
-    }
+  return {
+    threads,
+    members,
+    busy,
+    error: error || (offline ? 'Could not refresh comments. Retrying…' : ''),
+    post: ({ threadId, ...body }: Post) => send(threadId ? `/v1/threads/${threadId}/comments` : path!, body),
+    resolve: (threadId: string) => void send(`/v1/threads/${threadId}/resolve`),
   }
-  if (replica) visit(replica.blocks())
-
-  return (
-    <Comments
-      threads={(threads ?? []).filter((t) => !t.blockId || blocks.has(idKey(t.blockId)))}
-      members={members}
-      blocks={blocks}
-      busy={busy}
-      loading={!threads}
-      error={error || (offline ? 'Could not refresh comments. Retrying…' : '')}
-      close={close}
-      onPost={({ threadId, ...body }) => send(threadId ? `/v1/threads/${threadId}/comments` : path, body)}
-      onResolve={(id) => void send(`/v1/threads/${id}/resolve`)}
-    />
-  )
 }
