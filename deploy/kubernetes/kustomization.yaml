@@ -75,19 +75,19 @@ configMapGenerator:
 # The images that the job publish of the CI pushes to GHCR for a commit of main, all with the same tag, so that one commit names the whole system; an update changes every tag together
 images:
   - name: ghcr.io/bending-forks/gotion/account
-    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
   - name: ghcr.io/bending-forks/gotion/membership
-    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
   - name: ghcr.io/bending-forks/gotion/editing
-    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
   - name: ghcr.io/bending-forks/gotion/discussion
-    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
   - name: ghcr.io/bending-forks/gotion/notification
-    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
   - name: ghcr.io/bending-forks/gotion/gateway
-    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
   - name: ghcr.io/bending-forks/gotion/web
-    newTag: ecba1552e706c31e241ef6a3679379ed47f376bd
+    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
 
 # What the Deployments of the five Go services share: the user of their distroless image, the port of the chassis with its health checks, and their resources
 patches:
