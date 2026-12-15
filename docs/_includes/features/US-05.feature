@@ -15,3 +15,9 @@ Feature: US-05 Customize page metadata
     When she removes the icon and cover
     Then the page has neither an icon nor a cover
     And its title and content stay unchanged
+
+  Scenario: The others see the new metadata without reloading
+    Given Alice and Bob are Editors in "Research"
+    And Bob has a page of "Research" open in another window
+    When Alice changes the title of "Experiments" to "Lab notebook"
+    Then Bob's sidebar shows "Lab notebook" without a reload

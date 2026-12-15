@@ -662,3 +662,41 @@ Deterministic tests on the CRDT module check that the rows of the table of ADR-0
 **Consequences.** Changes to a feature file can fail the same system job as changes to the services. Each case needs fresh users and workspaces, and event-driven assertions have to allow bounded time for propagation. To confirm that Account handled a removal before asserting that another workspace remains the main one, the test observes the effect of a later removal on the same Kafka partition.
 
 **Compliance.** A change to a feature file selects the `system` job. The runner rejects a missing, malformed or empty feature file. It executes every case of each registered feature in an uncached test run. [Acceptance scenarios](implementation.html#acceptance-scenarios)
+
+### ADR-13: Editing tells the open sessions of a workspace that its page tree changed
+
+**Status:** Accepted.
+
+**Context.** The client keeps a copy of the page tree, from which the sidebar, the header of the page and the page blocks take the titles, icons and covers, and Set title, icon, cover replaces the whole metadata of a page, so the last write to commit wins ([Editing](#editing-1)). The copy was read only when a page opened: a member who renamed a page left the others, and the same user in another window, with the old title until they opened another page, and a change made from there sent the old metadata back and undid the rename. The content, instead, reaches every collaborator at once through the session of the page. The sessions of the pages of one workspace are spread over the instances of Editing ([ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)), while a change of the tree may come from any instance, through REST or through a policy. The alternatives were:
+
+- each client reads the tree again every few seconds;
+- Editing pushes the new metadata over the session;
+- Editing pushes over the session only the news that the tree changed, and the client reads it again;
+- the metadata becomes part of the content, with the title as text of the CRDT;
+- a Kafka topic of the changes of the pages, which every instance consumes.
+
+Polling costs a read for each client every few seconds whether anything changed or not, and the period is the delay. Pushing the metadata needs the rows in the notification and an order between the pushed rows and the reads and writes of the client, which already keeps its reads and the answers to its own writes in order; a message with nothing in it lets the same reads carry everything, so a message lost or late costs one more read and nothing else. The title as text of the CRDT would merge concurrent typing instead of letting the last write win, but the sidebar shows the titles of pages whose sessions the client has not joined, so the tree would have to read them from the log of each page. A Kafka topic would need each instance in a consumer group of its own, and Editing writes the pages with no outbox; the instances already share PostgreSQL, and already listen on it for the session exits.
+
+**Decision.** We will notify the changes of the page tree through PostgreSQL, and forward them to the clients as a message with no content:
+
+- A trigger on the table `pages` sends the workspace of each row inserted, updated or deleted with `NOTIFY` on the channel `page_trees`. PostgreSQL delivers it once the transaction commits, in the order of the commits, never for a transaction rolled back, and once for each workspace in a transaction.
+- Every instance listens on `page_trees` on the connection where it listens to the session exits, and sends Page Tree Changed to each connection of its sessions of that workspace.
+- After each new connection to PostgreSQL, the first one included, an instance sends Page Tree Changed to all its connections, since a notification sent while the connection was down is lost.
+- The client reads the tree again at each Page Tree Changed and at each join, the first one included, and drops an answer older than what it shows, as for any read.
+
+**Consequences.** On the good side:
+
+- A rename, a new sub-page or a deletion reaches the sidebar, the header and the page blocks of every member with a page of the workspace open, on any instance, within a few round trips.
+- No writer of the table can leave the notification out, and a rollback sends none.
+- The protocol gains one message with no field; a client of the previous version reloads on it, as on any message it cannot read.
+
+On the bad side:
+
+- Each change costs one read of the whole tree for each open page of the workspace, and a burst of changes, such as a title being typed, one read for each write that commits.
+- Set title, icon, cover still writes the whole metadata: two members who change different fields of the same page within the same round trip undo each other's change, and the last commit wins.
+- A transaction that notifies takes the lock of the queue of the notifications of PostgreSQL as it commits, so the transactions that change a page commit one at a time. The pages change far less often than their content, which does not go through the table.
+
+**Compliance.**
+
+- The test of the session exits on PostgreSQL creates, renames and deletes pages, and checks that the sessions of the workspace on two instances hear of each change, only once its transaction commits, that a page of another workspace reaches none of them, and that after a dropped connection the sessions hear again.
+- A test of the session of the client against Editing checks that a change of the tree reaches every client of the workspace over the WebSocket; the tests of the client check the read at each join and at Page Tree Changed, and that a page renamed elsewhere shows its new title in the header and in the sidebar.

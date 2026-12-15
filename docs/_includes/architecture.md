@@ -22,7 +22,7 @@ Prometheus pulls the metrics of every service. Account, Membership, Discussion, 
 | Prometheus | Monitoring | Pulls the metrics of every service from `/metrics` and keeps them as time series | The only accessor of the metrics store |
 | Grafana | Monitoring | The SLO dashboards and the alerts | Reads the metrics only through Prometheus, with PromQL |
 | REST | Call-return connector | A synchronous request and its response: from the client through the gateway, from Membership to Account, from Account, Editing and Discussion to Membership, and from Discussion to Editing | The caller waits for the response |
-| WebSocket | Event channel connector | The session of a page: the answer to Join session with the snapshot, operations, acks and refusals, and the presence | One per client and open page, through the gateway |
+| WebSocket | Event channel connector | The session of a page: the answer to Join session with the snapshot, operations, acks and refusals, the presence and the changes of the page tree | One per client and open page, through the gateway |
 | Apache Kafka | Publish-subscribe connector | Carries the events of each upstream context to the contexts that subscribe | One channel for each upstream context, in its published language. Kafka keeps the order only within a partition, so each event is keyed by the identity of its aggregate; it can deliver an event twice, so every subscriber must handle a repeated event with no effect |
 | DB access | Data-access connector | A service reading and writing its own database | Never across services |
 | Scrape | Pull connector | Prometheus reading `/metrics` | Started by Prometheus, not by the service |
