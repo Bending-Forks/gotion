@@ -34,6 +34,7 @@ const router = createBrowserRouter([
       { path: '/sign-in', Component: SignIn, action: signIn },
       { path: '/sign-up', Component: SignUp, action: signUp },
       { path: '/', Component: Directory, loader: directory, action: createWorkspace },
+      { path: '/profile', Component: Profile, loader: profile, action: changeName },
       {
         id: 'workspace',
         path: '/workspaces/:workspaceId',

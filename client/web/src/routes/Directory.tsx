@@ -1,5 +1,5 @@
-import { redirect, useFetcher } from 'react-router'
-import { Plus } from 'lucide-react'
+import { Link, redirect, useFetcher } from 'react-router'
+import { Plus, UserRound } from 'lucide-react'
 import { call, formAction } from '../api/client'
 import type { Directory as DirectoryBody, Workspace } from '../api/types'
 import { Invitations, Notifications } from '../components/Inbox'
@@ -31,12 +31,16 @@ export const createWorkspace = formAction(async ({ request }: { request: Request
   return openCreatedWorkspace(request.signal, workspaceId)
 })
 
-// The empty Workspace directory, from which a user who belongs to no workspace creates one or accepts an invitation (US-01)
+// The empty Workspace directory, from which a user who belongs to no workspace creates one or accepts an invitation (US-01),
+// or reaches their profile
 export function Directory() {
   return (
     <main className="directory">
       <h1>Welcome to Gotion</h1>
       <p>Accept an invitation or create a workspace to get started.</p>
+      <Link to="/profile">
+        <UserRound aria-hidden size={16} /> Profile
+      </Link>
       <Invitations />
       <CreateWorkspace />
       <Notifications />

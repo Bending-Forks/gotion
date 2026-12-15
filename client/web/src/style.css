@@ -296,6 +296,13 @@ button.danger {
   margin: 0;
 }
 
+.directory > a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+}
+
 .directory .inbox {
   border-top: 1px solid var(--line);
   margin-top: 8px;

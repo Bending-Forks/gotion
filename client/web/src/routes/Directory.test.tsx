@@ -1,6 +1,11 @@
-import { expect, test } from 'vitest'
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { createRoutesStub } from 'react-router'
+import { afterEach, expect, test } from 'vitest'
 import { form, redirectedTo, requests, stubFetch } from '../testing'
-import { createWorkspace, directory } from './Directory'
+import { createWorkspace, Directory, directory } from './Directory'
+
+afterEach(cleanup)
 
 const research = { workspaceId: 'w1', name: 'Research', role: 'Admin', main: false }
 const teaching = { workspaceId: 'w2', name: 'Teaching', role: 'Viewer', main: true }
@@ -32,4 +37,15 @@ test('a new workspace opens once created', async () => {
 test('a refused workspace stays on the form with its problem', async () => {
   stubFetch(400, { title: 'Bad Request', status: 400, detail: 'The name is blank' })
   expect(await createWorkspace({ request: form({ name: ' ' }) })).toBe('The name is blank')
+})
+
+test('a user who belongs to no workspace reaches their profile from the directory', async () => {
+  stubFetch(200, { invitations: [], notifications: [] })
+  const Stub = createRoutesStub([
+    { path: '/', Component: Directory },
+    { path: '/profile', Component: () => <h1>Profile</h1> },
+  ])
+  render(<Stub initialEntries={['/']} />)
+  fireEvent.click(screen.getByRole('link', { name: /Profile/ }))
+  expect(await screen.findByRole('heading', { name: 'Profile' })).toBeTruthy()
 })
