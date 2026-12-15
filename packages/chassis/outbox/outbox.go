@@ -43,7 +43,7 @@ const (
 	outboxTopic = "outbox"
 	// group is the consumer group of the Forwarder in the offsets table; its row is the lock that lets one replica at a time send.
 	group = "forwarder"
-	// pollInterval stays well within the 5 s (p99) between a change and its effect in another service.
+	// pollInterval leaves headroom inside the 1 s (p99) bound between a change and its effect in another service.
 	pollInterval = 500 * time.Millisecond
 	// retryConnect is the wait before connecting again to a Kafka that did not answer.
 	retryConnect = 5 * time.Second
