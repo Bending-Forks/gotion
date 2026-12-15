@@ -315,7 +315,7 @@ Publishing before the commit can announce a change that is rolled back. Publishi
 On the bad side:
 
 - Each of the three services needs a table and migration, the publisher, its lock and cleanup. A long Kafka outage grows the pending rows; their count and oldest age must be monitored.
-- Polling adds latency. Its interval and the backlog must fit the 5 s (p99) revocation bound of QA-06 in normal operation; durable publication alone cannot guarantee that bound during an outage.
+- Polling adds latency. Its interval and the backlog must fit the 1 s (p99) revocation bound of QA-06 in normal operation; durable publication alone cannot guarantee that bound during an outage.
 - Editing can still lose Page Deleted or Block Deleted if it stops before Kafka acknowledges them. The session log protects acknowledged edits, not the delivery of those events: Discussion can retain orphan threads, including after the chaos test of QA-04. Cascades through Editing that start from an edit retain that limit; the one from Workspace Deleted does not, since its Page Deleted goes out inside the transaction of the event, and neither do the levels below a deleted page, since the Page Deleted of each sub-page goes out before that of its parent is recorded as applied.
 
 **Compliance.**
@@ -411,7 +411,7 @@ Watermill realizes the outbox of ADR-05 as follows:
 - The row of the consumer group in the offsets table is locked with `FOR UPDATE`, so only one replica at a time reads and publishes the pending rows: the lock between publishers of ADR-05.
 - *Marked as sent* is the offset committed for that consumer group: every row up to it has been sent.
 - The standard schema keeps the sent rows, and a small periodic task of ours deletes the old ones.
-- The `PollInterval` of the Forwarder is set well within the 5 s (p99) of QA-06.
+- The `PollInterval` of the Forwarder (500 ms) fits within the 1 s (p99) revocation bound of QA-06.
 - The Kafka key of each event is the identity of its aggregate, set through `NewWithPartitioningMarshaler`.
 - The consumers deduplicate on the identifier in the envelope of [Contracts](#contracts), never on the `UUID` of a Watermill message, which is empty for the events published by Editing.
 - A consumer logs and skips a record that is not a valid envelope: delivered again, it would fail the same way and hold up every event after it in its partition.

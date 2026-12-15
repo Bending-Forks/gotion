@@ -84,9 +84,7 @@ response measures that depend on them, the Benchmark in DevOps and the SLOs in M
 | Artifact | Authorization layer |
 | Environment | Normal operation |
 | Response | The request is denied |
-| Response measure | 100 % of such requests denied; for a non-member, responses for "forbidden" and "non-existent" are indistinguishable, leaking no title or metadata; a member who is removed or made a Viewer is denied within 5 s (p99) of the change in Membership |
-
-<!-- TODO ADR-03: the 5 s bound is a placeholder. Measure the lag of the events of Membership on the reference deployment, including the polling interval of its outbox (ADR-05), and set the bound from it. -->
+| Response measure | 100 % of such requests denied; for a non-member, responses for "forbidden" and "non-existent" are indistinguishable, leaking no title or metadata; a member who is removed or made a Viewer is denied within 1 s (p99) of the change in Membership |
 
 **QA-07 — Brute-force login** *(constrains US-01)*
 

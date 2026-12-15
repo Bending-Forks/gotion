@@ -14,7 +14,7 @@ import { call, closeSessions, eventually, FORBIDDEN, joinWorkspace, query, rootP
  * gives one sample, so the test reports the time and flags it past the bound, and fails only past `GIVE_UP`, when the
  * change never reached Editing.
  */
-const BOUND = 5_000
+const BOUND = 1_000
 const GIVE_UP = 30_000
 
 function report(t, what, lag) {
