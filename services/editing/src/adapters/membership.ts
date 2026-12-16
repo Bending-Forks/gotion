@@ -5,13 +5,15 @@ import type { WorkspaceId } from '../domain/page.ts';
 import type { components } from './membership-api.ts';
 import { accessOf } from './roles.ts';
 
+type Role = components['schemas']['Role'];
+
 type Answer = { status: number; type: string; body: string };
 
 const defaults = { timeout: 250, negativeTtl: 5000, negativeMax: 10_000 };
 
 /**
- * The query to Membership for the role of a user in a workspace, at `baseUrl`, which the roles
- * adapter makes only when the copy of the roles has no row. `access` resolves with the access the
+ * The query to Membership for the role of a user in a workspace, at `baseUrl`, used on a miss of
+ * the local copy and on every export. `access` resolves with the access the
  * role gives, or undefined, which denies the check, when the user is no member. It rejects with
  * `RolesUnavailableError` when Membership did not answer: the call failed, took longer than
  * `timeout` with its one retry, got a 5xx twice, answered outside its contract or found the
@@ -30,35 +32,43 @@ export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, 
   const breaker = new CircuitBreaker((url: URL) => ask(url, timeout), { name: 'membership', timeout: false, volumeThreshold: 6, errorThresholdPercentage: 99, resetTimeout: 5_000 });
   // The time until which each pair of workspace and user is no member, in the order they were refused.
   const negatives = new Map<string, number>();
+  async function roleOf(user: UserId, workspace: WorkspaceId) {
+    try {
+      return await breaker.fire(new URL(`/internal/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(user)}/role`, baseUrl));
+    } catch (err) {
+      log.warn({ err, user, workspace }, 'Membership did not tell the role of a user, so the request is refused');
+      throw new RolesUnavailableError(user, workspace, { cause: err });
+    }
+  }
+
   return {
+    async mayExport(user: UserId, workspace: WorkspaceId) {
+      const role = await roleOf(user, workspace);
+      return role === undefined ? undefined : role === 'Admin';
+    },
     async access(user: UserId, workspace: WorkspaceId): Promise<Access | undefined> {
       const key = `${workspace} ${user}`;
       if ((negatives.get(key) ?? 0) > Date.now()) return undefined;
       negatives.delete(key);
-      try {
-        const access = await breaker.fire(new URL(`/internal/v1/workspaces/${encodeURIComponent(workspace)}/members/${encodeURIComponent(user)}/role`, baseUrl));
-        if (access) return access;
-        if (negatives.size >= negativeMax) negatives.delete(negatives.keys().next().value!);
-        negatives.set(key, Date.now() + negativeTtl);
-        return undefined;
-      } catch (err) {
-        log.warn({ err, user, workspace }, 'Membership did not tell the role of a user, so the command is refused');
-        throw new RolesUnavailableError(user, workspace, { cause: err });
-      }
+      const access = accessOf(await roleOf(user, workspace));
+      if (access) return access;
+      if (negatives.size >= negativeMax) negatives.delete(negatives.keys().next().value!);
+      negatives.set(key, Date.now() + negativeTtl);
+      return undefined;
     },
   };
 }
 
-// The access the role of the answer gives, or undefined for a 404 with a problem, the answer for a user who is no member; any other answer, such as the 404 of a proxy, is outside the contract and throws, so the circuit counts it as a failure.
-async function ask(url: URL, timeout: number): Promise<Access | undefined> {
+// The role, or undefined for a 404 with a problem, the answer for a user who is no member; any other answer, such as the 404 of a proxy, is outside the contract and throws, so the circuit counts it as a failure.
+async function ask(url: URL, timeout: number): Promise<Role | undefined> {
   const { status, type, body } = await send(url, timeout);
   if (status === 404 && PROBLEM_TYPE.test(type)) {
     const problem = JSON.parse(body) as Partial<components['schemas']['Problem']> | null;
     if (typeof problem?.title === 'string' && problem.status === 404) return undefined;
   }
-  const access = status === 200 && JSON_TYPE.test(type) ? accessOf((JSON.parse(body) as Partial<components['schemas']['RoleBody']> | null)?.role) : undefined;
-  if (!access) throw new Error(`Membership answered the role with ${status} ${body.slice(0, 200)}`);
-  return access;
+  const role = status === 200 && JSON_TYPE.test(type) ? (JSON.parse(body) as Partial<components['schemas']['RoleBody']> | null)?.role : undefined;
+  if (!role || !accessOf(role)) throw new Error(`Membership answered the role with ${status} ${body.slice(0, 200)}`);
+  return role;
 }
 
 const JSON_TYPE = /^application\/json\s*(;|$)/i;

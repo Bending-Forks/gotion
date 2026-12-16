@@ -38,6 +38,7 @@ type response struct {
 	status  int
 	body    []byte
 	cookies []*http.Cookie
+	header  http.Header
 }
 
 func (s system) call(ctx context.Context, who actor, method, path string, body map[string]string) (response, error) {
@@ -65,7 +66,7 @@ func (s system) call(ctx context.Context, who actor, method, path string, body m
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
-	return response{method + " " + path, res.StatusCode, data, res.Cookies()}, err
+	return response{method + " " + path, res.StatusCode, data, res.Cookies(), res.Header}, err
 }
 
 func (r response) expect(status int) error {

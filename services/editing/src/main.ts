@@ -4,6 +4,8 @@ import { handleAccountEvents } from './adapters/account-events/consumer.ts';
 import { readConfig } from './adapters/config.ts';
 import { handleEditingEvents } from './adapters/editing-events.ts';
 import { buildServer } from './adapters/http.ts';
+import { registerExport } from './adapters/export.ts';
+import { createExportReader } from './adapters/export-store.ts';
 import { createConsumer, createProducer, sessionPublisher } from './adapters/kafka.ts';
 import { createSessionLog } from './adapters/log-store.ts';
 import { createMembershipClient } from './adapters/membership.ts';
@@ -56,7 +58,9 @@ handleAccountEvents(accountEvents, 'account', kafka.publish);
 handleMembershipEvents(membershipEvents, 'membership');
 handleEditingEvents(pageEvents, 'editing', pool, kafka.publish);
 const pages = createPageRepository(pool);
-const access = createAccessLookup(createAccessCopy(pool), createMembershipClient(config.membershipUrl, app.log));
+const membership = createMembershipClient(config.membershipUrl, app.log);
+const access = createAccessLookup(createAccessCopy(pool), membership);
+registerExport(app, { ...createExportReader(pool), mayExport: membership.mayExport });
 registerRestApi(app, { pages, access, measured: metrics.measured });
 const sessions = new EditingSessions({
   pages,

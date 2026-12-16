@@ -164,7 +164,7 @@ On the bad side:
 
 **Status:** Accepted.
 
-**Context.** Membership is the one writer of the roles and of who is a member, but three other contexts check them on their own commands, as the [Roles](#roles) table shows: Account lets only an Admin rename or delete a workspace, opens only workspaces the user belongs to and shows the profile of a user only to those who share a workspace with them, Editing lets a Viewer read but not change the content, and Discussion lets only members post, resolve and be mentioned. The [Context Map](#context-map) says *what* each of them gets from Membership; this record settles *how* it reaches them, which is [PP-04](analysis.html#open-pain-points). Notification is not part of it: it reacts to Member Invited and never checks a role or a membership.
+**Context.** Membership is the one writer of the roles and of who is a member, but three other contexts check them on their own commands, as the [Roles](#roles) table shows: Account lets only an Admin rename or delete a workspace, opens only workspaces the user belongs to and shows the profile of a user only to those who share a workspace with them, Editing lets a Viewer read but not change the content and reserves exports for Admins, and Discussion lets only members post, resolve and be mentioned. The [Context Map](#context-map) says *what* each of them gets from Membership; this record settles *how* it reaches them, which is [PP-04](analysis.html#open-pain-points). Notification is not part of it: it reacts to Member Invited and never checks a role or a membership.
 
 The three contexts differ in what is at stake. Editing checks the role on every edit, on the path that QA-01 bounds at 500 ms (p95) from the edit to the ack, and inside a session that stays open for as long as the page is edited. Account checks it on renaming and deleting a workspace, rare commands that cannot be undone, and on opening one, where it only decides whether to save it as the main workspace. Discussion checks it on a comment, where a few milliseconds more change nothing. QA-06 asks that every request of a non-member or a Viewer is denied. The alternatives were:
 
@@ -188,15 +188,8 @@ the map.
 
 **Decision.** Each context reads the roles in the way that fits its commands:
 
-- **Editing keeps a local copy, and asks Membership only when the copy has no row.** Its
-  `AccessLookupService` is an adapter over a table `(UserId, WorkspaceId) → read | change`, fed
-  by the events of Membership: the anticorruption layer turns a role into what Editing cares
-  about while it updates the table. When the table has no row, the adapter asks Membership once
-  for that command. It does not write the answer into the table, so an answer that comes back
-  after a later Member Removed cannot overwrite it: the event fills the table soon after anyway.
-  If Membership does not answer, the command is denied. A short cache of the negative answers
-  keeps a non-member who probes pages (the stimulus of QA-06) from turning every attempt into a
-  call to Membership.
+- **Editing keeps a local copy for page access.** Membership events update the table `(UserId, WorkspaceId) → read | change`. If a row is missing, `AccessLookupService` asks Membership once for that check. Only events write the table, so a late answer cannot undo a removal. The adapter denies access when Membership fails to answer and briefly caches negative replies to limit repeated probes (QA-06).
+- **Editing asks Membership on every export.** The copy gives an Admin and an Editor the same access to page content. An export is infrequent and covers the whole workspace, so we check the current role before reading the tree, even if a cached denial exists. Only an Admin may proceed. If Membership is unavailable, the export fails. A role change after this check applies to the next request.
 - **Editing removes a removed member from the open sessions.** On Member Removed, Member Left and Workspace Membership Deleted a policy makes the user leave the sessions of the workspace, so they stop receiving the operations of its pages. A change to Viewer needs no policy: the next edit is checked against the table and refused. The consumer group of Editing gives each event to one instance, while the sessions of a workspace are spread over all of them ([ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)), so the transaction that deletes the row also sends a `NOTIFY` of PostgreSQL, which every instance that listens receives once it commits. A user made to leave before the commit could join again with the row still in the table, and no later event would make them leave.
 - **Account asks Membership** whether the user is an Admin before renaming or deleting a workspace, and whether the user is a member before opening a workspace and saving it as main. If Membership does not answer, the command is refused and the saved main workspace stays unchanged. Before it gives the profiles of other users, Account asks Membership which of them share a workspace with the reader; if Membership does not answer, the reader gets only their own profile. Account listens to Member Removed, Member Left and Workspace Membership Deleted to clear a main workspace the user has lost.
 - **Discussion asks Membership** whether the author, every user mentioned and whoever resolves
@@ -234,6 +227,7 @@ On the bad side:
 **Compliance.**
 
 - An integration test of each adapter checks that a denied, an unreachable and a slow Membership all end in a refused command.
+- The export tests check a demotion between requests, an unverifiable role and the refusal of an Editor and a Viewer. The authorization matrix compares a non-member's answer with that for a missing workspace.
 - The security test of QA-06 removes a member while they are editing, demotes another to Viewer,
   and checks that Editing refuses their edits and drops the removed one from the session within
   the bound of QA-06.
@@ -652,11 +646,11 @@ Deterministic tests on the CRDT module check that the rows of the table of ADR-0
 
 **Context.** The functional requirements already give the acceptance scenarios in Gherkin. US-03 exercises Membership, Account, Editing and Discussion, including effects delivered through Kafka. The report and CI need to agree on which behavior the system verifies when a story or one of its examples changes.
 
-**Decision.** Write the scenarios of each story once, in `docs/_includes/features/<ID>.feature`. The functional requirements include that file in their Gherkin block, and a standalone Go 1.26 module passes the same file to Godog by story ID. Strict mode makes undefined, ambiguous and pending steps fail. The CI runs the suite against the whole system in Compose after readiness. The steps use `net/http` through the gateway and `coder/websocket` for Editing, which lets them check the acknowledgement of a block edit. They query Account inside the Compose network to observe its stored main workspace. [Godog](https://pkg.go.dev/github.com/cucumber/godog) · [coder/websocket](https://pkg.go.dev/github.com/coder/websocket)
+**Decision.** Write the scenarios of each story once, in `docs/_includes/features/<ID>.feature`. The functional requirements include that file in their Gherkin block, and a standalone Go 1.26 module passes the same file to Godog by story ID. The runner can select a tagged subset when a story has other scenarios without step definitions. US-02 selects `@export` and US-03 runs in full. Strict mode makes undefined, ambiguous and pending steps fail. The CI runs the suite against the whole system in Compose after readiness. The steps use `net/http` through the gateway and `coder/websocket` for Editing, which lets them check the acknowledgement of a block edit. They query Account inside the Compose network to observe its stored main workspace. [Godog](https://pkg.go.dev/github.com/cucumber/godog) · [coder/websocket](https://pkg.go.dev/github.com/coder/websocket)
 
 **Consequences.** Changes to a feature file can fail the same system job as changes to the services. Each case needs fresh users and workspaces, and event-driven assertions have to allow bounded time for propagation. To confirm that Account handled a removal before asserting that another workspace remains the main one, the test observes the effect of a later removal on the same Kafka partition.
 
-**Compliance.** A change to a feature file selects the `system` job. The runner rejects a missing, malformed or empty feature file. It executes every case of each registered feature in an uncached test run. [Acceptance scenarios](implementation.html#acceptance-scenarios)
+**Compliance.** A change to a feature file selects the `system` job. The runner rejects a missing, malformed or empty feature file. It runs every selected case without the Go test cache and fails if the export selection loses a case. [Acceptance scenarios](implementation.html#acceptance-scenarios)
 
 ### ADR-13: Editing tells the open sessions of a workspace that its page tree changed
 

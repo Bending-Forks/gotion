@@ -67,7 +67,9 @@ func (s *membershipScenario) bobCanEdit(ctx context.Context) error {
 	if !slices.ContainsFunc(pages, func(p pageEntry) bool { return p.ID == s.page && p.Title == title }) {
 		return fmt.Errorf("edited page %s has no title %q in %+v", s.page, title, pages)
 	}
-	return waitFor(ctx, "Bob's block edit", s.submitBlock)
+	return waitFor(ctx, "Bob's block edit", func(ctx context.Context) error {
+		return s.submitBlock(ctx, map[string]string{"type": "text"})
+	})
 }
 
 func (s *membershipScenario) openWorkspace(ctx context.Context, who actor, id string) error {
@@ -276,7 +278,7 @@ func (s *membershipScenario) sessionDenied(ctx context.Context) error {
 	return nil
 }
 
-func (s *membershipScenario) submitBlock(ctx context.Context) error {
+func (s *membershipScenario) submitBlock(ctx context.Context, content map[string]string) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	conn, err := s.dialPage(ctx)
@@ -296,7 +298,7 @@ func (s *membershipScenario) submitBlock(ctx context.Context) error {
 		"type": "insertBlock", "version": editingProtocolVersion, "id": id,
 		"at":      map[string]any{"parent": nil, "side": "right"},
 		"place":   map[string]any{"parent": nil, "key": "a0"},
-		"content": map[string]string{"type": "text"},
+		"content": content,
 	}
 	if err := wsjson.Write(ctx, conn, map[string]any{"type": "submitEdit", "operation": operation}); err != nil {
 		return fmt.Errorf("submit Bob's block: %w", err)

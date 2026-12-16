@@ -6,7 +6,7 @@ These goals explain why Gotion is being built instead of adopting an existing to
 
 * **BR-02 — Keep costs independent of team size:** Per-user pricing becomes expensive as a team grows, especially when many members only need read access. With Gotion, the organization pays for its infrastructure, not for each user it adds.
 
-* **BR-03 — Avoid vendor lock-in:** Gotion stores content as Markdown, an open plain-text format, so that the content stays readable without Gotion. Using a proprietary format would recreate the dependency the project is intended to remove.
+* **BR-03 — Avoid vendor lock-in:** Gotion allows users to export their content as Markdown files, an open plain-text format, so that the content remains readable and reusable without Gotion. Using a proprietary format would recreate the dependency the project is intended to remove.
 
 * **BR-04 — Minimize administrative work:** Gotion is intended for small companies and research groups without a dedicated system administrator. Installation, upgrades, and backups must be manageable by one part-time administrator.
 
@@ -54,7 +54,7 @@ follow the [Ubiquitous language](#ubiquitous-language); an Admin can also do eve
 
 #### UC-02: Organize work in a workspace
 
-**Actor:** a User; renaming or deleting an existing workspace requires its Admin role.
+**Actor:** a User. Only an Admin can rename, export or delete an existing workspace.
 
 **Precondition:** the user is signed in.
 
@@ -74,8 +74,9 @@ follow the [Ubiquitous language](#ubiquitous-language); an Admin can also do eve
 - The user opens an existing workspace from their directory. Each successful opening changes the active workspace and updates the saved main workspace.
 - Gotion refuses access to a workspace the user does not belong to, without changing the saved main workspace.
 - An Admin renames a workspace. Its members see the new name, while its pages and memberships stay unchanged.
+- An Admin exports a workspace from Settings. Gotion downloads one ZIP with a Markdown file for each page, including empty pages. The Admin can follow links to sub-pages after extracting the archive, even offline. The export leaves the workspace and the user's main workspace unchanged.
 - An Admin deletes a workspace. Gotion makes it unavailable to its members and removes its membership, pages, content and discussions. Members who had it as their main workspace are left with none.
-- Gotion refuses a blank workspace name, or a rename or deletion requested by an Editor or Viewer.
+- Gotion refuses a blank workspace name and refuses a request from an Editor or Viewer to rename, export or delete a workspace.
 
 **Outcome:** the user can organize and navigate their workspaces, and at the next login finds the last one they opened, or the first of their directory if they lost it.
 

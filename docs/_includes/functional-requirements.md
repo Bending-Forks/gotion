@@ -19,7 +19,7 @@ and what they should observe, including the cases where Gotion must refuse an ac
 
 #### Workspace organisation
 
-- **US-02 — Manage workspaces**: As a user, I want to create, rename, delete, and switch between multiple workspaces, and return to the last one I visited at login, so that I can keep different projects or teams separate and resume my work. Each workspace the user opens becomes their main workspace, and Gotion reopens it at the next login. When the user loses access to it, Gotion clears the main workspace, and with none set, login opens the first workspace of the directory. A user may belong to no workspace: login then shows an empty directory, from which they can create a workspace or accept an invitation.
+- **US-02 — Manage workspaces**: As a user, I want to create, rename, delete, and switch between multiple workspaces, and return to the last one I visited at login, so that I can keep different projects or teams separate and resume my work. Each workspace the user opens becomes their main workspace, and Gotion reopens it at the next login. When the user loses access to it, Gotion clears the main workspace, and with none set, login opens the first workspace of the directory. A user may belong to no workspace: login then shows an empty directory, from which they can create a workspace or accept an invitation. Only an Admin can export a workspace. After extracting the ZIP, the Admin can read its Markdown pages and follow links between them without Gotion (BR-03).
 
 ```gherkin
 {% include features/US-02.feature -%}

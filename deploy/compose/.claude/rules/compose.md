@@ -12,6 +12,6 @@
 
 - Every service, the gateway and the client are in it, and the `system` job of the CI starts them, checks the client, the gateway and the probes of every service, and runs `tests/` one file at a time: the authorization matrix (`authorization.test.mjs`) and the cross-service event cascades (`cascades.test.mjs`), including stopping and restarting each consumer service mid-cascade.
 
-- `tests/gherkin` executes the membership acceptance scenarios from the report in the `system` job after readiness.
+- `tests/gherkin` executes the US-02 scenarios tagged `@export` and all US-03 membership scenarios from the report in the `system` job after readiness.
 
-- `tests/browser/` checks in Chromium, in the `system` job after the other tests, the collaboration of two clients on the same page: presence, concurrent edits, divisions and joins, a Viewer, a lost connection, the cursor, the selection and the focus, undo, a paste, an input method, the sub-pages, and the measures the browsers send to Editing.
+- `tests/browser/` checks in Chromium, in the `system` job after the other tests, the workspace ZIP download with offline links (`export.spec.mjs`) and the collaboration of two clients on the same page: presence, concurrent edits, divisions and joins, a Viewer, a lost connection, the cursor, the selection and the focus, undo, a paste, an input method, the sub-pages, and the measures the browsers send to Editing.

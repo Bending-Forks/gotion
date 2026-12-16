@@ -92,6 +92,7 @@ func TestEachRequestReachesTheServiceOfItsResource(t *testing.T) {
 		{http.MethodPost, w + "/invitations/" + alice + "/accept", "membership"},
 		{http.MethodPost, w + "/invitations/" + alice + "/decline", "membership"},
 		{http.MethodGet, w + "/pages", "editing"},
+		{http.MethodGet, w + "/export", "editing"},
 		{http.MethodPut, p + "/metadata", "editing"},
 		{http.MethodPost, p + "/threads", "discussion"},
 		{http.MethodGet, p + "/threads", "discussion"},

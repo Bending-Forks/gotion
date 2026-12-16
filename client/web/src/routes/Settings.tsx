@@ -1,8 +1,8 @@
-import type { ReactElement } from 'react'
+import { useEffect, useState, type ReactElement } from 'react'
 import { AlertDialog } from '@base-ui/react/alert-dialog'
-import { Form, redirect, useActionData, useLoaderData, useSubmit, type Params } from 'react-router'
-import { LogOut, Trash, UserPlus } from 'lucide-react'
-import { call, formAction } from '../api/client'
+import { Form, redirect, useActionData, useLoaderData, useNavigate, useSubmit, type Params } from 'react-router'
+import { Download, LogOut, Trash, UserPlus } from 'lucide-react'
+import { ApiError, call, formAction, gateway } from '../api/client'
 import type { Invitation, Member, Role } from '../api/types'
 import { User } from '../components/User'
 import { useUserNames } from '../profiles'
@@ -67,6 +67,48 @@ function Confirm({ children, question, onConfirm }: { children: ReactElement; qu
         </AlertDialog.Popup>
       </AlertDialog.Portal>
     </AlertDialog.Root>
+  )
+}
+
+// A read outside the form actions: revalidating their loaders would make this the main workspace again.
+function ExportWorkspace({ workspaceId }: { workspaceId: string }) {
+  const navigate = useNavigate()
+  const [pending, setPending] = useState<AbortController>()
+  const [error, setError] = useState('')
+  useEffect(() => () => pending?.abort(), [pending])
+
+  async function download() {
+    const controller = new AbortController()
+    setPending(controller)
+    setError('')
+    try {
+      const response = await gateway(`/v1/workspaces/${workspaceId}/export`, { method: 'GET', signal: controller.signal })
+      // Offer the file only after the whole stream arrives, since Editing can fail after the first page.
+      const archive = await response.blob()
+      if (response.status !== 200 || archive.type !== 'application/zip' || !archive.size) throw new Error('Invalid archive')
+      const link = document.createElement('a')
+      link.download = `workspace-${workspaceId.toLowerCase()}.zip`
+      link.href = URL.createObjectURL(archive)
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href))
+    } catch (e) {
+      if (controller.signal.aborted) return
+      if (e instanceof Response) void navigate('/sign-in')
+      else setError(e instanceof ApiError && e.message ? e.message : 'Could not download the workspace. Please try again.')
+    } finally {
+      setPending(undefined)
+    }
+  }
+
+  return (
+    <section>
+      <h2>Export workspace</h2>
+      <p className="muted">Download all pages as linked Markdown files in a ZIP archive.</p>
+      <Button variant="outline" className="justify-self-start" disabled={!!pending} onClick={download}>
+        <Download aria-hidden size={16} /> {pending ? 'Downloading…' : 'Download Markdown'}
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </section>
   )
 }
 
@@ -153,6 +195,8 @@ export function Settings() {
           </ul>
         )}
       </section>
+
+      {admin && <ExportWorkspace key={current.workspaceId} workspaceId={current.workspaceId} />}
 
       {admin && (
         <section>

@@ -37,6 +37,16 @@ describe('the query to Membership', () => {
     asked = [];
   });
 
+  test('only an Admin may export, and a previous grant never authorizes a second export', async () => {
+    answers = [role('Admin'), role('Editor'), role('Viewer'), status(404), role('Admin'), role('unknown')];
+    const client = createMembershipClient(url, log);
+    for (const expected of [true, false, false, undefined, true]) {
+      assert.equal(await client.mayExport(user, workspace), expected);
+    }
+    await assert.rejects(client.mayExport(user, workspace), RolesUnavailableError);
+    assert.equal(asked.length, 6);
+  });
+
   // The lookup with an empty copy of the roles, so that every check asks Membership.
   const lookup = (client = createMembershipClient(url, log, { timeout: 200 })) => createAccessLookup({ get: async () => undefined }, client);
 

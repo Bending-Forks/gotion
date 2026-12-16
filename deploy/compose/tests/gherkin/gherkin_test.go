@@ -12,18 +12,23 @@ import (
 // The report includes the same files, so both read one copy of the scenarios.
 var features = os.DirFS("../../../../docs/_includes/features")
 
+const exportTag = "@export"
+
 func TestAcceptance(t *testing.T) {
 	for _, feature := range []struct {
-		id    string
-		steps func(*godog.ScenarioContext)
+		id, tags string
+		steps    func(*godog.ScenarioContext)
 	}{
-		{"US-03", membershipSteps},
+		{"US-02", exportTag, exportSteps},
+		{"US-03", "", membershipSteps},
 	} {
 		t.Run(feature.id, func(t *testing.T) {
 			options, err := featureOptions(features, feature.id)
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Validate the whole feature before selecting the cases with automated steps.
+			options.Tags = feature.tags
 			options.TestingT = t
 			options.DefaultContext = t.Context()
 			suite := godog.TestSuite{Name: feature.id, ScenarioInitializer: feature.steps, Options: options}

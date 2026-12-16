@@ -383,7 +383,7 @@ The rules fall into two groups, by how they can be broken.
 **Checked by Editing.** An operation can break these rules on a replica that holds every operation accepted before it, even when its author had not seen them. Editing refuses it before any other replica sees it, together with the later operations of the same author that build on it, and the author reverts them:
 
 - The type of a block is the subtype of its `BlockContent`, and each subtype holds only the fields its type needs. A heading has a level from 1 to 6, as in Markdown. A to-do has its checkbox, and a page block holds only its sub-page, so no other block can refer to one. A code block may name its language in one word, the one written after the opening fence of a Markdown code block (`python`). Editing refuses a field that the type does not have and a value out of its range, such as a heading of level 7.
-- Editing accepts only the five marks in the shared schema. Each has a Markdown equivalent (BR-03). See [Editing client](implementation.html#editing-client) for the limits of Markdown support in the prototype.
+- Editing accepts only the five marks in the shared schema. The workspace export renders these marks in Markdown, with inline HTML where delimiters would run together (BR-03). See [Editing client](implementation.html#editing-client) for the limits of Markdown support in the prototype.
 - Update block can turn a block into another type by replacing its content. The block keeps its `BlockId`, its place in the tree and the comment threads anchored to it. Page blocks are the exception: no block becomes a page block and a page block becomes nothing else, because a sub-page is created and deleted only by inserting and deleting its page block. For the same reason, Editing refuses a page block inserted with the `PageId` of a page that already exists, in any workspace, or of a page block that the tree holds or held, since deleting the page block deletes that page. It also refuses a page block whose `PageId` is not a UUID in lower case, which no page can have. The pages are not in the tree, so Submit edit checks on them that the page does not exist before it hands the operation to the tree. Two pages, on two instances of Editing, can pass that check with the same `PageId` before the policy creates the sub-page, so the append of a page block also claims its `PageId` in a table whose unique key refuses a second claim, and the second page block is refused before its ack. A page block holds nothing but its sub-page, which never changes, so Editing also refuses any update of a page block.
 - Join block keeps the marker of the joined block and leaves, at the end of the text of the block before, a join point where its characters are shown ([ADR-11](#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before)). The join point is placed like a character, so one after the marker of a page block goes to the block before, and one with no such block before it has no effect. Editing refuses joining a page block, a join point with no block before it that holds text, joining a block that is already joined, and a join whose join point would land in the text of the joined block itself, directly or through other joins. Like a move that closes a cycle, the replica reports such a join, which is how Editing tells that it must refuse it.
 - Edit text deletes characters only: Editing refuses a deletion that covers a marker, or an identity that is not a character of the page.
@@ -577,15 +577,14 @@ root page may not exist, and the read models must allow for it.
 
 ### Roles
 
-The roles live in Membership, but most of the commands that need them belong to other contexts.
-The table states which role each command requires; the relations that carry them are in the
-[Context Map](#context-map), and how the roles reach the other contexts is settled by [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership).
+Membership owns the roles. The table shows which roles each operation permits. The [Context Map](#context-map) shows which contexts use them and [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) explains how those contexts check access.
 
-| Command | Context | Admin | Editor | Viewer |
+| Operation | Context | Admin | Editor | Viewer |
 |---|---|---|---|---|
 | Rename workspace, Delete workspace | Account | ✓ | | |
 | Invite member, Change member role, Remove member | Membership | ✓ | | |
 | Leave workspace | Membership | ✓ | ✓ | ✓ |
+| Export workspace | Editing | ✓ | | |
 | Set title, icon, cover; Submit edit | Editing | ✓ | ✓ | |
 | Join session | Editing | ✓ | ✓ | ✓ |
 

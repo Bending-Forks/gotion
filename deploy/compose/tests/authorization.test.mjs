@@ -77,6 +77,24 @@ test('every role reads the page tree of the workspace, with its root page', asyn
   for (const [role, who] of Object.entries(members)) assert.equal(await rootPage(who, workspace), page, role)
 })
 
+test('only an Admin exports the workspace and the download leaves the main workspace and the open session alone', async (t) => {
+  const created = await call(admin, 'POST', '/v1/workspaces', { name: 'Keep as main' })
+  assert.equal(created.status, 201)
+  const other = JSON.parse(created.body).workspaceId
+  await eventually('a different main workspace', async () => (await call(admin, 'POST', `/v1/workspaces/${other}/open`)).status === 204)
+  const opened = session(editor, page)
+  t.after(() => opened.close())
+  await opened.joined()
+  for (const [role, who] of Object.entries(members)) {
+    const answer = await call(who, 'GET', `/v1/workspaces/${workspace}/export`)
+    assert.equal(answer.status, role === 'Admin' ? 200 : 403, role)
+    assert.equal(answer.type?.split(';')[0], role === 'Admin' ? 'application/zip' : 'application/problem+json', role)
+  }
+  const { workspaces } = JSON.parse((await call(admin, 'GET', '/v1/directory')).body)
+  assert.equal(workspaces.find(w => w.main)?.workspaceId, other)
+  assert.equal((await opened.submit()).type, 'ack')
+})
+
 test('an Admin and an Editor set the metadata of a page, a Viewer does not', async () => {
   for (const [role, who] of Object.entries(members)) {
     const answer = await call(who, 'PUT', `/v1/pages/${page}/metadata`, { title: `Titled by ${role}` })
@@ -108,6 +126,7 @@ test('for a user who is no member, a workspace and a page answer every command a
     ['DELETE', `/v1/workspaces/${w}/members/${admin.id}`],
     ['POST', `/v1/workspaces/${w}/leave`],
     ['GET', `/v1/workspaces/${w}/pages`],
+    ['GET', `/v1/workspaces/${w}/export`],
     ['PUT', `/v1/pages/${p}/metadata`, { title: 'Taken' }],
     ['GET', `/v1/pages/${p}/threads`],
     ['POST', `/v1/pages/${p}/threads`, { text: 'Taken' }],

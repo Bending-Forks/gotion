@@ -12,12 +12,9 @@ export class ApiError extends Error {
 
 // Every call goes to the API of the gateway on the same origin, and nowhere else; the browser sends the HttpOnly sign-in cookie by itself.
 // Call it from loaders and actions: on a missing, invalid or expired token it throws a redirect to the sign-in, which React Router follows.
-export async function call<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+export async function gateway(path: string, init: RequestInit) {
   if (!path.startsWith('/v1/')) throw new Error(`${path} is not a path of the gateway API`)
-  const response = await fetch(path, {
-    method,
-    ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
-  })
+  const response = await fetch(path, init)
   // A 401 on Sign in is a wrong password, which the form shows
   if (response.status === 401 && path !== '/v1/sessions') throw redirect('/sign-in')
   if (!response.ok) {
@@ -27,6 +24,14 @@ export async function call<T = void>(method: string, path: string, body?: unknow
         : { title: response.statusText, status: response.status },
     )
   }
+  return response
+}
+
+export async function call<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await gateway(path, {
+    method,
+    ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  })
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 

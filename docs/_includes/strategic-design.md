@@ -36,7 +36,7 @@ language: [`gotion.cml`]({{ '/assets/context-map/gotion.cml' | relative_url }}) 
 | Account | Membership | OHS, PL → CF | Workspace Created (*accept the creator as Admin*), Workspace Deleted (*delete its membership*); on request, the `UserId` registered with an email address (*invite member*) |
 | Account | Editing | OHS, PL → CF | Workspace Created (*create its root page*), Workspace Deleted (*delete its root page*) |
 | Membership | Account | OHS, PL → CF | The roles: only an Admin renames or deletes a workspace; opening a workspace requires membership; only the users who share a workspace read each other's profile. Member Removed, Member Left and Workspace Membership Deleted clear a lost main workspace |
-| Membership | Editing | OHS, PL → ACL | The roles, read as whether a user may read or change the content |
+| Membership | Editing | OHS, PL → ACL | Whether a user may read or change the content and whether they may export the workspace |
 | Membership | Discussion | OHS, PL → CF | Who is a member: only members post, resolve and are mentioned, whatever their role |
 | Membership | Notification | OHS, PL → ACL | Member Invited (*send the invitation*) |
 | Editing | Discussion | OHS, PL → CF | Page Deleted, Block Deleted (*delete its comment threads*); on request, the workspace of a page (*open a thread*) |
@@ -52,9 +52,4 @@ The same two people build all five contexts, so from a team point of view every 
 
 Account and Membership depend on each other: Account tells Membership when a workspace is created or deleted and which user an email address belongs to, and Membership sends the roles back; each one also queries the other while it runs a command (ADR-03). This is the tightest coupling on the map. If the two contexts keep changing together, this is the first place to look.
 
-The table says *what* Account, Editing and Discussion get from Membership; *how* the roles and
-the membership reach them was PP-04, settled by
-[ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership):
-Editing keeps a local copy of the roles, fed by the events, and asks Membership only when the copy
-has no row; Account and Discussion ask Membership on each command that needs it. Notification is
-not part of PP-04: it reacts to Member Invited and never checks a role or a membership.
+[ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) settles how roles and membership reach the other contexts (PP-04). For page access, Editing consults a local copy fed by events and asks Membership when the copy has no row. For an export it always asks Membership, since only an Admin may export. Account and Discussion ask Membership on each command that needs it. Notification reacts to Member Invited without checking a role or membership.

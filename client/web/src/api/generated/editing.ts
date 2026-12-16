@@ -71,6 +71,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspaceId}/export": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Download the workspace as Markdown
+         * @description Only an Admin may export. Editing checks the role with Membership before reading the pages. A ZIP entry holds one UTF-8 Markdown page, named by its UUID, with relative links to its sub-pages. Discard an interrupted download and retry.
+         */
+        get: operations["exportWorkspace"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/pages/{pageId}/measures": {
         parameters: {
             query?: never;
@@ -292,6 +317,62 @@ export interface operations {
                 };
             };
             503: components["responses"]["Unavailable"];
+        };
+    };
+    exportWorkspace: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The complete workspace archive */
+            200: {
+                headers: {
+                    /** @description Attachment named workspace-{workspaceId}.zip */
+                    "Content-Disposition"?: string;
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Only an Admin may export */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The workspace does not exist or the user is not a member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Membership could not verify the role or the page tree is incomplete */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     sendMeasures: {

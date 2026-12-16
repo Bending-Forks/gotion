@@ -110,6 +110,60 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /v1/workspaces/{workspaceId}/export:
+    parameters:
+      - $ref: '#/components/parameters/XUserId'
+      - name: workspaceId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [client]
+      operationId: exportWorkspace
+      summary: Download the workspace as Markdown
+      description: >-
+        Only an Admin may export. Editing checks the role with Membership before reading
+        the pages. A ZIP entry holds one UTF-8 Markdown page, named by its UUID, with
+        relative links to its sub-pages. Discard an interrupted download and retry.
+      responses:
+        '200':
+          description: The complete workspace archive
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: Attachment named workspace-{workspaceId}.zip
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Only an Admin may export
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: The workspace does not exist or the user is not a member
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Membership could not verify the role or the page tree is incomplete
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /v1/pages/{pageId}/measures:
     parameters:
       - $ref: '#/components/parameters/XUserId'

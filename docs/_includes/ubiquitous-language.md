@@ -21,7 +21,7 @@ This glossary records the ubiquitous language of Gotion. Following DDD, the lang
 | Workspace Membership | The set of members of one workspace, each with a role. A workspace always keeps at least one Admin, so the last Admin cannot leave it. | *Workspace*, which lives in the Account context. |
 | Member | A user who belongs to a workspace. Every member has exactly one role: Admin, Editor or Viewer. | *User*, the identity in the Account context. |
 | Role | What a member may do in the workspace: Admin, Editor or Viewer (US-03). | — |
-| Admin | The role that can do everything an Editor can, and also invite members, remove them and change their role (US-03). The creator of a workspace becomes its first Admin. | — |
+| Admin | A member who can do everything an Editor can, invite and remove members and change their roles (US-03), and rename, export or delete the workspace (US-02). The creator of a workspace becomes its first Admin. | — |
 | Editor | The role that can create, change and delete the pages and blocks of the workspace. | — |
 | Viewer | The role that can read the pages of the workspace and take part in their discussions, but cannot change their content. | — |
 | Invitation | The request an Admin sends to a person to join a workspace. Accepting it turns the invitee into a member; declining it ends it. It does not expire. | *Notification*, which only delivers the invitation. |
@@ -36,6 +36,7 @@ This glossary records the ubiquitous language of Gotion. Following DDD, the lang
 | Root page | The only page of a workspace that has no parent, created together with the workspace. It holds content like any other page, and it is where new pages start: every other page is created inside it or inside one of its sub-pages, so every page of the workspace descends from it. A workspace has exactly one root page: no other can be created, and it is deleted only together with its workspace. | *Workspace*, which contains pages. |
 | Sub-page | Any page other than the root page: a page whose page block lives inside another page, its parent. | — |
 | Page tree | The hierarchy of the pages of a workspace, rooted at the root page and given by the parent of each page. | *Page Block Tree*. |
+| Workspace export | A ZIP of linked Markdown files that an Admin can read outside Gotion, one file for each page in the page tree (US-02). | A backup for restoring the workspace. |
 | Page metadata | The title, icon and cover of a page (US-05). | *Page content*. |
 | Block | The unit of content of a page: formatted text, heading, bulleted, numbered or to-do list, code (US-06, US-07). Blocks are ordered and can be nested. The type of a block comes from its block content. | — |
 | Block content | What a block holds besides its text, in the shape its type needs: a level for a heading, a checkbox for a to-do, the language for a code block, only the sub-page for a page block, nothing more for formatted text and list items. Replacing the block content turns the block into another type, and the block stays the same block. | *Page Block Tree*, the content of the whole page; the text of the block, which is in the *sequence*. |

@@ -4,7 +4,24 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/cucumber/godog"
 )
+
+func TestExportCases(t *testing.T) {
+	options, err := featureOptions(features, "US-02")
+	if err != nil {
+		t.Fatal(err)
+	}
+	options.Tags = exportTag
+	selected, err := (godog.TestSuite{Options: options}).RetrieveFeatures()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(selected) != 1 || len(selected[0].Pickles) < 3 {
+		t.Fatal("expected export scenarios for an Admin, an Editor and a Viewer")
+	}
+}
 
 func TestFeatureOptions(t *testing.T) {
 	const heading = "Feature: US-03 Manage workspace members\n"

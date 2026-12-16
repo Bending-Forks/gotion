@@ -14,6 +14,27 @@ Feature: US-02 Manage workspaces
     Then its members see the name "Lab notes"
     And its pages and memberships stay unchanged
 
+  @export
+  Scenario: Download a workspace as Markdown
+    Given Alice is an Admin of "Research"
+    And Bob has the Editor role in "Research"
+    And Bob adds a sub-page named "Notes" to the root page
+    When Alice exports "Research"
+    Then she receives a ZIP with one Markdown file per page
+    And the link from the root page to "Notes" works offline
+
+  @export
+  Scenario Outline: Refuse workspace exports by other roles
+    Given Alice is an Admin of "Research"
+    And Bob has the <role> role in "Research"
+    When Bob exports "Research"
+    Then Gotion refuses the export and sends no archive
+
+    Examples:
+      | role   |
+      | Editor |
+      | Viewer |
+
   Scenario: Update the main workspace when switching
     Given Alice belongs to "Research" and "Teaching"
     And her main workspace is "Research"
