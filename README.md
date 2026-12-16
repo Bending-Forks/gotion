@@ -8,7 +8,7 @@
 
 🗒️ Self hosted Notion clone.
 
-The report is published at <https://bending-forks.github.io/gotion/>.
+![Two collaborators in a sample Gotion workspace discuss a survey plan in the margin beside a list of field observations.](docs/assets/editor.png)
 
 ## Run the report locally
 
