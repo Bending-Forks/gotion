@@ -2,4 +2,29 @@
 title: Gotion
 ---
 
-🗒️ Self-hosted Notion clone.
+*An open-source, self-hosted workspace for collaborative documentation.*
+
+Gotion lets small teams edit pages together in real time and keep their documents on their own infrastructure. Teams can organize meeting notes and specifications into nested pages and attach comments to individual blocks.
+
+This report follows Gotion from interviews with teams that use Notion to the deployment and evaluation of a working prototype. It explains how we used Domain-Driven Design to define service boundaries, how the microservices exchange events and how we built a conflict-free replicated data type (CRDT) to merge concurrent edits.
+
+![Two collaborators in a sample Gotion workspace discuss a survey plan in the margin beside a list of field observations.]({{ '/assets/editor.png' | relative_url }})
+
+## Project
+
+| Field | Details |
+|---|---|
+| **Authors** | Elvis Perlika and Giosue Giocondo Mainardi |
+| **University** | University of Bologna |
+| **Courses** | Software Architecture and Platforms (SAP) and Software Process Engineering (SPE) |
+| **Repository** | [Bending-Forks/gotion](https://github.com/Bending-Forks/gotion) |
+| **License** | [AGPL-3.0-or-later](https://github.com/Bending-Forks/gotion/blob/main/LICENSE) |
+
+## Reading guide
+
+- [👋 **Introduction**](introduction.html) presents the team and explains why small organizations want to host their own documentation.
+- [🔍 **Analysis**](analysis.html) connects business goals to user stories, quality attributes and the Event Storming workshop.
+- [📐 **Design**](design.html) describes the domain model, service boundaries and the decisions behind the architecture.
+- [🛠️ **Implementation**](implementation.html) explains how the services and editor work, how we test them and what we learned from experiments.
+- [🚀 **DevOps**](devops.html) follows a change from pull request to deployment and reports benchmark results.
+- [🏁 **Conclusions**](conclusions.html) identifies the prototype’s limitations and outlines future work.
