@@ -45,7 +45,7 @@ We use the [quality attributes](analysis.html#quality-attributes) to decide what
 | Recovery | An Editing process crashes and loses an acknowledged edit, interrupts editing on the other replica or takes over 60 s to recover (QA-04). |
 | Installation and restore | The installation misses its 600 s deadline (QA-08), or restoring a backup on a fresh cluster fails to return the saved data to the same users (BR-04). |
 
-**Adding a block type (QA-09)** illustrates the limit of automation. An ESLint rule rejects imports of individual block types in the CRDT, session log and Editing repositories. A developer could still compare a block's tag directly or change the database schema. Reviewers check that the new type only needs changes to its definition and rendering. We test the rule itself by presenting it with a forbidden import at each protected location.
+**Adding a block type (QA-09)** shows where automation stops. An ESLint rule rejects imports of individual block types in the CRDT, session log and Editing repositories. A developer could still compare a block's tag directly or change the database schema. Reviewers check that the new type only needs changes to its definition and rendering. We test the rule with forbidden imports in representative files from each protected area.
 
 ### Test coverage
 

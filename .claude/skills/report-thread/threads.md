@@ -26,11 +26,23 @@ Owns:
 
 - `_includes/architecture.md` › Hexagonal Architecture
 - `_includes/adr.md` › ADR-06, ADR-07
-- `_includes/go-services.md` › the opening paragraph and the table; **The chassis module** and its list; "Through the chassis, every Go service reads `PORT`"; **Code generation.**; **Data access.**
+- `_includes/go-services.md` › the opening paragraph and the table, **The chassis module**, "Every Go service reads `PORT`", **Code generation.** and **Data access.**
 
 ### Decisions
 
-None yet.
+- ADR-06 explains how `PageLog` assigns consecutive sequence numbers, the primary key rejects duplicates and the commit makes the append durable.
+
+- ADR-07 distinguishes the facilities shared by both runtimes from those used only by callers, consumers or publishers. Only Account, Membership and Discussion use the outbox.
+
+- ADR-07 compares the runtimes and the table in *Go services and API gateway* explains how Go uses each library. Only the four Go domain services generate strict REST servers. The gateway generates models for its own API and Editing registers routes by hand.
+
+- *Hexagonal Architecture* distinguishes the operations that inbound adapters call from the outbound interfaces that the application declares.
+
+- *Hexagonal Architecture* mentions in-memory adapters to show how unit tests use ports. *Testing* describes the integration fixtures.
+
+- *Go services and API gateway* lists libraries once in the table. The chassis paragraphs cover query failures, probes, request metrics and shutdown.
+
+- ADR-07 explains how Watermill shares a transaction, preserves order and coordinates publishers. *Events* in *Go services and API gateway* covers polling, retries and cleanup.
 
 ### Notes from other threads
 
@@ -228,7 +240,7 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- T12 → *Authorization matrix*. Editing can still acknowledge edits while the demotion event travels from Membership. The test submits edits until the first refusal and measures the delay (`deploy/compose/tests/authorization.test.mjs:187–201`). Avoid promising that the very next edit fails.
 
 ## T09 The page tree
 
@@ -299,7 +311,7 @@ None yet.
 
 ### Notes from other threads
 
-- `_includes/patterns.md` › Observability equates readiness with QA-04 recovery. The chaos test waits for every affected editor to get a new ack (`deploy/kubernetes/tests/chaos.test.mjs`, lines 130–156). Compose can forward joins before readiness.
+- `_includes/patterns.md` › Observability equates readiness with QA-04 recovery. The chaos test waits for every affected editor to get an ack for an edit sent after rejoining (`deploy/kubernetes/tests/chaos.test.mjs`, lines 130–156); *QA-04 crash recovery* in DevOps reports 3.633 s for readiness and 11.464 s for full recovery in the slowest trial. Compose can forward joins before readiness.
 
 - `_includes/patterns.md` › Observability treats ack and relays as simultaneous. Distinguish the shared timing boundary from send order in **Submit edit** (`services/editing/src/app/session-log.ts` and `session.ts`).
 
@@ -319,7 +331,17 @@ Owns:
 
 ### Decisions
 
-None yet.
+- ADR-12 records the minimum of three US-02 cases tagged `@export`. The count alone cannot guarantee one case per role.
+
+- *Quality Assurance* describes the representative paths tested by the QA-09 ESLint fixtures. Reviewers still check tag comparisons and schema changes.
+
+- *Invariants* distinguishes the QA-06 diagnostic above 1 s from the 30 s test timeout. The benchmark estimates p99 separately for removals and demotions.
+
+- *Testing* keeps one forbidden import as an example and links to *Quality Assurance* for the checks on the rules themselves.
+
+- ADR-12 explains how the report and Godog share features and select cases. *Acceptance scenarios* covers the cases, how to add a story and how to run the suite.
+
+- *Invariants* keeps the QA-04 to QA-07 summary to explain what each suite proves. The four QA-07 examples cover different failure modes in the domain, application, database and HTTP handler.
 
 ### Notes from other threads
 
@@ -365,7 +387,7 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- T01 → ADR-04, Consequences. Replace `/health` with the two endpoints `/health/live` and `/health/ready` or simply “health checks” (`packages/chassis/health/health.go:10–13` and `services/editing/src/adapters/http.ts:29–33`).
 
 ## T15 Overview
 
@@ -398,6 +420,8 @@ None yet.
 - `_includes/architecture.md` › Data flow assumes every reconnect preserves pending edits. A fresh join discards them (`client/web/src/session.ts`, lines 348 to 363). **Bounds** in Editing service explains the exceptions to the 1 MiB output limit for join replies, an empty buffer and Session Closed.
 
 - `_includes/tactical-design.md` › Building blocks says repositories store and load each aggregate whole. Editing keeps live sessions in memory and reconstructs page content from snapshots and the log (`services/editing/src/app/session.ts`).
+
+- T01 → *Context Map* and the Editing diagram in `docs/assets/components-and-connectors/hexagonal.drawio`. Limit the read/change distinction to page access. Show workspace export and its separate Admin check. Editing asks Membership directly because its local copy gives Admin and Editor the same access (`services/editing/src/main.ts:61–64` and `services/editing/src/adapters/membership.ts:45–47`).
 
 ## T16 Closing
 

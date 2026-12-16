@@ -320,7 +320,7 @@ On the bad side:
 
 **Status:** Accepted.
 
-**Context.** Every service owns its store, and no other service reads or migrates it (Database-per-Service, [Repository view](#components-and-connectors)). Three records ask something of those stores. [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) leaves the store of the session log of Editing to choose, with two requirements: an append is durable before it returns, and an append whose sequence number is not the next one of its page is refused. [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) needs the change of an aggregate and its outbox row in one transaction in Account, Membership and Discussion. [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) keeps a copy of the roles in Editing. Two scenarios bound the choice: QA-08 installs the whole system on a clean host, with the schema migrations run automatically and no manual database step, and QA-01 allows 500 ms (p95) from an edit to its ack, which includes the append. The alternatives were:
+**Context.** Only the service that owns a store reads and migrates it (Database per Service, [Repository view](#components-and-connectors)). Under [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log), Editing must append operations in sequence for each page, reject an append from an instance that has fallen behind and make the write durable before acknowledging it. [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) requires Account, Membership and Discussion to commit an aggregate change and its outbox row together. Editing also stores a [copy of the roles](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership). QA-08 requires automatic schema migrations on a clean host. QA-01 allows 500 ms (p95) from an edit to its ack, including the append. We considered four options.
 
 - a dedicated event store for the session log, such as EventStoreDB (now KurrentDB), next to the database of the other stores;
 - Kafka as the session log;
@@ -332,7 +332,7 @@ An event store has the append the log needs: it takes the version the stream is 
 **Decision.** We will keep every store in PostgreSQL, with one server for each service:
 
 - Account, Membership, Editing, Discussion and Notification each have their own PostgreSQL server, holding the schema of that service only, with no replica. The API gateway has no database.
-- The session log of Editing is a table with the primary key `(page_id, seq)`. An append is an `INSERT` in a transaction that commits before Editing acknowledges the operation; an `INSERT` with a `seq` already used violates the key, and that is the refused append of ADR-02 and of [State and scaling](#state-and-scaling).
+- Editing processes one operation at a time per page. `PageLog` adds one to the last `seq` it knows for that page. The primary key `(page_id, seq)` rejects the `INSERT` if another instance has already used that number ([State and scaling](#state-and-scaling)). Editing waits for PostgreSQL to commit the write before sending the ack.
 - The session log, the snapshots, the pages, the numbered replicas of each page with their users ([CRDT package](implementation.html#crdt-package)) and the copy of the roles are all in the one server of Editing. The Log store and Database adapters of [Hexagonal Architecture](#hexagonal-architecture) implement two different ports on the same database.
 - Each service migrates its own schema when it starts, under a PostgreSQL advisory lock, so that two instances starting together never run the same migration twice. The Go services use goose, with the migrations embedded in the binary; Editing uses node-pg-migrate.
 
@@ -341,7 +341,7 @@ This settles the store of the log that ADR-02 left open.
 **Consequences.** On the good side:
 
 - One database engine to install, configure and back up for all the services, and a fresh install creates every schema with no manual step (QA-08).
-- The primary key alone meets both requirements of ADR-02: a committed insert is durable, and a repeated `seq` is refused by the database, not by the code of Editing.
+- The commit makes the append durable. If two instances try to extend the same page at the same `seq`, only one can commit.
 - The change of an aggregate, its outbox row and the record of an applied event commit in one transaction, as ADR-05 needs.
 
 On the bad side:
@@ -362,7 +362,7 @@ On the bad side:
 
 **Status:** Accepted.
 
-**Context.** [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) puts four services on Go and Editing on Node.js, and records among its bad sides that the skeleton of a service exists twice. Next to its domain, every service needs the same cross-cutting concerns: the health checks and the metrics of [Observability](#observability), its configuration in each environment, the timeout, retry and circuit breaker of [Dependencies at run time](#dependencies-at-run-time), the keyed publication and the idempotent consumers of [Contracts](#contracts), the outbox of [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling), the REST APIs of the OpenAPI specifications, the access to the data, the migrations of [ADR-06](#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own) and the logs. The API gateway needs most of them too. Some concerns are already covered by the platform: Kubernetes finds a service by the DNS name of its Service, injects the configuration of a ConfigMap or a Secret as environment variables, which Compose sets the same way, and polls the health checks. The alternatives were:
+**Context.** [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) puts four services on Go and Editing on Node.js. Both runtimes need configuration, logs, REST APIs, [health checks and metrics](#observability). The gateway shares these needs. The five domain services also need database access, [migrations](#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own) and [event consumers](#contracts). Only callers of other services need [query timeouts, retries and circuit breakers](#dependencies-at-run-time). Publishers key events by aggregate, and only Account, Membership and Discussion use an [outbox](#adr-05-go-publishers-use-a-transactional-outbox-with-polling). Kubernetes already provides service discovery through DNS and polls the health checks. Both Kubernetes and Compose supply configuration through environment variables. We considered four options.
 
 - a framework for Go: go-kit, go-micro, or one that generates the code of a service, such as go-zero or Kratos;
 - NestJS for Editing;
@@ -378,7 +378,7 @@ The last release of go-kit is v0.13.0, of August 2023, and its last commit is of
 
 | Concern | Go services and API gateway | Editing |
 |---|---|---|
-| HTTP server, REST APIs from the OpenAPI contracts | `net/http`, with the strict server of `oapi-codegen` | `fastify` |
+| HTTP server and REST APIs | `net/http` and `oapi-codegen`. The four domain services generate strict servers from OpenAPI. The gateway generates only the models for its own API. | Handwritten routes in `fastify` |
 | WebSocket | The gateway forwards it with `net/http/httputil.ReverseProxy` | `@fastify/websocket` |
 | Kafka: keyed publisher, router of the consumers | `ThreeDotsLabs/watermill` with `watermill-kafka` | `@confluentinc/kafka-javascript` |
 | Transactional Outbox and Polling Publisher (ADR-05) | `watermill-sql`, with its standard PostgreSQL schema, and the Forwarder of Watermill | None: Editing publishes directly |
@@ -393,26 +393,15 @@ The last release of go-kit is v0.13.0, of August 2023, and its last commit is of
 - The libraries appear only in `main` and in the adapters of [Hexagonal Architecture](#hexagonal-architecture), never in the domain model or in the application services.
 - No OpenTelemetry: distributed tracing is left out of the prototype ([Observability](#observability)), and Prometheus scrapes the metrics of each service directly.
 
-Watermill realizes the outbox of ADR-05 as follows:
+The [outbox](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) publisher uses `TxFromPgx` from `watermill-sql` to share the repository’s `pgx.Tx`. The PostgreSQL schema orders rows by transaction ID (`xid8`) and waits for earlier transactions to finish. Each writer locks its aggregate before its first write so that transaction IDs reflect the order of changes to that aggregate. A `FOR UPDATE` lock on the consumer group's offset row lets only one replica publish at a time. The Forwarder advances the offset after Kafka acknowledges the send. Its 500 ms polling interval leaves time for delivery within the 1 s (p99) revocation target of QA-06. [Go services and API gateway](implementation.html#go-services-and-api-gateway) describes polling, retries and cleanup.
 
-- The change of the aggregate, the outbox row and the record of an applied event share one `pgx.Tx`, which the SQL publisher of Watermill writes into through `TxFromPgx`.
-- The PostgreSQL schema orders the rows by the identifier of the transaction that wrote them (`xid8`), and reads a row only once every transaction with a lower identifier has ended, so no row is passed while an earlier transaction is still open. The transactions of one aggregate are serialized, and each one locks its aggregate before any other write, so its events keep their order.
-- The row of the consumer group in the offsets table is locked with `FOR UPDATE`, so only one replica at a time reads and publishes the pending rows: the lock between publishers of ADR-05.
-- *Marked as sent* is the offset committed for that consumer group: every row up to it has been sent.
-- The standard schema keeps the sent rows, and a small periodic task of ours deletes the old ones.
-- The `PollInterval` of the Forwarder (500 ms) fits within the 1 s (p99) revocation bound of QA-06.
-- The Kafka key of each event is the identity of its aggregate, set through `NewWithPartitioningMarshaler`.
-- The consumers deduplicate on the identifier in the envelope of [Contracts](#contracts), never on the `UUID` of a Watermill message, which is empty for the events published by Editing.
-- A consumer logs and skips a record that is not a valid envelope: delivered again, it would fail the same way and hold up every event after it in its partition.
-- The Go producer is synchronous, so the Forwarder confirms a row only after Kafka acknowledges it.
-
-This narrows the skeleton that ADR-04 records twice to one thin chassis per runtime.
+`NewWithPartitioningMarshaler` sets the Kafka key to the aggregate ID. Consumers deduplicate by the event ID in the [envelope](#contracts). Editing publishes directly to Kafka, so its messages have no Watermill `UUID`.
 
 **Consequences.** On the good side:
 
 - Two thin chassis, each a set of libraries that cover one concern each, while discovery, configuration and probes stay with the platform.
 - The outbox of ADR-05 is not written by hand: the order, the lock between replicas and the offset of what is sent come from `watermill-sql`.
-- The contracts generate code: the REST servers from OpenAPI, the access to the data from SQL, the types of the messages from JSON Schema.
+- The four Go domain services generate REST servers from OpenAPI and data access code from SQL. Both runtimes generate event types from JSON Schema.
 
 On the bad side:
 
@@ -650,7 +639,7 @@ Deterministic tests on the CRDT module check that the rows of the table of ADR-0
 
 **Consequences.** Changes to a feature file can fail the same system job as changes to the services. Each case needs fresh users and workspaces, and event-driven assertions have to allow bounded time for propagation. To confirm that Account handled a removal before asserting that another workspace remains the main one, the test observes the effect of a later removal on the same Kafka partition.
 
-**Compliance.** A change to a feature file selects the `system` job. The runner rejects a missing, malformed or empty feature file. It runs every selected case without the Go test cache and fails if the export selection loses a case. [Acceptance scenarios](implementation.html#acceptance-scenarios)
+**Compliance.** A change to a feature file selects the `system` job. The runner rejects missing, malformed or empty features and runs selected cases without the Go test cache. `TestExportCases` requires at least three US-02 cases tagged `@export`. It checks the count, so two cases for the same role could mask a missing role. [Acceptance scenarios](implementation.html#acceptance-scenarios)
 
 ### ADR-13: Editing tells the open sessions of a workspace that its page tree changed
 
