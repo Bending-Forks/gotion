@@ -25,6 +25,7 @@ import {
   type TreePlace,
 } from '@gotion/crdt'
 import { Fragment, Slice } from 'prosemirror-model'
+import { NodeSelection } from 'prosemirror-state'
 import { createElement } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
@@ -147,6 +148,17 @@ function open(writer: Writer, own = false) {
     }
   })
   const tiptap = editor._tiptapEditor
+  /** The position of the container of the block with the key of `block`. */
+  const containerOf = (block: Id) => {
+    let at = -1
+    tiptap.state.doc.descendants((node, position) => {
+      if (node.type.name === 'blockContainer' && node.attrs['id'] === idKey(block)) {
+        at = position
+      }
+      return at === -1
+    })
+    return at
+  }
   /** The position `offset` characters into the text of the block with the key of `block`. */
   const position = (block: Id, offset: number) => {
     editor.setTextCursorPosition(idKey(block), 'start')
@@ -209,16 +221,7 @@ function open(writer: Writer, own = false) {
         `<a class="page-block" contenteditable="false" href="${href}"><span class="page-block-title"><svg></svg> ${title}</span></a>`
     },
     /** Selects the block with the key of `block` whole, as a click on a page block does. */
-    selectBlock: (block: Id) => {
-      let at = -1
-      tiptap.state.doc.descendants((node, position) => {
-        if (node.type.name === 'blockContainer' && node.attrs['id'] === idKey(block)) {
-          at = position + 1
-        }
-        return at === -1
-      })
-      tiptap.commands.setNodeSelection(at)
-    },
+    selectBlock: (block: Id) => tiptap.commands.setNodeSelection(containerOf(block) + 1),
     /** Copies or cuts the selection, as the event of a browser does: what the editor wrote to the clipboard, by its type. */
     clip: (kind: 'copy' | 'cut'): Record<string, string> => {
       const data: Record<string, string> = {}
@@ -232,6 +235,26 @@ function open(writer: Writer, own = false) {
       }
       tiptap.view.dom.dispatchEvent(Object.assign(new Event(kind, { bubbles: true, cancelable: true }), { clipboardData }))
       return data
+    },
+    /**
+     * Drags the block with the key of `dragged` as the side menu of BlockNote does, which selects the whole block and
+     * always marks the drag as a move, and drops it `offset` characters into the block with the key of `to`, holding the
+     * key that copies (Ctrl, Alt on a Mac) if `copy`: ProseMirror reads the keys of the drop to move or copy.
+     */
+    drop: (dragged: Id, to: Id, offset: number, copy = false) => {
+      const view = tiptap.view
+      const at = position(to, offset)
+      const selection = NodeSelection.create(view.state.doc, containerOf(dragged))
+      view.dispatch(view.state.tr.setSelection(selection))
+      // From the side menu, beside the text: the editor knows the drag starts in it, and keeps the ids of what it moves
+      view.dom.parentElement!.dispatchEvent(new Event('dragstart', { bubbles: true }))
+      view.dragging = { slice: selection.content(), move: true }
+      // jsdom has no layout: the drop lands at `at`, and the selection it leaves scrolls nowhere
+      view.posAtCoords = () => ({ pos: at, inside: -1 })
+      view.coordsAtPos = () => ({ left: 0, right: 0, top: 0, bottom: 0 })
+      // The types the side menu writes, without which BlockNote takes the drop for a file it cannot insert
+      const dataTransfer = { types: ['blocknote/html', 'text/html', 'text/plain'], getData: () => '' }
+      view.dom.dispatchEvent(Object.assign(new Event('drop', { bubbles: true, cancelable: true }), { dataTransfer, clientX: 0, clientY: 0, ctrlKey: copy }))
     },
     /** Pastes `data`, the content of the clipboard by its type, as the paste event of a browser does. */
     paste: (data: Readonly<Record<string, string>>) => {
@@ -537,6 +560,29 @@ test('a cut page block stays until it is pasted in the same page, where it moves
   e.paste(clipboard)
   expect(e.made()).not.toContainEqual(insertsPageBlock)
   expect(e.replica.blocks().map((block) => block.content.type)).toEqual(['text', 'text', 'text', 'text', 'pageBlock'])
+})
+
+test('a page block dragged moves with its sub-page', () => {
+  const p = withPageBlock('last')
+  const e = open(p.writer)
+  e.show(p.subPage, 'Experiments', '/workspaces/w1/pages/page-2')
+  e.drop(p.subPage, p.block('last'), 4)
+
+  expect(e.made()).toMatchObject([{ type: 'moveBlock', block: p.subPage }])
+  expect(e.editor.document.map((block) => block.type)).toEqual(['paragraph', 'paragraph', 'paragraph', 'pageBlock'])
+})
+
+test('a page block dragged with the key that copies drops as a link to its sub-page, and stays where it was', () => {
+  const p = withPageBlock('last')
+  const e = open(p.writer)
+  e.show(p.subPage, 'Experiments', '/workspaces/w1/pages/page-2')
+  e.drop(p.subPage, p.block('last'), 4, true)
+
+  expect(e.made()).not.toContainEqual(insertsPageBlock)
+  expect(e.editor.document.map((block) => block.type)).toEqual(['paragraph', 'pageBlock', 'paragraph', 'paragraph', 'paragraph'])
+  expect(e.editor.document.at(-1)?.content).toEqual([
+    { type: 'link', href: `${location.origin}/workspaces/w1/pages/page-2`, content: [{ type: 'text', text: 'Experiments', styles: {} }] },
+  ])
 })
 
 test('a page block pasted from a clipboard that does not say where its sub-page is leaves an empty block in its place', () => {

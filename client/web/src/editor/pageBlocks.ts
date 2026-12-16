@@ -1,4 +1,4 @@
-import { createExtension, selectedFragmentToHTML } from '@blocknote/core'
+import { createExtension, isAppleOS, selectedFragmentToHTML } from '@blocknote/core'
 import { Fragment, Slice, type Node } from 'prosemirror-model'
 import { Plugin, type EditorState, type Transaction } from 'prosemirror-state'
 
@@ -14,6 +14,7 @@ type Link = { title: string; url: string }
  * - a copied page block pastes as a link to its sub-page, titled as the page block showed it;
  * - a cut page block stays until it is pasted in the same page, where it moves; pasted elsewhere it is a link, and the
  *   rest of the selection goes as usual;
+ * - a page block dragged within the page moves, or drops as a link when the drop copies;
  * - undo and redo leave out a page block they would bring back, and keep the rest of the change;
  * - the user confirms any change of theirs that deletes a page block, with its sub-page.
  */
@@ -22,10 +23,20 @@ export const pageBlocks = createExtension(({ editor }) => {
   let cut = new Set<string>()
   // The links on the clipboard of the paste or drop under way, by sub-page
   let links = new Map<string, Link>()
+  // Whether the drop under way copies, by the key ProseMirror reads on it (Ctrl, Alt on a Mac)
+  let copies = false
 
   const shown = (at: number) =>
     (editor.prosemirrorView?.nodeDOM(at) as Element | null | undefined)?.querySelector<HTMLAnchorElement>('a.page-block') ?? null
   const title = (link: Element | null) => link?.querySelector('.page-block-title')?.textContent?.trim() || 'Untitled'
+  // The links of the page blocks at `held`, as the page shows them
+  const linksOf = (held: Map<string, number>) =>
+    new Map(
+      [...held].flatMap(([subPage, at]) => {
+        const link = shown(at)
+        return link === null ? [] : [[subPage, { title: title(link), url: link.href }] as const]
+      }),
+    )
 
   // Copies or cuts a selection that holds page blocks as BlockNote does, adding their links
   const clip = (event: ClipboardEvent) => {
@@ -47,11 +58,7 @@ export const pageBlocks = createExtension(({ editor }) => {
     data.setData('blocknote/html', clipboardHTML)
     data.setData('text/html', externalHTML)
     data.setData('text/plain', markdown)
-    const copied = [...held].flatMap(([subPage, at]) => {
-      const link = shown(at)
-      return link === null ? [] : [[subPage, { title: title(link), url: link.href }]]
-    })
-    data.setData(SUB_PAGES, JSON.stringify(Object.fromEntries(copied)))
+    data.setData(SUB_PAGES, JSON.stringify(Object.fromEntries(linksOf(held))))
     if (event.type === 'cut' && view.editable) {
       cut = new Set(held.keys())
       view.dispatch(deleteAround(view.state, from, to, [...held.values()]))
@@ -79,18 +86,26 @@ export const pageBlocks = createExtension(({ editor }) => {
       dom.addEventListener('copy', (event) => clip(event as ClipboardEvent), options)
       dom.addEventListener('cut', (event) => clip(event as ClipboardEvent), options)
       dom.addEventListener('paste', (event) => read((event as ClipboardEvent).clipboardData), options)
-      dom.addEventListener('drop', (event) => read((event as DragEvent).dataTransfer), options)
+      dom.addEventListener(
+        'drop',
+        (event) => {
+          copies = (event as DragEvent)[isAppleOS() ? 'altKey' : 'ctrlKey']
+          read((event as DragEvent).dataTransfer)
+        },
+        options,
+      )
     },
     prosemirrorPlugins: [
       new Plugin({
         props: {
           transformPasted: (slice, view) => {
             const held = pageBlocksIn(view.state.doc)
-            // A block dragged within the page, or cut from it, moves.
-            // ponytail: a drag that copies (Ctrl, Alt on a Mac) keeps the page block too, which Editing refuses; read
-            // the keys of the drop, as ProseMirror does, if it matters
-            const moves = (subPage: string) => held.has(subPage) && (view.dragging?.move === true || cut.has(subPage))
-            return new Slice(linked(slice.content, moves, links), slice.openStart, slice.openEnd)
+            // A block dragged within the page moves, unless the drop copies, and so does one cut from it
+            const dragged = view.dragging !== null
+            const moves = (subPage: string) => held.has(subPage) && ((dragged && !copies) || cut.has(subPage))
+            // A page block dragged and copied is a link, as the page shows it
+            const known = dragged && copies ? new Map([...linksOf(held), ...links]) : links
+            return new Slice(linked(slice.content, moves, known), slice.openStart, slice.openEnd)
           },
         },
         appendTransaction: (transactions, before, state) => {
