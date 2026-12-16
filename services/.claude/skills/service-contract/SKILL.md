@@ -5,7 +5,7 @@ description: Write or change what a service shows to the others - its OpenAPI (c
 
 # Service contracts
 
-What a service shows to the others is its published language: shaped for its consumers and decoupled from its internal model, which can change freely behind it. The rules are in *Contracts* (`docs/_includes/microservices.md`) and ADR-08, the tests in *Contract tests* (`docs/implementation.md`).
+What a service shows to the others is its published language: shaped for its consumers and decoupled from its internal model, which can change freely behind it. The rules are in *Contracts* (`docs/_includes/microservices.md`) and ADR-08, the tests in *Contract tests* (`docs/_includes/testing.md`).
 
 ## Writing or changing a specification
 
@@ -15,7 +15,7 @@ What a service shows to the others is its published language: shaped for its con
 4. Before changing a message that exists, classify the change:
    - **compatible**, the version stays: adding an optional field;
    - **breaking**, a new version published next to the old one until every consumer has moved: removing or renaming a field, changing its type or its meaning. The paths under `api/contracts/` name the consumers to agree it with.
-5. Generate again the code that comes from the specification (the tools are in the tables of `docs/implementation.md`) and commit it: `go generate ./...` in a Go module, `npm run generate` in an npm workspace, in the consumers too. Never edit generated code by hand. The `generated` job of the CI generates everything again and fails on any difference.
+5. Generate again the code that comes from the specification (the tables in `docs/_includes/go-services.md`, `editing-service.md` and `editing-client.md` list the tools) and commit it: `go generate ./...` in a Go module, `npm run generate` in an npm workspace, in the consumers too. Never edit generated code by hand. The `generated` job of the CI generates everything again and fails on any difference.
 
 ## Contract examples
 

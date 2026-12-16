@@ -1,7 +1,7 @@
 # Account
 
 - The integration tests need a PostgreSQL in `TEST_DATABASE_URL`, and `consumer_test.go` also a Kafka in `TEST_KAFKA_BROKERS` (README, *Development environment*); each is skipped without what it needs.
-- Users and workspaces (US-01, US-02); how each part works is in the Account paragraph of *Go services and API gateway* in `docs/implementation.md`. Sign in signs the JWT with Ed25519 through the `token/` package of the chassis and sets it in the `HttpOnly` cookie; the token carries only the identity of the user (ADR-09). Only Account and the gateway import `token/`.
+- Users and workspaces (US-01, US-02); how each part works is in the Account paragraph of *Go services and API gateway* in `docs/_includes/go-services.md`. Sign in signs the JWT with Ed25519 through the `token/` package of the chassis and sets it in the `HttpOnly` cookie; the token carries only the identity of the user (ADR-09). Only Account and the gateway import `token/`.
 - Events go through the transactional outbox of the chassis, in the transaction of the command, never straight to Kafka (ADR-05).
 - `Email` lowercases the whole address: Gotion sends no email, so the address is only the name a user signs in with, and `Alice@Example.com` and `alice@example.com` are one account.
 - Passwords are hashed with Argon2id (`adapters/password`), with the minimum parameters of the OWASP Password Storage Cheat Sheet, and kept as a PHC string, so Sign in can verify against the parameters stored in each hash and changing them needs no migration. At most two hashes are computed at a time in an instance (`derivations`), which keeps it within its memory limit.
