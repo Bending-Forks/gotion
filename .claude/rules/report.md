@@ -14,7 +14,7 @@ The report is a plain Jekyll site in `docs/` (the README says how to run it loca
 3. `docs/design.md` — an intro, then pulls in `docs/_includes/strategic-design.md` (Bounded Contexts, Context Map), `docs/_includes/tactical-design.md` (Tactical Design: the aggregates per bounded context with Mermaid class diagrams, rules across aggregates, roles, changes from the board), `docs/_includes/architecture.md` (Components and Connectors, Hexagonal Architecture), `docs/_includes/microservices.md` (Decomposition, Services, Dependencies at run time, API Composition, State and scaling, Contracts) and `docs/_includes/patterns.md` (catalog of the patterns, Observability, Event delivery), then `docs/_includes/adr.md` (the Architecture Decision Records, ADR-xx, in the course format: Title, Status, Context, Decision, Consequences, Compliance)
 4. `docs/implementation.md` — Microservices, Testing, Multiplatform, Experiments, Monitoring
 5. `docs/devops.md` — Project Structure, VCS & Repo, Quality Assurance, CI/CD, SemVer and releases, Deployment, Benchmark
-6. `docs/conclusions.md` — Future works: the limits that the `ponytail:` comments of the code mark, with the way past each one
+6. `docs/conclusions.md` — Future works: what is out of scope, and the limits that the `ponytail:` comments of the code mark, each with the way to it
 
 The chapter order and headings were agreed with the co-author: when a chapter's content is written, fill its existing stub headings rather than restructuring.
 

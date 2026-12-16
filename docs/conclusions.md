@@ -6,7 +6,23 @@ nav_order: 6
 
 ## Future works
 
-Some parts of the prototype take a shortcut that holds at the size of the reference workspace ([Benchmark](devops.html#benchmark)) but has a known limit past it. The code marks each one with a comment that starts with `ponytail:`, next to the code that would change, and states the limit and the way past it; this section collects them.
+The prototype leaves some features and some guarantees out of its scope, and its code takes some shortcuts with a known limit. This section lists both and says how each could be lifted.
+
+### Out of scope
+
+**Stories.** Five stories written before the Event Storming are out of scope ([Out of scope](analysis.html#out-of-scope-for-now)): a trash from which deleted pages come back, the history of a page with its revisions and their authors, synced blocks, and permissions on single pages, which the roles of a workspace replaced. Full-text search of the workspace left with them, together with its scenario of response time; it can come back as a new service that listens to the events Editing already publishes.
+
+**Offline editing.** Editing a page needs a connection to Editing ([Out of scope](analysis.html#out-of-scope-for-now-1)). The CRDT could merge edits made offline, but the client would have to keep the operations not yet acknowledged across sessions, and the user would have to recover from the conflicts, since Editing checks each operation against the rules of the page before it acknowledges it ([ADR-02](design.html#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
+
+**Replicated stores.** The reference deployment is a single node, so no store is replicated or partitioned ([ADR-06](design.html#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own)): each PostgreSQL server is a single point of failure of its service, and so are Kafka, on one broker with replication factor 1, and the gateway, with one replica ([State and scaling](design.html#state-and-scaling)). Replicas on one host fail together with the host. On several hosts the gateway, which keeps no state, scales out behind the Ingress, each PostgreSQL runs a primary and a standby on separate hosts, and Kafka runs at least three brokers with replication factor 3.
+
+**Availability of the relay.** Each page has one instance of Editing that relays it, with no automatic failover, and `FNV-1a(P) mod N` picks it ([ADR-10](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)). Consistent hashing would move only about `1/N` of the pages when `N` changes. A standby that follows the session log could take over a page, elected through a Kubernetes Lease or a PostgreSQL lock. Several instances relaying the same page would need consensus on the total order of its operations, and would have to keep read-your-writes and monotonic reads across them. The fault model also leaves out arbitrary (Byzantine) failures, since every service runs inside one controlled cluster.
+
+**Observability.** Log aggregation, distributed tracing and audit logging are left out, since no scenario depends on them ([Observability](design.html#observability)); each service writes structured logs to its standard output.
+
+### Shortcuts in the code
+
+Some parts of the prototype take a shortcut that holds at the size of the reference workspace ([Benchmark](devops.html#benchmark)) but has a known limit past it. The code marks each one with a comment that starts with `ponytail:`, next to the code that would change, with the limit and the way past it.
 
 **The history of the CRDT.** A replica keeps every update of the content of a block, so that a refusal can take one back and return to the one before, and the tree keeps every move, since a move with a smaller identity may still arrive and undo the later ones ([CRDT package](implementation.html#crdt-package)). Both grow with the edits of the page, whatever its content. Dropping the old ones needs to know which operations every replica already holds, which nothing tracks yet.
 
