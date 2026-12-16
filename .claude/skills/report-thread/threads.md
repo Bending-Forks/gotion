@@ -210,16 +210,17 @@ None yet.
 
 Blocked by T04, T08. Weight M.
 
-Terms: page, page tree, root page, sub-page, page block, title, icon, cover, Page Deleted, Session Closed, Page Tree Changed.
+Terms: page, page tree, root page, sub-page, page block, title, icon, cover, Page Deleted, Session Closed, Page Tree Changed, workspace export, Markdown, ZIP.
 
-Code: `services/editing/src/` (the pages, the sub-pages, the deletion), `client/web/src/pageTree.ts`.
+Code: `services/editing/src/` (the pages, the sub-pages, the deletion, the workspace export), `client/web/src/pageTree.ts`, `client/web/src/routes/Settings.tsx`.
 
 Owns:
 
 - `_includes/tactical-design.md` › Page
-- `_includes/microservices.md` › Services › Editing: from "When a user opens a workspace" to **Pushing the changes.**
+- `_includes/microservices.md` › Services › Editing: from "When a user opens a workspace" to **Export workspace.**
 - `_includes/adr.md` › ADR-13
-- `_includes/editing-service.md` › **The pages**; **Session Closed.**; **Page Tree Changed.**; **Set title, icon, cover**; **The page tree**; **The root page**; **The sub-pages**; **The deletion of a page**
+- `_includes/editing-service.md` › **The pages**; **Session Closed.**; **Page Tree Changed.**; **Set title, icon, cover**; **The page tree**; **Workspace export.** and the four paragraphs after it; **The root page**; **The sub-pages**; **The deletion of a page**
+- `_includes/testing.md` › Workspace export
 
 ### Decisions
 
