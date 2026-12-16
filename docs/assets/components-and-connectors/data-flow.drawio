@@ -7,7 +7,7 @@
         <mxCell id="title" value="Components and Connectors: data flow of one edit operation (pipe and filter)" style="text;fontSize=16;fontStyle=1;align=left;verticalAlign=middle;fontColor=#1a202c;html=0;" vertex="1" parent="1">
           <mxGeometry x="20" y="10" width="900" height="26" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="Indicative view for development. Order of the filters after ADR-01 (Accepted) and ADR-02 (Proposed)." style="text;fontSize=12;align=left;verticalAlign=middle;fontColor=#4a5568;html=0;" vertex="1" parent="1">
+        <mxCell id="subtitle" value="Order of the filters after ADR-01 and ADR-02." style="text;fontSize=12;align=left;verticalAlign=middle;fontColor=#4a5568;html=0;" vertex="1" parent="1">
           <mxGeometry x="20" y="36" width="900" height="20" as="geometry" />
         </mxCell>
         <mxCell id="b-author" value=":Web client of the author" style="rounded=1;arcSize=3;dashed=1;verticalAlign=top;align=left;spacingLeft=10;spacingTop=4;fontSize=12;fontStyle=1;fillColor=#faf5ff;strokeColor=#6b46c1;fontColor=#553c9a;html=0;" vertex="1" parent="1">

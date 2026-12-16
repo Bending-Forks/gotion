@@ -115,7 +115,7 @@ Deterministic tests on the CRDT module check that an insertion, a deletion or a 
 
 ### ADR-02: Editing acknowledges an operation once it is in a durable log
 
-**Status:** Proposed.
+**Status:** Accepted.
 
 **Context.** [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)
 makes Editing the one relay of the operations of a page, so Editing decides when an edit counts
@@ -167,7 +167,7 @@ On the bad side:
 
 ### ADR-03: Editing keeps a local copy of the roles, Account and Discussion ask Membership
 
-**Status:** Proposed.
+**Status:** Accepted.
 
 **Context.** Membership is the one writer of the roles and of who is a member, but three other contexts check them on their own commands, as the [Roles](#roles) table shows: Account lets only an Admin rename or delete a workspace, opens only workspaces the user belongs to and shows the profile of a user only to those who share a workspace with them, Editing lets a Viewer read but not change the content, and Discussion lets only members post, resolve and be mentioned. The [Context Map](#context-map) says *what* each of them gets from Membership; this record settles *how* it reaches them, which is [PP-04](analysis.html#open-pain-points). Notification is not part of it: it reacts to Member Invited and never checks a role or a membership.
 
@@ -249,7 +249,7 @@ On the bad side:
 
 ### ADR-04: Editing runs on Node.js with the CRDT of the client, the other services on Go
 
-**Status:** Proposed.
+**Status:** Accepted.
 
 **Context.** The backend services are written in Go, the client in TypeScript with React. [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) runs our CRDT on both sides, in the client and in Editing, the real-time service of US-08, and leaves open whether Editing shares the runtime of the client or has a second implementation of the module that passes the same tests. With two implementations, QA-05 would rest on two pieces of code that must agree on every operation, and any difference between them would make the client and Editing diverge on the same page.
 
@@ -329,7 +329,7 @@ On the bad side:
 
 ### ADR-06: Each service keeps its data in a PostgreSQL server of its own
 
-**Status:** Proposed.
+**Status:** Accepted.
 
 **Context.** Every service owns its store, and no other service reads or migrates it (Database-per-Service, [Repository view](#components-and-connectors)). Three records ask something of those stores. [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) leaves the store of the session log of Editing to choose, with two requirements: an append is durable before it returns, and an append whose sequence number is not the next one of its page is refused. [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) needs the change of an aggregate and its outbox row in one transaction in Account, Membership and Discussion. [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) keeps a copy of the roles in Editing. Two scenarios bound the choice: QA-08 installs the whole system on a clean host, with the schema migrations run automatically and no manual database step, and QA-01 allows 500 ms (p95) from an edit to its ack, which includes the append. The alternatives were:
 
@@ -371,7 +371,7 @@ On the bad side:
 
 ### ADR-07: Each runtime has its own microservice chassis, assembled from libraries
 
-**Status:** Proposed.
+**Status:** Accepted.
 
 **Context.** [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) puts four services on Go and Editing on Node.js, and records among its bad sides that the skeleton of a service exists twice. Next to its domain, every service needs the same cross-cutting concerns: the health checks and the metrics of [Observability](#observability), its configuration in each environment, the timeout, retry and circuit breaker of [Dependencies at run time](#dependencies-at-run-time), the keyed publication and the idempotent consumers of [Contracts](#contracts), the outbox of [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling), the REST APIs of the OpenAPI specifications, the access to the data, the migrations of [ADR-06](#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own) and the logs. The API gateway needs most of them too. Some concerns are already covered by the platform: Kubernetes finds a service by the DNS name of its Service, injects the configuration of a ConfigMap or a Secret as environment variables, which Compose sets the same way, and polls the health checks. The alternatives were:
 
@@ -479,7 +479,7 @@ On the bad side:
 
 ### ADR-09: The sign-in token is a JWT signed with Ed25519, in an HttpOnly cookie
 
-**Status:** Proposed.
+**Status:** Accepted.
 
 **Context.** Sign in (US-01) gives the client a token, which the API gateway checks on every request without calling Account (Access Token, [Patterns](#patterns)) and which carries only the identity of the user ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). The client sends it on its REST requests and on the WebSocket of each open page, both through the gateway. Still open were the format of the token, how it is signed, how long it lasts, how it travels and the library that handles it. The alternatives were:
 
