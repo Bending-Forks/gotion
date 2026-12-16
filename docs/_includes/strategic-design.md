@@ -23,11 +23,7 @@ supporting one: if identity is covered by an existing component, Account is wher
 
 ### Context Map
 
-The context map shows how the five bounded contexts depend on each other, in the notation of
-Khononov: every relation has an upstream end (**U**), whose model the other
-side depends on, and a downstream end (**D**), each marked with the integration pattern it
-plays. Each context is filled with the type of the [subdomains](analysis.html#subdomains) it implements:
-Account is half generic (identity) and half supporting (workspace organisation).
+The context map shows how the five bounded contexts depend on each other. In each relation the downstream context (**D**) depends on the model of the upstream context (**U**). Each end is labelled with its integration pattern. The fill of each context shows the type of the [subdomains](analysis.html#subdomains) it implements. Account is half generic (identity) and half supporting (workspace organisation).
 
 ![Context map of Gotion]({{ '/assets/context-map/context-map.svg' | relative_url }})
 

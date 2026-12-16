@@ -1,6 +1,6 @@
 ## Architecture Decision Records
 
-Each architecturally significant decision is recorded after Nygard and Richards: Title, Status, Context, Decision, Consequences and Compliance. A record stays *Proposed* until it is reviewed, and is never edited once *Accepted*: a later decision supersedes it, in whole or in part, and the Status of the older record is the only part that changes, to point to it.
+For each architecturally significant decision we record the Title, Status, Context, Decision, Consequences and Compliance. A record stays *Proposed* until it is reviewed, and is never edited once *Accepted*: a later decision supersedes it, in whole or in part, and the Status of the older record is the only part that changes, to point to it.
 
 ### ADR-01: Replicas merge concurrent edits with our own CRDT, Editing relays the operations
 
@@ -18,12 +18,7 @@ sequencer in Editing, or do replicas merge on their own? The alternatives were:
 - Yjs, with any editor, including the collaboration built into BlockNote;
 - a CRDT of ours that every replica runs, with Editing as the relay of the operations.
 
-Operational transformation needs a transformation for every pair of kinds of operation: text
-against text, text against a block inserted, moved or deleted, a move against a move, and so
-on. Each new kind of operation adds a transformation against every existing one, and each pair
-must be proved correct on its own. A move in a tree is a known hard case for it. A CRDT instead
-defines each operation so that it commutes with the others, its convergence is tested on the
-module alone, and a move in a tree has a published algorithm (Kleppmann et al.).
+Operational transformation needs a transformation for every pair of kinds of operation: text against text, text against a block inserted, moved or deleted, a move against a move, and so on. Each new kind of operation adds a transformation against every existing one, and each pair must be proved correct on its own. A move in a tree is a known hard case for it. A CRDT defines each operation so that it commutes with the others. We test the CRDT module for convergence in isolation and use an existing algorithm for moves in a tree.
 
 Yjs works against the domain model. A Yjs update is an encoded change of its own types, XML
 elements and text, not an operation of the domain: to check a rule Editing would have to decode
@@ -587,11 +582,11 @@ On the bad side:
 Editing refuses such joins for now. The second case follows every deletion of a block, so the refusal leaves the blocks around a deleted one unable to be joined. ADR-01 also leaves open what a join does to the blocks nested in the joined block and to the comment threads anchored to it. The alternatives were:
 
 - copy the characters of the joined block to the end of the block before, when the two are not neighbours;
-- move those characters in the sequence, with a move operation for lists (Kleppmann, "Moving elements in list CRDTs");
+- use the move operation for lists to reposition those characters in the sequence;
 - keep the marker of the joined block and point it at the block it is joined to, whose text becomes its own followed by that of the blocks joined to it, in the order of the joins;
 - keep the marker of the joined block and insert, at the end of the text of the block before, an element of the sequence where the text of the joined block is shown.
 
-Copying brings back, for these joins, what made ADR-01 give up the copy: an edit made meanwhile on the copied characters still targets the old ones and stays, hidden, with the joined block. The move of that paper moves one element at a time; the paper shows that moving a range of characters one by one leaves a concurrent edit inside the range at the old place, and leaves the move of a range as an open problem, with partially overlapping ranges and a destination inside a range that is being moved among its hard cases. Pointing the marker at a block breaks once that block is divided: the joined text follows the block, not a place in its text, so it stays with the first part even when the division falls before it. An element of the sequence is a place in the text, which a division leaves on its side like the characters around it. It moves a range too, but only the characters of one marker, which never overlap those of another, and a destination inside that range is a loop that Editing can refuse.
+Copying brings back, for these joins, what made ADR-01 give up the copy: an edit made meanwhile on the copied characters still targets the old ones and stays, hidden, with the joined block. The list move operation handles one element at a time. If we move a range character by character, a concurrent edit inside the range stays behind. The operation leaves open how to move a whole range, especially when two ranges overlap in part or the destination lies inside a range being moved. Pointing the marker at a block breaks once that block is divided: the joined text follows the block, not a place in its text, so it stays with the first part even when the division falls before it. An element of the sequence is a place in the text, which a division leaves on its side like the characters around it. It moves a range too, but only the characters of one marker, which never overlap those of another, and a destination inside that range is a loop that Editing can refuse.
 
 The blocks nested in the joined block could become children of the block it is joined to, or take its place. BlockNote, the editor of the client, lifts them into the place of the joined block when it merges the text, so with the second the replica shows what the editor already shows.
 

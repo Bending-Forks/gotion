@@ -27,10 +27,7 @@ Prometheus pulls the metrics of every service. Account, Membership, Discussion, 
 | DB access | Data-access connector | A service reading and writing its own database | Never across services |
 | Scrape | Pull connector | Prometheus reading `/metrics` | Started by Prometheus, not by the service |
 
-That picture mixes styles and is meant as an overview. The three views that follow take one
-C&C style at a time (event-based, data flow, repository), in the UML notation of Clements et al.: components
-with an instance name, ports and connectors, where the colour of each element gives its type in
-the style, as the legend of each view says.
+That picture mixes styles to give an overview. The next three views each show one C&C style (event-based, data flow or repository). They use UML notation for components with instance names, ports and connectors. The legend of each view shows how colour identifies the type of each element in that style.
 
 Each view is kept as a [draw.io](https://www.drawio.com) file next to its picture in
 `assets/components-and-connectors/`, and `render.sh` in the same folder exports every picture

@@ -1,8 +1,6 @@
 ## Event Storming
 
-The domain was explored with an [Event Storming](https://www.eventstorming.com) session,
-in ten steps, after Alberto Brandolini and chapter 12 of Khononov. The process is iterative:
-the model is enriched one step at a time, and every step is shown below.
+We explored the domain in a ten-step [Event Storming](https://www.eventstorming.com) session. The sections below show how each step added to the model.
 
 The board is on [Miro](https://miro.com/): [Gotion Event Storming](https://miro.com/app/board/uXjVHlfP04g=/).
 Each section below links to the frame holding the wall at that step.
