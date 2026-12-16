@@ -1,6 +1,6 @@
 ---
 title: Implementation
-icon: 🛠️
+icon: code
 nav_order: 4
 ---
 

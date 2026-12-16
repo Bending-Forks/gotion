@@ -1,6 +1,6 @@
 ---
 title: Introduction
-icon: 👋
+icon: book-open
 nav_order: 1
 ---
 

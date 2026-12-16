@@ -1,6 +1,6 @@
 ---
 title: Analysis
-icon: 🔍
+icon: search
 nav_order: 2
 ---
 

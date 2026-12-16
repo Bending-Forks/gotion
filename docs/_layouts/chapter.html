@@ -3,87 +3,189 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ page.title }} · {{ site.title }}</title>
+<title>{% if page.nav_order %}{{ page.title }} · {% endif %}{{ site.title }}</title>
 <link rel="icon" type="image/png" href="{{ '/assets/favicon.png' | relative_url }}">
 <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
 </head>
 <body>
-
-<nav class="chapters">
-  <button class="toggle" aria-label="Toggle chapters" aria-expanded="true"></button>
-  <a class="brand" href="{{ '/' | relative_url }}"><span class="icon" aria-hidden="true">🗒️</span>{{ site.title }}</a>
-  <ol>
-  {% assign chapters = site.pages | where_exp: "p", "p.nav_order" | sort: "nav_order" %}
-  {% for c in chapters %}
-    <li{% if c.url == page.url %} class="current"{% endif %}><a href="{{ c.url | relative_url }}"><span class="icon" aria-hidden="true">{{ c.icon }}</span>{{ c.title }}</a>{% if c.url == page.url %}<ul class="toc"></ul>{% endif %}</li>
-  {% endfor %}
-  </ol>
+{% assign icons = '/assets/icons.svg' | relative_url %}
+{% assign home = '/' | relative_url %}
+{% assign icon = page.icon | default: 'house' %}
+<a class="skip" href="#document">Skip to content</a>
+<nav class="chapters" aria-label="Report">
+  <header>
+    <a class="brand" href="{{ home }}" aria-label="{{ site.title }}">
+      <img src="{{ '/assets/favicon.png' | relative_url }}" width="29" height="29" alt="">
+      <span>{{ site.title }}</span>
+    </a>
+    <button class="menu" aria-label="Toggle navigation" aria-controls="pages" aria-expanded="false">
+      <svg aria-hidden="true"><use href="{{ icons }}#x"/></svg>
+      <svg aria-hidden="true"><use href="{{ icons }}#menu"/></svg>
+    </button>
+  </header>
+  <div id="pages">
+    <a href="{{ home }}" title="Overview"{% unless page.nav_order %} aria-current="page"{% endunless %}>
+      <svg aria-hidden="true"><use href="{{ icons }}#house"/></svg><span>Overview</span>
+    </a>
+    <h2>Chapters</h2>
+    <ol>
+    {% assign chapters = site.pages | where_exp: "p", "p.nav_order" | sort: "nav_order" %}
+    {% for c in chapters %}
+      <li>
+        <div class="row">
+          <a href="{{ c.url | relative_url }}" title="{{ c.title }}"{% if c.url == page.url %} aria-current="page"{% endif %}>
+            <svg aria-hidden="true"><use href="{{ icons }}#{{ c.icon }}"/></svg><span>{{ c.title }}</span>
+          </a>
+          <button class="sections" aria-label="Toggle {{ c.title }} sections" aria-expanded="false" aria-controls="toc-{{ c.nav_order }}" hidden>
+            <svg aria-hidden="true"><use href="{{ icons }}#chevron-right"/></svg>
+          </button>
+        </div>
+        <ul class="toc" id="toc-{{ c.nav_order }}" hidden></ul>
+      </li>
+    {% endfor %}
+    </ol>
+  </div>
+  <footer>
+    <button class="toggle" aria-label="Toggle sidebar" aria-controls="pages" aria-expanded="true">
+      <svg aria-hidden="true"><use href="{{ icons }}#panel-left-close"/></svg>
+      <svg aria-hidden="true"><use href="{{ icons }}#panel-left-open"/></svg>
+    </button>
+    <a href="https://github.com/Bending-Forks/gotion" title="Repository">
+      <svg aria-hidden="true"><use href="{{ icons }}#git-fork"/></svg><span>Repository</span>
+    </a>
+  </footer>
 </nav>
 
 <script>
-// unpinned, the sidebar becomes a card that peeks in from the left edge, as in Notion; localStorage keeps the
-// choice across reloads and chapters, restored here, before anything is laid out, so it doesn't animate on load
 const nav = document.querySelector('.chapters');
 const toggle = nav.querySelector('.toggle');
-const fold = closed => {
-  toggle.setAttribute('aria-expanded', !nav.classList.toggle('closed', closed));
-  try { localStorage['gotion-closed-chapters'] = closed ? '1' : ''; } catch {}
-};
+const menu = nav.querySelector('.menu');
+function fold(closed) {
+  nav.classList.toggle('closed', closed);
+  toggle.setAttribute('aria-expanded', !closed);
+}
 try { fold(localStorage['gotion-closed-chapters'] === '1'); } catch {}
-toggle.onclick = () => fold(!nav.classList.contains('closed'));
+toggle.onclick = () => {
+  fold(!nav.classList.contains('closed'));
+  try { localStorage['gotion-closed-chapters'] = nav.classList.contains('closed') ? '1' : ''; } catch {}
+};
 
-// a card open under the pointer when the page is left opens already on the next one, and stays until the pointer
-// moves and :hover takes over, instead of sliding out and back in
-try { nav.classList.toggle('peek', sessionStorage['gotion-peek'] === '1'); } catch {}
-addEventListener('pagehide', () => { try { sessionStorage['gotion-peek'] = nav.matches('.closed:hover') ? '1' : ''; } catch {} });
-addEventListener('pointermove', () => nav.classList.remove('peek'), { once: true });
+function openMenu(open) {
+  menu.setAttribute('aria-expanded', open);
+  nav.classList.toggle('open', open);
+}
+menu.onclick = () => openMenu(!nav.classList.contains('open'));
+nav.addEventListener('click', e => {
+  if (e.target.closest('a')) openMenu(false);
+});
+addEventListener('keydown', e => {
+  if (e.key === 'Escape' && nav.classList.contains('open')) {
+    openMenu(false);
+    menu.focus();
+  }
+});
+matchMedia('(max-width: 720px)').onchange = () => openMenu(false);
 </script>
 
-<main>
-  <h1>{% if page.url == "/" %}<img class="logo" src="{{ '/assets/favicon.png' | relative_url }}" alt="">{% endif %}{{ page.title }}</h1>
-  {{ content }}
-</main>
+<div class="page">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="{{ home }}">{{ site.title }}</a>
+    <svg aria-hidden="true"><use href="{{ icons }}#chevron-right"/></svg>
+    <span aria-current="page">
+      <svg aria-hidden="true"><use href="{{ icons }}#{{ icon }}"/></svg>
+      {% if page.nav_order %}{{ page.title }}{% else %}Overview{% endif %}
+    </span>
+  </nav>
+  <main id="document" tabindex="-1">
+    <h1><svg class="page-icon" aria-hidden="true"><use href="{{ icons }}#{{ icon }}"/></svg>{{ page.title }}</h1>
+    {{ content }}
+  </main>
+</div>
 
 <script>
-// contents of the current chapter, nested under it in the sidebar: built from the rendered headings,
-// kramdown already gave them ids
-const list = nav.querySelector('.toc');
-const headings = list ? [...document.querySelectorAll('main h2, main h3')] : [];
-for (const h of headings) {
-  const li = document.createElement('li');
-  li.className = h.tagName;
-  li.innerHTML = '<a href="#' + h.id + '"></a>';
-  li.firstChild.textContent = h.textContent;
-  list.append(li);
+// Keep wide tables scrollable without changing their table semantics.
+for (const table of document.querySelectorAll('main table')) {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'table-scroll';
+  table.replaceWith(wrapper);
+  wrapper.append(table);
 }
-if (!headings.length) list?.remove();
 
-// scroll-spy: the current section is the last heading scrolled past the top 30% of the viewport,
-// so its link stays lit while reading the body below it
-const links = headings.map(h => list.querySelector('a[href="#' + h.id + '"]'));
-function spy() {
-  const current = headings.findLastIndex(h => h.getBoundingClientRect().top < innerHeight * 0.3);
-  links.forEach((a, i) => a.classList.toggle('active', i === current));
+for (const row of nav.querySelectorAll('.row')) {
+  const chapter = row.querySelector('a');
+  const button = row.querySelector('button');
+  const list = document.getElementById(button.getAttribute('aria-controls'));
+  const current = chapter.hasAttribute('aria-current');
+  const key = 'gotion-toc-' + chapter.pathname;
+  let loaded = current;
+
+  function populate(root) {
+    const headings = [...root.querySelectorAll('main h2[id], main h3[id]')];
+    list.replaceChildren();
+    const links = headings.map(h => {
+      const li = document.createElement('li');
+      li.className = h.tagName;
+      const link = document.createElement('a');
+      link.href = (current ? '' : chapter.href) + '#' + h.id;
+      link.textContent = h.textContent;
+      li.append(link);
+      list.append(li);
+      return link;
+    });
+    button.hidden = !headings.length;
+    if (current && headings.length) trackSection(headings, links);
+  }
+
+  async function expand(open) {
+    list.hidden = !open;
+    button.setAttribute('aria-expanded', open);
+    if (!open || loaded) return;
+
+    // Read the rendered IDs only when another chapter's index is requested.
+    loaded = true;
+    const status = document.createElement('li');
+    status.setAttribute('role', 'status');
+    status.textContent = 'Loading sections…';
+    list.replaceChildren(status);
+    try {
+      const response = await fetch(chapter.href);
+      if (!response.ok) throw new Error(response.statusText);
+      const template = document.createElement('template');
+      template.innerHTML = await response.text();
+      populate(template.content);
+    } catch {
+      status.textContent = 'Could not load sections. Reopen to retry.';
+      loaded = false;
+    }
+  }
+
+  button.hidden = false;
+  if (current) populate(document);
+  let open = current;
+  try { if (key in sessionStorage) open = sessionStorage[key] === 'true'; } catch {}
+  expand(open);
+  button.onclick = () => {
+    expand(list.hidden);
+    try { sessionStorage[key] = !list.hidden; } catch {}
+  };
 }
-addEventListener('scroll', spy, { passive: true });
-spy();
 
-// a sidebar link glides to its section with an ease-in-out curve instead of jumping; reduced motion keeps the jump
-list?.addEventListener('click', e => {
-  const i = links.indexOf(e.target.closest('a'));
-  if (i < 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  e.preventDefault();
-  const h = headings[i], from = scrollY, start = performance.now();
-  const to = Math.min(h.getBoundingClientRect().top + scrollY - parseFloat(getComputedStyle(h).scrollMarginTop),
-    document.documentElement.scrollHeight - innerHeight);
-  const ease = t => t < .5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
-  requestAnimationFrame(function step(now) {
-    const t = Math.min((now - start) / 600, 1);
-    scrollTo(0, from + (to - from) * ease(t));
-    if (t < 1) requestAnimationFrame(step);
-  });
-  history.pushState(null, '', '#' + h.id);
-});
+function trackSection(headings, links) {
+  // Match the browser's anchor position, even when an h3 immediately follows an h2.
+  const offset = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) + 1;
+  let active;
+  function spy() {
+    const atEnd = scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1;
+    const current = atEnd ? links.at(-1) : links[headings.findLastIndex(h => h.getBoundingClientRect().top <= offset)];
+    if (active === current) return;
+    active?.removeAttribute('aria-current');
+    active = current;
+    active?.setAttribute('aria-current', 'location');
+  }
+  addEventListener('scroll', spy, { passive: true });
+  addEventListener('resize', spy);
+  spy();
+}
 </script>
 
 <script type="module">

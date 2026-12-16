@@ -5,7 +5,9 @@ paths:
 
 # The report
 
-The report is a plain Jekyll site in `docs/` (the README says how to run it locally), published to GitHub Pages by the CI on every push to `main`. It is a set of chapter pages, each with `title`, `icon` (an emoji, the chapter's icon in the Notion-like sidebar) and `nav_order` front matter, rendered through `docs/_layouts/chapter.html` (sidebar nav built automatically from `nav_order`, the current chapter's headings nested under it).
+The report is a plain Jekyll site in `docs/` (the README says how to run it locally), published to GitHub Pages by the CI on every push to `main`. It is a set of chapter pages, each with `title`, `icon` (a Lucide symbol ID in `docs/assets/icons.svg`) and `nav_order` front matter, rendered through `docs/_layouts/chapter.html` (sidebar nav built automatically from `nav_order`, each chapter's headings expandable independently from its rendered page).
+
+The layout follows the Gotion client in `client/web/src/index.css` and `client/web/src/style.css`. Jekyll serves the Latin variable font from `@fontsource-variable/ibm-plex-sans` and symbols from `lucide-react` locally in `docs/assets/`, alongside their licenses.
 
 ## Chapters
 

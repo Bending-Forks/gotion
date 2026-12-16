@@ -1,6 +1,6 @@
 ---
 title: Conclusions
-icon: 🏁
+icon: flag
 nav_order: 6
 ---
 

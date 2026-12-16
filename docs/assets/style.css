@@ -1,148 +1,271 @@
+@font-face {
+  font-family: 'IBM Plex Sans Variable';
+  font-display: swap;
+  font-weight: 100 700;
+  src: url(ibm-plex-sans-latin-wght-normal.woff2) format('woff2');
+}
+
+/* Match the workspace and editor in client/web/src. */
 :root {
-  --bg: #ffffff;
-  --sidebar-bg: #fbfbfa;
-  --text: #37352f;
-  --text-light: #9b9a97;
-  --sidebar-text: #5f5e5b;
-  --border: #ebece9;
-  --hover: rgba(55, 53, 47, .08);
-  --active: rgba(55, 53, 47, .04);
-  --accent: #2383e2;
+  color-scheme: light dark;
+  --background: light-dark(#fff, #151a1d);
+  --foreground: light-dark(#1f2629, #edf2f5);
+  --primary: light-dark(#017395, #7cd0ec);
+  --muted: light-dark(#eff3f5, #2a3337);
+  --muted-foreground: light-dark(#5f6b70, #a6b5bc);
+  --accent: light-dark(#dcf0f7, #1f3c48);
+  --border: light-dark(#e1e7ea, #323c41);
+  --sidebar: light-dark(#f6f8f9, #1c2225);
+  --sidebar-foreground: light-dark(#455257, #c5d0d5);
+  --hover: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --bar: 56px;
+  scroll-padding-top: calc(var(--bar) + 16px);
 }
 * { box-sizing: border-box; }
-
 body {
   margin: 0;
-  display: grid;
-  grid-template-columns: var(--left, 18rem) minmax(0, 1fr);
-  font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  color: var(--text);
-  background: var(--bg);
+  display: flex;
+  font: 14px/1.5 'IBM Plex Sans Variable', sans-serif;
+  color: var(--foreground);
+  background: var(--background);
 }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-
-.chapters { padding: 1.75rem 1rem; font-size: .9rem; background: var(--sidebar-bg); view-transition-name: sidebar; }
-/* from chapter to chapter the browser keeps the sidebar in place and only cross-fades the page, instead of redrawing it */
-@media (prefers-reduced-motion: no-preference) {
-  @view-transition { navigation: auto; }
+::selection { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.skip {
+  position: fixed;
+  z-index: 5;
+  top: 4px;
+  left: 4px;
+  padding: 10px;
+  color: var(--primary);
+  background: var(--background);
 }
-body:has(.chapters.closed) { --left: 0; }
-/* the column the pinned sidebar keeps free animates as it is pinned and unpinned */
-body { transition: grid-template-columns .25s ease; }
-@media (prefers-reduced-motion: reduce) {
-  body, .chapters > * { transition: none; }
+.skip:not(:focus) { transform: translateY(-120%); }
+nav :where(a, button) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: inherit;
+  font-weight: 480;
+  text-decoration: none;
 }
-.toggle { float: right; display: grid; place-items: center; width: 1.75rem; height: 1.875rem; border: 0; border-radius: 6px; padding: 0; background: none; color: var(--text-light); cursor: pointer; transition: opacity .15s; }
-.toggle:hover { background: var(--hover); color: var(--text); }
-/* pinned, the button shows only while the pointer is on the sidebar, as in Notion; touch screens always show it */
-@media (hover: hover) {
-  .chapters:not(.closed, :hover) .toggle:not(:focus-visible) { opacity: 0; }
-}
-/* Notion's collapse button, two chevrons painted through a mask so they take the text colour; folded, they point the other way */
-.toggle::before {
-  content: ""; width: 1rem; height: 1rem; background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9.5 5 4.5 10l5 5M15.5 5l-5 5 5 5'/%3E%3C/svg%3E") center / contain no-repeat;
-}
-.closed .toggle::before { transform: scaleX(-1); }
-/* the workspace and the chapters are Notion sidebar rows: icon, title, rounded hover */
-.brand, .chapters ol > li > a { display: flex; gap: .5rem; align-items: center; min-height: 1.875rem; padding: .25rem .5rem; border-radius: 6px; line-height: 1.3; }
-.brand { margin-bottom: 1.25rem; font-weight: 600; color: var(--text); }
-.chapters ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.chapters ol > li > a { color: var(--sidebar-text); font-weight: 500; }
-.chapters .icon { flex: none; width: 1.25rem; text-align: center; font-size: 1.05rem; line-height: 1; }
-.chapters a:hover { background: var(--hover); text-decoration: none; }
-.chapters .current > a { background: var(--hover); color: var(--text); font-weight: 600; }
-
-/* the sidebar is a floating card, like Notion's, pinned or not. Pinned, it stays and the page keeps its column free;
-   unpinned, it parks past the left edge, the edge of the window or keyboard focus slides it in, and a short delay
-   keeps it from snapping shut when the pointer slips off */
-@media (width > 60rem) {
-  .chapters {
-    position: fixed; z-index: 10; top: 1rem; left: 0; width: 18rem; height: calc(100vh - 2rem); overflow-y: auto; padding: .75rem;
-    border-radius: 0 12px 12px 0;
-    box-shadow: 0 0 0 1px rgba(15, 15, 15, .05), 0 3px 6px rgba(15, 15, 15, .06), 0 9px 24px rgba(15, 15, 15, .12);
-    transition: left .2s ease .15s, visibility 0s .35s;
-  }
-  main { grid-column: 2; }
-  .chapters.closed { left: -18rem; visibility: hidden; }
-  .chapters.closed:is(:hover, :has(:focus-visible), .peek) { left: 0; visibility: visible; transition-delay: 0s; }
-  /* the strip on the left edge that brings the card in: a shadow as tall as the card, fading out towards the page and
-     at both ends so it has no edge, says the sidebar waits there. It slides in once the card has gone and fades while
-     the card is out; z-index -1 keeps it under the card's links where the two overlap, so they stay clickable */
-  .chapters::after {
-    content: ""; position: fixed; z-index: -1; top: 1rem; bottom: 1rem; left: 0; width: 1.5rem;
-    background: linear-gradient(to right, rgba(15, 15, 15, .14), rgba(15, 15, 15, .05) 50%, transparent);
-    mask: linear-gradient(transparent, #000 20%, #000 80%, transparent);
-    opacity: 0; transform: translateX(-100%); pointer-events: none;
-    transition: opacity .3s cubic-bezier(.16, 1, .3, 1), transform .3s cubic-bezier(.16, 1, .3, 1);
-  }
-  .chapters.closed::after { opacity: 1; transform: none; visibility: visible; pointer-events: auto; transition-delay: .25s; }
-  .chapters.closed:is(:hover, :has(:focus-visible), .peek)::after { opacity: 0; transition-delay: 0s; }
-  /* the pin button stays in the card, and Tab still reaches it while the card is parked: focusing it slides the card in */
-  .closed .toggle { visibility: visible; }
-  @media (prefers-reduced-motion: reduce) {
-    .chapters, .chapters::after { transition-duration: 0s; }
-  }
-}
-
-main { padding: 3rem 4rem 8rem; }
-/* text keeps a readable width, images and diagrams take all the room the sidebars leave */
-main > :not(figure, p:has(> img)) { max-width: 68rem; margin-inline: auto; }
-main h1 { margin: 0 0 2rem; font-size: 2.25rem; font-weight: 700; letter-spacing: -.01em; }
-/* the homepage shows the Gotion icon beside its title */
-main h1:has(.logo) { display: flex; align-items: center; gap: .6rem; }
-main h1 .logo { height: 1.4em; margin: 0; }
-main h2 { margin: 2.75rem 0 1rem; font-size: 1.4rem; font-weight: 600; scroll-margin-top: 1.25rem; }
-main h3 { margin: 1.75rem 0 .75rem; font-size: 1.1rem; font-weight: 600; scroll-margin-top: 1.25rem; }
-main h4 { margin: 1.5rem 0 .5rem; font-size: 1rem; font-weight: 600; scroll-margin-top: 1.25rem; }
-main hr { border: 0; border-top: 1px solid var(--border); margin: 2rem 0; }
-main table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: .92rem; }
-main th, main td { border: 1px solid var(--border); padding: .5rem .7rem; text-align: left; vertical-align: top; }
-main th { background: var(--sidebar-bg); font-weight: 600; }
-main code { background: var(--sidebar-bg); padding: .15rem .35rem; border-radius: 4px; font-size: .85em; }
-main div.language-gherkin, main pre:has(> code.language-gherkin), main .use-case {
-  margin-block: 1.25rem;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--sidebar-bg);
-}
-main .language-gherkin pre, main pre:has(> code.language-gherkin) {
-  padding: 1.25rem;
-  overflow-x: auto;
-  line-height: 1.7;
-}
-main .language-gherkin pre { margin: 0; }
-main .language-gherkin code, main code.language-gherkin {
-  padding: 0;
-  border-radius: 0;
+nav button {
+  font: inherit;
   background: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: .875rem;
+  border: 0;
+  justify-content: center;
+  cursor: pointer;
 }
-main .language-gherkin strong { color: #7c3aed; font-weight: 700; }
+nav :is(a, button):hover { background: var(--hover); color: var(--foreground); }
+nav svg, .page-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chapters {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  width: clamp(240px, 19vw, 278px);
+  display: flex;
+  flex-direction: column;
+  padding: 0 10px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border);
+  color: var(--sidebar-foreground);
+  view-transition-name: sidebar;
+}
+.chapters :is(header, footer) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--bar);
+}
+.chapters footer { border-top: 1px solid var(--border); }
+.chapters .brand {
+  flex: 1;
+  padding-left: 4px;
+  color: var(--foreground);
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -.02em;
+}
+.chapters button { color: var(--muted-foreground); }
+.menu, [hidden],
+button[aria-expanded="true"] svg + svg,
+button[aria-expanded="false"] svg:has(+ svg) { display: none; }
+#pages {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: none;
+  padding-block: 10px 16px;
+}
+.chapters h2 {
+  border-top: 1px solid var(--border);
+  margin: 16px 0 0;
+  padding: 18px 10px 8px;
+  font-size: 12px;
+  letter-spacing: .04em;
+  font-weight: 600;
+  color: var(--muted-foreground);
+}
+.chapters :is(ol, ul) { list-style: none; margin: 0; padding: 0; }
+.row { display: flex; align-items: center; margin-block: 2px; border-radius: 8px; }
+.row a, .chapters footer a { flex: 1; }
+.row:hover { background: var(--hover); }
+.row a:hover { background: transparent; }
+.row:has([aria-current]), #pages > [aria-current], .toc [aria-current] {
+  color: var(--primary);
+  background: var(--accent);
+}
+.chapters [aria-current] { font-weight: 600; }
+.sections { min-height: 22px; width: 28px; margin-right: 4px; padding: 0; border-radius: 5px; }
+.sections[aria-expanded="true"] svg { transform: rotate(90deg); }
+.chapters .toc {
+  margin: 2px 0 6px 15px;
+  border-left: 1px solid var(--border);
+  padding-left: 4px;
+  overflow-wrap: anywhere;
+}
+.toc [role="status"] { padding: 6px 10px; font-size: 13px; }
+.toc a { font-size: 13px; min-height: 32px; line-height: 1.35; }
+.toc .H3 { margin-left: 9px; border-left: 1px solid var(--border); padding-left: 4px; }
+.toc .H3 a { font-weight: 400; }
+
+@media (width > 720px) {
+  .closed { width: 56px; }
+  .closed :is(h2, .toc, .sections) { display: none; }
+  .closed a { width: 36px; }
+  .closed a span { display: none; }
+  .chapters footer { padding-block: 10px; }
+  .closed footer { flex-direction: column-reverse; align-items: flex-start; }
+}
+.page { flex: 1; min-width: 0; container-type: inline-size; }
+.breadcrumb {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  min-height: var(--bar);
+  padding: 0 27px;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.breadcrumb, .breadcrumb span { display: flex; align-items: center; gap: 5px; }
+.breadcrumb a { min-height: 28px; padding: 4px 5px; border-radius: 5px; }
+.breadcrumb > svg { width: 13px; }
+.breadcrumb span { padding-left: 5px; color: var(--foreground); font-weight: 550; }
+
+main {
+  padding: clamp(36px, 7vh, 80px) clamp(22px, 6cqw, 60px) 20vh;
+  font: 400 16px/1.65 'IBM Plex Sans Variable', sans-serif;
+  overflow-wrap: anywhere;
+}
+main:focus { outline: none; }
+/* Illustrations and large tables may use the space beyond the editor's text column. */
+main > :not(figure, p:has(> img), .table-scroll) { max-width: 720px; margin-inline: auto; }
+main :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 615;
+  letter-spacing: -.025em;
+  line-height: 1.3;
+  margin-block: 1.5em .5em;
+}
+main h1 {
+  font-size: clamp(32px, 5.4cqw, 44px);
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -.042em;
+  margin-block: 0 18px;
+}
+.page-icon {
+  display: block;
+  width: 58px;
+  height: 58px;
+  padding: 11px;
+  margin-bottom: 18px;
+  border-radius: 16px;
+  stroke-width: 1.65;
+  color: var(--primary);
+  background: var(--accent);
+}
+main h2 { font-size: 1.5em; }
+main h3 { font-size: 1.24em; }
+main h4 { font-size: 1.1em; }
+main :is(p, ul, ol) { margin-block: .75em; }
+main :is(ul, ol) { padding-left: 1.5em; }
+main li + li { margin-top: .35em; }
+main hr { border: 0; border-top: 1px solid var(--border); margin-block: 2rem; }
+main a { color: var(--primary); text-underline-offset: 3px; }
+main a:hover { text-decoration-thickness: 2px; }
+main a:focus-visible { outline-offset: 2px; }
+main code { background: var(--muted); padding: 2px 5px; border-radius: 4px; font: .9em ui-monospace, monospace; }
+main pre, main .use-case {
+  padding: 18px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: light-dark(#f6f8f9, #10161a);
+}
+main pre code { padding: 0; background: none; font-size: 14px; }
+main .language-gherkin strong, main .use-case strong { color: var(--primary); }
 main .language-gherkin u { text-underline-offset: .2em; }
-main .language-gherkin pre:focus-visible, main pre:has(> code.language-gherkin):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-main .use-case { padding: 1.25rem; }
 main .use-case h4 { margin-top: 0; }
 main .use-case > :last-child { margin-bottom: 0; }
-main .use-case strong { color: #c2410c; font-weight: 700; }
-
-/* the sections hang under their chapter like Notion sub-pages, indented to its title */
-.toc { list-style: none; margin: 1px 0 .5rem; padding: 0; display: flex; flex-direction: column; gap: 1px; }
-.toc a { display: block; padding: .3rem .5rem .3rem 2.25rem; border-radius: 6px; color: var(--sidebar-text); font-size: .85rem; line-height: 1.3; }
-.toc .H3 a { padding-left: 3rem; font-size: .8rem; }
-.toc a.active { background: var(--active); color: var(--text); }
-.toc a:hover { background: var(--hover); color: var(--text); }
-
-@media (max-width: 60rem) {
-  body { grid-template-columns: 1fr; }
-  .toc { display: none; }
-  .closed > :not(.toggle) { display: none; }
-  main { padding: 1.5rem 1.25rem 4rem; }
+.table-scroll {
+  overflow-x: auto;
+  max-width: 720px;
+  margin: 1.25rem auto;
 }
-figure.diagram { margin: 1.5rem 0; text-align: center; }
-main img { display: block; max-width: 100%; height: auto; margin: 1.5rem auto; }
+.table-scroll:has(th:nth-child(4)) { max-width: 1088px; }
+main table {
+  width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+  font-size: 15px;
+  line-height: 1.5;
+}
+main table:has(th:nth-child(3)) { min-width: 34rem; }
+main th, main td { border: 1px solid var(--border); padding: 9px 12px; text-align: left; vertical-align: top; }
+main th { background: var(--sidebar); font-weight: 600; }
+main img { display: block; max-width: 100%; height: auto; margin: 24px auto; }
+main img[src$="editor.png"] { border: 1px solid var(--border); border-radius: 10px; }
+figure.diagram { margin: 24px 0; overflow-x: auto; text-align: center; }
+figure.diagram, main img[src$=".svg"] { background: white; border-radius: 8px; }
+
+@media (max-width: 720px) {
+  body { display: block; }
+  .chapters {
+    z-index: 2;
+    width: 100%;
+    height: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .chapters:not(.open) :is(#pages, footer), .toggle, .breadcrumb, body:has(.chapters.open) .skip { display: none; }
+  .menu { display: flex; }
+  .chapters.open { position: fixed; inset: 0; }
+  body:has(.chapters.open) { overflow: hidden; }
+  body:has(.chapters.open) .page { visibility: hidden; }
+  .chapters :is(a, button), .toc a { min-height: 44px; }
+  .menu, .sections { width: 44px; }
+  main { padding: 28px 20px 15vh; }
+  .page-icon { margin-bottom: 10px; }
+  main th, main td { padding: 7px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  html { scroll-behavior: smooth; }
+  .chapters { transition: width 180ms ease; }
+  nav a, nav button, .row { transition: color 120ms, background-color 120ms; }
+  .sections svg { transition: transform 180ms ease; }
+}

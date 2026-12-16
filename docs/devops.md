@@ -1,6 +1,6 @@
 ---
 title: DevOps
-icon: 🚀
+icon: rocket
 nav_order: 5
 ---
 

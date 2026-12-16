@@ -1,6 +1,6 @@
 ---
 title: Design
-icon: 📐
+icon: drafting-compass
 nav_order: 3
 ---
 
