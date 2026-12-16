@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applied, ci, comment, digest, fits, properties, proposals, review, settled, state, taskIds, type, verdict } from '../.github/scripts/notion.mjs';
+import { applied, ci, comment, digest, fits, properties, proposals, requestHeaders, review, settled, state, taskIds, type, verdict } from '../.github/scripts/notion.mjs';
 
 const id = '41bf720c4b16817aac38e36d2d0cecf0';
+
+test('sends Notion-Version only to the Notion API origin', () => {
+  const version = (url) => requestHeaders(url, 'token')['Notion-Version'];
+  assert.ok(version('https://api.notion.com/v1/pages'));
+  assert.equal(version('https://api.github.com/repos/org/notion.com/pulls'), undefined);
+  assert.equal(version('https://api.notion.com.example.org/'), undefined);
+  assert.equal(version('http://api.notion.com/'), undefined);
+});
 
 test('takes the page ID of every Notion link once, whatever the form of the link', () => {
   const body = `Tasks:

@@ -109,10 +109,15 @@ export const comment = (url, merged, rest) =>
   [{ text: { content: lead(merged) } }, { text: { content: url, link: { url } } }, { text: { content: rest } }];
 export const settled = (comments, url, merged) => comments.some((c) => c.startsWith(`${lead(merged)}${url}:`));
 
-async function call(url, token, method = 'GET', body) {
+export function requestHeaders(url, token) {
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   // The same version as NOTION_VERSION in task-batch.sh, which digests the descriptions the proposals apply to
-  if (url.includes('notion.com')) headers['Notion-Version'] = '2026-03-11';
+  if (new URL(url).origin === 'https://api.notion.com') headers['Notion-Version'] = '2026-03-11';
+  return headers;
+}
+
+async function call(url, token, method = 'GET', body) {
+  const headers = requestHeaders(url, token);
   const res = await fetch(url, { method, headers, body: body && JSON.stringify(body) });
   if (!res.ok) throw new Error(`${method} ${url}: ${res.status} ${await res.text()}`);
   return res.json();
