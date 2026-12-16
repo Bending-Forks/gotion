@@ -22,9 +22,12 @@ type Client struct {
 // errCallerGaveUp marks a call that ended because its caller canceled it or reached its own deadline, not because of the callee.
 var errCallerGaveUp = errors.New("the caller gave up")
 
-// New returns a Client named name whose calls each take at most timeout, retry included, behind a circuit breaker with the defaults of gobreaker, except that a call the caller gives up on, canceled or past its own deadline, counts neither as a failure nor as a success.
+// openPeriod is how long the circuit stays open before it lets a trial call through.
+const openPeriod = 5 * time.Second
+
+// New returns a Client named name whose calls each take at most timeout, retry included, behind a circuit breaker with the defaults of gobreaker, which opens after more than 5 consecutive failed calls, except that it stays open for openPeriod and that a call the caller gives up on, canceled or past its own deadline, counts neither as a failure nor as a success.
 func New(timeout time.Duration, name string) *Client {
-	breaker := gobreaker.Settings{Name: name, IsExcluded: func(err error) bool { return errors.Is(err, errCallerGaveUp) }}
+	breaker := gobreaker.Settings{Name: name, Timeout: openPeriod, IsExcluded: func(err error) bool { return errors.Is(err, errCallerGaveUp) }}
 	return &Client{http: &http.Client{}, timeout: timeout, breaker: gobreaker.NewCircuitBreaker[*http.Response](breaker)}
 }
 

@@ -267,8 +267,12 @@ func TestCircuitBreaker(t *testing.T) {
 			t.Errorf("the callee was called with the circuit open")
 		}
 
-		// Once the open period of gobreaker, 60 s, has passed, one call goes through and closes the circuit.
-		time.Sleep(61 * time.Second)
+		// Until the open period has passed, the circuit stays open; then one call goes through and closes it.
+		time.Sleep(openPeriod - time.Millisecond)
+		if _, err := get(t, client); !errors.Is(err, gobreaker.ErrOpenState) {
+			t.Fatalf("before the open period has passed Do returned %v, want %v", err, gobreaker.ErrOpenState)
+		}
+		time.Sleep(2 * time.Millisecond)
 		c.answers = []func(*http.Request) (*http.Response, error){reply(http.StatusOK, "{}")}
 		resp, err := get(t, client)
 		if err != nil {
