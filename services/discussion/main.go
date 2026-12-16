@@ -30,8 +30,8 @@ import (
 	"github.com/Bending-Forks/gotion/services/discussion/migrations"
 )
 
-// shortcut: one timeout for every query, until the services are measured on the reference deployment.
-const queryTimeout = 2 * time.Second
+// queryTimeout bounds each query to Membership and Editing, retry included.
+const queryTimeout = 500 * time.Millisecond
 
 func main() {
 	logger := logging.New("discussion")

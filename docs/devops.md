@@ -173,7 +173,7 @@ Gotion is self-hosted, so the running instance belongs to whoever installed it, 
 
 ## Benchmark
 
-While [Monitoring](implementation.html#monitoring) tracks the SLOs continuously over 30 days on a running installation, the benchmark checks the runtime quality attribute scenarios in one controlled run on the reference deployment before release. All measurements below were collected on 2026-12-15 against commit `2db9dca356ff81998b5f85d4b95b73a11e38c383` using the repository's existing load generator (`tests/load/cli.ts`), chaos test (`deploy/kubernetes/tests/chaos.test.mjs`), Playwright Chromium client and Prometheus stack; saved outputs live in `tests/load/results/` (`README.md`, `load-keystroke-5editors.json` as direct CLI JSON output, and `reference-benchmark.json` combining per-open QA-03 samples, per-run QA-04 records, aggregated browser QA-01/QA-02 and QA-06 summaries, and Prometheus histogram buckets and SLIs), and the deeper analysis of each run is in [Experiments](implementation.html#experiments).
+While [Monitoring](implementation.html#monitoring) tracks the SLOs continuously over 30 days on a running installation, the benchmark checks the runtime quality attribute scenarios in one controlled run on the reference deployment before release. All measurements below, except those of the queries between services, were collected on 2026-12-15 against commit `2db9dca356ff81998b5f85d4b95b73a11e38c383` using the repository's existing load generator (`tests/load/cli.ts`), chaos test (`deploy/kubernetes/tests/chaos.test.mjs`), Playwright Chromium client and Prometheus stack; saved outputs live in `tests/load/results/` (`README.md`, `load-keystroke-5editors.json` as direct CLI JSON output, and `reference-benchmark.json` combining per-open QA-03 samples, per-run QA-04 records, aggregated browser QA-01/QA-02 and QA-06 summaries, and Prometheus histogram buckets and SLIs), and the deeper analysis of each run is in [Experiments](implementation.html#experiments).
 
 ### Machine, deployment and seeded workspace
 
@@ -224,3 +224,23 @@ During the main benchmark session, Prometheus scraped all client measures and se
 | `editing_roles_lag_seconds` | 246 | 96.3 % <= 0.5 s, 100 % <= 1.0 s |
 
 In these single-run observations (which are distinct from 30-day production SLO compliance), five of the six SLOs in `deploy/kubernetes/monitoring/slos.yml` recorded 1.0000, whereas `QA-01 local render within 50 ms` passed only in solo editing (43.0 ms p95, 99.34 % <= 50 ms) and failed under 5 concurrent editors (74.0 ms p95, 70.13 % <= 50 ms; combined Prometheus SLI 84.56 % < 95 %). Because QA-01 does not restrict normal operation to solo typing and `slos.yml` counts every `render` sample together, the 50 ms / 95 % target was kept unchanged so sustained multi-editor input slowdowns spend error budget and remain visible on the dashboard instead of being masked by loosening the objective. QA-06's placeholder bound of 5 s (p99) was tightened to the measured bound of 1 s (p99) in [Quality Attributes](analysis.html#quality-attributes).
+
+### Queries between services
+
+The timeouts of the queries between services ([Dependencies at run time](design.html#dependencies-at-run-time)) come from a later run, on 2026-12-16 against commit `e30e85fc801f1e6893437627a75e99041f6e6d9c`, on a fresh cluster with the same seed. While `tests/load/cli.ts load` edited two hot pages, one on each instance of Editing (10 editors, 6 718 operations acked at 19.6 ops/s, none refused), `tests/load/queries.ts` ran in a pod of the cluster and sent every query that one service makes to another to the internal API of the callee, 10 times a second for 300 s: once over a connection kept open, as the client of a caller does (warm), and once over a new connection for every request, DNS lookup included (cold). The role was asked both for members and for users who are no member, the case of the negative cache of Editing. `tests/load/results/README.md` has the commands and the medians, and `queries.json` the output.
+
+| Query | Callers → callee | p99 warm / cold | p99.9 warm / cold | Max warm / cold |
+|---|---|---|---|---|
+| Role of a member | Account, Editing → Membership | 8.1 / 10.7 ms | 10.2 / 17.0 ms | 24.3 / 108.8 ms |
+| Role of a user who is no member (404) | Account, Editing → Membership | 8.3 / 10.9 ms | 13.3 / 17.1 ms | 110.1 / 29.9 ms |
+| Which users share a workspace with the reader | Account → Membership | 5.8 / 8.7 ms | 11.0 / 15.2 ms | 107.7 / 111.9 ms |
+| Which users are members | Discussion → Membership | 6.0 / 9.1 ms | 11.6 / 14.9 ms | 201.9 / 26.3 ms |
+| The workspaces of a user | API gateway → Membership | 5.6 / 8.3 ms | 10.4 / 13.6 ms | 114.2 / 112.5 ms |
+| `UserId` of an email address | Membership → Account | 5.4 / 8.0 ms | 8.7 / 12.2 ms | 14.8 / 25.0 ms |
+| The names of a batch of workspaces | API gateway → Account | 5.6 / 8.2 ms | 8.6 / 12.3 ms | 15.2 / 24.6 ms |
+| The main workspace of a user | API gateway → Account | 5.5 / 8.1 ms | 9.4 / 12.5 ms | 14.8 / 23.7 ms |
+| The workspace of a page | Discussion → Editing | 6.1 / 9.5 ms | 15.0 / 24.3 ms | 94.2 / 96.3 ms |
+
+Each cell has 3 000 samples, and all 54 000 requests were answered. The 99.9th percentile of every query stayed within 25 ms, but a few answers took 100 to 200 ms. On the callees' side, the histograms of `http_request_duration_seconds` over the five minutes before the end of the run (`increase`, which Prometheus extrapolates from scrapes every 15 s) recorded no query to Membership or Account above 5 ms, their first bucket, and 8 of the 6 001 to Editing above 5 ms, none above 100 ms. So the answers of 100 to 200 ms were most likely held up outside the handler of the callee, in the network or in the scheduling of the pods on the node, which the caller sees too. The probe does not show where.
+
+In the same cluster, the process of Membership was killed with `SIGKILL` while a query was sent to it every 100 ms: it answered again after 2 182 ms, 1 844 ms and 1 858 ms, the last two runs on a pod recreated just before, so that the restart backoff of the kubelet started from zero.

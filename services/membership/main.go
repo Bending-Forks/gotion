@@ -88,7 +88,7 @@ func run(logger *slog.Logger) error {
 }
 
 // queryTimeout bounds each query to Account, retry included.
-const queryTimeout = 2 * time.Second
+const queryTimeout = 500 * time.Millisecond
 
 // newAPI answers the client API and the queries of the other services on the database of pool, asking the Account at accountURL for the user of an email address.
 func newAPI(pool *pgxpool.Pool, accountURL string) (*rest.Server, error) {

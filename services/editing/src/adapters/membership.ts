@@ -7,8 +7,7 @@ import { accessOf } from './roles.ts';
 
 type Answer = { status: number; type: string; body: string };
 
-// ponytail: the timeout, the circuit and the cache of the negative answers take the values of the Go services until the services are measured on the reference deployment.
-const defaults = { timeout: 2000, negativeTtl: 5000, negativeMax: 10_000 };
+const defaults = { timeout: 250, negativeTtl: 5000, negativeMax: 10_000 };
 
 /**
  * The query to Membership for the role of a user in a workspace, at `baseUrl`, which the roles
@@ -19,16 +18,16 @@ const defaults = { timeout: 2000, negativeTtl: 5000, negativeMax: 10_000 };
  * circuit open. Each check makes its own call, so a check that starts after a revocation never
  * takes an answer read before it.
  *
- * The circuit opens when at least 6 calls were made in 10 s and 99% of them failed, which below
- * 100 calls means all of them, an answer outside the contract counting as a failure; the breaker
- * of the Go services opens after 6 failures in a row. It lets one call through after 60 s. The
- * negative answers are kept for `negativeTtl`, so a non-member who probes the pages of a workspace
- * costs Membership one call per `negativeTtl`, for at most `negativeMax` pairs of user and
- * workspace.
+ * The circuit opens when at least 6 calls were made in 10 s and more than 99% of them failed,
+ * which below 100 calls means all of them, an answer outside the contract counting as a failure;
+ * the breaker of the Go services opens after 6 failures in a row. It lets one call through after
+ * 5 s, as theirs does. The negative answers are kept for `negativeTtl`, for at most `negativeMax`
+ * pairs of user and workspace: while the answer of a pair is kept, its checks make no call, though
+ * checks that miss the cache at the same moment each make their own.
  */
 export function createMembershipClient(baseUrl: string, log: FastifyBaseLogger, options: Partial<typeof defaults> = {}) {
   const { timeout, negativeTtl, negativeMax } = { ...defaults, ...options };
-  const breaker = new CircuitBreaker((url: URL) => ask(url, timeout), { name: 'membership', timeout: false, volumeThreshold: 6, errorThresholdPercentage: 99, resetTimeout: 60_000 });
+  const breaker = new CircuitBreaker((url: URL) => ask(url, timeout), { name: 'membership', timeout: false, volumeThreshold: 6, errorThresholdPercentage: 99, resetTimeout: 5_000 });
   // The time until which each pair of workspace and user is no member, in the order they were refused.
   const negatives = new Map<string, number>();
   return {

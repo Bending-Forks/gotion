@@ -99,8 +99,8 @@ func run(logger *slog.Logger) error {
 	return server.Run(ctx, addr, mux, logger, map[string]func(context.Context) error{"outbox forwarder": forwarder.Run, "consumers": consumers.Run})
 }
 
-// shortcut: one timeout for every query, until the services are measured on the reference deployment.
-const queryTimeout = 2 * time.Second
+// queryTimeout bounds each query to Membership, retry included.
+const queryTimeout = 500 * time.Millisecond
 
 // firstWorkspaceTimeout bounds the transaction of the first workspace, which outlives a client that goes away but must end before the server stops.
 // shortcut: one fixed value, until the services are measured on the reference deployment.

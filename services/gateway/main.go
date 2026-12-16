@@ -22,8 +22,8 @@ import (
 	"github.com/Bending-Forks/gotion/services/gateway/internal/proxy"
 )
 
-// shortcut: one timeout for every query, until the services are measured on the reference deployment.
-const queryTimeout = 2 * time.Second
+// queryTimeout bounds each query to Membership and Account, retry included.
+const queryTimeout = 500 * time.Millisecond
 
 // shortcut: one timeout for the answer of every service, until the services are measured on the reference deployment.
 const forwardTimeout = 10 * time.Second
