@@ -76,3 +76,50 @@ During the main benchmark session, browser measures (`render`, `ack`, `remoteRen
 | `up{job="editing"}` (`QA-04 Editing ready again within 60 s`) | Unspecified (`resets(up)` denominator not logged) | — (15 s scrape resolution) | 1.0000 (separate from the 3 chaos-test runs above; 3.2–3.7 s restarts can slip between scrapes and pod recreations can add `up` transitions) |
 | `editing_replay_seconds` | 659 (retained after `editing-0` resets) | 25.7 ms / 515.4 ms / 903.1 ms | 100 % of retained observations <= 1.0 s (does not include samples cleared when `editing-0` restarted) |
 | `editing_roles_lag_seconds` | 246 | 334.3 ms / 495.2 ms / 863.3 ms | 96.3 % <= 0.5 s, 100 % <= 1.0 s |
+
+## Queries between services
+
+The latency of the queries between services, which sets their timeouts, was measured on 2026-12-16 against commit `e30e85fc801f1e6893437627a75e99041f6e6d9c` (local image tag `local-5dfaf61a3ea9`) on a fresh `gotion-bench` cluster (`install.sh --build --cluster gotion-bench --port 8443 --timeout 900`, ready in 249 s), seeded with the `bench-ref-1` dataset (496.4 s, 406.9 ops/s). While `tests/load/cli.ts load` edited Hot pages 1 and 2, one on each instance of Editing (10 editors, 6 718/6 718 operations acked at 19.6 ops/s, 0 refused, 0 dropped, converged), [`tests/load/queries.ts`](../queries.ts) ran in a pod of the namespace `gotion`, from the image of Editing, and sent each query that a service makes to another to the internal API of its callee, 10 times a second for 300 s, with paths drawn from the seeded workspace: once over a connection kept open, as the client of a caller does (warm), and once over a new connection, with its DNS lookup, for every request (cold). The role is asked both for members and for random users who are no member, whom Membership answers with a 404. Its output is [`queries.json`](queries.json). The commands, from the root of the repository:
+
+```bash
+K="kubectl --context kind-gotion-bench -n gotion"
+$K get secret tls -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion-bench.crt
+export NODE_EXTRA_CA_CERTS=gotion-bench.crt
+node tests/load/cli.ts seed --url https://localhost:8443 --seed bench-ref-1 --shards 2 --members 50 --pages 1000 \
+  --blocks 100000 --hot-pages 10 --hot-page-blocks 500 --concurrency 8 --out manifest.json
+node tests/load/cli.ts load --url https://localhost:8443 --manifest manifest.json --page-count 2 --editors 5 --rate 2 \
+  --edit-mode keystroke --duration 340 --seed bench-queries-load-2 --out load.json &
+sleep 20   # until the editors have joined
+IMG=$($K get pod editing-0 -o jsonpath='{.spec.containers[0].image}')
+IN=$(jq -c '{workspaceId: .workspace.id, userIds: [.members[].userId], emails: [.members[].email], pageIds: [.pages[].pageId], rate: 10, durationSeconds: 300}' manifest.json)
+$K run query-probe --rm -i --quiet --restart=Never --image="$IMG" \
+  --command -- node --input-type=module-typescript -e "$(cat tests/load/queries.ts)" "$IN" > tests/load/results/queries.json
+wait
+```
+
+| Query | Callers | Callee | Warm p50 / p99 / p99.9 / max | Cold p50 / p99 / p99.9 / max |
+|---|---|---|---|---|
+| `role` | Account, Editing | Membership | 3.9 / 8.1 / 10.2 / 24.3 ms | 6.3 / 10.7 / 17.0 / 108.8 ms |
+| `roleOfNonMember` (404) | Account, Editing | Membership | 4.0 / 8.3 / 13.3 / 110.1 ms | 6.3 / 10.9 / 17.1 / 29.9 ms |
+| `fellows` (10 users) | Account | Membership | 2.5 / 5.8 / 11.0 / 107.7 ms | 4.5 / 8.7 / 15.2 / 111.9 ms |
+| `members` (2 users) | Discussion | Membership | 2.7 / 6.0 / 11.6 / 201.9 ms | 4.8 / 9.1 / 14.9 / 26.3 ms |
+| `workspaces` | API gateway | Membership | 2.3 / 5.6 / 10.4 / 114.2 ms | 4.2 / 8.3 / 13.6 / 112.5 ms |
+| `userByEmail` | Membership | Account | 2.3 / 5.4 / 8.7 / 14.8 ms | 4.0 / 8.0 / 12.2 / 25.0 ms |
+| `workspaceNames` | API gateway | Account | 2.3 / 5.6 / 8.6 / 15.2 ms | 4.2 / 8.2 / 12.3 / 24.6 ms |
+| `mainWorkspace` | API gateway | Account | 2.3 / 5.5 / 9.4 / 14.8 ms | 4.0 / 8.1 / 12.5 / 23.7 ms |
+| `pageWorkspace` | Discussion | Editing | 2.9 / 6.1 / 15.0 / 94.2 ms | 4.9 / 9.5 / 24.3 / 96.3 ms |
+
+Each cell has 3 000 samples, and all 54 000 requests were answered, none with an error. On the side of the callees, `sum by (le) (increase(http_request_duration_seconds_bucket{...}[5m]))` at the end of the run, which Prometheus extrapolates from scrapes every 15 s, gave the same count in every bucket for Membership (`adapter="query"`, 29 937 against 30 000 sent) and for Account (18 000), so no query above 5 ms, the first bucket; for Editing (`route="/internal/v1/pages/:pageId/workspace"`) 5 993 of 6 001 within 5 ms, 5 999 within 25 ms and all within 100 ms. The answers of 100 to 200 ms were then most likely held up outside the handler of the callee, in the network or in the scheduling of the pods on the node; the probe does not show where.
+
+On the same cluster, the process of Membership was killed with `SIGKILL` from the `kind` node while a shell there asked the `workspaces` query through the Service every 100 ms, with a 500 ms timeout, until it answered again:
+
+```bash
+CID=$(crictl ps --name '^membership$' -q); PID=$(crictl inspect --output go-template --template '{{.info.pid}}' "$CID")
+start=$(date +%s%N); kill -9 "$PID"
+until curl -sf -o /dev/null --max-time 0.5 "http://<membership ClusterIP>:8080/internal/v1/users/<userId>/workspaces"; do sleep 0.1; done
+echo $(( ($(date +%s%N) - start) / 1000000 )) ms
+```
+
+Membership answered again after 2 182 ms, 1 844 ms and 1 858 ms: the first run on the pod of the installation, the other two on a pod recreated just before, so that the restart backoff of the kubelet started from zero, as in QA-04.
+
+A full negative cache of Editing, 10 000 keys of a workspace and a user, each a pair of UUIDs, with their expiry times, took 2.4 MB of the heap of Node.js 24 (`node --expose-gc`, `process.memoryUsage().heapUsed` after a forced GC, before and after filling a `Map` as `src/adapters/membership.ts` does).

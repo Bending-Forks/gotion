@@ -5,6 +5,7 @@
 - Match `--shards` to the deployment's Editing instance count (`1` for Docker Compose, `2` for Kubernetes). `--send-measures` forwards only `ack` to Editing so headless runs never pollute browser paint histograms (`render`, `remoteRender`, `interactive`).
 - The chaos test of `deploy/kubernetes/tests/` imports `index.ts`, and a change here runs the `kubernetes` job of the CI, which runs it: keep its exports (`seedDataset` with `origin`, `runWorkload` with `origin`, `onReady`, `signal` and `drainTimeoutMs`, `openCollaborator`, `GotionClient` with `origin`) working for it.
 - Keep non-idempotent writes (`register`, `createWorkspace`, `sendMeasures`) free of automatic retries on ambiguous failures, and use `collaborator.abort()` on cancellation or failure so queued edits are not flushed after abort.
+- `queries.ts` runs in a pod of the cluster, which holds none of the repository: it imports nothing, not even `stats.ts`, and takes its input as one JSON argument (`results/README.md` has the command).
 
 ## State
 
@@ -14,4 +15,6 @@
 
 - Repeatable collaborative workload (`workload.ts` with isolated per-editor shadow schedules, `mixed`/`keystroke` modes, stall bounding, refusal withdrawal, fresh-snapshot rebuild, `AbortSignal` stopping, `origin` and convergence check), CLI (`cli.ts` with `plan`, `seed`, `load`, `run`), programmatic exports (`index.ts`), and automated tests (`tests/load.test.mjs`) are in place.
 
-- Reference deployment benchmark results on single-node `kind` (50 members, 1 000 pages, 100 000 blocks, 2 Editing shards) covering QA-01, QA-02, QA-03, QA-04, QA-06 and Prometheus histograms/SLOs are saved in `results/` (`load-keystroke-5editors.json`, `reference-benchmark.json`, `README.md`).
+- The probe of the queries between services (`queries.ts`), which runs in a pod of the cluster from the image of Editing and measures each query to the internal API of its callee, with the connection kept open and with a new one per request, is in place.
+
+- Reference deployment benchmark results on single-node `kind` (50 members, 1 000 pages, 100 000 blocks, 2 Editing shards) covering QA-01, QA-02, QA-03, QA-04, QA-06 and Prometheus histograms/SLOs are saved in `results/` (`load-keystroke-5editors.json`, `reference-benchmark.json`, `README.md`), with those of the queries between services and of a crash of Membership of 2026-12-16 (`queries.json`, `README.md`).

@@ -1,0 +1,277 @@
+{
+  "startedAt": "2026-12-16T10:23:36.850Z",
+  "rate": 10,
+  "durationSeconds": 300,
+  "results": [
+    {
+      "query": "role",
+      "callers": "Account, Editing",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 3.943,
+      "p95Ms": 6.67,
+      "p99Ms": 8.146,
+      "p999Ms": 10.205,
+      "maxMs": 24.343
+    },
+    {
+      "query": "role",
+      "callers": "Account, Editing",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 6.306,
+      "p95Ms": 9.339,
+      "p99Ms": 10.748,
+      "p999Ms": 16.984,
+      "maxMs": 108.752
+    },
+    {
+      "query": "roleOfNonMember",
+      "callers": "Account, Editing",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "404": 3000
+      },
+      "errors": 0,
+      "p50Ms": 3.95,
+      "p95Ms": 6.541,
+      "p99Ms": 8.25,
+      "p999Ms": 13.267,
+      "maxMs": 110.111
+    },
+    {
+      "query": "roleOfNonMember",
+      "callers": "Account, Editing",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "404": 3000
+      },
+      "errors": 0,
+      "p50Ms": 6.317,
+      "p95Ms": 9.268,
+      "p99Ms": 10.884,
+      "p999Ms": 17.114,
+      "maxMs": 29.87
+    },
+    {
+      "query": "fellows",
+      "callers": "Account",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 2.533,
+      "p95Ms": 4.449,
+      "p99Ms": 5.768,
+      "p999Ms": 10.966,
+      "maxMs": 107.676
+    },
+    {
+      "query": "fellows",
+      "callers": "Account",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 4.504,
+      "p95Ms": 7.114,
+      "p99Ms": 8.688,
+      "p999Ms": 15.246,
+      "maxMs": 111.919
+    },
+    {
+      "query": "members",
+      "callers": "Discussion",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 2.748,
+      "p95Ms": 4.714,
+      "p99Ms": 5.985,
+      "p999Ms": 11.585,
+      "maxMs": 201.88
+    },
+    {
+      "query": "members",
+      "callers": "Discussion",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 4.781,
+      "p95Ms": 7.411,
+      "p99Ms": 9.103,
+      "p999Ms": 14.918,
+      "maxMs": 26.313
+    },
+    {
+      "query": "workspaces",
+      "callers": "API gateway",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 2.341,
+      "p95Ms": 4.254,
+      "p99Ms": 5.63,
+      "p999Ms": 10.438,
+      "maxMs": 114.182
+    },
+    {
+      "query": "workspaces",
+      "callers": "API gateway",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 4.211,
+      "p95Ms": 6.746,
+      "p99Ms": 8.3,
+      "p999Ms": 13.645,
+      "maxMs": 112.525
+    },
+    {
+      "query": "userByEmail",
+      "callers": "Membership",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 2.253,
+      "p95Ms": 4.288,
+      "p99Ms": 5.443,
+      "p999Ms": 8.673,
+      "maxMs": 14.754
+    },
+    {
+      "query": "userByEmail",
+      "callers": "Membership",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 4.002,
+      "p95Ms": 6.521,
+      "p99Ms": 7.982,
+      "p999Ms": 12.214,
+      "maxMs": 24.997
+    },
+    {
+      "query": "workspaceNames",
+      "callers": "API gateway",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 2.329,
+      "p95Ms": 4.266,
+      "p99Ms": 5.576,
+      "p999Ms": 8.643,
+      "maxMs": 15.157
+    },
+    {
+      "query": "workspaceNames",
+      "callers": "API gateway",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 4.152,
+      "p95Ms": 6.715,
+      "p99Ms": 8.247,
+      "p999Ms": 12.306,
+      "maxMs": 24.615
+    },
+    {
+      "query": "mainWorkspace",
+      "callers": "API gateway",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 2.253,
+      "p95Ms": 4.235,
+      "p99Ms": 5.504,
+      "p999Ms": 9.422,
+      "maxMs": 14.82
+    },
+    {
+      "query": "mainWorkspace",
+      "callers": "API gateway",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 4.013,
+      "p95Ms": 6.609,
+      "p99Ms": 8.097,
+      "p999Ms": 12.521,
+      "maxMs": 23.667
+    },
+    {
+      "query": "pageWorkspace",
+      "callers": "Discussion",
+      "mode": "warm",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 2.855,
+      "p95Ms": 4.76,
+      "p99Ms": 6.065,
+      "p999Ms": 14.991,
+      "maxMs": 94.211
+    },
+    {
+      "query": "pageWorkspace",
+      "callers": "Discussion",
+      "mode": "cold",
+      "count": 3000,
+      "statuses": {
+        "200": 3000
+      },
+      "errors": 0,
+      "p50Ms": 4.878,
+      "p95Ms": 7.599,
+      "p99Ms": 9.529,
+      "p999Ms": 24.288,
+      "maxMs": 96.314
+    }
+  ]
+}
