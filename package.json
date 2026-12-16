@@ -23,6 +23,16 @@
     "husky": "9.1.7",
     "typescript-eslint": "8.73.0"
   },
+  "overrides": {
+    "@confluentinc/kafka-javascript": {
+      "@mapbox/node-pre-gyp": "https://codeload.github.com/mapbox/node-pre-gyp/tar.gz/3134dbcf11ad8e0b1cee751694ee45d275544237",
+      "tar": "8.1.9"
+    },
+    "test-exclude": {
+      "glob": "14.0.9",
+      "minimatch": "11.0.13"
+    }
+  },
   "allowScripts": {
     "@confluentinc/kafka-javascript@1.11.0": true
   },
