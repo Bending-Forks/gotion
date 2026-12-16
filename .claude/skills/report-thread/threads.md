@@ -80,7 +80,33 @@ Owns:
 
 ### Decisions
 
-None yet.
+- The content of a block is a last-writer-wins register (CRDT package › **The replica**), and characters after the marker of a page block go to the block before, or to no block (**The sequence**); the paragraph on Update keeps only the limit of setting a property (QA-09) and the update of a joined block.
+
+- Every join, between neighbours too, inserts a join point; which of two joins has no effect follows from the order of identities, told once in **Join points**.
+
+- That plain Fugue does not interleave is told in **The sequence follows Fugue**; **The sequence** keeps only why the protocol carries the parent and the side.
+
+- Identities are ordered by counter, then replica number (**Identities**): that order is the "greater identity" of QA-05 and the timestamp of the moves.
+
+- The Status of ADR-01 points to ADR-11 (join, Compliance beyond neighbours), ADR-04 (runtimes) and ADR-10 (routing and failure, no automatic failover); its body stays as written.
+
+- ADR-11 says the client shows the threads of a joined block on the block that shows its text (`adr.md`, the Consequences); the client hides them (`client/web/src/editor/Margin.tsx`). The ADR is Accepted and stays; Page Block Tree › the table of commands tells the current behaviour. No Bug task, by choice.
+
+- ADR-11 also says that removing the marker would give the characters before it to the block before (it is those after it), and that Editing refuses any change inside a deleted block (it accepts text, kept hidden). Accepted, so it stays.
+
+- Repetition kept: **Tests of the replica** keeps every case with its outcome (divisions, withdrawals, reports), since each tells what the replica ends as.
+
+- What the replica gives the adapter is one list in **The replica**; the checks of Editing a second one.
+
+- The failure of an append is told in ADR-02; Page Block Tree says only that Editing rebuilds the tree from the log, at once or at the next join.
+
+- Why no policy follows Block Moved is told in Page Block Tree; Editing service › **The Page Block Tree** lists the events only.
+
+- A field the type does not have, or a value out of its range, closes the connection as malformed (4400) before the tree: Page Block Tree tells it apart from a refusal.
+
+- A character with no block before it that holds text belongs to no block and is not shown (**The sequence**). Editing accepts it, and the client never makes it, since its page block has no text: no Bug task.
+
+- The experiment covered one block without persistence; the scenarios are measured on the system (Validation).
 
 ### Notes from other threads
 
@@ -110,7 +136,9 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- `_includes/editing-service.md` › **Snapshots** (line 37) links ADR-01 for the history the CRDT keeps; *CRDT package* tells it.
+
+- `_includes/editing-service.md` line 47: presence reaches a resumed replica after the Relayed messages that catch it up, not right after Session Joined (`services/editing/src/app/session.ts`, `#present` after `joined`).
 
 ## T05 Routing and scaling of Editing
 
@@ -367,7 +395,7 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- `_includes/architecture.md` line 40 repeats the failure of an append and the rebuild, told in ADR-02 and Page Block Tree; and "at the same instant" is wrong: the ack goes before the relays (`services/editing/src/app/session-log.ts`, `append`).
 
 ## T16 Closing
 
@@ -387,4 +415,6 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- Future works: the deleted characters, the markers and the join points stay in the sequence for good (CRDT package › **The sequence**); no `ponytail:` comment marks it.
+
+- Future works: the client does not show the threads of a joined block on the block that shows its text, as ADR-11 decides (`client/web/src/editor/Margin.tsx`).

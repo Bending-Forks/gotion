@@ -14,7 +14,7 @@ Two groups of experiments guided the implementation and verified the completed s
 - **QA-01 (single 2 000-character block, DOM mutation):** local latency was p50 1.1–2.1 ms / p95 1.7–3.3 ms for bare BlockNote and p50 1.4–2.6 ms / p95 2.0–3.8 ms (max 10.3 ms) with the adapter under concurrent remote typing.
 - **QA-02 (5 clients, 5 seeds, zero added relay delay, 7 500–7 850 samples per seed):** sender `ws.send` to peer DOM update was p50 3.3 ms, p95 9.1–10.2 ms, p99 14.9–16.1 ms (max 26.5 ms).
 
-The experiment confirmed [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) and identified four pieces left for the production design: multi-block structure, inline styles, durable persistence with reconnection and sub-linear indexing in place of O(n) RGA scans.
+The experiment confirmed [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) for one block without persistence, and identified four pieces left for the production design: multi-block structure, inline styles, durable persistence with reconnection and sub-linear indexing in place of O(n) RGA scans. The production sequence follows Fugue instead of RGA: Fugue keeps two passages typed at the same place apart even when both collaborators type backwards ([CRDT package](#crdt-package)).
 
 ### Comparing BlockNote, Slate and plain ProseMirror behind one adapter
 
