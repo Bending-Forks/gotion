@@ -1,12 +1,15 @@
 <p align="center"><img src="client/web/public/gotion.png" alt="Gotion" width="128" height="128"></p>
 
-# gotion
+<h1 align="center">gotion</h1>
 
-[![CI/CD](https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml?query=branch%3Amain)
-[![Coverage](https://codecov.io/gh/Bending-Forks/gotion/branch/main/graph/badge.svg)](https://codecov.io/gh/Bending-Forks/gotion)
-[![Report](https://img.shields.io/badge/report-GitHub%20Pages-blue)](https://bending-forks.github.io/gotion/)
+<p align="center">
+  <a href="https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/Bending-Forks/gotion/actions/workflows/ci.yml/badge.svg?branch=main&amp;event=push" alt="CI/CD"></a>
+  <a href="https://codecov.io/gh/Bending-Forks/gotion"><img src="https://codecov.io/gh/Bending-Forks/gotion/branch/main/graph/badge.svg" alt="Coverage"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-017395" alt="License: AGPL-3.0-or-later"></a>
+  <a href="https://bending-forks.github.io/gotion/"><img src="https://img.shields.io/badge/report-GitHub%20Pages-blue" alt="Report"></a>
+</p>
 
-🗒️ Self hosted Notion clone.
+<p align="center">🗒️ Self hosted Notion clone.</p>
 
 ![Two collaborators in a sample Gotion workspace discuss a survey plan in the margin beside a list of field observations.](docs/assets/editor.png)
 
