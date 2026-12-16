@@ -1,6 +1,7 @@
 package proxy_test
 
 import (
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -149,6 +150,48 @@ func TestPathsOfNoClientAPIAreNotForwarded(t *testing.T) {
 
 			if all := got.all(); rec.Code != http.StatusNotFound || rec.Header().Get("Content-Type") != "application/problem+json" || len(all) != 0 {
 				t.Fatalf("status %d, %s, arrivals %+v", rec.Code, rec.Header().Get("Content-Type"), all)
+			}
+		})
+	}
+}
+
+func TestOnlyExportCanStreamPastTheOrdinaryDeadline(t *testing.T) {
+	const limit = 500 * time.Millisecond
+	editing := fakeService(t, "editing", &arrivals{}, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "first")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(2 * limit):
+			_, _ = io.WriteString(w, "last")
+		}
+	})
+	// Use a real HTTP connection so aborting after headers is visible to the reader.
+	gateway := httptest.NewServer(proxy.New(proxy.Services{Editing: editing, EditingInstances: []*url.URL{editing}}, limit, slog.New(slog.DiscardHandler)))
+	t.Cleanup(gateway.Close)
+
+	for _, path := range []string{"pages", "export"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, gateway.URL+"/v1/workspaces/"+alice+"/"+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := gateway.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status %d, want headers before the deadline", resp.StatusCode)
+			}
+			if path == "export" {
+				if err != nil || string(body) != "firstlast" {
+					t.Fatalf("incomplete export %q, error %v", body, err)
+				}
+			} else if err == nil || string(body) != "first" {
+				t.Fatalf("expected the ordinary transfer to break after the first chunk, got %q, error %v", body, err)
 			}
 		})
 	}

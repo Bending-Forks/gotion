@@ -207,8 +207,7 @@ This settles PP-04.
   keeps accepting edits while Membership is down.
 - A member who has just joined is not refused by Editing, and a new instance of Editing answers
   while its table is still being rebuilt from the events.
-- Renaming and deleting a workspace see the roles as they are now: a demoted Admin cannot delete
-  it a moment later.
+- Renaming, deleting and exporting a workspace check the current role. A demoted Admin cannot start another export even if the change has yet to reach Editing.
 - Discussion has no copy to keep, no consumer and nothing to rebuild.
 - The domain of Editing, Account and Discussion does not change: `AccessLookupService` and
   `MembershipLookupService` are ports, and the choice is in their adapters.
@@ -217,6 +216,7 @@ On the bad side:
 
 - **Editing is eventually consistent with Membership.** Between Member Removed and the moment Editing applies it, a removed member can still edit and still receives the operations of the session; between Member Role Changed and its event, a member demoted to Viewer can still edit. The window is the lag of the events, including their wait in the outbox of Membership ([ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling)), bounded by the response measure added to QA-06.
 - **Account and Discussion depend on Membership at run time.** When it is down, no workspace can be renamed or deleted, opening one leaves the main workspace as it was, the client shows the other users by the start of their identity instead of their name, and no comment can be posted. Account and Membership already depend on each other through events; now each one also calls the other (Membership asks Account for the user registered with an email address), so each one's availability depends on the other's.
+- Exports depend on Membership even when Editing can still accept edits. If Membership is down, no export can start. The export bypasses the denial cache, so each repeated request by a non-member costs a role query while the circuit is closed.
 - Editing has two adapters behind one port, the table and the query, both to be tested.
 - A notification sent while the connection on which an instance listens is down, or no longer answers, is lost. When the connection comes back, the instance reads again the role of every user with a page open there, so a lost notification delays the exit until then.
 - While a new instance of Editing rebuilds its table, every check falls back to Membership, so a

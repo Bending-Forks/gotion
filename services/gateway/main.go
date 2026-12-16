@@ -25,7 +25,7 @@ import (
 // queryTimeout bounds each query to Membership and Account, retry included.
 const queryTimeout = 500 * time.Millisecond
 
-// Deadline for ordinary REST requests and for connecting and receiving headers on a stream.
+// ponytail: ordinary requests and stream handshakes share a deadline until we measure each route on the reference deployment.
 const forwardTimeout = 10 * time.Second
 
 func main() {

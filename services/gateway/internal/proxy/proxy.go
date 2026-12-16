@@ -53,8 +53,8 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 			mux.Handle(pattern, forward)
 		}
 	}
-	// The transport still bounds the connection and response headers. A workspace can
-	// take longer than an ordinary REST request to stream through to the last page.
+	// ponytail: the transfer limit is fixed after testing 1,000 pages. Measure larger workspaces
+	// and slow readers before tuning it. The transport still bounds connection and header waits.
 	export := forwarder(func(*http.Request) *url.URL { return s.Editing }, transport, logger)
 	mux.Handle("GET /v1/workspaces/{workspaceId}/export", bounded(export, 2*time.Minute))
 
