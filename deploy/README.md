@@ -2,6 +2,27 @@
 
 Gotion runs on one host with Docker Compose, or from the Kubernetes manifests on a cluster. The images, and how each is built, are in [Container images](../README.md#container-images); the servers the services run against during development, in [Development environment](../README.md#development-environment).
 
+## On Windows
+
+Gotion runs in Linux containers, so on Windows it needs Docker Desktop on WSL 2: Windows Home has no other backend for it, and on Windows Pro WSL 2 is what Docker Desktop picks unless told to use Hyper-V. Install both once, from a PowerShell run as administrator, then restart Windows, open Docker Desktop and wait until its engine is running:
+
+```powershell
+wsl --install
+winget install Docker.DockerDesktop
+```
+
+`wsl --install` also installs Ubuntu, the Linux distribution where the Kubernetes installation runs. Docker Desktop may leave its WSL integration off: turn it on for Ubuntu in *Settings > Resources > WSL integration*, then *Apply & restart*. Go and Node.js are not needed to run Gotion, only to develop it.
+
+The scripts of `deploy/` are shell scripts. `.gitattributes` checks them and every other text file of `deploy/` out with LF line endings even under `core.autocrlf`, since `install.sh` reads the manifests too. Git Bash, which comes with Git for Windows, runs them along with an OpenSSL that makes Ed25519 keys. With Docker Compose, run the commands of [The whole system with Docker Compose](#the-whole-system-with-docker-compose) from Git Bash as they are.
+
+For the [one-command installation](#one-command-installation) on Kubernetes, `install.ps1` takes the place of `install.sh`, from the root of the repository, with the same options (`--build`, `--tag <commit>` and so on):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\kubernetes\install.ps1
+```
+
+`-ExecutionPolicy Bypass` is there because by default Windows runs no PowerShell script. `install.ps1` first checks that the scripts and manifests of `deploy/kubernetes/` have LF line endings, that WSL 2 has a Linux distribution of its own, that Docker Desktop is running and that its WSL integration reaches that distribution. When one of them is missing, it says how to add it and stops before it changes anything. Then it runs `install.sh` in the distribution: the default one of WSL, or the one named by `GOTION_WSL_DISTRO`. WSL sees only the Windows variables that `WSLENV` names, so `install.ps1` adds to it `GHCR_USERNAME`, `GHCR_TOKEN`, `GOTION_ADMIN_EMAIL` and `GOTION_ADMIN_PASSWORD` when they are set. The browser of Windows reaches Gotion at <https://localhost>. The commands that follow the installation, such as the ones that read the administrator password, run in WSL (`wsl`), where `install.sh` keeps the `kind` and `kubectl` it downloaded.
+
 ## The whole system with Docker Compose
 
 `deploy/compose/compose.yaml` runs all of Gotion on one host: every service, the gateway and the client, built from their Dockerfiles, on the Kafka and PostgreSQL servers of [`compose.yaml`](../README.md#development-environment), in an instance of their own, `gotion-system`, next to the development one. From the root of the repository:

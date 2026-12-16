@@ -1,0 +1,3 @@
+# Under core.autocrlf, Windows checks text out with CRLF: bash in WSL refuses a script with it, and install.sh does not parse a manifest with it
+*.sh text eol=lf
+deploy/** text=auto eol=lf
