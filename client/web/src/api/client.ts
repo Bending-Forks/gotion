@@ -10,8 +10,8 @@ export class ApiError extends Error {
   }
 }
 
-// Every call goes to the API of the gateway on the same origin, and nowhere else (BR-01); the browser sends the HttpOnly sign-in cookie by itself.
-// Call it from loaders and actions: on a missing, invalid or expired token it throws a redirect to the sign-in, which React Router follows (ADR-09).
+// Every call goes to the API of the gateway on the same origin, and nowhere else; the browser sends the HttpOnly sign-in cookie by itself.
+// Call it from loaders and actions: on a missing, invalid or expired token it throws a redirect to the sign-in, which React Router follows.
 export async function call<T = void>(method: string, path: string, body?: unknown): Promise<T> {
   if (!path.startsWith('/v1/')) throw new Error(`${path} is not a path of the gateway API`)
   const response = await fetch(path, {

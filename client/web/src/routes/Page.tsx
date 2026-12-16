@@ -106,7 +106,7 @@ function PageView({ pageId }: { pageId: string | undefined }) {
       void tree.setMetadata(pageId, next).catch(() => {})
     }
   }
-  // The open threads of the page above its title, and those of each block at its right (US-09)
+  // The open threads of the page above its title, and those of each block at its right
   const discussion = useDiscussion(current.workspaceId, pageId)
   const [commentingPage, setCommentingPage] = useState(false)
   const [commentingBlock, setCommentingBlock] = useState<Id>()

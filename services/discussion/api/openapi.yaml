@@ -3,13 +3,12 @@ info:
   title: Discussion
   version: 1.0.0
   description: >-
-    Comment threads on pages and blocks (US-09). The client API under /v1 is forwarded by the API
-    gateway, which sets X-User-Id from the sign-in token (ADR-09). Any member of the workspace of the
+    Comment threads on pages and blocks. The client API under /v1 is forwarded by the API
+    gateway, which sets X-User-Id from the sign-in token. Any member of the workspace of the
     page posts and resolves, whatever their role. Before each command Discussion asks Membership, in
     one query, whether the author, the users mentioned and whoever resolves are members; before it
     opens a thread it asks Editing for the workspace of the page, never taking one from the client. A
-    page or thread of a workspace the user is not a member of is answered as one that does not exist
-    (QA-06).
+    page or thread of a workspace the user is not a member of is answered as one that does not exist.
 tags:
   - name: client
     description: The client API, through the API gateway
@@ -25,7 +24,7 @@ paths:
       description: >-
         Every thread anchored to the page or to one of its blocks, resolved ones included, each with
         its comments in the order they were posted. A page with no thread, and a page of a workspace
-        the user is not a member of, are both answered with no thread (QA-06).
+        the user is not a member of, are both answered with no thread.
       responses:
         '200':
           description: The threads of the page
@@ -159,7 +158,7 @@ components:
     PageNotFound:
       description: >-
         The page does not exist or the user is not a member of its workspace; the two are answered
-        alike (QA-06)
+        alike
       content:
         application/problem+json:
           schema:
@@ -167,7 +166,7 @@ components:
     ThreadNotFound:
       description: >-
         The thread does not exist or the user is not a member of its workspace; the two are answered
-        alike (QA-06)
+        alike
       content:
         application/problem+json:
           schema:

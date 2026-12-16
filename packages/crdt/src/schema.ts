@@ -1,10 +1,10 @@
 /**
- * The block schema: the types of block of US-07 and the page block, and the styles of the text.
+ * The block schema defines the block types, including sub-pages, and the available text styles.
  *
  * A block holds its type and the fields that type needs, never its text: the text of every block
- * is in the one sequence of characters of its page, after the marker of the block (ADR-01). A new
+ * is in the one sequence of characters of its page, after the marker of the block. A new
  * type of block is a new member of {@link BlockContent} and a new case of
- * {@link decodeBlockContent}, both in this file, and needs no new operation (QA-09).
+ * {@link decodeBlockContent}, both in this file, and needs no new operation.
  *
  * @module
  */
@@ -43,7 +43,7 @@ export type CodeContent = { readonly type: 'code'; readonly language?: string };
 
 /**
  * The block that stands for a sub-page, and holds nothing but it. It never becomes another type,
- * no other block becomes one, and it is never updated (Page Block Tree). It has no text: a
+ * no other block becomes one, and it is never updated. It has no text: a
  * character that a concurrent insertion puts after its marker belongs to the nearest block before
  * it in the sequence that is not a page block.
  */
@@ -74,9 +74,9 @@ export const BLOCK_TYPES: readonly BlockType[] = [
 ];
 
 /**
- * The styles of the text, the ones Markdown can express (BR-03): bold, italic, inline code and
+ * The styles of the text, the ones Markdown can express: bold, italic, inline code and
  * strikethrough, and links, which also carry their URL. Styles are marks over the characters of
- * the sequence (ADR-01); the operation that sets them comes with the styles as marks.
+ * the sequence; the operation that sets them comes with the styles as marks.
  */
 export const MARKS = ['bold', 'italic', 'code', 'strikethrough', 'link'] as const;
 

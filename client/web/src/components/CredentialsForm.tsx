@@ -7,13 +7,13 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader } from '@/co
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-// The email address and password a sign-in form sends (US-01)
+// The email address and password a sign-in form sends
 export async function credentials(request: Request): Promise<Credentials> {
   const { email, password } = await registration(request)
   return { email, password }
 }
 
-// What a registration form sends: the credentials, and the first and last name, empty when not given (US-01)
+// What a registration form sends: the credentials, and the first and last name, empty when not given
 export async function registration(request: Request): Promise<Required<Registration>> {
   const form = await request.formData()
   const field = (name: string) => String(form.get(name) ?? '')

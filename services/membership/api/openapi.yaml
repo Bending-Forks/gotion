@@ -3,11 +3,11 @@ info:
   title: Membership
   version: 1.0.0
   description: >-
-    Members, roles and invitations of each workspace (US-03). The client API under /v1 is forwarded
-    by the API gateway, which sets X-User-Id from the sign-in token (ADR-09). The queries under
+    Members, roles and invitations of each workspace. The client API under /v1 is forwarded
+    by the API gateway, which sets X-User-Id from the sign-in token. The queries under
     /internal/v1 answer the other services, in the same published language as the events, and are
     never forwarded to a client. A workspace that does not exist is answered as one the user is not
-    a member of (QA-06).
+    a member of.
 tags:
   - name: client
     description: The client API, through the API gateway
@@ -382,7 +382,7 @@ components:
     NotFound:
       description: >-
         The workspace does not exist, the user is not a member of it, or the member is not found;
-        a non-member cannot tell these apart (QA-06)
+        a non-member cannot tell these apart
       content:
         application/problem+json:
           schema:

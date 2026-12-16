@@ -6,7 +6,7 @@ import { extensions, schema } from './schema'
 
 const editor = () => BlockNoteEditor.create({ schema, extensions })
 
-test('the slash menu offers the block types of US-07 and a sub-page among the basic blocks, and nothing else', () => {
+test('the slash menu offers only headings, lists, paragraphs, code blocks and sub-pages', () => {
   expect(slashMenuItems(editor()).map((item) => item.title)).toEqual([
     'Heading 1',
     'Heading 2',
@@ -23,7 +23,7 @@ test('the slash menu offers the block types of US-07 and a sub-page among the ba
   ])
 })
 
-test('the Page item inserts a page block for a new sub-page (US-04)', () => {
+test('the Page item inserts a page block for a new sub-page', () => {
   const e = editor()
   slashMenuItems(e).find((item) => item.title === 'Page')!.onItemClick()
   expect(e.document[0]).toMatchObject({ type: 'pageBlock', props: { subPage: expect.stringMatching(/^[0-9a-f-]{36}$/) } })

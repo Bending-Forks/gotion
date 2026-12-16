@@ -1175,7 +1175,7 @@ test('a save that fails after leaving a page keeps its alert until the user reop
   expect(screen.queryByRole('alert')).toBeNull()
 })
 
-test('page comments go above the title and block threads at the right of their block, and a failed draft stays (US-09)', async () => {
+test('page comments go above the title and block threads at the right of their block, and a failed draft stays', async () => {
   const comment = { commentId: 'c1', authorId: alice, text: 'Check this', mentions: [] }
   let threads: Thread[] = [{ threadId: 't1', pageId: 'p1', blockId: { replica: 1, counter: 1 }, resolved: false, comments: [comment] }]
   let refuse = true

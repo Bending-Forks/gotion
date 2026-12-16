@@ -82,7 +82,7 @@ export type Seq = number;
  *
  * Siblings are ordered by key, then by the place of their markers in the sequence. A block divided
  * from another takes the key of the divided block, so the blocks divided from one block, at once or
- * one after the other, follow the order of their text (Implementation, CRDT package). A block inserted between two
+ * one after the other, follow the order of their text. A block inserted between two
  * siblings with the same key takes that key too, with its marker right before the marker of the
  * later one. Only a move between two siblings with the same key needs keys of their own: the
  * replica first moves the siblings with that key on one side of the place to new keys.

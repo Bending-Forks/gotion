@@ -164,7 +164,7 @@ const allClientMessages = [...Object.values(clientMessages), ...otherClientMessa
 const allServerMessages = [...Object.values(serverMessages), ...otherServerMessages];
 
 describe('the block schema', () => {
-  test('has the types of block of US-07 and the page block', () => {
+  test('supports text, headings, bulleted and numbered lists, to-dos, code and page blocks', () => {
     assert.deepEqual(BLOCK_TYPES, Object.keys(contents));
   });
 
@@ -279,7 +279,7 @@ describe('every message is refused with a field too many or a required field too
 
 describe('every operation', () => {
   // The JSON of the operations as the session log keeps it. It outlives the version of the protocol
-  // that wrote it (ADR-02), so a change here is a change of the protocol and needs a new version.
+  // that wrote it, so a change here is a change of the protocol and needs a new version.
   const stored: { readonly [T in Operation['type']]: string } = {
     insertBlock:
       '{"type":"insertBlock","version":2,"id":{"replica":2,"counter":7},"at":{"parent":{"replica":1,"counter":5},"side":"right"},"place":{"parent":null,"key":"a0V"},"content":{"type":"heading","level":2}}',

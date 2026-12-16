@@ -6,7 +6,7 @@ import type { Post, Thread } from './Comments'
 
 /**
  * The threads of a page, read again every 5 s while the page is open and after each command, the members who can
- * be mentioned, and the commands that post a comment, open a thread and resolve one (US-09). Without a page, none.
+ * be mentioned, and the commands that post a comment, open a thread and resolve one. Without a page, none.
  */
 export function useDiscussion(workspaceId: string, pageId: string | undefined) {
   const navigate = useNavigate()

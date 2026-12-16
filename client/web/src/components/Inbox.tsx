@@ -6,7 +6,7 @@ import { Link, useNavigate } from 'react-router'
 import { Button } from './ui/button'
 import { User } from './User'
 
-// An in-app notification of an invitation or a mention (US-10), as the client shows it
+// An in-app notification of an invitation or a mention, as the client shows it
 export type Notification = { notificationId: string; read: boolean; from: string; workspaceId: string } & (
   { subject: 'invitation' } | { subject: 'mention'; pageId: string }
 )

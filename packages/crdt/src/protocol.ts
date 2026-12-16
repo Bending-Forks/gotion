@@ -3,9 +3,9 @@
  * session of a page, which travel as JSON over the WebSocket of the page.
  *
  * The protocol is not one of the contracts between services: the client and Editing both import it
- * from this package and are upgraded together (ADR-01, ADR-04). The operations are the exception,
+ * from this package and are upgraded together. The operations are the exception,
  * because the session log keeps them after the version that wrote them: each one carries the
- * version of the protocol, so that an older one can still be replayed (ADR-02).
+ * version of the protocol, so that an older one can still be replayed.
  *
  * @module
  */
@@ -70,7 +70,7 @@ export type InsertBlock = {
  * the level of a heading or the checkbox of a to-do, is an update with the same type and the new
  * value, which is the same as long as each type has at most one property. The block keeps its id,
  * its place, its marker and its text. Of two concurrent updates of the same block, every replica
- * keeps the one with the greater id: the content is a last-writer-wins register (Implementation, CRDT package).
+ * keeps the one with the greater id: the content is a last-writer-wins register.
  */
 export type UpdateBlock = {
   readonly type: 'updateBlock';
@@ -98,7 +98,7 @@ export type MoveBlock = {
 /**
  * Deletes a block, the blocks nested in it and their characters, and keeps its marker, so that a
  * character typed in it meanwhile stays in the deleted block instead of moving to the one before.
- * A block that is joined and deleted at the same time is deleted, with its characters (ADR-01).
+ * A block that is joined and deleted at the same time is deleted, with its characters.
  * A block moved under it before the deletion is in the log is deleted with it. Editing refuses any
  * later update, move, deletion or join of a block that is deleted or nested in a deleted one, and
  * the insertion or the move of a block under one; text typed in it is accepted and stays hidden.
@@ -201,7 +201,7 @@ export type SetMark = {
 
 /**
  * An operation of the CRDT: an edit that a collaborator submits and that every replica applies.
- * The operations are generic, so a new type of block needs none of its own (QA-09).
+ * The operations are generic, so a new type of block needs none of its own.
  *
  * Every id an operation refers to has a smaller counter than the operation (see {@link Id}); the
  * decoders refuse one that does not. A replica applies an operation once: one whose id it already
@@ -280,7 +280,7 @@ export type SessionJoined = {
   readonly snapshot?: Snapshot;
 };
 
-/** Confirms that the operation with the id `id` is in the session log, at `seq` (ADR-02). */
+/** Confirms that the operation with the id `id` is in the session log, at `seq`. */
 export type Ack = { readonly type: 'ack'; readonly id: Id; readonly seq: Seq };
 
 /** The reasons for refusing an operation. */
@@ -352,7 +352,7 @@ export const CLOSE_CODES = {
   malformed: 4400,
   /**
    * The page does not exist, or the user may not read it, or no longer may: the client leaves the
-   * page. A deleted page gets the same answer as a page the user may not read (QA-06).
+   * page. A deleted page gets the same answer as a page the user may not read.
    */
   forbidden: 4403,
   /**

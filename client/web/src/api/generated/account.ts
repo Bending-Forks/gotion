@@ -14,7 +14,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Creates the user, with the first and last name if given, then a policy creates their first workspace (US-01).
+         * @description Creates the user, with the first and last name if given, then a policy creates their first workspace.
          */
         post: operations["register"];
         delete?: never;
@@ -58,7 +58,7 @@ export interface paths {
         put?: never;
         /**
          * Sign in
-         * @description Sets the sign-in token, a JWT signed with Ed25519, in an HttpOnly, SameSite=Strict cookie that lasts 8 h (ADR-09). More than 5 failed attempts per account in 15 minutes are throttled (QA-07).
+         * @description Sets the sign-in token, a JWT signed with Ed25519, in an HttpOnly, SameSite=Strict cookie that lasts 8 h. More than 5 failed attempts per account in 15 minutes are throttled.
          */
         post: operations["signIn"];
         /**
@@ -266,7 +266,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The workspace does not exist or the user is not a member of it; the two are answered alike (QA-06) */
+        /** @description The workspace does not exist or the user is not a member of it; the two are answered alike */
         NotFound: {
             headers: {
                 [name: string]: unknown;

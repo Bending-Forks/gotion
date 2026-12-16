@@ -13,7 +13,7 @@ import { useWorkspace } from './Workspace'
 
 const roles = (['Admin', 'Editor', 'Viewer'] satisfies Role[]).map((role) => ({ value: role, label: role }))
 
-// The members and the pending invitations of the workspace (US-03)
+// The members and the pending invitations of the workspace
 export async function settings({ params }: { params: Params }) {
   const path = `/v1/workspaces/${params.workspaceId}`
   const [{ members }, { invitations }] = await Promise.all([
@@ -23,7 +23,7 @@ export async function settings({ params }: { params: Params }) {
   return { members, invitations }
 }
 
-// The commands of the settings, one per form, told apart by their intent; Account and Membership check the role (US-02, US-03)
+// The commands of the settings, one per form, told apart by their intent; Account and Membership check the role
 export const manage = formAction(async ({ params, request }: { params: Params; request: Request }) => {
   const form = await request.formData()
   const field = (name: string) => String(form.get(name))

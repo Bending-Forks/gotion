@@ -36,7 +36,7 @@ export interface paths {
         get?: never;
         /**
          * Set title, icon, cover
-         * @description Replaces the metadata of the page; leaving out the icon or the cover removes it (US-05). Only a role that may change the content: Editing reads its local copy of the roles, and asks Membership only when the copy has no row for the user (ADR-03).
+         * @description Replaces the metadata of the page; leaving out the icon or the cover removes it. Only a role that may change the content: Editing reads its local copy of the roles, and asks Membership only when the copy has no row for the user.
          */
         put: operations["setPageMetadata"];
         post?: never;
@@ -60,7 +60,7 @@ export interface paths {
         };
         /**
          * The page tree of a workspace
-         * @description Every page of the workspace, in no order, each with its parent, title, icon and cover; the root page is the one with no parent, and it gives the client its PageId. Any member reads it, whatever the role: Editing reads its local copy of the roles, and asks Membership only when the copy has no row for the user (ADR-03). Right after Workspace Created the root page may not be there yet, since a policy creates it: the client asks again. The tree does not keep the order of the sub-pages of a page.
+         * @description Every page of the workspace, in no order, each with its parent, title, icon and cover; the root page is the one with no parent, and it gives the client its PageId. Any member reads it, whatever the role: Editing reads its local copy of the roles, and asks Membership only when the copy has no row for the user. Right after Workspace Created the root page may not be there yet, since a policy creates it: the client asks again. The tree does not keep the order of the sub-pages of a page.
          */
         get: operations["getPageTree"];
         put?: never;
@@ -112,7 +112,7 @@ export interface components {
             icon?: string;
             /**
              * Format: uri
-             * @description A link to an image; no user story uploads files
+             * @description An HTTP or HTTPS link to the cover image. File uploads are unsupported.
              */
             cover?: string;
         };
@@ -163,7 +163,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The page does not exist or the user is not a member of its workspace; the two are answered alike (QA-06) */
+        /** @description The page does not exist or the user is not a member of its workspace; the two are answered alike */
         NotFound: {
             headers: {
                 [name: string]: unknown;
@@ -282,7 +282,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            /** @description The workspace does not exist or the user is not a member of it; the two are answered alike (QA-06) */
+            /** @description The workspace does not exist or the user is not a member of it; the two are answered alike */
             404: {
                 headers: {
                     [name: string]: unknown;

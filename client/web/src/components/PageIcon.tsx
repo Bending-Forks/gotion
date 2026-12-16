@@ -26,7 +26,7 @@ import {
   Zap,
 } from 'lucide-react'
 
-// The icons a page can have, from the Lucide set in the bundle, saved by name (US-05, BR-01)
+// The icons a page can have, from the Lucide set in the bundle, saved by name
 export const pageIcons = {
   FileText,
   BookOpen,

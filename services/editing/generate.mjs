@@ -24,7 +24,7 @@ for (const [folder, schemas] of Object.entries(targets)) {
     types.push([out, await compileFromFile(fileURLToPath(schema), { cwd: fileURLToPath(new URL('.', schema)), additionalProperties: false })])
   }
 }
-// Without the descriptions of the specification, which cite the report: the code cites none of it.
+// Generate the Membership types without the descriptions from its OpenAPI specification.
 types.push(['src/adapters/membership-api.ts', astToString(await openapiTS(new URL('../membership/api/openapi.yaml', import.meta.url)), { formatOptions: { removeComments: true } })])
 
 // Once everything has compiled, the files generated before are removed, so the types of a schema no longer read go with them; the code written by hand next to them stays.

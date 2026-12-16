@@ -67,14 +67,14 @@ test('opening a workspace the user is not a member of answers 404, as Account do
   expect((await post('/v1/workspaces/00000000-0000-4000-8000-000000000000/open', undefined, cookie)).status).toBe(404)
 })
 
-test('a registered user can sign in, and an email address registers only once (US-01)', async () => {
+test('a registered user can sign in, and an email address registers only once', async () => {
   const carol = { email: 'carol@example.com', password: 'secret123' }
   expect((await post('/v1/users', carol)).status).toBe(201)
   expect((await post('/v1/users', carol)).status).toBe(409)
   expect((await post('/v1/sessions', carol)).status).toBe(204)
 })
 
-test('a new workspace has its creator as its only Admin, who renames it and invites a registered user (US-02, US-03)', async () => {
+test('a new workspace has its creator as its only Admin, who renames it and invites a registered user', async () => {
   const cookie = await signIn()
   const { workspaceId } = await (await post('/v1/workspaces', { name: 'Research' }, cookie)).json()
   const path = `/v1/workspaces/${workspaceId}`

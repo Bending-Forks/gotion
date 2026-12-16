@@ -10,7 +10,7 @@ afterEach(cleanup)
 const research = { workspaceId: 'w1', name: 'Research', role: 'Admin', main: false }
 const teaching = { workspaceId: 'w2', name: 'Teaching', role: 'Viewer', main: true }
 
-test('at login Gotion opens the main workspace (US-02)', async () => {
+test('at login Gotion opens the main workspace', async () => {
   stubFetch(200, { workspaces: [research, teaching] })
   expect(await redirectedTo(directory())).toBe('/workspaces/w2')
 })

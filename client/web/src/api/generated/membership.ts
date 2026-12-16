@@ -319,7 +319,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The workspace does not exist, the user is not a member of it, or the member is not found; a non-member cannot tell these apart (QA-06) */
+        /** @description The workspace does not exist, the user is not a member of it, or the member is not found; a non-member cannot tell these apart */
         NotFound: {
             headers: {
                 [name: string]: unknown;

@@ -5,7 +5,7 @@ import type { Directory } from '../api/types'
 import { Sidebar } from '../components/Sidebar'
 import { outline, PageTree } from '../pageTree'
 
-// Opening a workspace saves it as the user's main one, and Account refuses a workspace the user is not a member of (US-02)
+// Opening a workspace saves it as the user's main one, and Account refuses a workspace the user is not a member of
 export async function workspace({ params }: { params: Params }) {
   await call('POST', `/v1/workspaces/${params.workspaceId}/open`)
   const { workspaces } = await call<Directory>('GET', '/v1/directory')

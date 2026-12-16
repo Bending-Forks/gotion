@@ -3,10 +3,10 @@ info:
   title: API gateway
   version: 1.0.0
   description: >-
-    The part of the client API that the API gateway answers itself, the Workspace directory (US-02),
+    The part of the client API that the API gateway answers itself, the Workspace directory,
     composed from the queries to Membership and Account (API Composition). The gateway forwards the
     rest of the client API to the service that owns it. Every request but Register and Sign in needs
-    the sign-in token in its cookie (ADR-09).
+    the sign-in token in its cookie.
 tags:
   - name: client
     description: The client API, answered by the gateway

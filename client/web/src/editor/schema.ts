@@ -27,7 +27,7 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import { pageBlock } from './PageBlock'
 import { pageBlocks } from './pageBlocks'
 
-// Keeps only the fields of a block type, as the CRDT does (packages/crdt/src/schema.ts): the colours and the alignment BlockNote gives every block are not Markdown (BR-03)
+// Keeps only the fields of a block type, as the CRDT does (packages/crdt/src/schema.ts): the colours and the alignment BlockNote gives every block are not Markdown
 function only<T extends string, P extends PropSchema, C extends 'inline' | 'none' | 'plain', K extends keyof P & string>(
   spec: BlockSpec<T, P, C>,
   ...fields: K[]

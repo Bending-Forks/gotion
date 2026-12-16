@@ -11,7 +11,7 @@ import (
 	"github.com/pressly/goose/v3/lock"
 )
 
-// Open connects to the database at url and applies the migrations of migrations not applied yet, goose SQL files at its root (ADR-06).
+// Open connects to the database at url and applies any pending goose SQL migrations at the root of migrations.
 // They run under a PostgreSQL advisory lock: an instance that starts while another one is migrating waits for the lock, then finds nothing left to run.
 // The pool's Ping is the readiness check of the database: health.Register(mux, pool.Ping).
 func Open(ctx context.Context, url string, migrations fs.FS) (*pgxpool.Pool, error) {

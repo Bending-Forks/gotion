@@ -8,14 +8,14 @@ afterEach(cleanup)
 // jsdom has no Popover API, which every browser Gotion targets has
 HTMLElement.prototype.hidePopover ??= () => {}
 
-test('without onChange, as for a Viewer, the metadata can be read but not changed (US-04)', () => {
+test('without onChange, as for a Viewer, the metadata can be read but not changed', () => {
   render(<PageHeader page={{ title: 'Lab notebook', icon: 'FlaskConical', cover: 'https://images.test/cover.png' }} />)
   expect((screen.getByRole('textbox', { name: 'Title' }) as HTMLInputElement).readOnly).toBe(true)
   expect(screen.queryByRole('button')).toBeNull()
   expect(document.querySelector('img.cover')?.getAttribute('src')).toBe('https://images.test/cover.png')
 })
 
-test('an Editor sets the title, the icon and the cover of a page (US-05)', () => {
+test('an Editor sets the title, the icon and the cover of a page', () => {
   const onChange = vi.fn()
   render(<PageHeader page={{ title: 'Experiments' }} onChange={onChange} />)
   fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Lab notebook' } })

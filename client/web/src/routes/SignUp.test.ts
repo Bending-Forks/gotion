@@ -15,7 +15,7 @@ test('a registration sends the first and last name, if given, and signs in with 
   ])
 })
 
-test('a registration signs the new user in and opens the directory (US-01)', async () => {
+test('a registration signs the new user in and opens the directory', async () => {
   const fetch = stubFetch(200, { workspaces: [{ workspaceId: 'first' }] })
     .mockResolvedValueOnce(Response.json({ userId: 'u1' }, { status: 201 }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }))

@@ -8,7 +8,7 @@ import { isIconName, PageIcon, pageIcons, type IconName } from './PageIcon'
 
 type Props = { page: PageMetadata; onChange?: (page: PageMetadata) => void; onComment?: () => void; children?: ReactNode }
 
-// The cover, icon and title of a page; without onChange, as for a Viewer, they can be read but not changed (US-04).
+// The cover, icon and title of a page; without onChange, as for a Viewer, they can be read but not changed.
 // `onComment` adds Add comment to the controls, and `children`, the comments of the page, go right above the title
 export function PageHeader({ page, onChange, onComment, children }: Props) {
   const [coverOpen, setCoverOpen] = useState(false)

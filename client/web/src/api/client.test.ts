@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { stubFetch } from '../testing'
 import { ApiError, call } from './client'
 
-test('a 401 sends the user to the sign-in (ADR-09)', async () => {
+test('a 401 sends the user to the sign-in', async () => {
   stubFetch(401, { title: 'Unauthorized', status: 401 })
   const thrown = await call('GET', '/v1/directory').catch((e: unknown) => e)
   expect(thrown).toBeInstanceOf(Response)
@@ -23,7 +23,7 @@ test('a 204 returns nothing and a JSON body is parsed', async () => {
   expect(await call('GET', '/v1/directory')).toEqual({ workspaces: [] })
 })
 
-test('a URL outside the API of the gateway is refused before any request (BR-01)', async () => {
+test('a URL outside the API of the gateway is refused before any request', async () => {
   const fetch = stubFetch(200, {})
   for (const url of ['https://example.com/v1/directory', '//example.com/v1/directory', '/assets/logo.svg'])
     await expect(call('GET', url)).rejects.toThrow(url)

@@ -3,8 +3,8 @@ info:
   title: Account
   version: 1.0.0
   description: >-
-    Users, their profiles and workspaces (US-01, US-02). The client API under /v1 is forwarded by the API gateway,
-    which sets X-User-Id from the sign-in token (ADR-09). The queries under /internal/v1 answer the
+    Users, their profiles and workspaces. The client API under /v1 is forwarded by the API gateway,
+    which sets X-User-Id from the sign-in token. The queries under /internal/v1 answer the
     other services and are never forwarded to a client.
 tags:
   - name: client
@@ -57,7 +57,7 @@ paths:
       summary: Register
       description: >-
         Creates the user, with the first and last name if given, then a policy creates their first
-        workspace (US-01).
+        workspace.
       requestBody:
         required: true
         content:
@@ -124,8 +124,7 @@ paths:
       summary: Sign in
       description: >-
         Sets the sign-in token, a JWT signed with Ed25519, in an HttpOnly, SameSite=Strict cookie
-        that lasts 8 h (ADR-09). More than 5 failed attempts per account in 15 minutes are throttled
-        (QA-07).
+        that lasts 8 h. More than 5 failed attempts per account in 15 minutes are throttled.
       requestBody:
         required: true
         content:
@@ -367,7 +366,6 @@ components:
     NotFound:
       description: >-
         The workspace does not exist or the user is not a member of it; the two are answered alike
-        (QA-06)
       content:
         application/problem+json:
           schema:

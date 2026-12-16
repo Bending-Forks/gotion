@@ -1,4 +1,4 @@
-// Generates the TypeScript types of the client API of each service from its OpenAPI specification, into src/api/generated/: they are committed and never edited by hand (ADR-08).
+// Generates the TypeScript types of the client API of each service from its OpenAPI specification, into src/api/generated/: they are committed and never edited by hand.
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import openapiTS, { astToString } from 'openapi-typescript'
 

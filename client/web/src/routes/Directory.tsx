@@ -6,7 +6,7 @@ import { Invitations, Notifications } from '../components/Inbox'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-// At login Gotion opens the main workspace or, with none, the first of the directory, which becomes main once open; with no workspace the directory stays (US-02)
+// At login Gotion opens the main workspace or, with none, the first of the directory, which becomes main once open; with no workspace the directory stays
 export async function directory() {
   const { workspaces } = await call<DirectoryBody>('GET', '/v1/directory')
   const open = workspaces.find((w) => w.main) ?? workspaces[0]
@@ -26,14 +26,14 @@ export async function openCreatedWorkspace(signal: AbortSignal, workspaceId?: st
   return redirect('/')
 }
 
-// The new workspace has the user as its first Admin and one root page (US-02)
+// The new workspace has the user as its first Admin and one root page
 export const createWorkspace = formAction(async ({ request }: { request: Request }) => {
   const name = String((await request.formData()).get('name'))
   const { workspaceId } = await call<Workspace>('POST', '/v1/workspaces', { name })
   return openCreatedWorkspace(request.signal, workspaceId)
 })
 
-// The empty Workspace directory, from which a user who belongs to no workspace creates one or accepts an invitation (US-01),
+// The empty Workspace directory, from which a user who belongs to no workspace creates one or accepts an invitation,
 // or reaches their profile
 export function Directory() {
   return (

@@ -4,7 +4,7 @@ import { manage, settings } from './Settings'
 
 const params = { workspaceId: 'w1' }
 
-test('the settings read the members and the invitations of the workspace (US-03)', async () => {
+test('the settings read the members and the invitations of the workspace', async () => {
   const fetch = stubFetch(200, { members: [], invitations: [] })
   expect(await settings({ params })).toEqual({ members: [], invitations: [] })
   expect(requests(fetch)).toEqual(['GET /v1/workspaces/w1/members', 'GET /v1/workspaces/w1/invitations'])

@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// ADR-03: Discussion asks Membership through its query and consumes none of its events. The types of an event are generated in the consumer, so no import gives it away: the check looks for the names of the events of Membership in the Go code of Discussion instead.
+// Discussion queries Membership and consumes none of its events. The check looks for event names in Go code because consumers generate event types locally, so imports alone would miss them.
 func TestDiscussionConsumesNoEventOfMembership(t *testing.T) {
 	t.Parallel()
 	names := membershipEventNames(t)
@@ -36,7 +36,7 @@ func TestDiscussionConsumesNoEventOfMembership(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(found) > 0 {
-			t.Errorf("ADR-03: Discussion consumes no event of Membership, but %v name one of %v", found, names)
+			t.Errorf("Discussion consumes no event of Membership, but %v name one of %v", found, names)
 		}
 	})
 }

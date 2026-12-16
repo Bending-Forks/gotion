@@ -1,8 +1,8 @@
-// The editor holds only what the CRDT holds (packages/crdt/src/schema.ts): the block types of US-07, the page block, and the styles Markdown can express (BR-03)
+// The editor uses the block types in packages/crdt/src/schema.ts and only the styles Markdown can express
 import { expect, test } from 'vitest'
 import { schema } from './schema'
 
-test('the editor has only the block types of US-07 and the page block, each with only the fields of its type', () => {
+test('the editor supports only the CRDT block types and the fields defined for each type', () => {
   const fields = Object.fromEntries(Object.entries(schema.blockSchema).map(([type, block]) => [type, Object.keys(block.propSchema)]))
   expect(fields).toEqual({
     paragraph: [],

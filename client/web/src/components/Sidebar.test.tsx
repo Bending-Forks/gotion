@@ -23,7 +23,7 @@ function sidebar() {
   render(<Stub initialEntries={['/workspaces/w1']} />)
 }
 
-test('the page tree links each page from the root page down (US-04)', () => {
+test('the page tree links each page from the root page down', () => {
   sidebar()
   const tree = within(document.querySelector('.page-tree') as HTMLElement)
   const links = tree.getAllByRole('link').map((a) => [a.textContent?.trim(), a.getAttribute('href')])
@@ -34,7 +34,7 @@ test('the page tree links each page from the root page down (US-04)', () => {
   ])
 })
 
-test('the switcher lists every workspace with the role of the user, and marks the open one (US-02)', () => {
+test('the switcher lists every workspace with the role of the user, and marks the open one', () => {
   sidebar()
   const menu = within(document.getElementById('workspaces')!)
   const items = menu.getAllByRole('link', { hidden: true }).map((a) => [a.textContent, a.getAttribute('href')])
@@ -79,7 +79,7 @@ test('the sidebar links the profile of the signed-in user, by their name', async
   expect(requests(fetch).sort()).toEqual(['GET /v1/notifications', 'GET /v1/users/me'])
 })
 
-test('the inbox button reads the count again by itself, with the inbox closed (US-10)', async () => {
+test('the inbox button reads the count again by itself, with the inbox closed', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {
     const mention = { from: 'a11ce000-0000-4000-8000-000000000001', workspaceId: 'w1', subject: 'mention', pageId: 'p1' }
@@ -96,7 +96,7 @@ test('the inbox button reads the count again by itself, with the inbox closed (U
   }
 })
 
-test('the inbox button counts the unread notifications, and a notification marked read leaves the count (US-10)', async () => {
+test('the inbox button counts the unread notifications, and a notification marked read leaves the count', async () => {
   const mention = { from: 'a11ce000-0000-4000-8000-000000000001', workspaceId: 'w1', subject: 'mention', pageId: 'p1' }
   const fetch = stubInbox([
     { notificationId: 'n1', read: false, ...mention },

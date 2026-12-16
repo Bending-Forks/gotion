@@ -6,7 +6,7 @@
  */
 
 /**
- * A page has been deleted for good, with its content (US-04). Each of its sub-pages is deleted in turn and gets a Page Deleted of its own.
+ * A page has been deleted for good, with its content. Each of its sub-pages is deleted in turn and gets a Page Deleted of its own.
  */
 export interface PageDeletedV1 {
   /**

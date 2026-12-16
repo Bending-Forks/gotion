@@ -22,7 +22,7 @@ test('without handlers the threads can be read but take no command', () => {
   expect(screen.queryByRole('button')).toBeNull()
 })
 
-test('a thread shows its comments and their mentions, and a resolved one takes no reply (US-09)', () => {
+test('a thread shows its comments and their mentions, and a resolved one takes no reply', () => {
   render(<Threads label="Comments on the page" threads={threads} onPost={() => {}} onResolve={() => {}} />)
   expect(screen.getByText('@b0b00000')).toBeTruthy()
   expect(screen.getByText('Resolved')).toBeTruthy()

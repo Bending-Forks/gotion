@@ -15,7 +15,7 @@ import { User } from './User'
 
 type Props = { workspaces: DirectoryEntry[]; current: DirectoryEntry; root: PageNode | undefined }
 
-// The workspace switcher (US-02), the inbox (US-10) with the count of unread notifications, the settings and members (US-03), the profile of the user and the page tree (US-04)
+// The workspace switcher, the inbox with the count of unread notifications, the settings and members, the profile of the user and the page tree
 export function Sidebar({ workspaces, current, root }: Props) {
   const { key } = useLocation()
   const me = useMe()

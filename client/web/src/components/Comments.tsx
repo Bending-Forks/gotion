@@ -16,8 +16,8 @@ type Handlers = {
   onResolve?: (threadId: string) => void
 }
 
-// The open threads of a page or of a block, one under the other, and the composer of a new one when `adding`
-// (US-09); `onDone` closes that composer once it posted or the user cancelled it
+// The open threads of a page or of a block, one under the other, and the composer of a new one when `adding` is set.
+// `onDone` closes the composer after the user posts or cancels.
 export function Threads({ threads, adding, onDone, label, ...handlers }: Handlers & { threads: Thread[]; adding?: boolean; onDone?: () => void; label: string }) {
   const { members = [], busy, onPost } = handlers
   return (

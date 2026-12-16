@@ -26,7 +26,7 @@ import { Margin, type MarginItem } from './Margin'
 import { SubPageOpens, SubPageTree } from './PageBlock'
 import { extensions, schema } from './schema'
 
-// The items of the slash menu: the block types of the schema, without the emoji picker BlockNote adds, and a sub-page among the basic blocks (US-04, US-07)
+// The items of the slash menu: the block types of the schema, without the emoji picker BlockNote adds, and a sub-page among the basic blocks
 export function slashMenuItems(editor: Editor): DefaultReactSuggestionItem[] {
   const items = getDefaultReactSlashMenuItems(editor).filter((item) => !('key' in item && item.key === 'emoji'))
   const codeBlock = items.findIndex((item) => 'key' in item && item.key === 'code_block')

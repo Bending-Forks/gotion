@@ -18,7 +18,7 @@ function client(brokers: string[], log: FastifyBaseLogger) {
   return new confluent.KafkaJS.Kafka({ kafkaJS: { brokers, retry, logger: kafkaLogger(log) } });
 }
 
-// The producer of Editing, which publishes its events directly, with no outbox (ADR-05), on topic: editing, the one channel of its events.
+// The producer of Editing, which publishes its events directly, with no outbox, on topic: editing, the one channel of its events.
 export function createProducer(brokers: string[], topic: string, log: FastifyBaseLogger) {
   // Every in-sync replica acknowledges an event; the idempotent producer keeps the events of a partition in order through its retries; with no message timeout an event stays in memory, sent again, until Kafka acknowledges it.
   const producer = client(brokers, log).producer({ kafkaJS: { acks: -1, idempotent: true }, 'message.timeout.ms': 0 });
@@ -56,7 +56,7 @@ export function createProducer(brokers: string[], topic: string, log: FastifyBas
       for (const giveUp of waiting) giveUp(new Error('the producer stopped'));
       await stopWhile(() => connecting, disconnect);
     },
-    // Readiness requires Kafka, because an event Editing cannot publish is lost (Observability). Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
+    // Readiness requires Kafka, because an event Editing cannot publish is lost. Listing the topics asks a broker, where the cluster id the producer also has would come from its cache.
     reachable: () => admin.listTopics({ timeout: 2000 }),
     // Publishes an event in a new envelope, keyed by the PageId of its page in lower case so that the events of one page stay in one partition, and resolves once Kafka has acknowledged it.
     publish(event: EditingEvent): Promise<void> {
@@ -122,7 +122,7 @@ export function idsOf<F extends string>(event: EventEnvelope, ...fields: F[]): R
   return data as Record<F, string>;
 }
 
-// The consumers of Editing, in its consumer group: each event is applied once, its identifier recorded in the transaction of its change (Contracts).
+// The consumers of Editing, in its consumer group: each event is applied once, its identifier recorded in the transaction of its change.
 // `applied` learns of each event once its change is committed, and of none it skips or has already applied.
 export function createConsumer(brokers: string[], groupId: string, pool: Pool, log: FastifyBaseLogger, applied: (event: EventEnvelope) => void = () => {}) {
   // A new consumer group starts from the oldest event, so Editing also reads the events published before its first start. A consumer that finds no topic of its own when it subscribes, such as one started before the topics are created, looks for it again only at the next refresh of the metadata, every 5 minutes by default: every 10 s, it reads the topic soon after it appears.

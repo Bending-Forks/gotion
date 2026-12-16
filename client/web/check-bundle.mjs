@@ -1,4 +1,4 @@
-// Fails if the built client would load anything from another domain: Gotion calls no external service at run time (BR-01).
+// Fails if the built client would load anything from another domain: Gotion calls no external service at run time.
 // HTML and CSS must not name an absolute URL outside a comment of the CSS (such as the licence of Tailwind); in JavaScript, URLs inside strings (such as the links of React's error messages) are allowed, a fetch, WebSocket or import of one is not.
 // A URL built at run time escapes this check: the client refuses to call anything outside the API of the gateway (src/api/client.ts).
 import { readdirSync, readFileSync } from 'node:fs'

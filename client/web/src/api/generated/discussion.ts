@@ -13,7 +13,7 @@ export interface paths {
         };
         /**
          * The threads of a page
-         * @description Every thread anchored to the page or to one of its blocks, resolved ones included, each with its comments in the order they were posted. A page with no thread, and a page of a workspace the user is not a member of, are both answered with no thread (QA-06).
+         * @description Every thread anchored to the page or to one of its blocks, resolved ones included, each with its comments in the order they were posted. A page with no thread, and a page of a workspace the user is not a member of, are both answered with no thread.
          */
         get: operations["listThreads"];
         put?: never;
@@ -126,7 +126,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The page does not exist or the user is not a member of its workspace; the two are answered alike (QA-06) */
+        /** @description The page does not exist or the user is not a member of its workspace; the two are answered alike */
         PageNotFound: {
             headers: {
                 [name: string]: unknown;
@@ -135,7 +135,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The thread does not exist or the user is not a member of its workspace; the two are answered alike (QA-06) */
+        /** @description The thread does not exist or the user is not a member of its workspace; the two are answered alike */
         ThreadNotFound: {
             headers: {
                 [name: string]: unknown;

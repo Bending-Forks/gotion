@@ -152,8 +152,8 @@ func (j *BlockDeletedV1) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// A page has been deleted for good, with its content (US-04). Each of its
-// sub-pages is deleted in turn and gets a Page Deleted of its own.
+// A page has been deleted for good, with its content. Each of its sub-pages is
+// deleted in turn and gets a Page Deleted of its own.
 type PageDeletedV1 struct {
 	// The PageId of the deleted page.
 	PageId string `json:"pageId" yaml:"pageId" mapstructure:"pageId"`

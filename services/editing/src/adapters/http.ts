@@ -16,7 +16,7 @@ export function problem(reply: FastifyReply, status: number, detail?: string) {
     .send({ title: STATUS_CODES[status] ?? 'Error', status, ...(detail === undefined ? {} : { detail }) });
 }
 
-// The Fastify server of Editing with the routes every service has: liveness, readiness and /metrics (Observability). Logs are JSON on the standard output, by pino.
+// The Fastify server of Editing with the routes every service has: liveness, readiness and /metrics. Logs are JSON on the standard output, by pino.
 export async function buildServer(options: { logLevel: string; ready: Record<string, Check> }): Promise<FastifyInstance> {
   // A path the router refuses, such as a parameter that is not valid percent-encoding or is too long for any id, does not match the contract either.
   const app = Fastify({ logger: { level: options.logLevel }, frameworkErrors: (err, _request, reply) => void problem(reply, 400, err.message) });
