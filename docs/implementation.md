@@ -267,7 +267,31 @@ When the session cannot go on, Editing closes the WebSocket with a code of the r
 
 ## Testing
 
-<!-- TODO SLO: the scenarios whose target is 100 % are invariants, verified by tests and not by an SLO: QA-04 zero loss of acknowledged edits (chaos test: kill the process under load, then check every acknowledged edit after the restart), QA-05 convergence and preservation of acknowledged edits (property-based test over 1 000 randomized interleavings, plus the deterministic tests of ADR-01), QA-06 (authorization matrix per role and operation; for a non-member, "forbidden" and "non-existent" responses compared byte by byte), QA-07 (after 5 failed logins the 6th attempt gets 429). -->
+The tests of a service follow the boundaries of its [hexagon](design.html#hexagonal-architecture). The unit and integration tests live beside the code they exercise. Go uses `testing`, Editing and the CRDT package use `node:test`, and the web client uses Vitest ([Editing client](#editing-client)).
+
+**Unit tests** exercise the domain objects together. To test an application service in isolation, we keep the domain rules and supply in-memory implementations of the outbound ports. For example, an in-memory session log lets the tests of `EditingSessions` check that Editing appends an edit before acknowledging it. These tests need neither PostgreSQL nor a WebSocket ([Editing service](#editing-service)).
+
+**Integration tests** exercise adapters against real infrastructure. Tests that need PostgreSQL create their own databases, and those that need Kafka create their own topics. A test is skipped if a required variable (`TEST_DATABASE_URL` or `TEST_KAFKA_BROKERS`) is missing. On Linux the [CI jobs](devops.html#cicd) start the servers with Docker Compose. In `services/account/consumer_test.go`, for example, the test publishes Member Removed twice on Kafka and checks in PostgreSQL that Account clears the main workspace of the user who lost it. [Contract tests](#contract-tests) check separately that Membership produces events Account can read.
+
+**End-to-end tests** run against the whole system in Docker Compose. The [acceptance scenarios](#acceptance-scenarios) exercise membership through the gateway, the [cross-service cascades](#cross-service-cascades) follow events across consumer restarts, and the [browser tests](#browser-tests) bring the editor and its WebSocket session into the same test.
+
+**Architecture tests** check imports. An application service that imports an adapter breaks the build through depguard in Go or dependency-cruiser in Editing. ESLint forbids imports of block types in the CRDT, the session log and Editing's repositories (QA-09). The CI also runs these rules on deliberately forbidden imports. Otherwise a directory rename could leave a rule passing because it checks no files ([Quality Assurance](devops.html#quality-assurance)).
+
+### Invariants
+
+Some [quality attributes](analysis.html#quality-attributes) combine an invariant with a timing target. Editing, for instance, has 60 s to recover from a process crash but cannot lose a single acknowledged edit. We test the requirements that must hold in 100 % of cases as invariants. An SLO with an error budget would allow some violations ([Scenarios without an SLO](#scenarios-without-an-slo)).
+
+- **QA-04 — Durability.** The [chaos test](#chaos-test-of-editing) kills an Editing process under [load](#load-generator-and-reference-dataset). After recovery a fresh session must show every acknowledged keystroke. Comparing only the clients that reconnected could miss a loss common to all of them.
+- **QA-05 — Convergence.** The [CRDT package](#crdt-package) tests concurrent edits in every delivery order for fixed examples, including splits and joins. In each of 1 000 seeded runs, a property-based test requires every replica to show the same page and each surviving character to appear exactly once. The [browser tests](#browser-tests) match submitted edits to acknowledgements and check that both collaborators see the expected result in Chromium, including when a concurrent deletion hides an edit. The [single-block experiment](#single-block-collaboration-without-yjs) timed ten clients on a prototype. These suites do not establish the 2 s bound for ten clients on the full system.
+- **QA-06 — Authorization.** The [authorization matrix](#authorization-matrix) checks each role and operation. For a non-member it compares the responses for a forbidden resource and a missing one, down to the bytes of the body. The test flags a revocation that takes longer than 1 s. The [benchmark](devops.html#runtime-scenario-results) estimates the 99th percentile from 50 removals and 50 demotions separately.
+- **QA-07 — Sign-in throttling.** After five failed sign-ins on one account within 15 minutes, the sixth attempt must return 429. Four tests in Account cover different ways this rule could fail.
+
+| Test in `services/account/` | What it checks |
+|---|---|
+| `internal/domain/sign_in_test.go` | If the oldest of the five failures was 10 minutes ago, the caller must wait 5 minutes. At exactly 15 minutes that failure no longer counts. |
+| `internal/app/sign_in_test.go` | Even with the right password on the sixth attempt, the application service refuses it without calling the password verifier. The test counts calls to a fake verifier. |
+| `internal/adapters/postgres/sign_in_test.go` | Ten adapters share one database and start concurrent attempts on the same account. Exactly five attempts reach the point where Account can check a password. |
+| `main_test.go` | The test sends `POST /v1/sessions` to Account's HTTP handler with PostgreSQL and Argon2id. Five wrong passwords return 401. The sixth attempt with a wrong password and the next with the right one both return 429 with a `Retry-After` of 1 to 900 seconds and no session cookie. |
 
 ### Acceptance scenarios
 

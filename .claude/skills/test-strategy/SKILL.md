@@ -26,7 +26,7 @@ From many and fast to few and slow:
 ## Tests of a quality attribute scenario
 
 - The response measure of the scenario (`docs/_includes/quality-attributes.md`) is the assertion. Write it down before the test.
-- A scenario whose target is 100 % is an invariant, checked by a test rather than an SLO: the planned tests of QA-04, QA-05, QA-06 and QA-07 are listed in the comment under *Testing* in `docs/implementation.md`.
+- A scenario whose target is 100 % is an invariant, checked by a test rather than an SLO. *Testing → Invariants* in `docs/implementation.md` describes the checks for QA-04 to QA-07.
 - A test that needs failures (a consumer stopped mid-cascade, a process killed under load) injects them on purpose, and checks the state after recovery.
 - Randomized tests (property-based, random interleavings) print their seed, so a failure can be replayed.
 
