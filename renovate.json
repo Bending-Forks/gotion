@@ -11,6 +11,7 @@
   "automerge": true,
   "automergeStrategy": "squash",
   "platformAutomerge": false,
+  "vulnerabilityAlerts": { "semanticCommitType": "fix" },
   "lockFileMaintenance": { "enabled": true },
   "postUpdateOptions": ["npmDedupe"],
   "kubernetes": { "managerFilePatterns": ["/^deploy/kubernetes/.+\\.ya?ml$/"] },
