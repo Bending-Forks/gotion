@@ -45,6 +45,16 @@ test('the directory needs the sign-in, which sets the token cookie', async () =>
   expect((await directory(await signIn())).workspaces).toHaveLength(2)
 })
 
+test('signing out expires the sign-in cookie', async () => {
+  const cookie = await signIn()
+  const response = await fetch(`${origin}/v1/sessions`, { method: 'DELETE', headers: { cookie } })
+  expect(response.status).toBe(204)
+  const expired = response.headers.get('set-cookie')
+  expect(expired).toMatch(/^__Host-gotion-token=;/)
+  expect(expired).toContain('Path=/')
+  expect(expired).toContain('Max-Age=0')
+})
+
 test('opening a workspace makes it the main one, as Account does', async () => {
   const cookie = await signIn()
   expect((await post(`/v1/workspaces/${product}/open`, undefined, cookie)).status).toBe(204)

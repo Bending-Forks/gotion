@@ -12,6 +12,7 @@ output-options:
     - getOwnProfile
     - changeName
     - signIn
+    - signOut
     - createWorkspace
     - renameWorkspace
     - deleteWorkspace

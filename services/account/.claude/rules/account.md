@@ -14,7 +14,7 @@
 
 ## State
 
-- Register and Sign in work end to end: `domain/` and `app/`, the PostgreSQL adapter with its migrations and the outbox, the Argon2id hasher and verifier, and the client API, with the counters of failed and throttled sign-ins.
+- Register and Sign in work end to end: `domain/` and `app/`, the PostgreSQL adapter with its migrations and the outbox, the Argon2id hasher and verifier, and the client API, with the counters of failed and throttled sign-ins. Sign out (`DELETE /v1/sessions`) expires the cookie in the REST adapter.
 
 - Create, Rename, Delete and Open workspace work end to end, with Workspace Created and Workspace Deleted in the outbox.
 

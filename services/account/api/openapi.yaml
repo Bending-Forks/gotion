@@ -159,6 +159,21 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+    delete:
+      tags: [client]
+      operationId: signOut
+      summary: Sign out
+      description: Clears the sign-in cookie in this browser. The token remains valid until it expires.
+      parameters:
+        - $ref: '#/components/parameters/XUserId'
+      responses:
+        '204':
+          description: Signed out
+          headers:
+            Set-Cookie:
+              description: The sign-in cookie with Max-Age=0
+              schema:
+                type: string
   /v1/workspaces:
     post:
       tags: [client]

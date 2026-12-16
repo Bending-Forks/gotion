@@ -95,6 +95,11 @@ export const server = createServer(async (req, res) => {
       .end()
   }
   if (!req.headers.cookie?.split(/;\s*/).includes(`${cookie}=fake`)) return problem(res, 401, 'Sign in first')
+  if (req.method === 'DELETE' && pathname === '/v1/sessions') {
+    return res
+      .writeHead(204, { 'Set-Cookie': `${cookie}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0` })
+      .end()
+  }
   const mine = workspaces.filter((w) => roleOf(w))
   if (req.method === 'GET' && pathname === '/v1/notifications') return send(res, 200, { notifications: [] })
   if (req.method === 'GET' && pathname === '/v1/users') {

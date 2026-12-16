@@ -41,7 +41,7 @@ What each service offers and needs. The *client API* goes through the API gatewa
 | Aspect | Description |
 |---|---|
 | Responsibility | Users, their profiles and workspaces (`User`, `Workspace`), US-01, US-02 |
-| Client API | Register, Sign in, Change name, the profile of the user and those of a batch of users, Create, Rename, Open and Delete workspace. Sign in sets the token the gateway checks, a JWT in an `HttpOnly` cookie that carries only the identity of the user (ADR-03, ADR-09), and is rate limited per account (QA-07) |
+| Client API | Register, Sign in, Sign out, Change name, the profile of the user and those of a batch of users, Create, Rename, Open and Delete workspace. Sign in sets the token the gateway checks, a JWT in an `HttpOnly` cookie that carries only the identity of the user (ADR-03, ADR-09), and is rate limited per account (QA-07) |
 | Answers | The `UserId` registered with an email address, to Membership; the names of a batch of workspaces and the main workspace of a user, to the gateway for the [Workspace directory](#api-composition) |
 | Asks | Membership: the role of the user in the workspace, which must be Admin before Rename and Delete workspace, and any role before Open workspace, which saves it as the main workspace; which users of a batch share a workspace with the reader, before their profiles |
 | Publishes | Workspace Created, Workspace Deleted |

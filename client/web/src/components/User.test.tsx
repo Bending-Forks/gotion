@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { signUp } from '../routes/SignUp'
 import { signIn } from '../routes/SignIn'
+import { profileAction } from '../routes/Profile'
 import { form, requests, stubFetch } from '../testing'
 import { forgetProfiles, sawMe, showProfile, useMe } from '../profiles'
 import { User } from './User'
@@ -120,6 +121,7 @@ test('a user whom the reader may not read is asked again when shown again', asyn
 
 test.each([
   ['sign-in', () => signIn({ request: form({ email: 'bob@example.com', password: 'password123' }) })],
+  ['sign-out', () => profileAction({ request: form({ intent: 'sign-out' }) })],
   ['registration', () => signUp({ request: form({ email: 'bob@example.com', password: 'password123' }) })],
 ])('a %s forgets the profiles that the user before read', async (_, enter) => {
   showProfile({ userId: alice, email: 'alice@example.com', firstName: 'Alice', lastName: '' })

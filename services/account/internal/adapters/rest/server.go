@@ -209,16 +209,26 @@ func (s *Server) SignIn(ctx context.Context, req SignInRequestObject) (SignInRes
 		return nil, fmt.Errorf("sign the token of %s: %w", user, err)
 	}
 	s.registered(ctx, domain.UserRegistered{UserID: user})
-	cookie := (&http.Cookie{
+	cookie := sessionCookie(signed, int(token.TTL/time.Second))
+	return SignIn204Response{Headers: SignIn204ResponseHeaders{SetCookie: &cookie}}, nil
+}
+
+// SignOut expires the cookie in this browser. The signed token itself lasts until its expiry.
+func (s *Server) SignOut(context.Context, SignOutRequestObject) (SignOutResponseObject, error) {
+	cookie := sessionCookie("", -1)
+	return SignOut204Response{Headers: SignOut204ResponseHeaders{SetCookie: &cookie}}, nil
+}
+
+func sessionCookie(value string, maxAge int) string {
+	return (&http.Cookie{
 		Name:     token.Cookie,
-		Value:    signed,
+		Value:    value,
 		Path:     "/",
-		MaxAge:   int(token.TTL / time.Second),
+		MaxAge:   maxAge,
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteStrictMode,
 	}).String()
-	return SignIn204Response{Headers: SignIn204ResponseHeaders{SetCookie: &cookie}}, nil
 }
 
 func (s *Server) CreateWorkspace(ctx context.Context, req CreateWorkspaceRequestObject) (CreateWorkspaceResponseObject, error) {

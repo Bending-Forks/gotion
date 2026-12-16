@@ -423,3 +423,22 @@ func TestSignIn(t *testing.T) {
 		}
 	})
 }
+
+func TestSignOutClearsTheSignInCookie(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "/v1/sessions", nil)
+	req.Header.Set("X-User-Id", "0b9a6c1e-6f0d-4c7a-9a43-2f1d5e8b7c10")
+	rec := httptest.NewRecorder()
+	rest.NewHandler(&rest.Server{}, slog.New(slog.DiscardHandler)).ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status %d, want 204: %s", rec.Code, rec.Body)
+	}
+	cookie, err := http.ParseSetCookie(rec.Header().Get("Set-Cookie"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cookie.Name != "__Host-gotion-token" || cookie.Value != "" || cookie.MaxAge >= 0 ||
+		cookie.Path != "/" || cookie.Domain != "" || !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("cookie %q does not expire the sign-in cookie", rec.Header().Get("Set-Cookie"))
+	}
+}

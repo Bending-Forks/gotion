@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
-import { Form, useActionData, useLoaderData, useNavigation } from 'react-router'
+import { Form, replace, useActionData, useLoaderData, useNavigation } from 'react-router'
+import { LogOut } from 'lucide-react'
 import { ApiError, call, formAction } from '../api/client'
 import type { Profile as ProfileBody } from '../api/types'
-import { showProfile } from '../profiles'
+import { forgetProfiles, showProfile } from '../profiles'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 
@@ -16,9 +17,19 @@ export async function profile(): Promise<ProfileBody | null> {
   }
 }
 
-// Account trims the first and last name, and refuses one with a control character or more than 100 characters
-export const changeName = formAction(async ({ request }: { request: Request }) => {
+export const profileAction = formAction(async ({ request }: { request: Request }) => {
   const form = await request.formData()
+  if (form.get('intent') === 'sign-out') {
+    try {
+      await call('DELETE', '/v1/sessions')
+    } catch (e) {
+      // The session may have expired while the profile was open.
+      if (!(e instanceof ApiError && e.problem.status === 401)) throw e
+    }
+    forgetProfiles()
+    return replace('/sign-in')
+  }
+  // Account trims the first and last name, and refuses one with a control character or more than 100 characters
   showProfile(await call<ProfileBody>('PUT', '/v1/users/me', { firstName: String(form.get('firstName')), lastName: String(form.get('lastName')) }))
   return null
 })
@@ -31,18 +42,27 @@ export function Profile() {
   useEffect(() => {
     if (me) showProfile(me)
   }, [me])
-  if (!me) {
-    return (
-      <main className="settings">
-        <h1>Profile</h1>
-        <p className="muted">This Gotion keeps no profiles yet: once it is updated, you can give your name here.</p>
-      </main>
-    )
-  }
   return (
     <main className="settings">
-      <h1>Profile</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1>Profile</h1>
+        <Form method="post">
+          <Button type="submit" variant="outline" name="intent" value="sign-out" disabled={busy}>
+            <LogOut aria-hidden size={16} /> Sign out
+          </Button>
+        </Form>
+      </div>
       {problem && <p role="alert">{problem}</p>}
+      {me ? <ProfileDetails me={me} busy={busy} /> : (
+        <p className="muted">This Gotion keeps no profiles yet: once it is updated, you can give your name here.</p>
+      )}
+    </main>
+  )
+}
+
+function ProfileDetails({ me, busy }: { me: ProfileBody; busy: boolean }) {
+  return (
+    <>
       <section>
         <h2>Email</h2>
         <p>{me.email}</p>
@@ -58,6 +78,6 @@ export function Profile() {
         </Form>
         <p className="muted">The members of your workspaces see your name, or your email address while you have none.</p>
       </section>
-    </main>
+    </>
   )
 }

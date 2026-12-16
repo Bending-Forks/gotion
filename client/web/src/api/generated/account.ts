@@ -61,7 +61,11 @@ export interface paths {
          * @description Sets the sign-in token, a JWT signed with Ed25519, in an HttpOnly, SameSite=Strict cookie that lasts 8 h (ADR-09). More than 5 failed attempts per account in 15 minutes are throttled (QA-07).
          */
         post: operations["signIn"];
-        delete?: never;
+        /**
+         * Sign out
+         * @description Clears the sign-in cookie in this browser. The token remains valid until it expires.
+         */
+        delete: operations["signOut"];
         options?: never;
         head?: never;
         patch?: never;
@@ -459,6 +463,29 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+        };
+    };
+    signOut: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The signed-in user, set by the API gateway from the sign-in token */
+                "X-User-Id": components["parameters"]["XUserId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            204: {
+                headers: {
+                    /** @description The sign-in cookie with Max-Age=0 */
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

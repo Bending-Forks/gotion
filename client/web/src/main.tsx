@@ -6,7 +6,7 @@ import { SignIn, signIn } from './routes/SignIn'
 import { SignUp, signUp } from './routes/SignUp'
 import { Directory, createWorkspace, directory } from './routes/Directory'
 import { Workspace, workspace } from './routes/Workspace'
-import { Profile, changeName, profile } from './routes/Profile'
+import { Profile, profileAction, profile } from './routes/Profile'
 import { Settings, manage, settings } from './routes/Settings'
 import { RouteError } from './routes/RouteError'
 import { navigations } from './measures'
@@ -34,7 +34,7 @@ const router = createBrowserRouter([
       { path: '/sign-in', Component: SignIn, action: signIn },
       { path: '/sign-up', Component: SignUp, action: signUp },
       { path: '/', Component: Directory, loader: directory, action: createWorkspace },
-      { path: '/profile', Component: Profile, loader: profile, action: changeName },
+      { path: '/profile', Component: Profile, loader: profile, action: profileAction },
       {
         id: 'workspace',
         path: '/workspaces/:workspaceId',
@@ -44,7 +44,7 @@ const router = createBrowserRouter([
           { index: true, ...page },
           { path: 'pages/:pageId', ...page },
           { path: 'settings', Component: Settings, loader: settings, action: manage },
-          { path: 'profile', Component: Profile, loader: profile, action: changeName },
+          { path: 'profile', Component: Profile, loader: profile, action: profileAction },
         ],
       },
     ],
