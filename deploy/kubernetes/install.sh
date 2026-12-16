@@ -42,7 +42,9 @@ database, token and TLS Secrets, applies the manifests and creates the initial
 administrator account.
 
 Options:
-  --tag <tag>           Image tag for all seven Gotion images (default: tag in kustomization.yaml, or content-hashed local-<hash> with --build)
+  --tag <tag>           Image tag for all seven Gotion images (default: checkout commit or
+                        nearest published ancestor with unchanged code and manifests,
+                        kustomization.yaml without Git, local-<hash> with --build)
   --local               Load pre-built local Docker images into kind instead of pulling from GHCR
   --build               Build the seven Gotion images locally from this repository and load them into kind
   --cluster <name>      kind cluster name (default: gotion)
@@ -198,14 +200,21 @@ if (( ! LOCAL_IMAGES )) && [[ -n ${GHCR_TOKEN:-} ]]; then
   USE_GHCR_AUTH=1
 fi
 
-# Read the list of Gotion images and the single pinned tag from kustomization.yaml
+# Read the list of Gotion images from kustomization.yaml
 mapfile -t IMAGES < <(sed -n 's/^ *- name: \(ghcr\.io\/bending-forks\/gotion\/[^[:space:]]*\)$/\1/p' "$K8S_DIR/kustomization.yaml")
 (( ${#IMAGES[@]} > 0 )) || die "no Gotion images found in $K8S_DIR/kustomization.yaml"
 
+CHECKOUT_TAG=""
 if (( ! TAG_EXPLICIT && ! BUILD_IMAGES )); then
-  mapfile -t kustomize_tags < <(sed -n 's/^ *newTag: //p' "$K8S_DIR/kustomization.yaml" | sort -u)
-  (( ${#kustomize_tags[@]} == 1 )) || die "expected a single newTag in $K8S_DIR/kustomization.yaml"
-  TAG=${kustomize_tags[0]}
+  if [[ -e "$REPO_ROOT/.git" ]] && command -v git >/dev/null 2>&1; then
+    CHECKOUT_TAG=$(git -C "$REPO_ROOT" rev-parse --verify HEAD) || die "cannot read the checkout commit, use --tag or --build"
+    TAG=$CHECKOUT_TAG
+  else
+    mapfile -t kustomize_tags < <(sed -n 's/^ *newTag: //p' "$K8S_DIR/kustomization.yaml" | sort -u)
+    (( ${#kustomize_tags[@]} == 1 )) || die "expected a single newTag in $K8S_DIR/kustomization.yaml"
+    TAG=${kustomize_tags[0]}
+    echo "No Git checkout available, using the tag from kustomization.yaml: $TAG" >&2
+  fi
 fi
 if (( TAG_EXPLICIT || ! BUILD_IMAGES )); then
   [[ $TAG =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]] || die "invalid image tag: $TAG"
@@ -458,16 +467,21 @@ if (( BUILD_IMAGES )); then
   fi
 fi
 
-IMAGE_REFS=()
-for img in "${IMAGES[@]}"; do
-  IMAGE_REFS+=("${img}:${TAG}")
-done
+json_escape() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  printf '%s' "$s"
+}
 
-if (( LOCAL_IMAGES )); then
-  for ref in "${IMAGE_REFS[@]}"; do
-    run_with_budget_quiet docker image inspect "$ref" || die "local image not found: $ref"
-  done
-elif (( ! USE_GHCR_AUTH )); then
+if (( USE_GHCR_AUTH )); then
+  auth_b64=$(printf '%s:%s' "$GHCR_USERNAME" "$GHCR_TOKEN" | base64 | tr -d '\n')
+  (
+    umask 077
+    printf '{"auths":{"ghcr.io":{"username":"%s","password":"%s","auth":"%s"}}}' \
+      "$(json_escape "$GHCR_USERNAME")" "$(json_escape "$GHCR_TOKEN")" "$auth_b64" > "$TMP_DIR/config.json"
+  )
+elif (( ! LOCAL_IMAGES )); then
   # Fail fast when pulling from GHCR anonymously if the packages are still private
   first_repo=${IMAGES[0]#ghcr.io/}
   ghcr_rem=$(remaining_seconds)
@@ -479,6 +493,30 @@ elif (( ! USE_GHCR_AUTH )); then
   check_deadline
   if [[ $ghcr_code == "401" || $ghcr_code == "403" ]]; then
     die "GHCR package ${IMAGES[0]} requires authentication (packages are private); set GHCR_TOKEN, make the packages public on GHCR, or use --build / --local"
+  fi
+fi
+
+if (( LOCAL_IMAGES )); then
+  IMAGE_REFS=()
+  for img in "${IMAGES[@]}"; do
+    ref="${img}:${TAG}"
+    run_with_budget_quiet docker image inspect "$ref" || die "local image not found: $ref"
+    IMAGE_REFS+=("$ref")
+  done
+elif [[ -n $CHECKOUT_TAG ]]; then
+  # Only main publishes. Never cross a code or manifest change to get past a missing or partial publication.
+  TAG=""
+  while read -r candidate; do
+    git -C "$REPO_ROOT" diff --quiet "$CHECKOUT_TAG" "$candidate" -- . ':!docs' ':!README.md' ':!.claude' || break
+    for img in "${IMAGES[@]}"; do
+      run_with_budget_quiet docker --config "$TMP_DIR" manifest inspect "$img:$candidate" || continue 2
+    done
+    TAG=$candidate
+    break
+  done < <(git -C "$REPO_ROOT" rev-list --first-parent "$CHECKOUT_TAG")
+  [[ -n $TAG ]] || die "cannot verify a complete set of GHCR images for $CHECKOUT_TAG, check access, wait for publish or use --build"
+  if [[ $TAG != "$CHECKOUT_TAG" ]]; then
+    echo "Using published images of $TAG for $CHECKOUT_TAG (only documentation or agent instructions changed)" >&2
   fi
 fi
 
@@ -630,26 +668,16 @@ if (( LOCAL_IMAGES )); then
   run_with_budget kind load docker-image --name "$CLUSTER" "${IMAGE_REFS[@]}"
 fi
 
-json_escape() {
-  local s=$1
-  s=${s//\\/\\\\}
-  s=${s//\"/\\\"}
-  printf '%s' "$s"
-}
-
 # Generate namespace gotion plus database, token (Ed25519) and Ingress TLS Secrets (existing Secrets are kept)
 KUBECTL_CONTEXT="$CONTEXT" TLS_HOST="$HOST" run_with_budget "$K8S_DIR/secrets.sh"
 
 # Create or update the GHCR pull Secret when GHCR_TOKEN is provided
 if (( USE_GHCR_AUTH )); then
-  auth_b64=$(printf '%s:%s' "$GHCR_USERNAME" "$GHCR_TOKEN" | base64 | tr -d '\n')
   (
     umask 077
-    printf '{"auths":{"ghcr.io":{"username":"%s","password":"%s","auth":"%s"}}}' \
-      "$(json_escape "$GHCR_USERNAME")" "$(json_escape "$GHCR_TOKEN")" "$auth_b64" > "$TMP_DIR/dockerconfig.json"
     kctl create secret generic ghcr --namespace gotion \
       --type=kubernetes.io/dockerconfigjson \
-      --from-file=.dockerconfigjson="$TMP_DIR/dockerconfig.json" \
+      --from-file=.dockerconfigjson="$TMP_DIR/config.json" \
       --dry-run=client -o yaml > "$TMP_DIR/ghcr-secret.yaml"
   )
   kctl apply -f "$TMP_DIR/ghcr-secret.yaml"

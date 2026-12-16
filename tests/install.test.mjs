@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -61,6 +61,13 @@ function sandbox(options = {}) {
           fi
           exit 0
         fi
+        ;;
+      --config)
+        [[ $3 == manifest && $4 == inspect ]]
+        if [[ -n "\${GHCR_TOKEN:-}" ]]; then
+          grep -Fq "$GHCR_TOKEN" "$2/config.json"
+        fi
+        [[ -z "\${FAKE_MISSING_IMAGE:-}" || $5 != *"$FAKE_MISSING_IMAGE" ]]
         ;;
       build|tag|rmi)
         exit 0
@@ -415,8 +422,8 @@ function sandbox(options = {}) {
   }
 
   let pathEnv = `${bin}:/usr/bin:/bin`;
-  if (options.omitKind || options.omitKubectl || options.omitCurl || options.omitOpenssl || options.omitTimeout) {
-    // Isolate from any host-installed kind, kubectl, curl, openssl or timeout in /usr/bin (e.g. GitHub Actions runners)
+  if (options.omitGit || options.omitKind || options.omitKubectl || options.omitCurl || options.omitOpenssl || options.omitTimeout) {
+    // Isolate from any host-installed git, kind, kubectl, curl, openssl or timeout in /usr/bin (e.g. GitHub Actions runners)
     const minimal = join(dir, 'minimal');
     mkdirSync(minimal);
     const baseTools = ['bash', 'sh', 'awk', 'base64', 'cat', 'chmod', 'cp', 'dirname', 'grep', 'head', 'id', 'mkdir', 'mktemp', 'mv', 'od', 'printf', 'rm', 'sed', 'sha256sum', 'sleep', 'sort', 'touch', 'tr', 'uname'];
@@ -448,8 +455,8 @@ function sandbox(options = {}) {
     cleanup() {
       rmSync(dir, { recursive: true, force: true });
     },
-    run(args = [], extraEnv = {}) {
-      return spawnSync('bash', [installScript, ...args], {
+    run(args = [], extraEnv = {}, script = installScript) {
+      return spawnSync('bash', [script, ...args], {
         cwd: root,
         env: { ...baseEnv, ...extraEnv },
         encoding: 'utf8',
@@ -461,8 +468,61 @@ function sandbox(options = {}) {
   };
 }
 
-test('default install uses the single GHCR tag, syncs only TLS to traefik, saves initial-admin before registration and verifies sign-in without leaking the password', () => {
+function installerCheckout(t) {
   const s = sandbox();
+  t.after(s.cleanup);
+  const checkout = join(s.dir, 'checkout');
+  cpSync(k8sDir, join(checkout, 'deploy/kubernetes'), { recursive: true });
+  const env = { PATH: process.env.PATH, HOME: s.dir, GIT_CONFIG_NOSYSTEM: '1' };
+  const git = (...args) => execFileSync('git', args, { cwd: checkout, env, encoding: 'utf8' }).trim();
+  git('init', '-q', '--separate-git-dir', join(s.dir, 'metadata'));
+  return {
+    commit(file) {
+      writeFileSync(join(checkout, file), 'test');
+      git('add', file);
+      git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'test: add ' + file);
+      return git('rev-parse', 'HEAD');
+    },
+    run: (extraEnv) => s.run([], extraEnv, join(checkout, 'deploy/kubernetes/install.sh')),
+    tags() {
+      const overlay = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
+      return [...overlay.matchAll(/^ *newTag: "(.+)"$/gm)].map((m) => m[1]);
+    },
+    calls: s.calls,
+  };
+}
+
+test('the seven images follow the installer checkout even when called from another repository', (t) => {
+  const s = installerCheckout(t);
+  const head = s.commit('source');
+  const r = s.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(s.tags(), Array(7).fill(head));
+});
+
+test('a partially published documentation change uses one complete ancestor for all seven images', (t) => {
+  const s = installerCheckout(t);
+  const published = s.commit('source');
+  const head = s.commit('README.md');
+  const r = s.run({ FAKE_MISSING_IMAGE: 'web:' + head, GHCR_TOKEN: 'test-token' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(s.tags(), Array(7).fill(published));
+  assert.ok(r.stderr.includes(published));
+  assert.doesNotMatch(s.calls(), /test-token/);
+});
+
+test('a missing image stops installation before changing the cluster if the manifests changed', (t) => {
+  const s = installerCheckout(t);
+  s.commit('README.md');
+  const head = s.commit('deploy/kubernetes/new.yaml');
+  const r = s.run({ FAKE_MISSING_IMAGE: 'editing:' + head });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /GHCR.*--build/);
+  assert.doesNotMatch(s.calls(), /^(kind|kubectl) /m);
+});
+
+test('without Git the installer uses the single manifest tag, syncs only TLS to traefik, saves initial-admin before registration and verifies sign-in without leaking the password', () => {
+  const s = sandbox({ omitGit: true });
   try {
     const r = s.run([]);
     assert.equal(r.status, 0, r.stderr);
@@ -485,7 +545,7 @@ test('default install uses the single GHCR tag, syncs only TLS to traefik, saves
     const overlay = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
     const kustomizeTags = [...readFileSync(join(k8sDir, 'kustomization.yaml'), 'utf8').matchAll(/^ *newTag: (\S+)$/gm)].map((m) => m[1]);
     assert.equal(new Set(kustomizeTags).size, 1);
-    assert.match(overlay, new RegExp(`newTag: "${kustomizeTags[0]}"`));
+    assert.deepEqual([...overlay.matchAll(/^ *newTag: "(.+)"$/gm)].map((m) => m[1]), kustomizeTags);
     assert.doesNotMatch(overlay, /imagePullPolicy/);
     assert.doesNotMatch(overlay, /imagePullSecrets/);
 
@@ -526,8 +586,10 @@ test('GHCR_TOKEN creates imagePullSecret ghcr without leaking the token and atta
     assert.ok(!r.stdout.includes(token));
     assert.ok(!r.stderr.includes(token));
     assert.ok(!s.calls().includes(token));
+    assert.doesNotMatch(s.calls(), /manifest inspect/);
 
     const overlay = readFileSync(join(s.state, 'applied-overlay.yaml'), 'utf8');
+    assert.match(overlay, /newTag: "abc1234"/);
     assert.match(overlay, /path: \/spec\/template\/spec\/imagePullSecrets\s+value: \[\{ name: ghcr \}\]/);
     assert.doesNotMatch(overlay, /imagePullPolicy/);
   } finally {

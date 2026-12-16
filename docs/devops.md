@@ -214,6 +214,8 @@ On a clean Linux host with Docker, the administrator runs one command from the r
 deploy/kubernetes/install.sh
 ```
 
+The installer uses the full commit ID of its checkout as the tag for all seven images. This keeps an older checkout paired with its own code as `main` advances. Publication can still be in progress, so the installer checks that GHCR has all seven images before changing the cluster. It can reuse the nearest complete publication only across changes to the report, the root README or the root `.claude/` instructions. Otherwise it stops so an older image cannot run against new manifests or migrations. Without Git metadata or the Git executable, it uses the tag in `kustomization.yaml`. An explicit `--tag` overrides the selection.
+
 The installer downloads missing kind and kubectl binaries and verifies their checksums. It creates the cluster, generates credentials and a self-signed TLS certificate, installs Traefik and applies the manifests with one commit tag for all seven images. Each service migrates its database on startup. The installer waits for HTTPS, signs in the initial administrator and checks for an Admin role in the workspace directory. QA-08 gives this sequence 600 s. [Continuous Delivery](#continuous-delivery) describes how we check it before publication.
 
 **Why backups interrupt service.** A database dump includes events waiting in a service's outbox. An event already published to Kafka may still be waiting for a consumer. A fresh installation starts with an empty broker, so restoring the databases alone could lose the effect of that event.

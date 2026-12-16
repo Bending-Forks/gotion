@@ -72,22 +72,22 @@ configMapGenerator:
     files:
       - monitoring/alerts.yaml
 
-# The images that the job publish of the CI pushes to GHCR for a commit of main, all with the same tag, so that one commit names the whole system; an update changes every tag together
+# Keep one published commit for direct kubectl apply -k and installations without Git. install.sh overrides it in a checkout.
 images:
   - name: ghcr.io/bending-forks/gotion/account
-    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
+    newTag: ee32e91a19c5c851b68a87aaa1610a336c11ae23
   - name: ghcr.io/bending-forks/gotion/membership
-    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
+    newTag: ee32e91a19c5c851b68a87aaa1610a336c11ae23
   - name: ghcr.io/bending-forks/gotion/editing
-    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
+    newTag: ee32e91a19c5c851b68a87aaa1610a336c11ae23
   - name: ghcr.io/bending-forks/gotion/discussion
-    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
+    newTag: ee32e91a19c5c851b68a87aaa1610a336c11ae23
   - name: ghcr.io/bending-forks/gotion/notification
-    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
+    newTag: ee32e91a19c5c851b68a87aaa1610a336c11ae23
   - name: ghcr.io/bending-forks/gotion/gateway
-    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
+    newTag: ee32e91a19c5c851b68a87aaa1610a336c11ae23
   - name: ghcr.io/bending-forks/gotion/web
-    newTag: c58e3f4f2d7db614a26b5121e5b302d5aa70c95e
+    newTag: ee32e91a19c5c851b68a87aaa1610a336c11ae23
 
 # What the Deployments of the five Go services share: the user of their distroless image, the port of the chassis with its health checks, and their resources
 patches:

@@ -39,22 +39,28 @@ On a clean Linux host with only Docker, one command from the root of the reposit
 deploy/kubernetes/install.sh
 ```
 
+Choose how to supply the seven Gotion images with the options below. For an existing installation, check [Upgrade](#upgrade) first.
+
+| Options for `deploy/kubernetes/install.sh` | Image source | When to use it |
+| --- | --- | --- |
+| None | GHCR, using the full commit ID of the checkout | Install the published version of the code you checked out. |
+| `--tag <commit>` | GHCR, using the exact tag you specify | Install a specific published commit with its matching manifests. |
+| `--build` | Local build, tagged by the contents of all seven images | Try a branch or uncommitted changes before publication. |
+| `--build --tag <tag>` | Local build, using the tag you specify | Give the build a known tag. Use a fresh tag for each build so Kubernetes rolls out the new images. |
+| `--local` | Local Docker images tagged with the checkout commit, or the pinned tag without Git | Install images you already built for this checkout. |
+| `--local --tag <tag>` | Local Docker images with the exact tag you specify | Load an existing build by name, as the CI does. |
+
+With no image options, `install.sh` checks that all seven images are on GHCR. If publication is incomplete, it tries earlier commits in the local history, newest first, and reports the tag it uses. It stops at the first change outside `docs/`, the root `README.md` and the root `.claude/` directory. If no matching set is available, the installer stops before changing the cluster. Check access to GHCR, wait for `publish` to finish or use `--build` to include local changes.
+
+When Git or the checkout metadata is absent, the installer prints and uses the tag pinned in `deploy/kubernetes/kustomization.yaml`. An explicit `--tag` takes precedence in every mode.
+
 If `kind` or `kubectl` is not on `PATH`, the script downloads a pinned release into `${XDG_CACHE_HOME:-$HOME/.cache}/gotion/bin` (override with `GOTION_BIN_DIR`) and checks its SHA-256 checksum. If `curl` or an Ed25519-capable `openssl` is missing from the host, `install.sh` and `secrets.sh` fall back to pinned Docker helper images (`curlimages/curl` and `alpine/openssl`) so no tool beyond Docker is required.
 
 The command creates the single-node `kind` cluster `gotion` (or validates and reuses an existing `kind` cluster that already maps `containerPort: 30443`, probing its actual published host address), runs `deploy/kubernetes/secrets.sh` to create namespace `gotion`, the database passwords, the Ed25519 sign-in key pair and the self-signed Ingress certificate, copies only the TLS certificate and key into namespace `traefik`, installs [Traefik](https://traefik.io/) from `deploy/kubernetes/traefik/` with the file provider, zero Kubernetes API RBAC (so Traefik cannot read Account's `token` Secret or any other Secret in `gotion`), and a pod-template TLS checksum annotation so replacing `secret/tls` rolls Traefik out cleanly, applies `deploy/kubernetes/` with one tag for all seven Gotion images, waits within 600 s until Kafka topics, every StatefulSet and Deployment (after automatic schema migrations) and HTTPS through Traefik answer, and persists and verifies the initial administrator account (`admin@gotion.local` by default, with a random password saved in `secret/initial-admin` before registration, verified with HTTPS sign-in and a workspace entry with role `Admin` on every run). Re-running the command on a `kind` cluster created by `install.sh` keeps the cluster, its volumes, its Secrets, its installed host and port (recovering the host from the Ingress or retained TLS certificate), and the initial administrator account; incompatible clusters without the `30443` port mapping, mismatched retained TLS certificates, and conflicting `--host`, `--port` or initial administrator overrides are rejected before any cluster change is applied.
 
 ```sh
-# Install or update to a single GHCR commit tag
-deploy/kubernetes/install.sh --tag <commit>
-
 # Pull with an explicit GHCR token (creates imagePullSecret ghcr, e.g. for private forks or higher rate limits)
 GHCR_TOKEN='<token>' deploy/kubernetes/install.sh --tag <commit>
-
-# Install from pre-built local Docker images (loaded with kind load docker-image before apply)
-deploy/kubernetes/install.sh --local --tag <tag>
-
-# Build all seven images locally from this checkout (content-addressed local-<hash> tag) and install into kind
-deploy/kubernetes/install.sh --build
 
 # Custom DNS hostname, port and administrator credentials (updates PUBLIC_ORIGIN, Ingress host and TLS cert together)
 GOTION_ADMIN_PASSWORD='<8-to-128-char-password>' deploy/kubernetes/install.sh --host gotion.local --port 8443 --admin-email ops@gotion.local
@@ -103,6 +109,8 @@ Only one run at a time works on an installation: while it works, it holds the Co
 The `install` job of the CI checks that a backup restored on a clean installation gives the same data back. After the smoke and monitoring tests, `deploy/kubernetes/tests/restore.mjs seed` writes data that each of the five services keeps, and `backup.sh create` backs it up. Then the job deletes the cluster, installs again, runs `backup.sh restore` and `install.sh` once more, and fails unless the same users read the same data as before (`restore.mjs read`).
 
 ### Upgrade
+
+**Check the current tag before upgrading.** Commit `dae264e` consolidated the migrations of Account, Membership and Editing. Installations from before that change (including the old default `c58e3f4`) cannot upgrade in place or restore their backups across it. Moving past it requires empty databases and loses the existing data.
 
 An upgrade moves the whole system to one tag, a commit of `main` for which `publish` has pushed all seven images. It never upgrades one service at a time: the client and Editing share the CRDT and change together (ADR-04). Take a backup first, then check out the new commit, since `install.sh` applies the manifests of its own checkout, and install its tag on the same cluster, with the same `--cluster`, `--host` and `--port`:
 
@@ -165,7 +173,7 @@ The Ingress is the only way in: over HTTPS, it leads `/v1` to the gateway and ev
 
 It answers at `https://localhost`, with a certificate that no browser trusts until you add it: `kubectl get secret tls --namespace gotion -o jsonpath='{.data.tls\.crt}' | base64 -d > gotion.crt` saves it, a certificate for `localhost` only and no authority, for the certificates of the system or the browser, or for `curl --cacert gotion.crt`. To serve the instance at another host on an existing cluster, put its origin in `PUBLIC_ORIGIN`, in the ConfigMap of the gateway in `kustomization.yaml`, its name in the two `localhost` of `ingress.yaml`, and its certificate in `tls`: delete the Secret, then `kubectl create secret tls tls --namespace gotion --cert <file> --key <file>`.
 
-The images are those the CI publishes for a commit of `main`, all with the tag `kustomization.yaml` names, so one commit names the whole system; to run another commit, pass `--tag <commit>` to `install.sh` or change every `newTag` in `kustomization.yaml`. The seven packages on GHCR are public, so a cluster pulls them without credentials; to authenticate anyway (for example against a private fork), pass `GHCR_TOKEN` (with `read:packages`), and for unpublished local commits use `deploy/kubernetes/install.sh --build` or build each image under `ghcr.io/bending-forks/gotion/<name>:<tag>` and pass `--local --tag <tag>`.
+Applying the manifests directly with `kubectl apply -k` uses the tag pinned in `kustomization.yaml`. To deploy a different published commit of `main` this way, change all seven `newTag` values together. The seven packages on GHCR are public, so the cluster can pull them without credentials. For private packages, pass `GHCR_TOKEN` (with `read:packages`) to `install.sh`. For unpublished commits, use `deploy/kubernetes/install.sh --build` or build each image under `ghcr.io/bending-forks/gotion/<name>:<tag>` and pass `--local --tag <tag>`.
 
 ### Monitoring
 
