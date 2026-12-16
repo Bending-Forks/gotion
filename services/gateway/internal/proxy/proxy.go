@@ -44,7 +44,7 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 			"/v1/workspaces/{workspaceId}/invitations", "/v1/workspaces/{workspaceId}/invitations/",
 			"/v1/workspaces/{workspaceId}/leave",
 		}},
-		{s.Editing, []string{"/v1/pages/", "/v1/workspaces/{workspaceId}/pages", "/v1/workspaces/{workspaceId}/export"}},
+		{s.Editing, []string{"/v1/pages/", "/v1/workspaces/{workspaceId}/pages"}},
 		{s.Discussion, []string{"/v1/pages/{pageId}/threads", "/v1/pages/{pageId}/threads/", "/v1/threads/"}},
 		{s.Notification, []string{"/v1/notifications", "/v1/notifications/"}},
 	} {
@@ -53,6 +53,11 @@ func New(s Services, timeout time.Duration, logger *slog.Logger) *http.ServeMux 
 			mux.Handle(pattern, forward)
 		}
 	}
+	// The transport still bounds the connection and response headers. A workspace can
+	// take longer than an ordinary REST request to stream through to the last page.
+	export := forwarder(func(*http.Request) *url.URL { return s.Editing }, transport, logger)
+	mux.Handle("GET /v1/workspaces/{workspaceId}/export", bounded(export, 2*time.Minute))
+
 	// The session of page P goes to the instance hash(P) mod N, the one relay of P. Editing reads P in lower case, so the hash does too: another spelling of P is the same page.
 	session := forwarder(func(r *http.Request) *url.URL {
 		h := fnv.New32a()

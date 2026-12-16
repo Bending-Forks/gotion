@@ -25,7 +25,7 @@ import (
 // queryTimeout bounds each query to Membership and Account, retry included.
 const queryTimeout = 500 * time.Millisecond
 
-// shortcut: one timeout for the answer of every service, until the services are measured on the reference deployment.
+// Deadline for ordinary REST requests and for connecting and receiving headers on a stream.
 const forwardTimeout = 10 * time.Second
 
 func main() {
