@@ -6,10 +6,10 @@ nav_order: 1
 
 ## Team
 
-| Name | Contact |
-|---|---|
-| Elvis Perlika | elvis.perlika@studio.unibo.it |
-| Giosue Giocondo Mainardi | giosue.mainardi@studio.unibo.it |
+| Name | Institutional email | GitHub |
+|---|---|---|
+| Elvis Perlika | [elvis.perlika@studio.unibo.it](mailto:elvis.perlika@studio.unibo.it) | [@elvisperlika](https://github.com/elvisperlika) |
+| Giosuè Giocondo Mainardi | [giosue.mainardi@studio.unibo.it](mailto:giosue.mainardi@studio.unibo.it) | [@g-mainardi](https://github.com/g-mainardi) |
 
 ## Scenario
 
@@ -23,3 +23,10 @@ Gotion is a B2B product. Its scope comes from interviews with target customers: 
 
 Gotion runs on infrastructure controlled by the organization. Its microservice architecture separates core functions into independent services, making the system easier to deploy, maintain, and scale.
 
+## Deliverables
+
+| Deliverable | Description | Resources |
+|---|---|---|
+| **Working prototype** | Web client, API gateway, five domain services and shared libraries. | [Source code](https://github.com/Bending-Forks/gotion) · [Build and test](https://github.com/Bending-Forks/gotion#build-and-test) |
+| **Deployment** | Containerized deployment with Docker Compose and Kubernetes, including installation, upgrades and backups. | [Deployment guide](https://github.com/Bending-Forks/gotion/blob/main/deploy/README.md) |
+| **Evaluation** | Load generation, performance benchmarks and experimental validation of quality attributes. | [Load generator](https://github.com/Bending-Forks/gotion/tree/main/tests/load) · [Benchmarks](devops.html#benchmark) |
