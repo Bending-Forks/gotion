@@ -4,7 +4,7 @@ For each architecturally significant decision we record the Title, Status, Conte
 
 ### ADR-01: Replicas merge concurrent edits with our own CRDT, Editing relays the operations
 
-**Status:** Accepted. Its join of blocks is superseded by [ADR-11](#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before), which also extends its Compliance to blocks that are not neighbours in the sequence. [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) settles the runtimes, and [ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) how a page reaches its instance and what happens when that instance fails, with no automatic failover.
+**Status:** Accepted. [ADR-11](#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before) supersedes the join rule and extends compliance tests to non-neighbouring blocks. [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) sets the runtimes. [ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) covers routing and instance failure without automatic failover.
 
 **Context.** Pages are edited together in real time (US-08). Concurrent edits must converge
 without dropping an acknowledged one (QA-05), the local render must stay within 50 ms (QA-01),

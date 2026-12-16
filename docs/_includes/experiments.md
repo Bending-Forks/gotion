@@ -4,17 +4,25 @@ Two groups of experiments guided the implementation and verified the completed s
 
 ### Single-block collaboration without Yjs
 
-**Question.** Can two or more BlockNote clients edit the same block concurrently through our own CRDT adapter and WebSocket relay (without Yjs), keeping the local cursor, selection, focus and local-only undo intact while meeting QA-01, QA-02 and QA-05?
+**Question.** Could BlockNote clients edit one block concurrently without Yjs while preserving the caret, selection, focus and local undo?
 
-**Method.** A standalone prototype paired BlockNote 0.56.0 with a minimal RGA text CRDT and a WebSocket relay that injected random delays of 0–500 ms. Three ways of applying remote edits were tested in Chromium with Playwright: **A0** (calling BlockNote's public `updateBlock` directly), **A** (`updateBlock` inside `editor.transact` with `addToHistory: false` and manual cursor offset restoration) and **B** (minimal ProseMirror `tr.insertText` and `tr.delete` steps inside `editor.transact` with `addToHistory: false`, so ProseMirror mapped the selection). Seven criteria checked remote insertions before, after and inside the cursor or selection (including repeated characters), focus retention across 20 consecutive remote edits, 2-client concurrent typing over 20 seeds (5 s each) and local undo (`Ctrl+Z`) after interleaved remote edits; each cursor test typed a trailing marker character to verify the real DOM caret rather than ProseMirror state alone. Strategy B was then scaled without code changes to 10 concurrent clients typing in the same block for 30 s over 20 seeds with 0–500 ms relay delay (QA-05), 5 clients over 5 seeds with zero added relay delay (QA-02), and 500 local keystrokes in a 2 000-character block with and without concurrent remote traffic (QA-01, measured from `keydown` to DOM mutation).
+**Method.** We paired BlockNote 0.56.0 with an RGA text CRDT and a WebSocket relay. Playwright drove Chromium with 0 to 500 ms of random relay delay. Tests covered remote insertions around the caret and selection, repeated characters, focus across 20 consecutive edits, two clients typing for 5 s over 20 seeds, and `Ctrl+Z`. Typing a final marker verified the DOM caret.
 
-**Result.** Strategy A0 failed two criteria: inserting an identical character before the cursor left the caret behind because `updateBlock`'s internal diff is ambiguous, and `Ctrl+Z` undid remote edits because `updateBlock` entered ProseMirror's undo stack. Strategies A and B passed every check (85/87 Playwright assertions across the three variants, the two failures being A0 alone) once the local `prevBlock -> block` diff used the post-edit cursor offset to disambiguate repeated characters. Strategy B required no fork of BlockNote, no Yjs peer dependencies and no manual cursor math; its only internal schema dependency (`blockContainer > paragraph`) sat in one position-mapping helper. At scale:
+**Result.** Of 87 assertions, 85 passed. Both failures came from calling `updateBlock` directly (A0). Inserting an identical character before the caret left it behind, and undo reversed remote edits.
 
-- **QA-05 (10 clients, 20 seeds, 0–500 ms relay delay):** all 20 runs converged to identical text across every client and matched the CRDT state (3 236–3 484 typed characters per run, 0 lost or duplicated characters, 0 page errors) within 472–502 ms of the last keystroke, adding under 40 ms above the 500 ms relay ceiling.
-- **QA-01 (single 2 000-character block, DOM mutation):** local latency was p50 1.1–2.1 ms / p95 1.7–3.3 ms for bare BlockNote and p50 1.4–2.6 ms / p95 2.0–3.8 ms (max 10.3 ms) with the adapter under concurrent remote typing.
-- **QA-02 (5 clients, 5 seeds, zero added relay delay, 7 500–7 850 samples per seed):** sender `ws.send` to peer DOM update was p50 3.3 ms, p95 9.1–10.2 ms, p99 14.9–16.1 ms (max 26.5 ms).
+Strategies A and B passed every check. Both excluded remote edits from undo with `addToHistory: false` inside `editor.transact` and used the post-edit caret offset to distinguish repeated characters. A restored the caret manually after `updateBlock`. B let ProseMirror map the selection through `tr.insertText` and `tr.delete`. Only one helper depended on `blockContainer > paragraph`.
 
-The experiment confirmed [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) for one block without persistence, and identified four pieces left for the production design: multi-block structure, inline styles, durable persistence with reconnection and sub-linear indexing in place of O(n) RGA scans. The production sequence follows Fugue instead of RGA: Fugue keeps two passages typed at the same place apart even when both collaborators type backwards ([CRDT package](#crdt-package)).
+With B unchanged, ten clients typed for 30 s per seed under the same relay delay (QA-05). All 20 runs converged to the CRDT text 472 to 502 ms after the last keystroke. Each run recorded 3 236 to 3 484 characters without losses, duplicates or page errors.
+
+We measured local latency from `keydown` to DOM mutation over 500 keystrokes in a 2 000-character block (QA-01). For propagation, five clients measured `ws.send` to peer DOM update with no added delay (QA-02, five seeds, 7 500 to 7 850 samples per seed).
+
+| Latency (ms) | p50 | p95 | p99 | Max |
+|---|---|---|---|---|
+| QA-01, bare BlockNote | 1.1 to 2.1 | 1.7 to 3.3 | | |
+| QA-01, B with concurrent typing | 1.4 to 2.6 | 2.0 to 3.8 | | 10.3 |
+| QA-02, B | 3.3 | 9.1 to 10.2 | 14.9 to 16.1 | 26.5 |
+
+The prototype supported [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) for one block without persistence. Multiple blocks, marks, reconnection and indexing remained open. The [CRDT package](#crdt-package) explains the switch to Fugue.
 
 ### Comparing BlockNote, Slate and plain ProseMirror behind one adapter
 

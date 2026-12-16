@@ -80,33 +80,23 @@ Owns:
 
 ### Decisions
 
-- The content of a block is a last-writer-wins register (CRDT package › **The replica**), and characters after the marker of a page block go to the block before, or to no block (**The sequence**); the paragraph on Update keeps only the limit of setting a property (QA-09) and the update of a joined block.
+- **The sequence follows Fugue** explains non-interleaving. **The sequence** covers insertion positions and skips page markers when assigning text. Without a preceding text block, Editing accepts the character but hides it. The client never produces one. No Bug task.
 
-- Every join, between neighbours too, inserts a join point; which of two joins has no effect follows from the order of identities, told once in **Join points**.
+- **Join points** explains every join, including neighbours, and resolves conflicts by identity. **Identities** defines QA-05 ordering and move timestamps (counter, then replica number).
 
-- That plain Fugue does not interleave is told in **The sequence follows Fugue**; **The sequence** keeps only why the protocol carries the parent and the side.
+- **The replica** covers the last-writer-wins register and separates adapter queries from Editing checks. Update covers joined blocks and the QA-09 limit on independent properties.
 
-- Identities are ordered by counter, then replica number (**Identities**): that order is the "greater identity" of QA-05 and the timestamp of the moves.
+- **Tests of the replica** keeps each case and outcome, grouped by behaviour.
 
-- The Status of ADR-01 points to ADR-11 (join, Compliance beyond neighbours), ADR-04 (runtimes) and ADR-10 (routing and failure, no automatic failover); its body stays as written.
+- Only ADR-01's Status changes. It points to ADR-11 for joins and compliance beyond neighbours, ADR-04 for runtimes and ADR-10 for routing and failure without automatic failover.
 
-- ADR-11 says the client shows the threads of a joined block on the block that shows its text (`adr.md`, the Consequences); the client hides them (`client/web/src/editor/Margin.tsx`). The ADR is Accepted and stays; Page Block Tree › the table of commands tells the current behaviour. No Bug task, by choice.
+- Keep accepted ADR-11 intact. Removing a marker would transfer the following characters. Editing accepts hidden text edits in deleted blocks. The Page Block Tree command table records that the client hides joined threads (`client/web/src/editor/Margin.tsx`). No Bug task.
 
-- ADR-11 also says that removing the marker would give the characters before it to the block before (it is those after it), and that Editing refuses any change inside a deleted block (it accepts text, kept hidden). Accepted, so it stays.
+- Page Block Tree distinguishes malformed messages (4400) from refusals, explains why Block Moved triggers no policy and mentions rebuilding immediately or at the next join. ADR-02 covers append failures.
 
-- Repetition kept: **Tests of the replica** keeps every case with its outcome (divisions, withdrawals, reports), since each tells what the replica ends as.
+- Editing service describes the two validation stages and event derivation. Page Block Tree owns the rules.
 
-- What the replica gives the adapter is one list in **The replica**; the checks of Editing a second one.
-
-- The failure of an append is told in ADR-02; Page Block Tree says only that Editing rebuilds the tree from the log, at once or at the next join.
-
-- Why no policy follows Block Moved is told in Page Block Tree; Editing service › **The Page Block Tree** lists the events only.
-
-- A field the type does not have, or a value out of its range, closes the connection as malformed (4400) before the tree: Page Block Tree tells it apart from a refusal.
-
-- A character with no block before it that holds text belongs to no block and is not shown (**The sequence**). Editing accepts it, and the client never makes it, since its page block has no text: no Bug task.
-
-- The experiment covered one block without persistence; the scenarios are measured on the system (Validation).
+- The prototype tested one block without persistence. Validation measures the scenarios on the system.
 
 ### Notes from other threads
 
