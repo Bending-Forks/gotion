@@ -25,12 +25,6 @@
 
 Gotion is a self-hosted workspace for notes and documentation, for teams that want their pages on infrastructure they control: pages of nested blocks that several people edit together in real time, with comments, mentions, invitations and roles in each workspace. The [report](https://bending-forks.github.io/gotion/) explains its requirements, design and development process.
 
-| Invite a teammate | Edit the same line together |
-| :---: | :---: |
-| [![Alice invites Bob as an Editor and he joins her on the sprint page.](docs/assets/videos/invite.gif)](docs/assets/videos/invite.mp4) | [![Alice and Bob edit the same line and both see the merged sentence.](docs/assets/videos/concurrent.gif)](docs/assets/videos/concurrent.mp4) |
-| **Recover after an Editing crash** | **Deliver a mention after a Kafka outage** |
-| [![Two editors reconnect and continue writing after Editing restarts.](docs/assets/videos/editing-crash.gif)](docs/assets/videos/editing-crash.mp4) | [![Alice mentions Bob during an outage and he receives the notification when Kafka resumes.](docs/assets/videos/kafka.gif)](docs/assets/videos/kafka.mp4) |
-
 [Watch all eight demos](https://bending-forks.github.io/gotion/demo.html)
 
 ## How it works
