@@ -28,15 +28,15 @@ Some [quality attributes](analysis.html#quality-attributes) pair a deadline with
 
 ### Workspace export
 
-Editing's unit tests cover nested blocks, overlapping styles, code fences, escaping and unsafe or duplicate titles. A PostgreSQL test reads a snapshot and the operations committed after it, a page without a snapshot and an empty page. It compares the pages, replica numbers, snapshots and log before and after the request. One HTTP test simulates a child disappearing before Editing reads it. The client gets HTTP 200 but cannot finish reading the body. Another cancels during a read and verifies that Editing never requests the next page.
+Unit tests cover nested blocks, overlapping styles, code fences, escaping and unsafe or duplicate titles. A PostgreSQL test exports a snapshot with later edits, a page without a snapshot and an empty page. It checks that pages, replica numbers, snapshots and logs stay unchanged. One HTTP test simulates an unread child disappearing after HTTP 200 and verifies that reading the body fails. Another cancels during a read and checks that traversal stops before the next page.
 
-We used the [load generator](#load-generator-and-reference-dataset) with `--pages 1000 --blocks 100000 --shards 1` to test the download through the gateway. We timed the full response, sampled the resident memory of the Editing process every 20 ms, checked every ZIP checksum and matched the file names against the manifest.
+We ran the [load generator](#load-generator-and-reference-dataset) with `--pages 1000 --blocks 100000 --shards 1`. We timed full downloads through the gateway, sampled Editing's resident memory every 20 ms, verified ZIP checksums and compared filenames with the manifest.
 
-On a local Compose instance with PostgreSQL and Kafka on tmpfs, three individual downloads took 8.18, 8.21 and 7.99 s. The largest increase over the resident memory at the start of a request was 3.84 MiB. The process was already warm from seeding the workspace. Two simultaneous exports both stopped at the gateway's 10 s deadline. We raised the deadline for the export alone to 2 minutes to allow for a slower reader or concurrent work.
+With PostgreSQL and Kafka on tmpfs in local Compose, single downloads took 8.18, 8.21 and 7.99 s. Seeding had warmed Editing. Its resident memory rose by at most 3.84 MiB. Two concurrent downloads both hit the gateway's 10 s deadline, so we raised the export deadline alone to 2 minutes.
 
-With fresh Compose images and the longer deadline, three single transfers took 5.94, 5.98 and 5.87 s. Both concurrent downloads finished, in 10.03 and 10.08 s. The peak resident memory of Editing was 424.81 MiB. The largest increase was 3.63 MiB for one download and 4.25 MiB for the pair. All five archives contained the same Markdown, and the 999 relative links reached all 1,000 pages from the root. The storage setup changed between runs, so the times cannot establish a speedup.
+With fresh Compose images, single downloads took 5.94, 5.98 and 5.87 s. Concurrent downloads took 10.03 and 10.08 s. Editing peaked at 424.81 MiB, rising by at most 3.63 MiB for one download and 4.25 MiB for two. All five archives had identical Markdown and 999 relative links connecting all 1,000 pages from the root. The storage setup changed, so the timings cannot establish a speedup.
 
-A regression test in the gateway uses a service that sends response headers and a first chunk immediately, then delays the rest of the body past the ordinary deadline. The page tree request breaks at that deadline. The export receives both chunks.
+A gateway regression test delays the body after the headers and first chunk. The ordinary deadline interrupts the page tree response. The export delivers both chunks.
 
 ### Acceptance scenarios
 
