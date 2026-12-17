@@ -17,6 +17,7 @@ The layout follows the Gotion client in `client/web/src/index.css` and `client/w
 4. `docs/implementation.md` — Microservices pulls in `docs/_includes/editing-client.md`, `go-services.md` (including the API gateway), `editing-service.md` and `crdt.md`. The chapter then includes `testing.md`, `multiplatform.md`, `experiments.md` and `monitoring.md` from the same directory.
 5. `docs/devops.md` — Project Structure, VCS & Repo, Quality Assurance, CI/CD, SemVer and releases, Deployment, Benchmark
 6. `docs/conclusions.md` — Benchmark findings, then Future works, including one paragraph per `ponytail:` comment under Shortcuts in the code
+7. `docs/demo.md` — screen recordings of collaboration, access control and recovery, with MP4 players and GIF links from `docs/assets/videos/`
 
 The chapter order and headings were agreed with the co-author: when a chapter's content is written, fill its existing stub headings rather than restructuring.
 

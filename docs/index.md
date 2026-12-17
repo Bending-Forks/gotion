@@ -28,3 +28,4 @@ This report follows Gotion from interviews with teams that use Notion to the dep
 - [**Implementation**](implementation.html) explains how the services and editor work, how we test them and what we learned from experiments.
 - [**DevOps**](devops.html) follows a change from pull request to deployment and reports benchmark results.
 - [**Conclusions**](conclusions.html) summarizes what the benchmark showed, where the prototype fell short and what we would change next.
+- [**Demo**](demo.html) shows how people work together and what happens when access changes or a service fails.

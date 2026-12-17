@@ -173,7 +173,7 @@ main {
 }
 main:focus { outline: none; }
 /* Illustrations and large tables may use the space beyond the editor's text column. */
-main > :not(figure, p:has(> img), .table-scroll) { max-width: 720px; margin-inline: auto; }
+main > :not(figure, video, p:has(> img), .table-scroll) { max-width: 720px; margin-inline: auto; }
 main :is(h1, h2, h3, h4, h5, h6) {
   font-weight: 615;
   letter-spacing: -.025em;
@@ -237,6 +237,8 @@ main table {
 main table:has(th:nth-child(3)) { min-width: 34rem; }
 main th, main td { border: 1px solid var(--border); padding: 9px 12px; text-align: left; vertical-align: top; }
 main th { background: var(--sidebar); font-weight: 600; }
+main video { display: block; max-width: 100%; margin: 1.5em auto 0; border-radius: 10px; }
+main .demo-links { font-size: .875em; text-align: center; }
 main img { display: block; max-width: 100%; height: auto; margin: 24px auto; }
 main img[src$="editor.png"] { border: 1px solid var(--border); border-radius: 10px; }
 figure.diagram { margin: 24px 0; overflow-x: auto; text-align: center; }
