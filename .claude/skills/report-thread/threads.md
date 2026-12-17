@@ -72,7 +72,7 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- T11 → ADR-05, Compliance. The security test times the request to Membership through refusal or disconnection (`deploy/compose/tests/authorization.test.mjs:165–201`). Only `editing_roles_lag_seconds` times `occurredAt` through the local commit (`services/editing/src/adapters/metrics.ts:26–27`).
 
 ## T03 CRDT and the block tree
 
@@ -329,7 +329,15 @@ Owns:
 
 ### Decisions
 
-None yet.
+- **Health Check API** distinguishes liveness, readiness and QA-04 recovery. The gateway has no database. Only Editing checks Kafka and startup replay. The chaos test waits for every affected editor to get an ack for a new edit.
+
+- **Application Metrics** defines the browser timings. Editing sends the ack before relaying. The browser times the last ack from `beforeinput` and uses submission time for the round trip in the QA-02 estimate.
+
+- **Editing service** explains the internal metrics and batch contract. **Monitoring** owns the six objectives, the shared bucket calculation, the readiness proxy and its limitations, budget alerts and their CI check.
+
+- **Load generator and reference dataset** explains repeatability and convergence. **Workspace sizing and seeding footprint** gives the measured footprint and the projection that ruled out the default size.
+
+- Keep **Benchmark** in `devops.md` unchanged. **Application Metrics** defines browser timing and **Monitoring** explains how the SLOs are calculated.
 
 ### Notes from other threads
 
@@ -439,6 +447,8 @@ None yet.
 
 ### Notes from other threads
 
+- T11 → `_includes/patterns.md` › catalog. **Application Metrics** uses proxies for QA-02 and QA-04. **Exception Tracking** includes Go error logs, which can reach Sentry as a message without an exception (`packages/chassis/logging/logging.go:38–62`). Avoid promising a stack trace for every event.
+
 - `_includes/architecture.md` line 40 repeats the failure of an append and the rebuild, told in ADR-02 and Page Block Tree; and "at the same instant" is wrong: the ack goes before the relays (`services/editing/src/app/session-log.ts`, `append`).
 
 - `_includes/architecture.md` › Data flow assumes every reconnect preserves pending edits. A fresh join discards them (`client/web/src/session.ts`, lines 348 to 363). **Bounds** in Editing service explains the exceptions to the 1 MiB output limit for join replies, an empty buffer and Session Closed.
@@ -464,6 +474,8 @@ Owns:
 None yet.
 
 ### Notes from other threads
+
+- T11 → `conclusions.md` › **Observability** repeats the exclusions and stdout logging from Design. Link there and keep only what a future deployment would need to add.
 
 - Future works: the deleted characters, the markers and the join points stay in the sequence for good (CRDT package › **The sequence**); no `ponytail:` comment marks it.
 

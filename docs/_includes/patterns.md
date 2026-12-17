@@ -31,33 +31,26 @@ The microservice patterns Gotion applies, gathered in one place. Most of them ar
 
 ### Observability
 
-The quality attribute scenarios of Analysis set the targets; observability shows whether the running system meets them. Every service exposes a health check and its metrics next to its API, through adapters of the hexagon, so the domain knows neither Kubernetes nor Prometheus.
+**Health Check API.** Kubernetes restarts a container after repeated `/health/live` failures. Liveness ignores dependencies because restarting a service cannot restore its database. Kubernetes routes traffic to ready pods. At `/health/ready`, domain services check PostgreSQL. The gateway has no database and probes no dependencies.
 
-**Health Check API.** Each service answers two checks, which Kubernetes polls:
+[Editing](implementation.html#editing-service) also requires Kafka and completed startup replay because page repairs can publish events directly. Go publishers queue events in [outboxes](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) during broker outages. Probes exclude [downstream services](#dependencies-at-run-time) to keep unrelated requests working.
 
-- **Liveness**, `/health/live`, answers as long as the process can serve a request. It checks no dependency, since restarting a service does not bring its database back. A failed check makes Kubernetes restart the instance.
-- **Readiness**, `/health/ready`, requires a reachable database. It does not require Kafka where a lost connection loses no event: Account, Membership and Discussion enqueue their events in the outbox during an outage (ADR-05), and every consumer, Notification included, resumes from its offset when Kafka returns. Only Editing requires Kafka, since it publishes directly; it also waits for the session logs of its pages to be replayed (ADR-02). Until ready, the instance gets no traffic. The time from a crash to readiness is the recovery time of QA-04.
+**Application Metrics.** Adapters expose HTTP counts, status codes and durations on `/metrics`, keeping Prometheus outside the domain. We also measure these [quality attribute scenarios](analysis.html#quality-attributes).
 
-Readiness leaves out the services a service queries: a Membership that is down is handled by the circuit breaker ([Dependencies at run time](#dependencies-at-run-time)), and must not make Editing unready, which ADR-03 avoids.
+| Scenario | What we measure |
+|---|---|
+| QA-01 | From `beforeinput` to local paint and to the acknowledgement (ack) of the character's last operation |
+| QA-02 | From receiving a live edit to paint, plus the receiving browser's last round trip |
+| QA-03 | From navigation to accepting input |
+| QA-04 | Startup and replay in Editing. [Recovery](implementation.html#chaos-test-of-editing) runs from the crash until every affected editor gets an ack for a new edit after rejoining. |
+| QA-06 | Role propagation in Editing and [time to refusal or disconnection](implementation.html#membership-event-lag-to-editings-role-copy) |
+| QA-07 | Failed and throttled sign-ins in Account |
 
-**Application Metrics.** Each service exposes its metrics on `/metrics` in the Prometheus format, and Prometheus pulls them. Next to the rate, errors and duration of the requests of each adapter, these metrics measure a scenario:
+[Editing acknowledges](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) a committed edit before relaying it. QA-01 includes the ack's return trip. For QA-02 the receiver estimates network delay using the join round trip until it has timed a submit-to-ack round trip. This avoids comparing clocks but can miss changes in delay.
 
-| Scenario | Metric | Measured in |
-|---|---|---|
-| QA-01 | Time from a keystroke to its render, and to the arrival of its ack; time from receiving an operation to sending its ack | The client; Editing |
-| QA-02 | Time from receiving the operation of another collaborator to its render, plus the last round trip the client timed | The client |
-| QA-03 | Time from opening a page to the page accepting input | The client |
-| QA-04 | Restarts; time to replay the session logs; time from a crash to readiness | Every service; Editing |
-| QA-06 | Lag from the change in Membership to its application in the local copy of the roles, including the wait in the outbox | Membership; Editing |
-| QA-07 | Failed and throttled sign-ins | Account |
+[Monitoring](implementation.html#monitoring) tracks outbox backlog and the age of the oldest pending event to detect stalled publishers.
 
-QA-01 ends and QA-02 starts when Editing sends the ack, at the same instant as the relays ([ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)). The clocks of the browsers and of Editing are not synchronized, so no interval that starts on one machine and ends on another is timed directly: each measure runs on one clock, and errs on the long side. For QA-01 the client times from the keystroke to the arrival of the ack, which adds the way back of the ack to the interval; the share of Editing, from receiving the operation to sending its ack, tells a slow server from a slow network. For QA-02 the client cannot see when Editing sent an operation, so it times from its arrival to the render and adds the last round trip it timed, from Submit edit to its ack, or from Join session to Session Joined before it has submitted anything: a round trip covers the way from Editing to the client, and the way there too.
-
-The client sends its measures to Editing through the gateway, off the WebSocket of the session, so they never delay the operations they measure. The dashboards and alerts are in [Monitoring](implementation.html#monitoring).
-
-Account, Membership and Discussion also expose the number of pending outbox events and the age of the oldest one, so a stopped publisher or a Kafka outage is visible even when no event reaches a consumer.
-
-Log aggregation, distributed tracing and audit logging are left out of the prototype, since no scenario depends on them; each service writes structured logs to its standard output. Exception tracking runs in development only. BR-01 binds an installation, which runs on the infrastructure of the adopting organization, not the developers' machines, where the data are those of the tests. There, given a DSN, the services and the client report their unhandled errors to Sentry, the hosted service. The DSN exists only in the developers' environment: no file of the repository and no image the CI publishes carries it, so an installation sends nothing. A server of our own would keep those errors in-house too, but it is one more system to run for data that need no such care. Sentry self-hosted needs at least 16 GB of memory and about thirty containers, while GlitchTip, which takes the same SDKs, needs one container and a PostgreSQL database.
+Services write JSON logs to stdout. No scenario requires log aggregation, distributed tracing or audit logging. Developers can enable hosted Sentry for exception tracking with test data. Self-hosted installations ship without a Sentry DSN to keep data in-house (BR-01).
 
 ### Event delivery
 

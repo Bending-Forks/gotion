@@ -1,6 +1,6 @@
 ## Experiments
 
-Two groups of experiments guided the implementation and verified the completed system: four standalone editor prototypes run before writing production code to test [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations), and four runtime experiments run with the load generator, Playwright and the chaos harness against the single-node `kind` deployment (`tests/load/results/`).
+Four editor prototypes informed [ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations). Four experiments on the [reference deployment](devops.html#benchmark) tested capacity, latency, recovery and revocation.
 
 ### Single-block collaboration without Yjs
 
@@ -47,11 +47,11 @@ Two findings guided the design.
 
 ### Workspace sizing and seeding footprint
 
-**Question.** What workspace size fits within the pod resource limits of the single-node Kubernetes deployment (`editing-db` limited to `500m` CPU, `256Mi` RAM and a `1Gi` volume; two Editing pods limited to `500m` CPU and `512Mi` RAM each), and what seeding rate does the full gateway-to-PostgreSQL write path sustain?
+**Question.** Could the default workspace fit on the 1 GiB volume of `editing-db`?
 
-**Method.** Populated a clean single-node `kind` cluster (Intel Core i7-13650HX, 14 cores / 20 threads, 15.31 GiB RAM, Bluefin Linux, installed via `deploy/kubernetes/install.sh --build` in 229 s) through `tests/load/cli.ts seed --shards 2 --concurrency 8` with seed `bench-ref-1`: 50 members (1 Admin, 39 Editors, 10 Viewers), 1 000 pages across 4 levels, 100 000 blocks and ten 500-block hot pages balanced 5/5 across `editing-0` and `editing-1`. Measured end-to-end seeding time and inspected PostgreSQL relation sizes in `editing-db`.
+**Method.** On a clean [reference cluster](devops.html#machine-deployment-and-seeded-workspace), we timed the [seeder](#load-generator-and-reference-dataset) with seed `bench-ref-1` and eight concurrent page sessions, then measured PostgreSQL storage.
 
-**Result.** All 201 981 operations persisted in 425.0 s (475.2 ops/s) with zero refusals or drops. After seeding, `editing-db` occupied 117 MB (122 476 223 bytes): 99 MB in `session_log` (206 854 rows) and 8.6 MB in `page_snapshot_parts`. At ~1.17 KB per block, the placeholder 1 000 000-block workspace projects to ~1.17 GB, above `editing-db`'s `1Gi` volume in `deploy/kubernetes/postgres/postgres.yaml`, and roughly 70 minutes to seed under the `500m` / `256Mi` database limits. Scaling pages and blocks to 1/10 kept all 50 members and all ten 500-block hot pages while staying comfortably inside the deployment's declared resources (`tests/load/results/README.md`).
+**Result.** Editing acknowledged all 201 981 operations in 425 s (475.2 operations/s). With 100 000 blocks, the database used 117 MiB, including 99 MiB for the session log. Linear extrapolation to a million blocks gives 71 minutes and 1.14 GiB, exceeding the volume limit.
 
 ### Headless network and CRDT latency versus browser paint on 500-block pages
 
