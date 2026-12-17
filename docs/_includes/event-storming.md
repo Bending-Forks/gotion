@@ -3,13 +3,11 @@
 We explored the domain in a ten-step [Event Storming](https://www.eventstorming.com) session. The sections below show how each step added to the model.
 
 The board is on [Miro](https://miro.com/): [Gotion Event Storming](https://miro.com/app/board/uXjVHlfP04g=/).
-Each section below links to the frame holding the wall at that step.
+Each section below links to the frame holding the wall at that step. Steps 2 to 8 share one frame, with one Miro layer per step.
 
 The colour of a sticky is its meaning, not decoration. The legend is kept on the board.
 
-<!-- TODO legend: link to the legend on the board, e.g.
-[Open the legend on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=WIDGET_ID)
--->
+[Open the legend on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764684268039992)
 
 <!-- TODO legend: export the legend as an image and uncomment
 ![Event Storming legend]({{ '/assets/event-storming/00-legend.png' | relative_url }})
@@ -28,37 +26,25 @@ are pink diamonds, and pivotal events are vertical bars rather than stickies.
 
 Each team member wrote the domain events that can happen in the system on orange stickies, in the past tense, and put them on the board without any order and without worrying about duplicates.
 
-<!-- TODO step 1: link to the frame of this step on the board, e.g.
-[Open step 1 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
+[Open step 1 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764693756540194)
 
-<!-- TODO step 1: export the frame as an image and uncomment
-![Step 1, Unstructured Exploration]({{ '/assets/event-storming/01-unstructured-exploration.png' | relative_url }})
--->
+![Step 1, Unstructured Exploration]({{ '/assets/event-storming/01-unstructured-exploration.svg' | relative_url }})
 
 #### 2. Timeline
 
 The domain events were organised in the order in which they occur in the business domain, starting from the happy path and branching out from there.
 
-<!-- TODO step 2: link to the frame of this step on the board, e.g.
-[Open step 2 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
+[Open step 2 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685359506013)
 
-<!-- TODO step 2: export the frame as an image and uncomment
-![Step 2, Timeline]({{ '/assets/event-storming/02-timeline.png' | relative_url }})
--->
+![Step 2, Timeline]({{ '/assets/event-storming/02-timeline.svg' | relative_url }})
 
 #### 3. Pain Points
 
 We went back over the timeline to spot the points that need attention: bottlenecks, manual steps, missing domain knowledge. They are pink diamonds placed on the event they concern, so that a debate never stalls the session.
 
-<!-- TODO step 3: link to the frame of this step on the board, e.g.
-[Open step 3 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
+[Open step 3 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685359506013)
 
-<!-- TODO step 3: export the frame as an image and uncomment
-![Step 3, Pain Points]({{ '/assets/event-storming/03-pain-points.png' | relative_url }})
--->
+![Step 3, Pain Points]({{ '/assets/event-storming/03-pain-points.svg' | relative_url }})
 
 #### 4. Pivotal Points
 
@@ -69,61 +55,39 @@ the board thus confirms: User Registered (Identity), Workspace Created (Workspac
 Member Invited (Membership and roles), Page Created and Block Inserted (Page content), Session
 Joined (Real-time collaboration), Comment Posted (Discussion), Notification Raised (Notification).
 
-<!-- TODO step 4: link to the frame of this step on the board, e.g.
-[Open step 4 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
+[Open step 4 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685359506013)
 
-<!-- TODO step 4: export the frame as an image and uncomment
-![Step 4, Pivotal Points]({{ '/assets/event-storming/04-pivotal-points.png' | relative_url }})
--->
+![Step 4, Pivotal Points]({{ '/assets/event-storming/04-pivotal-points.svg' | relative_url }})
 
 #### 5. Commands
 
 The command that triggers each event or flow of events: light blue, written in the imperative, and placed before the event it produces. Where a person in a role issues it, a small yellow actor sits on the command.
 
-<!-- TODO step 5: link to the frame of this step on the board, e.g.
-[Open step 5 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
+[Open step 5 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685359506013)
 
-<!-- TODO step 5: export the frame as an image and uncomment
-![Step 5, Commands]({{ '/assets/event-storming/05-commands.png' | relative_url }})
--->
+![Step 5, Commands]({{ '/assets/event-storming/05-commands.svg' | relative_url }})
 
 #### 6. Policies
 
 The commands left without an actor are executed by an automation policy: an event triggers the command. Purple, worded *when X then Y*, between the event and the command it fires.
 
-<!-- TODO step 6: link to the frame of this step on the board, e.g.
-[Open step 6 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
+[Open step 6 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685359506013)
 
-<!-- TODO step 6: export the frame as an image and uncomment
-![Step 6, Policies]({{ '/assets/event-storming/06-policies.png' | relative_url }})
--->
+![Step 6, Policies]({{ '/assets/event-storming/06-policies.svg' | relative_url }})
 
 #### 7. Read Models
 
 The view over the data that an actor reads before deciding to execute a command: a screen, a report, a notification. Green, placed before the command.
 
-<!-- TODO step 7: link to the frame of this step on the board, e.g.
-[Open step 7 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
+[Open step 7 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685359506013)
 
-<!-- TODO step 7: export the frame as an image and uncomment
-![Step 7, Read Models]({{ '/assets/event-storming/07-read-models.png' | relative_url }})
--->
+![Step 7, Read Models]({{ '/assets/event-storming/07-read-models.svg' | relative_url }})
 
 #### 8. External Systems
 
 Pink: anything that is not part of the domain being explored, and that either issues a command in or is notified of an event out through a policy. No external system is in scope for Gotion. This step is also the completeness check of the method: by the end of it every command is executed by an actor or triggered by a policy.
 
-<!-- TODO step 8: link to the frame of this step on the board, e.g.
-[Open step 8 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=FRAME_ID)
--->
-
-<!-- TODO step 8: export the frame as an image and uncomment
-![Step 8, External Systems]({{ '/assets/event-storming/08-external-systems.png' | relative_url }})
--->
+[Open step 8 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685359506013)
 
 #### 9. Aggregates
 
@@ -131,9 +95,7 @@ Commands and events were regrouped into transactional consistency boundaries. Ea
 
 [Open step 9 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685226402556)
 
-<!-- TODO step 9: export the frame as an image and uncomment
-![Step 9, Aggregates]({{ '/assets/event-storming/09-aggregates.png' | relative_url }})
--->
+![Step 9, Aggregates]({{ '/assets/event-storming/09-aggregates.svg' | relative_url }})
 
 #### 10. Bounded Contexts
 
@@ -141,9 +103,7 @@ Finally the aggregates that belong together functionally were grouped, and a bou
 
 [Open step 10 on the board](https://miro.com/app/board/uXjVHlfP04g=/?moveToWidget=3458764685221195165)
 
-<!-- TODO step 10: export the frame as an image and uncomment
-![Step 10, Bounded Contexts]({{ '/assets/event-storming/10-bounded-contexts.png' | relative_url }})
--->
+![Step 10, Bounded Contexts]({{ '/assets/event-storming/10-bounded-contexts.svg' | relative_url }})
 
 The identified bounded contexts are:
 
