@@ -200,7 +200,7 @@ The gateway authenticates requests and supplies the identity trusted by the serv
 
 **Workload identity.** Stateless services, the gateway and the web client use Deployments. Kafka and the five PostgreSQL servers use StatefulSets with persistent volumes. Editing also uses a StatefulSet, for a different reason. The gateway assigns each page to an instance by hash and needs to find that same instance after a restart ([State and scaling](design.html#state-and-scaling)).
 
-A headless Service gives `editing-0` and `editing-1` stable names, and `Parallel` pod management starts and recovers the two pods independently. The startup and liveness probes poll `/health/live`; the readiness probe also waits for PostgreSQL, Kafka and the replay of the instance's pages. Both pods still run on the same physical node.
+A headless Service gives `editing-0` and `editing-1` stable DNS names. `Parallel` pod management lets each pod start and recover independently. Startup and liveness probes check `/health/live`. The readiness probe checks PostgreSQL and Kafka connectivity and waits for the pod to replay its pages. Both pods share one physical node.
 
 On the reference host each Editing replica has a limit of 500 millicores and 512 MiB of memory. The Go workloads have the same CPU limit and 128 MiB each. Each database has 256 MiB of memory and a 1 GiB data volume. The [reference configuration](https://github.com/Bending-Forks/gotion/blob/main/tests/load/results/README.md#machine-and-deployment) lists the remaining resource limits.
 

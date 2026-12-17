@@ -68,29 +68,29 @@ Each consumer service is also stopped with `docker compose stop` and restarted m
 
 ### Browser tests
 
-`deploy/compose/tests/browser/` drives the web client with [Playwright](https://playwright.dev) in Chromium, against the whole system in Docker Compose, in the `system` job of the CI after the cascade tests. Each test makes its users and its workspace through the gateway with the helpers of `system.mjs`, signs each collaborator in through the sign-in form in a browser context of its own, and opens the same page. The suites cover the scenarios of US-08 in [Real-time collaboration](analysis.html#real-time-collaboration) and the convergence of QA-05 ([Data Consistency](analysis.html#data-consistency)) where only a browser can show them: BlockNote, the adapter and the session in a real page, with real keys, clipboard and input method.
+In CI, the `system` job runs `deploy/compose/tests/browser/` after the cascade tests. [Playwright](https://playwright.dev) drives Chromium against the full system in Docker Compose. The tests exercise BlockNote, the adapter and the session together through the keyboard, clipboard and input method. They cover [real-time collaboration (US-08)](analysis.html#real-time-collaboration) and [convergence (QA-05)](analysis.html#data-consistency).
 
-Playwright sits on the WebSocket of each session (`routeWebSocket`). A test can hold what Editing sends to a client and release it later, so that the edits of two held clients are concurrent; drop what a client sends, so that its edits never reach Editing; or cut the connection and refuse new ones until it is restored. It records the messages, matches each operation to its ack by its identity and its page, and fails when Editing refuses one.
+Each test creates users and a workspace through the gateway with `system.mjs`. Collaborators sign in through the form in separate browser contexts. Playwright intercepts each session with `routeWebSocket`. Delaying incoming messages lets two users edit the same page concurrently. Dropping outgoing messages simulates lost edits. Tests can also disconnect a client and block reconnection. Playwright matches each operation to its acknowledgement or replay by page and operation ID. A refusal fails the check.
 
-The tests check that:
+The browser tests cover these cases.
 
-- two collaborators see each other's avatar until one leaves, what both type at once in one block is kept, and each measure the browsers send ([Application Metrics](design.html#observability)) reaches `editing_client_seconds` exactly once;
-- concurrent changes to the same blocks end the same on both sides: an edit to a deleted block and a change of type of a joined one have no effect, a move of a joined block moves only the blocks nested in it, and of two changes of type, or two moves, of one block the same one wins; the four examples of the scenario on divided and joined blocks end as it says;
-- a Viewer sees the edits of an Editor and changes nothing;
-- a client whose connection is cut turns read-only while the other keeps editing, then rejoins, submits again the edits Editing never got, and both show the same page;
-- the cursor, a selection and the focus hold while the other types before them, undo takes back only what the user typed, and a paste of two paragraphs divides a block while the other types after it;
-- a composition, made through `Input.imeSetComposition` of the DevTools protocol, goes on while remote text comes into its block, which shows once it ends;
-- a page block opens its sub-page only once its ack arrives, pastes as a link when copied, moves when cut and pasted, shows no toolbar when selected, and asks before Backspace deletes it;
-- an Admin downloads the workspace export from Settings and follows its relative links offline through pages with the same title, while an Editor sees no button and gets 403 on a direct request.
+- **Collaboration.** Users see each other's avatars until one leaves. When both users type in the same block, both see all the text. Each [browser measurement](design.html#observability) reaches `editing_client_seconds` exactly once.
+- **Convergence.** Both clients agree on which move or type change wins. Editing a deleted block or changing a joined block's type has no visible effect. Moving a joined block moves only its children. The tests also check all four US-08 examples of splits and joins.
+- **Roles.** A Viewer sees an Editor's changes and cannot edit.
+- **Reconnection.** The disconnected client becomes read-only while the other keeps editing. When the session resumes, the client resends missing edits and both copies of the page converge.
+- **Editing.** The cursor, selection and focus stay in place when a collaborator types before them. Undo removes the local insertion and keeps the collaborator's separate edits. Pasting two paragraphs splits a block while a peer types after the cursor.
+- **Input methods.** The test starts composition with the DevTools command `Input.imeSetComposition`. Incoming text appears when composition ends.
+- **Sub-pages.** A new page block opens its sub-page only after acknowledgement. Copying and pasting creates a link, while cutting and pasting moves the block. Selecting it shows no toolbar, and Backspace asks for confirmation.
+- **Export.** An Admin downloads the ZIP from Settings and follows relative links offline between pages with identical titles. An Editor sees no download button and receives 403 on a direct request.
 
-The tests run one at a time: the measures of Editing count every client of the system, and two tests at once would slow each other down on a small runner. For the same reason, nobody else can have a page open on the instance they run against. Start the system as in [Acceptance scenarios](#acceptance-scenarios), download the browser once from the repository root after `npm ci` with `npx playwright install chromium` (add `--with-deps` on Debian and Ubuntu; the CI takes only the headless shell with `--only-shell`), and run the suites:
+Run one test at a time on an isolated instance. Close any other pages on that instance because Editing counts every client's measurements. Parallel tests also compete for resources on small runners. Start the system as in [Acceptance scenarios](#acceptance-scenarios). From the repository root, run `npm ci` and install Chromium once with `npx playwright install chromium`. Add `--with-deps` on Debian or Ubuntu. CI uses `--only-shell`.
 
 ```sh
 cd deploy/compose
 GOTION_URL=http://localhost:8080 npx playwright test -c tests/browser
 ```
 
-For a named Compose instance, set its `COMPOSE_PROJECT_NAME`, since the tests read the metrics of Editing from the `web` container of that project, and set `GOTION_URL` to its origin. A failed test keeps its trace in `deploy/compose/tests/browser/test-results/`, which `npx playwright show-trace` opens, and the CI uploads it as the artifact `browser-traces`.
+For a named Compose instance, set `COMPOSE_PROJECT_NAME` so the tests read Editing's metrics through the correct `web` container. Set `GOTION_URL` to the instance's origin. On failure, Playwright saves a trace in `deploy/compose/tests/browser/test-results/`. Open it with `npx playwright show-trace`. CI uploads traces as `browser-traces`.
 
 ### Load generator and reference dataset
 

@@ -26,22 +26,24 @@ The prototype supported [ADR-01](design.html#adr-01-replicas-merge-concurrent-ed
 
 ### Comparing BlockNote, Slate and plain ProseMirror behind one adapter
 
-**Question.** With the operations on several blocks (Enter, Backspace, a change of type, Tab and Shift+Tab, a multi-line paste, local undo) behind the same CRDT protocol, does reading the local changes from the low-level steps of BlockNote, Slate or plain ProseMirror give a simpler and less fragile adapter?
+**Question.** Would reading each editor's low-level steps simplify the CRDT adapter for edits across blocks? We tested Enter, Backspace, block type changes, Tab, Shift+Tab, multi-line paste and local undo.
 
-**Method.** Three prototypes put the same RGA per block and the same block tree over the same WebSocket relay, each through the low-level hook of its editor: the Tiptap `transaction` event on `_tiptapEditor` in BlockNote 0.56.0, `editor.apply` in Slate 0.146, and `dispatchTransaction` over a custom schema with hand-written block commands in ProseMirror 1.42. They ran the same Playwright scenarios in Chromium, from repeated characters and nesting to undo over remote edits and 3 s of concurrent typing with 0–300 ms of relay delay, plus the edge cases of each editor.
+**Method.** All three prototypes used one RGA per block, the same block tree and a common WebSocket relay. BlockNote exposed Tiptap's `transaction` event through `_tiptapEditor`. Slate used `editor.apply`. Plain ProseMirror used `dispatchTransaction` with a custom schema and hand-written block commands.
 
-**Result.** All three passed their suites (10, 13 and 9 tests), and reading the text steps removed the ambiguity of repeated characters without looking at the cursor. On block structure, each editor brought its own coupling:
+Playwright ran the same Chromium scenarios for repeated characters, nesting, undo after remote edits and 3 s of concurrent typing with 0 to 300 ms of relay delay. Each suite also covered edge cases specific to its editor.
 
-| Editor | Adapter | API risk | Structural findings |
-|---|---|---|---|
-| BlockNote 0.56.0 | 256 lines | The internal `_tiptapEditor`, the undocumented schema, an override of `UniqueID` | Structural actions emit over a dozen shapes of steps; a multi-line plain-text paste makes line breaks inside one block |
-| Slate 0.146 | 329 lines | Public `editor.apply`, but internal sequences of operations and the undocumented rebase of `slate-history`; Slate 0.x breaks often across minors | Text and moves map directly and undo survived remote edits, but Enter and Backspace expand into 3–4 operations plus those of the normalizer; rich paste disabled to avoid duplicated block ids |
-| Plain ProseMirror 1.42 | ~134 lines, plus 129 of block commands | Public `dispatchTransaction` and its own schema, but undocumented shapes of steps | No move (Tab is a deletion and an insertion); unrecognized selections across blocks are discarded; every block control has to be built |
+**Result.** All suites passed. Text steps identified the exact character inserted or deleted among identical characters without consulting the cursor. Structural commands proved harder to interpret.
 
-Two conclusions shaped the implementation:
+| Editor | Tests | Adapter size | API dependencies | Structural changes |
+|---|---|---|---|---|
+| BlockNote 0.56.0 | 10 | 256 lines | Internal `_tiptapEditor`, undocumented schema and a `UniqueID` override | Commands produced over a dozen step patterns. A multi-line plain-text paste inserted line breaks in one block. |
+| Slate 0.146 | 13 | 329 lines | Public `editor.apply`, internal operation sequences and undocumented rebasing in `slate-history`. Minor 0.x releases can break compatibility. | Text and moves mapped directly. Undo survived remote edits. Enter and Backspace produced 3 or 4 operations plus normalization. We disabled rich paste to avoid duplicate block IDs. |
+| Plain ProseMirror 1.42 | 9 | ~134 lines plus 129 for block commands | Public `dispatchTransaction` and our own schema, with undocumented step patterns | Tab deleted and reinserted a block. The adapter discarded unrecognized cross-block selections. We had to build every block control. |
 
-- **Division and join cannot copy text between sequences of blocks.** In all three prototypes, Enter and Backspace deleted the moved text and inserted it again with new identities, which costs as many operations as the tail is long and drops or misplaces the concurrent edits in it, against QA-05. Gotion uses one Fugue sequence for the page, with block markers ([ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)) and join points ([ADR-11](design.html#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before)).
-- **BlockNote stays behind an adapter that compares states.** Every rich editor expands structural commands into sequences of steps anyway, so Gotion kept BlockNote for its blocks of US-07 and compares the editor with the replica through public APIs, without `_tiptapEditor` or an override of `UniqueID`. The cursor is anchored to the identities of the CRDT, and the conversions of positions stay in two functions ([Editing client](#editing-client)).
+Two findings guided the design.
+
+- **Splits and joins must preserve character IDs.** All three prototypes implemented Enter and Backspace by deleting and reinserting the trailing text. The operation count grew with the length of the text. Assigning new IDs could make concurrent edits disappear or land in the wrong place (QA-05). Gotion uses one Fugue sequence per page with block markers ([ADR-01](design.html#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)) and join points ([ADR-11](design.html#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before)).
+- **The adapter compares states.** All three editors broke structural edits into editor-specific steps. We kept BlockNote for its US-07 blocks and used public APIs to compare the document with the replica. This removes the need for `_tiptapEditor` and the `UniqueID` override. The [Editing client](#editing-client) anchors the cursor to CRDT IDs and isolates position conversions in two functions.
 
 ### Workspace sizing and seeding footprint
 
@@ -53,20 +55,26 @@ Two conclusions shaped the implementation:
 
 ### Headless network and CRDT latency versus browser paint on 500-block pages
 
-**Question.** On a 500-block page of the 1 000-page workspace, how much of the latency of QA-01, QA-02 and QA-03 is the network, the gateway, Editing and the CRDT, how much is rendering in BlockNote, and how does concurrent editing affect local input?
+**Question.** How long do remote edits take to merge in a headless client and to appear in Chromium? How quickly can users open pages and type under load (QA-01, QA-02, QA-03)?
 
-**Method.** On the seeded `kind` cluster, with Prometheus scraping both Editing replicas (`tests/load/results/reference-benchmark.json`):
+**Method.** We used 500-block pages in the 1 000-page workspace on `kind`. Prometheus monitored both Editing instances (`tests/load/results/reference-benchmark.json`).
 
-- **Headless load:** 5 editors typed keystrokes at 2 operations per second each for 60 s on Hot page 1, with `tests/load/cli.ts load` (`tests/load/results/load-keystroke-5editors.json`).
-- **Page open (QA-03):** on a fresh cluster, while 10 headless editors typed on Hot pages 1 and 2, one on each instance (2 393 operations, all acknowledged, converged), 20 new Chromium contexts opened Settings and clicked the ten hot pages in the sidebar over two rounds, loading the lazy editor bundle on a cold cache. A run of 20 direct-URL opens without load is the reference.
-- **Browser typing (QA-01, QA-02):** Chromium typed 151 keystrokes alone on Hot page 3, then 154 on Hot page 2 while 4 headless editors typed at 2 operations per second each.
+- **Headless baseline.** On Hot page 1, `tests/load/cli.ts load` simulated five editors typing two characters per second each for 60 s (`tests/load/results/load-keystroke-5editors.json`).
+- **Page open (QA-03).** On a fresh cluster, ten headless editors typed on Hot pages 1 and 2, five per page and one page per instance. Editing acknowledged all 2 393 operations and the replicas converged. We opened each of the ten hot pages twice from the sidebar in Settings, each time in a fresh Chromium context. We repeated all 20 cold starts by URL without load.
+- **Browser typing (QA-01, QA-02).** Chromium sent 151 keystrokes alone on Hot page 3, then 154 on Hot page 2 alongside four headless editors typing twice per second each.
 
-**Result.** Persistence, relay and merge take a small share of what the browser sees:
+**Result.** With five editors, remote edits took about 70 ms longer in Chromium at the median and 120 ms longer at p95. Both timings include a round trip.
 
-- **Headless, 5 editors** (587 operations, all converged): `ackLatency` p95 17.68 ms, remote apply plus round trip p50 5.08 ms and p95 17.60 ms, join p95 568.5 ms.
-- **Page open:** `interactive` p95 1 048.0 ms from the sidebar under load and 1 031.0 ms by direct URL without load, all 40 opens within 1.5 s.
-- **Remote render with paint, 5 editors** (527 edits): `remoteRender` p50 75.2 ms and p95 137.7 ms, about 70 ms and 120 ms over the headless baseline. With no browser trace, layout and the DOM reconciliation of BlockNote are likely causes of the gap, not measured ones.
-- **Local typing:** `render` p95 43.0 ms alone (99.34 % within 50 ms) and 74.0 ms with 4 peers (70.13 %), which misses QA-01 ([Benchmark](devops.html#benchmark)). The two runs used different pages and no trace, so contention of the main thread with incoming updates is a hypothesis, not a proven cause.
+| Measurement | Median | p95 |
+|---|---|---|
+| Headless CRDT merge | 5.08 ms | 17.60 ms |
+| Browser `remoteRender` (527 edits) | 75.2 ms | 137.7 ms |
+
+All five headless replicas converged after 587 operations. The p95 was 17.68 ms for `ackLatency` and 568.5 ms for joining.
+
+All 40 page opens took less than 1.5 s. The `interactive` p95 was 1 048.0 ms from the sidebar under load and 1 031.0 ms by direct URL without load.
+
+Local `render` p95 rose from 43.0 ms alone to 74.0 ms with four peers. The share of keystrokes painted within 50 ms fell from 99.34 % to 70.13 % (QA-01, [Benchmark](devops.html#benchmark)). Layout, BlockNote's DOM updates and competition for the browser's main thread could explain the delays. The runs used different pages and we recorded no browser trace to isolate these costs.
 
 ### Crash recovery before and after seeding the workspace
 
