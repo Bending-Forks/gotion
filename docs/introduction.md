@@ -34,3 +34,30 @@ Gotion runs on infrastructure controlled by the organization. Its microservice a
 | **Evaluation** | Workload, environment, commands and measurements from the reference deployment. | [Load generator](https://github.com/Bending-Forks/gotion/tree/main/tests/load) · [Raw results](https://github.com/Bending-Forks/gotion/tree/main/tests/load/results) · [Benchmark](devops.html#benchmark) |
 
 Run `deploy/kubernetes/install.sh` from the repository root to install the version that matches your checkout. To reproduce release 1.0.0, check out the [commit shared by all seven releases](https://github.com/Bending-Forks/gotion/commit/276f9cc7033a92f65e58009640e59f3991252da1) and run `deploy/kubernetes/install.sh --tag 1.0.0`.
+
+## Course guides
+
+Gotion is the joint project of two courses. Each guide lists, in reading order, the sections that matter for one of them.
+
+### Software Architecture and Platforms
+
+| Topic | Sections |
+|---|---|
+| Requirements | [Use cases](analysis.html#use-cases) from the [business requirements](analysis.html#business-requirements) · [Functional requirements](analysis.html#functional-requirements) as user stories · [Quality Attributes](analysis.html#quality-attributes) as six-part scenarios |
+| Domain-Driven Design | [Event Storming](analysis.html#event-storming) · [Subdomains](analysis.html#subdomains) · [Ubiquitous language](analysis.html#ubiquitous-language) · [Bounded contexts](design.html#bounded-contexts) and [context map](design.html#context-map) · [Tactical Design](design.html#tactical-design) and the [rules across aggregates](design.html#rules-across-aggregates) |
+| Architecture | [Components and Connectors](design.html#components-and-connectors) · [Hexagonal Architecture](design.html#hexagonal-architecture) · [Microservices](design.html#microservices), with [API composition](design.html#api-composition), [state and scaling](design.html#state-and-scaling) and [contracts](design.html#contracts) · [Patterns](design.html#patterns) · [Architecture Decision Records](design.html#architecture-decision-records) |
+| Quality evaluation | [Testing](implementation.html#testing), from unit tests to [acceptance scenarios](implementation.html#acceptance-scenarios) and the [chaos test of Editing](implementation.html#chaos-test-of-editing) · [Fitness functions](devops.html#quality-assurance) · [Monitoring](implementation.html#monitoring) with SLIs, SLOs and error budgets · [Experiments](implementation.html#experiments) · [Benchmark](devops.html#benchmark) |
+| Deployment | [Containerization](devops.html#containerization) · [Kubernetes](devops.html#kubernetes) |
+| Results | [Demo](demo.html) · [Benchmark findings](conclusions.html#benchmark-findings) · [Future works](conclusions.html#future-works) |
+
+### Software Process Engineering
+
+| Topic | Sections |
+|---|---|
+| Domain model | [Event Storming](analysis.html#event-storming) · [Ubiquitous language](analysis.html#ubiquitous-language) · [Bounded contexts](design.html#bounded-contexts) and [context map](design.html#context-map) · [Tactical Design](design.html#tactical-design), with UML diagrams of the aggregates · [Hexagonal Architecture](design.html#hexagonal-architecture) |
+| Repository and Git workflow | [Project Structure](devops.html#project-structure) · [VCS & Repo](devops.html#vcs--repo): trunk-based development, signed commits, Conventional Commits, protected `main`, rebase and fast-forward merges |
+| Quality assurance | [Quality Assurance](devops.html#quality-assurance) · [Test coverage](devops.html#test-coverage) · [Testing](implementation.html#testing), with integration tests on PostgreSQL and Kafka started by Compose · [Contract tests](implementation.html#contract-tests) |
+| CI/CD and releases | [Pipeline design](devops.html#pipeline-design) · [Continuous Integration](devops.html#continuous-integration) · [Continuous Delivery](devops.html#continuous-delivery) · [Dependencies and automation](devops.html#dependencies-and-automation) · [SemVer and releases](devops.html#semver-and-releases) |
+| Deployment | [Containerization](devops.html#containerization) · [Kubernetes](devops.html#kubernetes) · [Installation and upgrades](devops.html#installation-and-upgrades) |
+| Multiplatform | [Multiplatform](implementation.html#multiplatform) · [ADR-04](design.html#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) · [Contracts](design.html#contracts) between Go and Node.js · the [CRDT package](implementation.html#crdt-package) shared by the client and Editing |
+| License | [BR-06](analysis.html#business-requirements): AGPL-3.0-or-later |
