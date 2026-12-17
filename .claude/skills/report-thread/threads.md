@@ -334,7 +334,11 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Comment Thread* distinguishes the page lookup from validation of a block anchor. *Discussion* in Services covers the membership check for a nonempty list.
+
+- *Discussion* in Go services explains the second read under the thread lock. Deletion can win and cause the reply to fail. Neither order recreates a thread.
+
+- *Notification* in Tactical Design owns the status transitions, including Raised directly to Read. The service table describes delivery on listing. *Go services* explains the conditional update that prevents a late delivery from reversing a read.
 
 ### Notes from other threads
 

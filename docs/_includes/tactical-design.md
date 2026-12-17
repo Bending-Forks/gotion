@@ -473,7 +473,7 @@ classDiagram
 A conversation attached to a page or to one of its blocks (US-09).
 
 - The anchor is fixed when the thread opens and never changes. A page anchor holds a thread on the whole page, a block anchor a thread on one block. Both name the page, because a `BlockId` alone does not tell Discussion which page the block is on, and the threads of a page must be found when it is shown or deleted.
-- The workspace of a thread is the one Editing gives for the page of its anchor, never one stated by the client: a member of one workspace could otherwise open a thread on a page of another and pass the membership check (QA-06). Before the factory opens a thread, the `PageLookupService` asks Editing, the owner of the pages, for the workspace of the page; the thread keeps it, since a page never changes workspace, so the later comments and Resolve thread do not ask again.
+- Discussion verifies the page's workspace, but does not check whether a block named in the anchor exists. The workspace of a thread is the one Editing gives for the page of its anchor, never one stated by the client: a member of one workspace could otherwise open a thread on a page of another and pass the membership check (QA-06). Before the factory opens a thread, the `PageLookupService` asks Editing, the owner of the pages, for the workspace of the page; the thread keeps it, since a page never changes workspace, so the later comments and Resolve thread do not ask again.
 - A thread is never empty: the `CommentThreadFactory` opens it together with its first comment and the mentions in it.
 - A resolved thread accepts no new comments and cannot be resolved again.
 - A comment is never blank and holds at most 10 000 characters. It mentions each member once and at most 99 of them, so that with its author Membership is asked about at most 100 users, the most its query takes.
@@ -524,17 +524,15 @@ classDiagram
 
 A message telling one user about an invitation or a mention (US-10).
 
-- The status only moves forward: Raised, then Delivered, then Read.
-- Delivery is best effort and may be repeated: delivering an already delivered notification
-  changes nothing.
-- Only the recipient marks it as read.
+- The status only moves forward. Listing notifications changes Raised to Delivered. The recipient can mark a notification as Read from either Raised or Delivered.
+- Delivery is best effort. Repeating delivery or marking a notification as read again leaves the status unchanged. These changes stay within Notification.
 - Mentioning oneself raises nothing: the policy fires only when *another* user is mentioned.
 
 | Command | Issued by | Event |
 |---|---|---|
 | Raise notification | Policies *when MemberInvited then send the invitation* and *when another user is mentioned* | Notification Raised |
-| Deliver notification | Policy *notification delivery with best effort* | Notification Delivered |
-| Mark as read | User | Notification Read |
+| Deliver notification | Policy when the recipient lists notifications | Notification Delivered |
+| Mark as read | Recipient | Notification Read |
 
 ### Rules across aggregates
 

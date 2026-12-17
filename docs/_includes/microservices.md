@@ -89,7 +89,7 @@ When a user opens a workspace, the client reads its page tree over REST, `GET /v
 | Responsibility | Comment threads on pages and blocks (`Comment Thread`), US-09 |
 | Client API | Post comment, which opens a new thread with its first comment or adds one to an open thread, Resolve thread; the threads of a page |
 | Answers | Nothing |
-| Asks | Membership: whether the author, the users mentioned and whoever resolves are members, in one query per command, and whether whoever reads the threads of a page is one, when the page has any; Editing: the workspace of the page, once, when a thread opens on it |
+| Asks | Editing for the page's workspace when opening a thread. Membership checks the author and mentions together, the member resolving a thread or the reader of a nonempty thread list. An empty list needs no query |
 | Publishes | Comment Posted, for Notification |
 | Consumes | Page Deleted and Block Deleted, as a conformist, to delete the threads anchored to them |
 | Owns | The comment threads, as current state |
@@ -99,7 +99,7 @@ When a user opens a workspace, the client reads its page tree over REST, `GET /v
 | Aspect | Description |
 |---|---|
 | Responsibility | The in-app notifications of invitations and mentions (`Notification`), US-10 |
-| Client API | The notifications of the user, Mark as read |
+| Client API | List the recipient's notifications, delivering those still raised, and mark a notification as read |
 | Answers | Nothing |
 | Asks | Nothing |
 | Publishes | Nothing |
