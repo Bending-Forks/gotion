@@ -1,33 +1,31 @@
 ## Patterns
 
-The microservice patterns Gotion applies, gathered in one place. Most of them are described where the decision that needs them is taken; the table names the problem each one solves and links to that description. Observability has no other place in the design, so it is described below.
-
-| Category | Pattern | Where | Problem it solves | Described in |
-|---|---|---|---|---|
-| Decomposition | Decompose by subdomain | Every service | A change to one model stays in one service (QA-09), each service migrates only its own schema (QA-08), a crash of Editing leaves the other services working (QA-04) | [Decomposition](#decomposition) |
-| Data management | Database per Service | Every service | No store is shared, so no schema change concerns two services (QA-08, QA-09) | [Repository view](#components-and-connectors) |
-| Data management | Aggregate | Every bounded context | One command changes one aggregate in one transaction, so each invariant is checked in one place and no transaction spans two services | [Tactical Design](#tactical-design) |
-| Data management | Domain Event | Every upstream context | A context reacts to a change in another without the producer knowing who listens | [Event-based view](#components-and-connectors), [Contracts](#contracts) |
-| Data management | Event Sourcing | Editing | An edit is acknowledged after one durable append, within QA-01, and survives a crash (QA-04) | [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) |
-| Transactional messaging | Transactional Outbox | Account, Membership, Discussion | A committed change and its outgoing events survive a service restart together, including role revocations (QA-06) | [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) |
-| Transactional messaging | Polling Publisher | Account, Membership, Discussion | Pending events reach Kafka after an outage without adding a CDC connector | [Event delivery](#event-delivery), [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) |
-| Querying | CQRS | Editing, local copy of the roles | Local grants keep Membership off the ack path (QA-01). A miss can require a [synchronous check](#dependencies-at-run-time) | [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) |
-| Querying | API Composition | API gateway, Workspace directory | The client gets the workspaces of a user, owned by Membership and Account, in one request, and no copy of them has to be kept in sync | [API Composition](#api-composition) |
-| Communication | Messaging | Every upstream context, through Kafka | The domain events reach their consumers without the producer waiting for them | [Event-based view](#components-and-connectors), [Event delivery](#event-delivery) |
-| Communication | Remote Procedure Invocation | Queries between services | A command checks data owned by another context before it runs | [Dependencies at run time](#dependencies-at-run-time) |
-| Communication | Circuit Breaker | The adapters of those queries | A callee that is down costs a quick refusal instead of a timeout on every command, and a failure always refuses (QA-06) | [Dependencies at run time](#dependencies-at-run-time) |
-| Communication | Idempotent Consumer | Every Kafka consumer | Kafka delivers an event at least once, and a repeated one must change nothing | [Contracts](#contracts) |
-| Communication | API Gateway | Entry point of the client | One place authenticates protected requests and upgrades and routes it, the WebSocket of a page to the instance of Editing that owns it | [Components and Connectors](#components-and-connectors), [State and scaling](#state-and-scaling), [ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) |
-| Security | Access Token | Gateway, Account | The gateway checks protected client requests and all upgrades without calling Account, from a JWT that Account signs and the browser sends in a cookie; the token carries no role, so a change of role needs no new token (QA-06) | [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership), [ADR-09](#adr-09-the-sign-in-token-is-a-jwt-signed-with-ed25519-in-an-httponly-cookie) |
-| Testing | Consumer-driven contract test | The pipeline of each producer | CI detects breaks in recorded interactions, including across runtimes (ADR-04) | [Contracts](#contracts), [Contract tests](implementation.html#contract-tests) |
-| Cross-cutting concerns | Microservice Chassis | API gateway and every service, one chassis per runtime | Health checks, metrics, configuration, logs, messaging, the outbox and the calls to other services are built once for each runtime, not in every service | [ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) |
-| Cross-cutting concerns | Externalized Configuration | Every service | The same image runs in every environment, configured by environment variables from a ConfigMap or a Secret in Kubernetes, and from Compose (QA-08) | [ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) |
-| Cross-cutting concerns | Server-side discovery | Kubernetes Services | Services provide stable names. The gateway picks the Editing replica for each page WebSocket (ADR-10) | [State and scaling](#state-and-scaling) |
-| Deployment | Service per container | Every service | Each service has its own image and can restart independently, whatever its runtime (ADR-04) | [Deployment](devops.html#deployment) |
-| Deployment | Service deployment platform | Kubernetes | The platform restarts, scales and routes the instances, with no script of our own (QA-04) | [Deployment](devops.html#deployment) |
-| Observability | Health Check API | Every service | Kubernetes restarts an instance that is stuck and sends traffic only to one that is ready (QA-04) | [Observability](#observability) |
-| Observability | Application Metrics | Every service and the client | Runtime metrics include estimates for QA-02 and QA-04 (QA-01 to QA-04, QA-06, QA-07) | [Observability](#observability) |
-| Observability | Exception Tracking | Every service and the client, in development only | Developers can collect errors in Sentry. Go error logs can arrive as messages without stack traces. Installations omit the DSN (BR-01) | [Observability](#observability) |
+| Pattern | Application | Details |
+|---|---|---|
+| Decompose by subdomain | One service owns each model (QA-04, QA-08, QA-09). | [Decomposition](#decomposition) |
+| Database per Service | Services migrate their own schemas (QA-08, QA-09). | [Repository view](#components-and-connectors) |
+| Aggregate | Each root protects its invariants in one transaction. | [Tactical Design](#tactical-design) |
+| Domain Event | Producers announce changes without knowing subscribers. | [Event-based view](#components-and-connectors), [Contracts](#contracts) |
+| Event Sourcing | Editing commits operations before acknowledging them (QA-01, QA-04). | [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) |
+| Transactional Outbox | Go publishers commit events with state changes, including revocations (QA-06). | [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) |
+| Polling Publisher | Polling drains the outbox after outages without a CDC connector. | [Event delivery](#event-delivery), [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) |
+| CQRS | Local grants avoid a Membership call before ack (QA-01). Misses can require a [query](#dependencies-at-run-time). | [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) |
+| API Composition | The gateway joins workspace data in one client request. | [API Composition](#api-composition) |
+| Messaging | Kafka lets publishers proceed while consumers are offline. | [Event-based view](#components-and-connectors), [Event delivery](#event-delivery) |
+| Remote Procedure Invocation | Callers check another service's data before acting. | [Dependencies at run time](#dependencies-at-run-time) |
+| Circuit Breaker | Open circuits refuse calls quickly. Failed checks deny access (QA-06). | [Dependencies at run time](#dependencies-at-run-time) |
+| Idempotent Consumer | Redelivery leaves state unchanged. | [Contracts](#contracts) |
+| API Gateway | The gateway authenticates protected requests and upgrades and routes page sessions. | [Components and Connectors](#components-and-connectors), [State and scaling](#state-and-scaling), [ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) |
+| Access Token | Account signs a JWT cookie without roles. Role changes need no new token (QA-06). | [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership), [ADR-09](#adr-09-the-sign-in-token-is-a-jwt-signed-with-ed25519-in-an-httponly-cookie) |
+| Consumer-driven contract test | CI checks recorded interactions across both runtimes (ADR-04). | [Contracts](#contracts), [Contract tests](implementation.html#contract-tests) |
+| Microservice Chassis | Go services share a module. Editing uses Fastify plugins. | [ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) |
+| Externalized Configuration | Compose and Kubernetes inject settings without rebuilding images (QA-08). | [ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) |
+| Server-side discovery | Kubernetes provides stable names. The gateway selects each page's WebSocket replica. | [State and scaling](#state-and-scaling) |
+| Service per container | Each service has its own image and can restart independently (ADR-04). | [Deployment](devops.html#deployment) |
+| Service deployment platform | Kubernetes manages replicas and restarts failed containers (QA-04). | [Deployment](devops.html#deployment) |
+| Health Check API | Readiness controls routing. Liveness detects stuck instances (QA-04). | [Observability](#observability) |
+| Application Metrics | Client and service metrics cover QA-01 to QA-04, QA-06 and QA-07. QA-02 and QA-04 use estimates. | [Observability](#observability) |
+| Exception Tracking | Developers can enable Sentry. Go logs may arrive without stack traces. Installations omit the DSN (BR-01). | [Observability](#observability) |
 
 ### Observability
 

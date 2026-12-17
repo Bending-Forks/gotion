@@ -14,11 +14,11 @@ A character belongs to the nearest preceding marker that holds text. Page blocks
 
 Inserting or withdrawing a text marker reassigns the affected run up to the next text marker. Separate lists of markers and join points let the replica resolve joins without scanning characters.
 
-**Join points.** Every join inserts a reference to the joined block, even between neighbours ([ADR-11](design.html#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before)). Joining B to A leaves B's marker in place. Reading A expands B's text at that point, following nested joins. B's children appear in its place in the tree.
+**Join points.** Even neighbouring blocks join by reference ([ADR-11](design.html#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before)). The joined block keeps its marker. Its children appear in its place. Reading the destination expands references recursively.
 
-Replicas consider join points in ascending identity order. They skip a point if it lacks an owning text block, repeats a join of the same block or would make a block show its own text recursively. The replica reports the new point if it fails and any earlier points it invalidates. In either case [Editing](design.html#page-block-tree) rejects the incoming join.
+![Splitting sunflowerpots after flower divides the joined text and moves the trailing s into pots through another join point.]({{ '/assets/components-and-connectors/join-points.svg' | relative_url }})
 
-Suppose A displays `sun`, then B's `flowerpot`, then `s`. Dividing B after `flower` gives the new block `pot` but leaves the final `s` in A. To split at the cursor, the client inserts another marker after the join point and joins the resulting `s` block to `pot`. The two blocks now read `sunflower` and `pots`. For nested joins the client works outwards, repeating this step wherever trailing content remains.
+For nested splits the client works outwards, repeating the last step for each trailing segment. Replicas process joins by ascending ID, reporting ownerless, duplicate or cyclic references. [Editing](design.html#page-block-tree) rejects a join that fails or invalidates an earlier one.
 
 **Styles are marks.** As in Peritext, a mark applies or removes a style over a range. Concurrent insertions inside it inherit the style. Across join points the displayed characters can lie far apart in the sequence, so the adapter marks each contiguous run separately.
 
@@ -85,21 +85,18 @@ Ping and Pong let the client detect silence without writing to the log. The [Edi
 
 **Encoding.** Encoders validate with the decoders in `codec.ts` and write fields in a fixed order. Decoders reject missing or extra fields, invalid values, keys, references and mark boundaries. Text excludes unpaired surrogates, line and paragraph separators and control characters except tabs and line feeds. Links require HTTP or HTTPS, a host name or four-part decimal IPv4 address and a port no higher than 65535. Editing sets `maxPayload` to 1 MiB for incoming messages. Tests round-trip messages, vary fields at every level and pin the stored JSON for operations and block contents.
 
-**Tests of the sequence.** With two or three replicas, every causal delivery order must preserve each concurrent passage, keep simultaneous divisions in text order and hide typing at both ends of a deleted block.
+**Deterministic tests.** The suites vary causal delivery order and check the examples in ADR-01, ADR-11 and US-08.
 
-**Tests of the tree.** Equal keys follow marker order even when IDs disagree. Of two concurrent moves of one block, the greater ID wins. In a cycle of two or three blocks the tree skips the move with the greatest ID and reports it regardless of arrival order. Withdrawing the conflicting move restores it. A block moved into a deleted subtree disappears, while one moved out survives. Editing refuses moves out after deletion.
-
-**Tests of the replica.** For every delivery order, `replica.test.ts` checks the same tree, content, text and styles against the examples in ADR-01, ADR-11 and US-08.
-
-- Deleting across a concurrent division removes characters from both parts. Deleted text stays absent at a join point. Text typed under a deleted ancestor stays hidden. Concurrent updates retain the greater ID.
-- One replica divides "one two three four" before "two" and then before "three". Another divides the original before "four". Both end up with four blocks in word order.
-- A division inside joined text leaves concurrent typing after the join point in the first part. Splitting at the cursor takes an extra block per trailing segment, even with nested joins or another join point next. Text joined from earlier in the sequence needs a fresh key for the second part.
-- Children appear in a joined block's place but keep it as their parent. The joined block remains among its own parent's children.
-- Both delivery orders report a move that closes a cycle. Duplicate joins show the text once. Competing or cyclic joins report the greater ID. A join after a leading page block has no owner and is reported. Each report includes only newly ineffective joins, even when one operation invalidates several.
-- Missing references leave the page unchanged. The replica rejects reversed anchor requests and links ending after a marker.
-- Withdrawing an update restores the value with the greatest remaining ID. Withdrawing text, block or join point insertions, moves and marks restores the prior page. Undoing a deletion restores all 150 000 characters in the large case and leaves overlapping deletions intact. Dangling insertions, anchors or block references prevent withdrawal.
-
-**Tests of the styles.** Concurrent typing inherits bold inside and at the end, even at page end, but stays outside at the start and after links. Greater IDs settle competing URLs and simultaneous application and removal. Partial unlinking preserves the remaining URL. Styles survive anchor deletion, division and joining. Code blocks stay plain and overlapping inline code and bold retain both marks.
+| Case | Expected outcome |
+|---|---|
+| Sequence | Two or three replicas preserve concurrent passages and division order. Typing at either end of a deleted block stays hidden. |
+| Moves | Marker order breaks key ties. The greater ID wins competing moves but loses in a cycle of two or three blocks. Withdrawing the conflict restores the skipped move. Moving into a deleted subtree hides a block. Moving out saves it only before Editing enforces deletion. |
+| Content | Greater IDs win updates. Deletions span concurrent splits and joins. Deleted ancestors hide typing. Three concurrent cuts of four words yield four ordered blocks. |
+| Splits | Concurrent trailing text stays with the first part. A cursor split needs an extra block per trailing segment, including nested joins. Earlier source text needs a fresh position key. |
+| Joins | Children retain their parent. Duplicate joins display text once. Competing and cyclic joins report the greater ID. A leading page marker cannot own a join. Reports contain only newly ineffective points, even when several fail together. |
+| Invalid references | Missing targets leave state intact. Reversed anchors and links ending after markers fail. Dangling references prevent withdrawal. |
+| Withdrawal | Undo restores the greatest surviving update or the previous insertion, move or mark state. Restoring 150 000 deleted characters respects overlapping deletions. |
+| Styles | Bold extends inside and at the end, including page end. Starts and link ends exclude inserts. Greater IDs resolve URL and style conflicts. Partial unlinking preserves other links. Marks survive anchor deletion, splits and joins. Code blocks stay plain. Inline code can overlap bold. |
 
 **Tests of random concurrent edits.** For QA-05, `convergence.test.ts` runs 1 000 reproducible seeds. Two to four clients start with two to four blocks, edit text and styles, divide, join, move, nest, update and delete blocks. They exchange JSON in causal order with delays and duplicates. Two additional replicas replay the history in different orders. The generator excludes page blocks and limits each mark to one run. The [Editing client](#editing-client) tests selections across joins.
 

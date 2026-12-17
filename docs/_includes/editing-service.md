@@ -33,22 +33,18 @@ In `src/adapters/log-store.ts`, one SQL statement stores the versioned operation
 
 **One queue per page.** `EditingSessions` in `src/app/session.ts` serializes joins, edits and voluntary departures. Each edit sees every earlier accepted edit and has exclusive use of the next `seq`. Opening a page restores the tree and replica counters from the snapshot and subsequent log entries. Replay creates missing sub-pages and starts deleting obsolete ones. Other commands can run while those deletions wait for Kafka.
 
-**Join session.** Editing rejects joins for pages on other instances (4503) before waiting for startup replay or reading the database. It closes the connection with 4403 for a missing page or denied read access, and with 4503 if it cannot check the role.
+**Join session.** Editing rejects a wrong instance before replay or database access (4503). Missing pages and denied reads close with 4403, failed role checks with 4503. A fresh join records the next replica number and its owner. [Reconnection](#editing-client) can replace an old connection (4409) only if the new one still exists. A snapshot or log ahead of the session means another instance wrote to the page. Editing discards the stale session.
 
-- On a fresh join, `replicas` records the page's next replica number and the user who owns it. Session Joined carries the number, the current `seq` and a snapshot of stored operations plus all later entries through that `seq`.
-- To resume, the user must own that replica number on the page and the client's `seq` must not exceed the session's. Otherwise the client gets a fresh join. On resume, Editing replaces any old connection (4409), sends Session Joined without a snapshot, then relays all missed entries, including the replica's own edits. A client that disconnects while waiting cannot displace the old connection.
+**Submit edit.** Editing checks access before queuing so a slow lookup delays only the author. In the queue it verifies replica ownership and an increasing counter, one increment per inserted character.
 
-If the snapshot or log read for a join goes past the session's `seq`, another instance has extended the log. Editing discards the stale session.
+| Case | Result |
+|---|---|
+| Unexpected ID | Before enforcing access, compare canonical JSON with the log. An exact retry gets the original ack without another append or relay. Different content closes with 4400. Unknown IDs get `invalid`. |
+| Access check failed or Viewer | Close with 4503 and allow the same counter on retry, or refuse a Viewer with `forbidden`. |
+| Invalid sub-page or [tree operation](design.html#page-block-tree) | Refuse as `invalid`. Any refusal includes queued dependent edits, including indirect ones. Remember their counters while connected. |
+| Valid operation | Apply, commit and create any sub-page. Ack with ID and `seq`, then relay. Block Deleted publication and sub-page deletions proceed outside the queue. |
 
-**Submit edit.** Editing checks permission to edit before queuing the operation, so a slow lookup delays only the author. In the queue, it first checks that the connection still holds the replica. A new operation must carry that replica's number and a counter higher than any it has used. Each inserted character consumes one counter.
-
-If this check fails, Editing looks up the operation ID in the page log before applying the access decision. If the canonical JSON matches, Editing repeats the original ack without another append or relay. Reusing the ID for different content closes the connection (4400). Editing refuses an unknown ID as `invalid`.
-
-If Editing cannot check the role for a new operation, it closes the connection (4503). The client can retry with the same counter. A Viewer gets `forbidden`. An edit that fails `checkNewSubPage` or the [Page Block Tree rules](design.html#page-block-tree) gets `invalid`. A refusal includes the author's queued edits that depend on the refused edit, even indirectly. The session skips them and records their counters while the replica remains connected.
-
-After the tree applies the edit, `PageLog.append` waits for the commit and the creation of any new sub-page. Editing sends the author the operation ID and `seq`, then relays the edit to the other replicas. It hands Block Deleted events to the producer and starts sub-page deletions without holding the queue for Kafka.
-
-**A failed append.** A duplicate sub-page claim leaves the edit in memory only. Editing rebuilds the tree from the log, refuses the edit as `invalid` and keeps the session open. Other append failures close all connections on the page (4503) without an ack or relay. The same happens if sub-page creation fails *after* commit. In that case the log already contains the edit, so the next join can finish creating the sub-page ([ADR-02](design.html#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
+**A failed append.** A duplicate sub-page claim triggers replay and an `invalid` refusal. Other append failures close all page connections (4503) without ack or relay. So does sub-page creation failure after commit, but the logged edit then lets the next join complete creation ([ADR-02](design.html#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
 
 **Snapshots.** To speed up replay, Editing compacts operations in the snapshot and keeps the full log for retries and clients resuming from an earlier `seq`. The snapshot retains the [CRDT history](#crdt-package), including which characters each deletion covered. If a client withdraws a refused deletion, characters covered by another deletion must stay hidden.
 
@@ -68,30 +64,34 @@ At startup, `behind()` groups the [entire log](conclusions.html#future-works) by
 
 **Presence.** A joining replica receives the [list of collaborators](design.html#real-time-editing-session) after Session Joined and any missed operations. Editing updates the other replicas only when the list changes. A second tab or a replacement connection leaves it unchanged.
 
-**A member who loses the access** leaves every session in the workspace. On Member Removed, Member Left, Workspace Membership Deleted or an unknown role, `KeepAccesses` deletes the affected grants. Its `SessionExits` adapter (`src/adapters/session-exits.ts`) issues a PostgreSQL `NOTIFY` on `session_exits` in the same transaction. One instance processes the event. At commit, every listening [instance](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) calls `EditingSessions.revoke` outside the page queue. It removes the affected replicas, closes their connections with 4403 and updates presence.
+**Access revocation.** One consumer handles Member Removed, Member Left, Workspace Membership Deleted or an unknown role. PostgreSQL notifies every listening [instance](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) on commit. The same listener handles page deletion and tree changes.
 
-A Join session registers before reading the page and its permissions. A revocation during the lookup marks the join stale. It closes with 4503 so the client retries with a fresh check. Submit edit also checks access before queuing. Revocation drops queued edits, though an append already in progress can commit. Editing checks the replica again after looking up a sub-page. Dropped operations keep their counters for resubmission. Editing records the counters of dependent refusals only while the replica is present.
+![The consumer removes grants and issues NOTIFY in one transaction. After commit each listening Editing instance revokes access outside the page queue and updates presence.]({{ '/assets/components-and-connectors/revocation.svg' | relative_url }})
 
-A disconnected listener misses notifications. `LISTENER_TIMING` sets a 10 s heartbeat, a 5 s timeout for silent connections and a 1 s reconnect delay. On every connection, including the first, `recheck` marks pending joins stale and checks the users with open pages. Each answer applies only to connections present at the start of that check. Loss of access closes them with 4403. An error or a check exceeding 5 s closes them with 4503 so a stalled lookup cannot keep a removed user connected. At shutdown the listener destroys the socket if it fails to close within 5 s.
+| Race or failure | Outcome |
+|---|---|
+| Revocation during join or edit | A stale join retries (4503). Revocation drops queued edits, preserving counters for retries. Editing rechecks replica ownership after sub-page lookup. An append in progress may commit. |
+| Listener disconnect | A 10 s heartbeat detects silence after a 5 s timeout. Retry every second. On shutdown destroy the socket after 5 s if necessary. |
+| First connection or reconnect | Mark pending joins stale. Recheck open pages and users, applying answers only to connections present at check start. Lost access closes with 4403. Errors and checks over 5 s close with 4503. Missing pages close their sessions. |
 
-**Session Closed.** After removing the page, the cascade calls `SessionClosing.close`. The adapter in `src/adapters/session-exits.ts` sends the page ID via PostgreSQL `NOTIFY` on `session_exits`. The call waits for that statement to commit, leaving delivery to the listener. The cascade can drop the content while the owning instance still accepts and acknowledges edits. A late append, snapshot write or replica allocation can leave rows behind. Joins cannot reach them and startup replay skips them.
+**Session Closed.** The deletion cascade waits for `NOTIFY` to commit, then can drop content before the owner receives it. Late acks are possible. Late writes can leave unreachable rows that startup replay skips.
 
-On delivery, `EditingSessions.pageDeleted` closes the session, discards queued edits and removes the page from memory without starting another snapshot. The WebSocket adapter sends Session Closed even over the buffer limit, then closes with 1000 (US-08). A queued join also gets Session Closed. If the signal arrives during the log read, the join takes no replica number. If it arrives during the initial page or role lookup, Editing rejects a stale result with 4503. The next join finds no page and gets 4403.
+On delivery Editing drops queued edits and evicts the session without a snapshot. Even a full buffer gets Session Closed before normal closure (1000, US-08). Queued joins receive the message too. During log reads, deletion prevents replica allocation. During initial lookup, it forces a retry (4503) that finds no page (4403).
 
-On listener reconnect, `recheck` closes sessions for missing pages and uses 4503 when a lookup fails. Session tests cover these races, including an append that finishes after closure without starting a snapshot. WebSocket tests check the last message and close code. A PostgreSQL test checks that sessions on two instances close only after the notifying transaction commits.
-
-**Page Tree Changed.** The `pages_notify_page_tree` trigger sends the workspace ID on `page_trees`. The listener in `src/adapters/session-exits.ts` calls `EditingSessions.treeChanged` for that workspace, or for all workspaces when it connects. The empty WebSocket message bypasses the page queue and log. Session tests cover sub-pages and workspace isolation. [ADR-13](design.html#adr-13-editing-tells-the-open-sessions-of-a-workspace-that-its-page-tree-changed) explains delivery, recovery and the integration tests.
+**Page Tree Changed.** A PostgreSQL trigger sends the workspace ID on `page_trees`. The listener refreshes that workspace, or all workspaces on reconnect. The empty WebSocket signal bypasses the queue and log ([ADR-13](design.html#adr-13-editing-tells-the-open-sessions-of-a-workspace-that-its-page-tree-changed)).
 
 **Bounds.** `SESSION_LIMITS` in the WebSocket adapter caps queued messages per connection and queued operations per page at 1 000 each. Exceeding either limit closes the submitting connection (4503). Incoming messages over 1 MiB exceed `MAX_MESSAGE_BYTES` and trigger WebSocket code 1009.
 
 The 1 MiB output buffer limit excludes the join reply, including missed edits. An empty buffer accepts one message of any size. If another message would push the backlog past the limit, Editing closes the slow connection (4503). Session Closed always goes through. Every 15 s the adapter sends a WebSocket control ping. If no pong has arrived for the previous ping, the adapter terminates the socket and removes the replica from presence.
 
-**Tests.** The session tests use in-memory ports (`src/app/session-fixture.ts`). Separate suites exercise the adapters and the web client.
+**Tests.**
 
-- **Session.** `session-log.test.ts` delays a commit and checks that no ack leaves early. `session.test.ts` holds up sub-page creation and checks that both ack and relay wait. It covers replica takeover, duplicate submissions, dependent refusals, stale sessions and revocation during a join or edit. Snapshot tests check counters and tree rules after restart, lost replies, pending deletions and joins during eviction.
-- **WebSocket.** Two clients check message order, presence across tabs, close codes, queue limits and voluntary departure. A proxy stops forwarding bytes while a role check waits. The server drops the silent connection and updates presence.
-- **PostgreSQL.** Tests verify that duplicate sequence numbers, competing sub-page claims and stale snapshot extensions fail. Revocations reach both instances only after commit. Reconnecting listeners catch up on missed revocations. Snapshot tests read a version 1 operation, keep event loop delay below 50 ms for 8 MiB of text and verify that acks take under 500 ms while writing 20 links of about 1 MiB each (QA-01).
-- **Web client.** `src/adapters/client-session.test.ts` checks convergence after a restart, a silent partition, a lost ack and overlapping deletions. Retried operations appear once in the log. A backlog larger than the queue drains on resume or leave. `page-open.test.ts` opens a 500-block page from PostgreSQL 20 times and checks a p95 of at most 1.5 s before rendering. The [benchmark](devops.html#runtime-scenario-results) includes rendering (QA-03).
+| Boundary | What the tests verify |
+|---|---|
+| In-memory ports | Commit and sub-page creation precede ack and relay. Takeover, retries, refusals, revocation, deletion and eviction preserve session rules. Replay restores counters, tree rules and pending deletions. |
+| WebSocket | Two clients check ordering, limits, presence, departure and close codes. A silent peer disappears during a stalled role lookup. |
+| PostgreSQL | Conflicting sequence numbers, sub-page claims and stale snapshots fail. Two instances observe committed exits and recover missed revocations. Version 1 snapshots load. With 8 MiB of text event loop delay stays below 50 ms. Writing 20 links of about 1 MiB each keeps acks under 500 ms (QA-01). |
+| Client | Restart, partition, lost ack and overlapping deletions converge without duplicate log entries. Large backlogs drain on resume or leave. Over 20 opens of 500 blocks, p95 must stay within 1.5 s before rendering. The [benchmark](devops.html#runtime-scenario-results) includes rendering (QA-03). |
 
 **Set title, icon, cover** uses `PUT /v1/pages/{pageId}/metadata`. The gateway supplies `X-User-Id`. Editing normalizes both UUIDs to lowercase and checks the field types. After loading the page, it checks change access under [ADR-03](design.html#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership). A Viewer gets 403, a non-member or missing page 404 and an unavailable role 503.
 

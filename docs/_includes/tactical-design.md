@@ -2,30 +2,11 @@
 
 ### Building blocks
 
-Each bounded context has its own model, drawn as a UML class diagram with the DDD stereotypes `Aggregate Root`, `Entity`, `Value Object`, `Repository`, `Factory`, `Domain Service` and `Domain Event`. A box groups the classes of one aggregate. Repositories persist aggregate state. Editing holds live sessions in memory and rebuilds page content from snapshots and the session log. Factories enforce creation rules. Of the domain events, the diagrams draw only User Registered: it is what makes Account create the first workspace of a new user on its own, with no command from the user (US-01). The other events are listed in the command table of the aggregate that emits them.
+Each UML box groups one aggregate. Stereotypes distinguish roots, entities, value objects, repositories, factories, domain services and events. Command tables name the actor or policy and resulting events. Only User Registered appears in a diagram because it triggers first-workspace creation after registration (US-01).
 
-Three rules shape every aggregate:
-
-1. **Only the root is referenced from outside.** Inner entities, such as the blocks of a Page
-   Block Tree, change only through a command on the root, which checks the invariants first.
-2. **Aggregates refer to each other by identity.** A Page holds a `WorkspaceId`, never the
-   Workspace. Across contexts the identities are the only thing shared: `UserId`, `WorkspaceId`,
-   `PageId`, `BlockId`.
-3. **One command changes one aggregate, in one transaction.** A rule that spans two aggregates is
-   kept by a policy that reacts to an event, so it holds eventually rather than at once. Those
-   rules are collected in [Rules across aggregates](#rules-across-aggregates).
-
-An aggregate and its factory keep only what lies inside the aggregate. A check on data outside
-it, such as an email address no other user has or a role held by Membership, is a precondition
-of the command, not an invariant: the application service that handles the command asks a
-domain service first, and calls the factory or the root only if the check passes. The domain
-services that ask another context are ports, so their call over the network never runs inside
-a method of an aggregate. The diagrams therefore draw no aggregate or factory using a domain
-service.
-
-For each aggregate, the commands are listed with who issues them: an actor, named by the role
-the command requires, or a policy. A role is held by Membership, so the commands of the other
-contexts check it from outside, as summarised in [Roles](#roles).
+1. **The root protects invariants.** Commands reach inner entities through the root. Factories enforce creation rules. Repositories persist state. Editing keeps sessions in memory and rebuilds content from snapshots and the log.
+2. **References use IDs.** A Page holds a `WorkspaceId`. Application services check external preconditions such as email availability and [roles](#roles) through ports before invoking the model.
+3. **Transactions stay local.** A command changes one aggregate. [Policies](#rules-across-aggregates) react to events to enforce rules across aggregates, sometimes after the original command commits.
 
 ### Account
 
@@ -561,18 +542,12 @@ Any member can open the workspace, read and post comments, resolve threads and r
 
 ### Changes from the board
 
-The model refines the board, and these changes are to be carried back to it:
-
-- *Set main workspace* moves to User and runs every time the user opens a workspace. *Switch workspace* with *Workspace Switched* is covered by *Set main workspace* → *Main Workspace Changed*.
-- *Rename workspace* → *Workspace Renamed* is added, as US-02 requires.
-- *Decline invitation* → *Invitation Declined* settles PP-02, and *Leave workspace* → *Member
-  Left* settles PP-03. The sticky *not possible to leave the workspace if you are last Admin*
-  becomes an invariant of Workspace Membership.
-- The deletion policies of Membership and Discussion, with *Workspace Membership Deleted* and
-  *Thread Deleted*, settle PP-05.
-- The Editor no longer issues *Delete page*: the Editor deletes the page block, and the policies do the rest.
-- *Edits Merged* and the policy *when edits are merged, apply them to the page block tree*
-  leave the model: every replica merges on its own, and Submit edit hands each operation to the
-  Page Block Tree, which checks and applies it
-  ([ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)).
-- *Move page* and *Page Moved* leave the model. Moving a sub-page under a different parent page is not modelled: a page block moves only within the tree of its own page, so its sub-page keeps its parent, and the page tree keeps no order among the sub-pages of a page for a move to change.
+| Board | Design |
+|---|---|
+| Switch workspace | Opening a workspace sets the User's main workspace and emits Main Workspace Changed. |
+| Workspace commands | US-02 adds Rename workspace and Workspace Renamed. |
+| Invitations and departures | Decline invitation emits Invitation Declined (PP-02). Leave workspace emits Member Left unless the caller is the last Admin (PP-03). |
+| Deletion policies | Workspace Membership Deleted and Thread Deleted record cleanup (PP-05). |
+| Delete page | The Editor deletes the page block. Policies remove the sub-page and its descendants. |
+| Edits Merged | Each replica merges independently. Submit edit calls the Page Block Tree directly ([ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)). |
+| Move page | Moving a block keeps its sub-page under the same parent. The page tree stores no sibling order, so Move page and Page Moved disappear. |

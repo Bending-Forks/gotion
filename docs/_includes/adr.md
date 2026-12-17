@@ -1,6 +1,6 @@
 ## Architecture Decision Records
 
-For each architecturally significant decision we record the Title, Status, Context, Decision, Consequences and Compliance. A record stays *Proposed* until it is reviewed, and is never edited once *Accepted*: a later decision supersedes it, in whole or in part, and the Status of the older record is the only part that changes, to point to it.
+Each record gives the title, status, context, decision, consequences and compliance. Review moves a proposal from *Proposed* to *Accepted*. After acceptance only its status can change, to link a decision that supersedes it in whole or in part.
 
 ### ADR-01: Replicas merge concurrent edits with our own CRDT, Editing relays the operations
 

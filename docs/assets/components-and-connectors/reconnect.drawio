@@ -1,0 +1,55 @@
+<mxfile host="drawio">
+  <diagram id="reconnect" name="reconnect">
+    <mxGraphModel grid="1" page="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="request" parent="1" vertex="1" value="Rejoin with replica number and last seq" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=17;fontStyle=1;fontColor=#ffffff;strokeColor=#203854;fillColor=#203854;strokeWidth=1.4;">
+          <mxGeometry x="182" y="0" width="440" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="condition" parent="1" vertex="1" value="Does the user own this replica on the page?&#10;Is its seq at or below the server’s?" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=17;fontStyle=0;fontColor=#1e293b;strokeColor=#94a3b8;fillColor=#f1f5f9;strokeWidth=1.4;">
+          <mxGeometry x="182" y="87" width="440" height="64" as="geometry" />
+        </mxCell>
+        <mxCell id="a" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="request" target="condition">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="h0" parent="1" vertex="1" value="Resume replica" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=18;fontStyle=1;fontColor=#115443;strokeColor=#389879;fillColor=#e3f7ef;strokeWidth=1.4;">
+          <mxGeometry x="0" y="212" width="384" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="b0" parent="1" vertex="1" value="Replay entries after the client’s seq.&#10;Count replayed local edits as acks." style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#1e293b;strokeColor=#94a3b8;fillColor=#f1f5f9;strokeWidth=1.4;">
+          <mxGeometry x="0" y="283" width="384" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f0" parent="1" vertex="1" value="Resend only outstanding edits." style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=1;fontColor=#115443;strokeColor=#389879;fillColor=#e3f7ef;strokeWidth=1.4;">
+          <mxGeometry x="0" y="381" width="384" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="fork0" parent="1" edge="1" value="Both yes" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;edgeStyle=orthogonalEdgeStyle;exitX=0.02;exitY=1;entryX=0.5;entryY=0;" source="condition" target="h0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p0" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="h0" target="b0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="q0" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="b0" target="f0">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="h1" parent="1" vertex="1" value="Start a new replica" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=18;fontStyle=1;fontColor=#7d4606;strokeColor=#cf8b24;fillColor=#fff4dc;strokeWidth=1.4;">
+          <mxGeometry x="420" y="212" width="384" height="44" as="geometry" />
+        </mxCell>
+        <mxCell id="b1" parent="1" vertex="1" value="Load a snapshot through the latest seq.&#10;Replace the editor and clear pending edits." style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#1e293b;strokeColor=#94a3b8;fillColor=#f1f5f9;strokeWidth=1.4;">
+          <mxGeometry x="420" y="283" width="384" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="f1" parent="1" vertex="1" value="Unlogged local edits are lost." style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=1;fontColor=#832f28;strokeColor=#c56960;fillColor=#fef1ee;strokeWidth=1.4;">
+          <mxGeometry x="420" y="381" width="384" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="fork1" parent="1" edge="1" value="Either no" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;edgeStyle=orthogonalEdgeStyle;exitX=0.98;exitY=1;entryX=0.5;entryY=0;" source="condition" target="h1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="p1" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="h1" target="b1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="q1" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="b1" target="f1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -28,15 +28,16 @@ Some [quality attributes](analysis.html#quality-attributes) pair a deadline with
 
 ### Workspace export
 
-Unit tests cover nested blocks, overlapping styles, code fences, escaping and unsafe or duplicate titles. A PostgreSQL test exports a snapshot with later edits, a page without a snapshot and an empty page. It checks that pages, replica numbers, snapshots and logs stay unchanged. One HTTP test simulates an unread child disappearing after HTTP 200 and verifies that reading the body fails. Another cancels during a read and checks that traversal stops before the next page.
+Tests cover nesting, escaping, unsafe titles, styles and fences. PostgreSQL fixtures combine snapshots, later edits, full logs and empty pages. Export leaves stored state unchanged. A missing child after HTTP 200 breaks the body. Cancellation stops traversal after the current read.
 
-We ran the [load generator](#load-generator-and-reference-dataset) with `--pages 1000 --blocks 100000 --shards 1`. We timed full downloads through the gateway, sampled Editing's resident memory every 20 ms, verified ZIP checksums and compared filenames with the manifest.
+The [load generator](#load-generator-and-reference-dataset) seeded one shard with 1 000 pages and 100 000 blocks. We timed gateway downloads, sampled Editing's resident memory every 20 ms and checked ZIP checksums and filenames against the manifest.
 
-With PostgreSQL and Kafka on tmpfs in local Compose, single downloads took 8.18, 8.21 and 7.99 s. Seeding had warmed Editing. Its resident memory rose by at most 3.84 MiB. Two concurrent downloads both hit the gateway's 10 s deadline, so we raised the export deadline alone to 2 minutes.
+| Compose setup | Single downloads (s) | Two concurrent downloads (s) | Extra resident memory (MiB) |
+|---|---|---|---|
+| PostgreSQL and Kafka on tmpfs, warm after seeding | 8.18, 8.21, 7.99 | Both timed out at 10 | ≤ 3.84 single |
+| Fresh images | 5.94, 5.98, 5.87 | 10.03, 10.08 | ≤ 3.63 single, ≤ 4.25 concurrent |
 
-With fresh Compose images, single downloads took 5.94, 5.98 and 5.87 s. Concurrent downloads took 10.03 and 10.08 s. Editing peaked at 424.81 MiB, rising by at most 3.63 MiB for one download and 4.25 MiB for two. All five archives had identical Markdown and 999 relative links connecting all 1,000 pages from the root. The storage setup changed, so the timings cannot establish a speedup.
-
-A gateway regression test delays the body after the headers and first chunk. The ordinary deadline interrupts the page tree response. The export delivers both chunks.
+Only export now gets two minutes. A delayed-body test verifies that the ordinary deadline still interrupts page tree responses. With fresh images Editing peaked at 424.81 MiB. All five archives had identical Markdown and 999 links connecting every page. Different storage setups preclude a speed comparison.
 
 ### Acceptance scenarios
 
@@ -76,20 +77,20 @@ A 404 or an empty directory can hide stale data, so the tests also query each se
 
 ### Browser tests
 
-The `system` CI job starts Gotion with Docker Compose, waits for readiness and runs `deploy/compose/tests/browser/` after the cascade tests. [Playwright](https://playwright.dev) exercises BlockNote, the adapter and the session in Chromium using the keyboard, clipboard and input method. Tests create users and workspaces through the gateway with `system.mjs`. Collaborators sign in through the form in separate browser contexts.
+After cascade tests, the `system` job runs [Playwright](https://playwright.dev) in Chromium against Compose. `system.mjs` creates fixtures through the gateway. Collaborators sign in through separate browser contexts.
 
-For [US-08](analysis.html#real-time-collaboration), `routeWebSocket` holds replies until both clients have displayed and submitted their edits without seeing each other's changes. The test matches every submission to an acknowledgement or replay by page and operation ID, even when a concurrent deletion hides the edit. A refusal fails the test. Checking the final views alone could mistake a lost edit on both clients for [convergence (QA-05)](analysis.html#data-consistency). Playwright can also drop outgoing edits and block reconnection.
+For [US-08](analysis.html#real-time-collaboration), `routeWebSocket` holds replies until both clients submit their edits. Each submission must match an ack or replay by page and operation ID, even if deletion hides it. A refusal fails the test. Identical views alone could hide lost edits ([QA-05](analysis.html#data-consistency)).
 
-- **Collaboration.** Avatars disappear when users leave. Both clients retain text typed concurrently in one block. Each [browser measurement](design.html#observability) reaches `editing_client_seconds` exactly once.
-- **Convergence.** Both clients agree on competing moves. For competing type changes, the greater operation ID wins. Edits to deleted blocks and type changes to joined blocks have no visible effect. Moving a joined block moves only its children. Tests cover all four US-08 split and join examples.
-- **Roles.** A Viewer sees an Editor's changes and cannot edit.
-- **Reconnection.** One client becomes read-only while the other keeps editing. When Editing resumes the session, the client resends lost edits and both clients converge.
-- **Editing.** The cursor, selection and focus stay in place when a collaborator types before them. Undo removes the local insertion and keeps the collaborator's separate edits. Pasting two paragraphs splits a block while a peer types after the cursor.
-- **Input methods.** The test starts composition with the DevTools command `Input.imeSetComposition`. Incoming text appears when composition ends.
-- **Sub-pages.** A new page block opens its sub-page only after acknowledgement. Copying and pasting creates a link, while cutting and pasting moves the block. Selecting it shows no toolbar, and Backspace asks for confirmation.
-- **Export.** An Admin downloads the ZIP from Settings and follows relative links offline between pages with identical titles. An Editor sees no download button and receives 403 on a direct request.
+| Scenario | Expected result |
+|---|---|
+| Collaboration | Both passages survive. Departing avatars disappear. Each [measurement](design.html#observability) reaches `editing_client_seconds` once. Viewers see changes but cannot edit. |
+| Conflicts | Moves converge. Greater IDs win type changes. Deleted blocks hide edits. Joined blocks hide type changes and move only their children. All four US-08 split and join cases pass. |
+| Disconnect | The isolated tab becomes read-only. On resume it resends lost edits and converges. |
+| Editing | Remote typing preserves cursor, selection and focus. Undo preserves separate peer edits. A two-paragraph paste splits during concurrent typing. Incoming text waits for `Input.imeSetComposition` to finish. |
+| Sub-pages | Opening waits for ack. Copy links, cut moves, selection hides the toolbar and Backspace asks for confirmation. |
+| Export | An Admin follows offline ZIP links between identically titled pages. An Editor has no button and gets 403 directly. |
 
-Run tests serially on an isolated instance. Editing counts all clients' measurements, and parallel tests compete for resources on small runners. Start the system as in [Acceptance scenarios](#acceptance-scenarios). From the repository root, run `npm ci` and install Chromium once with `npx playwright install chromium`. Add `--with-deps` on Debian or Ubuntu. CI uses `--only-shell`.
+Run serially on an isolated [instance](#acceptance-scenarios) to avoid mixing metrics and competing for resources. Run `npm ci` and `npx playwright install chromium` from the root. Add `--with-deps` on Debian or Ubuntu. CI uses `--only-shell`.
 
 ```sh
 cd deploy/compose

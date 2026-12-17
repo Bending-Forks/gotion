@@ -1,0 +1,58 @@
+<mxfile host="drawio">
+  <diagram id="editor-adapter" name="editor-adapter">
+    <mxGraphModel grid="1" page="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title0" parent="1" vertex="1" value="LOCAL EDIT     /     From the editor to the session" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=1;fontColor=#334155;strokeColor=none;fillColor=#ffffff;strokeWidth=1.4;align=left;">
+          <mxGeometry x="0" y="0" width="820" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="n00" parent="1" vertex="1" value="BlockNote&#10;Change a block" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#1e293b;strokeColor=#94a3b8;fillColor=#f1f5f9;strokeWidth=1.4;">
+          <mxGeometry x="0" y="42" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n01" parent="1" vertex="1" value="Adapter&#10;Find the difference" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#173f76;strokeColor=#5685c2;fillColor=#eaf3ff;strokeWidth=1.4;">
+          <mxGeometry x="215" y="42" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n02" parent="1" vertex="1" value="CRDT replica&#10;Apply operations" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#115443;strokeColor=#389879;fillColor=#e3f7ef;strokeWidth=1.4;">
+          <mxGeometry x="430" y="42" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n03" parent="1" vertex="1" value="Session&#10;Submit edits" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#ffffff;strokeColor=#203854;fillColor=#203854;strokeWidth=1.4;">
+          <mxGeometry x="645" y="42" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="e00" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="n00" target="n01">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e01" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="n01" target="n02">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e02" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="n02" target="n03">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="title1" parent="1" vertex="1" value="REMOTE EDIT     /     From the session to the editor" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=1;fontColor=#334155;strokeColor=none;fillColor=#ffffff;strokeWidth=1.4;align=left;">
+          <mxGeometry x="0" y="130" width="820" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="n10" parent="1" vertex="1" value="BlockNote&#10;Keep local undo" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#1e293b;strokeColor=#94a3b8;fillColor=#f1f5f9;strokeWidth=1.4;">
+          <mxGeometry x="0" y="172" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n11" parent="1" vertex="1" value="Adapter&#10;One transaction" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#173f76;strokeColor=#5685c2;fillColor=#eaf3ff;strokeWidth=1.4;">
+          <mxGeometry x="215" y="172" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n12" parent="1" vertex="1" value="CRDT replica&#10;Merge operations" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#115443;strokeColor=#389879;fillColor=#e3f7ef;strokeWidth=1.4;">
+          <mxGeometry x="430" y="172" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n13" parent="1" vertex="1" value="Session&#10;Receive edits" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#ffffff;strokeColor=#203854;fillColor=#203854;strokeWidth=1.4;">
+          <mxGeometry x="645" y="172" width="181" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="n11" target="n10">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e11" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="n12" target="n11">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="n13" target="n12">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

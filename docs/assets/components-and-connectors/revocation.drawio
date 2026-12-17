@@ -1,0 +1,118 @@
+<mxfile host="drawio">
+  <diagram id="revocation" name="revocation">
+    <mxGraphModel grid="1" page="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="n0" parent="1" vertex="1" value="Membership" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=1;fontColor=#1e293b;strokeColor=#94a3b8;fillColor=#f1f5f9;strokeWidth=1.4;">
+          <mxGeometry x="0" y="0" width="150" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="l0" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#acbacb;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=1;endArrow=none;strokeWidth=1;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="75" y="48" as="sourcePoint" />
+            <mxPoint x="75" y="344" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n1" parent="1" vertex="1" value="Kafka" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=1;fontColor=#7d4606;strokeColor=#cf8b24;fillColor=#fff4dc;strokeWidth=1.4;">
+          <mxGeometry x="163" y="0" width="150" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="l1" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#acbacb;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=1;endArrow=none;strokeWidth=1;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="238" y="48" as="sourcePoint" />
+            <mxPoint x="238" y="344" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n2" parent="1" vertex="1" value="Editing consumer" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=1;fontColor=#173f76;strokeColor=#5685c2;fillColor=#eaf3ff;strokeWidth=1.4;">
+          <mxGeometry x="361" y="0" width="150" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="l2" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#acbacb;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=1;endArrow=none;strokeWidth=1;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="436" y="48" as="sourcePoint" />
+            <mxPoint x="436" y="344" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n3" parent="1" vertex="1" value="Editing DB" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=1;fontColor=#ffffff;strokeColor=#203854;fillColor=#203854;strokeWidth=1.4;">
+          <mxGeometry x="561" y="0" width="150" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="l3" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#acbacb;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=1;endArrow=none;strokeWidth=1;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="636" y="48" as="sourcePoint" />
+            <mxPoint x="636" y="344" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="n4" parent="1" vertex="1" value="Editing listeners" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=1;fontColor=#173f76;strokeColor=#5685c2;fillColor=#eaf3ff;strokeWidth=1.4;">
+          <mxGeometry x="733" y="0" width="150" height="48" as="geometry" />
+        </mxCell>
+        <mxCell id="l4" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#acbacb;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=1;endArrow=none;strokeWidth=1;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="808" y="48" as="sourcePoint" />
+            <mxPoint x="808" y="344" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="m0" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#245786;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="75" y="87" as="sourcePoint" />
+            <mxPoint x="238" y="87" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="txt0" parent="1" vertex="1" value="Revoke access" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=0;fontColor=#334155;strokeColor=none;fillColor=#ffffff;strokeWidth=1.4;">
+          <mxGeometry x="60.5" y="56" width="192" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="m1" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#245786;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="238" y="144" as="sourcePoint" />
+            <mxPoint x="436" y="144" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="txt1" parent="1" vertex="1" value="Deliver to one consumer" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=0;fontColor=#334155;strokeColor=none;fillColor=#ffffff;strokeWidth=1.4;">
+          <mxGeometry x="241.0" y="113" width="192" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="m2" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#245786;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="436" y="201" as="sourcePoint" />
+            <mxPoint x="636" y="201" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="txt2" parent="1" vertex="1" value="Remove grants + NOTIFY" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=0;fontColor=#334155;strokeColor=none;fillColor=#ffffff;strokeWidth=1.4;">
+          <mxGeometry x="440.0" y="170" width="192" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="m3" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#245786;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="436" y="250" as="sourcePoint" />
+            <mxPoint x="636" y="250" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="txt3" parent="1" vertex="1" value="Commit" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=0;fontColor=#334155;strokeColor=none;fillColor=#ffffff;strokeWidth=1.4;">
+          <mxGeometry x="440.0" y="219" width="192" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="m4" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#245786;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=1;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="636" y="308" as="sourcePoint" />
+            <mxPoint x="808" y="308" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="txt4" parent="1" vertex="1" value="Notify all listeners" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=15;fontStyle=0;fontColor=#334155;strokeColor=none;fillColor=#ffffff;strokeWidth=1.4;">
+          <mxGeometry x="626.0" y="277" width="192" height="24" as="geometry" />
+        </mxCell>
+        <mxCell id="action" parent="1" vertex="1" value="Outside the page queue&#10;Revoke access and update presence" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=1;fontColor=#115443;strokeColor=#389879;fillColor=#e3f7ef;strokeWidth=1.4;">
+          <mxGeometry x="519" y="345" width="360" height="68" as="geometry" />
+        </mxCell>
+        <mxCell id="last" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="808" y="315" as="sourcePoint" />
+            <mxPoint x="808" y="345" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="tabs" parent="1" vertex="1" value="Affected tabs close with 4403" style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=1;fontColor=#832f28;strokeColor=#c56960;fillColor=#fef1ee;strokeWidth=1.4;">
+          <mxGeometry x="519" y="455" width="360" height="46" as="geometry" />
+        </mxCell>
+        <mxCell id="close" parent="1" edge="1" value="" style="html=0;endArrow=block;endSize=7;strokeWidth=1.7;strokeColor=#526780;fontSize=15;fontColor=#203854;labelBackgroundColor=#ffffff;dashed=0;" source="action" target="tabs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="note" parent="1" vertex="1" value="A disconnected listener can miss a notification.&#10;On reconnect it rechecks all open pages and users." style="rounded=1;arcSize=13;html=0;fontFamily=Helvetica;fontSize=16;fontStyle=0;fontColor=#1e293b;strokeColor=#94a3b8;fillColor=#f1f5f9;strokeWidth=1.4;">
+          <mxGeometry x="17" y="354" width="435" height="88" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

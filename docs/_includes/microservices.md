@@ -1,40 +1,31 @@
 ## Microservices
 
-Each bounded context of the [strategic design](#bounded-contexts) runs as one microservice. This section says why the system is split that way, what each service offers and needs, how the services depend on each other at run time, how they keep their state and scale, and which contracts hold them together. The patterns the services rely on are in [Patterns](#patterns).
+Each [bounded context](#bounded-contexts) runs as one service. [Patterns](#patterns) links each architectural choice to its rationale.
 
 ### Decomposition
 
-The system is decomposed by subdomain. Each [subdomain](analysis.html#subdomains) belongs to one bounded context, and each bounded context is one service, with its own process, container image and database.
+Each [subdomain](analysis.html#subdomains) belongs to one service with its own process, image, database, tests and version. Kubernetes deploys all seven images under one commit tag. Editing and the client upgrade together ([ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go)).
 
-| Service | Subdomains | Type | User stories | Runtime |
-|---|---|---|---|---|
-| Account | Identity, Workspace organisation | Generic, supporting | US-01, US-02 | Go |
-| Membership | Membership and roles | Supporting | US-03 | Go |
-| Editing | Page content, Real-time collaboration | Core | US-02, US-04, US-05, US-06, US-07, US-08 | Node.js |
-| Discussion | Discussion | Supporting | US-09 | Go |
-| Notification | Notification | Generic | US-10 | Go |
+| Service | Stories | Runtime |
+|---|---|---|
+| Account | US-01, US-02 | Go |
+| Membership | US-03 | Go |
+| Editing | US-02, US-04 to US-08 | Node.js |
+| Discussion | US-09 | Go |
+| Notification | US-10 | Go |
 
-The runtimes are settled by [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go).
+A new block type affects Editing and the client (QA-09). Each service migrates its own schema (QA-08). During an Editing outage users can sign in, invite and reply to existing threads. Opening a thread needs a page lookup (QA-04).
 
-Each service has its own build, tests and version. Kubernetes deploys all seven images under one commit tag. Editing and the client upgrade together (ADR-04). Three scenarios rely on it:
-
-- **QA-09.** A new block type changes Editing and the client, and no other service.
-- **QA-08.** Each service migrates its own schema, so no migration needs two services at once.
-- **QA-04.** A crash of Editing stops the editing of pages and the opening of new threads, not signing in, inviting or commenting on the threads already open: only Discussion calls Editing, once for each new thread.
-
-**Why not smaller services.** A further split would put a network call inside a rule that one service now keeps on its own:
-
-- Splitting page content from real-time collaboration would put a hop between the session and the Page Block Tree. The tree checks every operation before the ack, so the hop would be on the path of every keystroke, which QA-01 and QA-02 bound. The same holds for a service per aggregate of Editing.
-- Splitting identity from workspace organisation would turn two steps of Account into calls between services: a workspace is created through `createWorkspace` on User, so that it always has a registered creator, and the main workspace, the last one the user opened, is kept on User. Identity is a generic subdomain, so if it is later covered by an existing component, Account is where that component plugs in, and the split can be made then.
-
-**Why not fewer services.** Two merges were worth weighing:
-
-- **Account with Membership.** They are the tightest pair of the [context map](#context-map): each publishes events the other consumes, and each queries the other while it runs a command ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). One service would drop both queries. They stay apart because Membership supplies role and membership data to three contexts and invitations to Notification, while the identity in Account may be replaced by an existing component: together, replacing identity would touch the service that other contexts ask for access decisions. If the two keep changing together, the merge is the first decision to revisit.
-- **Notification inside Discussion,** which raises the mentions. Notification also tells about invitations, which come from Membership, so inside Discussion it would make Discussion consume the events of Membership again, which ADR-03 removed. On its own, Notification only subscribes, and no service depends on it at run time.
+| Alternative | Why we kept the current boundary |
+|---|---|
+| Split Editing by subdomain or aggregate | Checking the Page Block Tree would add a network call before every acknowledgement (QA-01). |
+| Separate identity from workspace organisation | User creates workspaces and remembers the last one opened. Replacing identity with an existing component could justify a split. |
+| Merge Account and Membership | A merger would remove calls in both directions on the [context map](#context-map) but couple identity replacement to access checks across services ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). Revisit if both models repeatedly change together. |
+| Fold Notification into Discussion | Invitations would force Discussion to consume Membership events. A separate subscriber handles both invitations and mentions without callers depending on it. |
 
 ### Services
 
-What each service offers and needs. The *client API* goes through the API gateway; the queries answered to other services, the events and the channels they travel on are its published language ([context map](#context-map)). Every event is published on Kafka keyed by the identity of its aggregate. A service publishes only the events that another context subscribes to: Editing also consumes its own Page Deleted events from Kafka to continue the deletion cascade.
+The gateway exposes the client API. Each service publishes queries and Kafka events in its [published language](#context-map). The aggregate ID determines the Kafka key. Editing also consumes Page Deleted to continue the cascade.
 
 #### Account
 
