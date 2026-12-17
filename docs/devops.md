@@ -35,6 +35,8 @@ On 17 December 2026, [`01c81f4`](https://github.com/Bending-Forks/gotion/tree/01
 
 Tests hold 33,534 SLOC, more than twice the 15,621 of production code. Of these, 24,080 test the services, the shared packages and the client. The rest drive the whole system through browsers, Compose and Kubernetes, generate load, or check the specifications, the fitness functions and the scripts of the repository. Generators turn 2,429 lines of specifications, plus the SQL queries and schemas, into 13,882 lines that nobody edits by hand, and [CI](#quality-assurance) fails when regenerating them changes a committed file.
 
+We wrote the [`report-thread` skill](https://github.com/Bending-Forks/gotion/blob/main/.claude/skills/report-thread/SKILL.md) to guide coding agents through a one-time review. The report and the code it describes were too large to check in one session, so we split the review into 16 threads. In each thread we followed a topic across chapters and checked the claims against the code. The final thread (T16) checked links and matched [Future works](conclusions.html#shortcuts-in-the-code) to the limits marked in the code. We keep the skill to document the procedure and the [thread map](https://github.com/Bending-Forks/gotion/blob/main/.claude/skills/report-thread/threads.md) to show what we checked, where we chose to explain each topic and why.
+
 ## VCS & Repo
 
 We use trunk-based development. `main` is the only long-lived branch. We open a short-lived branch for each change, such as `feat/…` or `docs/…`, and submit a pull request. Separate Git worktrees let us work on several tasks in parallel, including tasks we give to coding agents, without sharing uncommitted files.

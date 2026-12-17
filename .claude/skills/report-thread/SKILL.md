@@ -1,9 +1,12 @@
 ---
 name: report-thread
-description: Review one or more threads of the Gotion report - a topic followed across the chapters of docs/ and the code that implements it - for inconsistencies with the code or between chapters, passages a reader could misread and repetitions to keep, cut or replace with a link, then apply the points the user approves, condense the sections the thread owns as far as they go and commit locally for the user to read the diff. Use it for the "Report: revisione thread" tasks of the Tasks Tracker, when asked to check part of the report against the code or to slim it down, and to list the threads that can be taken now.
+description: Historical record of the one-time Gotion report review (T01–T16). Consult it only to understand how the review worked and where its decisions are recorded.
+disable-model-invocation: true
 ---
 
 # A thread of the report
+
+> **Archived after T16.** The procedure below documents how we reviewed the report. The [thread map](threads.md) records which sections we checked together and the decisions we made. For new edits, follow the [report rules](../../rules/report.md).
 
 The report is too long to review together with its code in one session, so `threads.md`, next to this file, splits it into threads: a topic followed through every chapter that tells it and the code that implements it. Each section of `docs/`, or each paragraph where a long section has no subheadings, belongs to exactly one thread, the only one that changes it; the other threads read it. Each thread has a task in the Tasks Tracker, named `Report: revisione thread Txx <name>`, with its "Blocked by": a thread comes after the threads that own the concepts it links to, so it finds their home already decided.
 
