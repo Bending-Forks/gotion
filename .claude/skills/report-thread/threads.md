@@ -68,7 +68,19 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Rules across aggregates* keeps the policy table and traces to the stories. First-workspace creation can fail after registration and retry at sign-in.
+
+- *Event delivery* explains why the cascade needs no compensation. Page Deleted signals session closure before processing children, then drops content. Discussion works independently.
+
+- ADR-05 records the polling trade-off and the simulated broker outage. The authorization test times the client-visible refusal or close. The role lag metric ends when Editing applies the event.
+
+- *Events* in *Go services and API gateway* covers polling, retries, deduplication and cleanup. ADR-07 keeps the ordering and publisher coordination details.
+
+- *Direct publication* and *The consumers* explain how replay recovers a pending sub-page deletion and why Block Deleted can still be lost. Separate groups keep revocations independent of deletion.
+
+- *Contracts* defines the envelope, HTTP conventions, redelivery and versioning. ADR-08 limits compatibility claims to recorded interactions. Only some events cross runtimes.
+
+- *Contract tests* keeps the Page Deleted example and distinguishes OpenAPI response validation in Go from Editing's in-memory checks. *Cross-service cascades* keeps the interrupted deletion and database checks because the API can hide stale rows.
 
 ### Notes from other threads
 
@@ -225,11 +237,19 @@ Owns:
 - `_includes/tactical-design.md` › Account (the introduction of the bounded context); User; Workspace
 - `_includes/microservices.md` › Services › Account; API Composition
 - `_includes/adr.md` › ADR-09
-- `_includes/go-services.md` › "Only Account and the gateway import the `token/` package"; **The API gateway**; **Account**
+- `_includes/go-services.md` › "Only Account and the gateway import `token/`"; **The API gateway**; **Account**
 
 ### Decisions
 
-None yet.
+- The Account diagram shows Register using two ports and the RegisterUser factory. *User* distinguishes sign-in attempts from User state and a saved main workspace from client navigation.
+
+- *User* defines profile visibility. A request including other users fails if Membership is unavailable. A separate self lookup still works.
+
+- *API Composition* owns the three directory queries, pending invitations and when to skip the main workspace lookup. *The API gateway* covers routing, header handling and deadlines.
+
+- ADR-09 keeps the signing, transport and expiry alternatives, WebSocket limits and internal trust boundary. *Deployment* covers Traefik configuration.
+
+- *Account* in *Go services and API gateway* explains uniqueness, first-workspace recovery, throttling across replicas and transaction boundaries. Workspace Renamed and Main Workspace Changed stay local.
 
 ### Notes from other threads
 
@@ -263,6 +283,8 @@ None yet.
 - T12 → *Authorization matrix*. Editing can still acknowledge edits while the demotion event travels from Membership. The test submits edits until the first refusal and measures the delay (`deploy/compose/tests/authorization.test.mjs:187–201`). Avoid promising that the very next edit fails.
 
 - `_includes/testing.md` › Authorization matrix lists the export among the operations of the table, but not what `deploy/compose/tests/authorization.test.mjs` (the test at line 80) also checks: the download leaves the main workspace and an open session alone. Browser tests no longer says it.
+
+- T07 → *Membership* and *Dependencies at run time* in `_includes/microservices.md`. Include pending invitations separately from memberships. The gateway asks for main only with memberships (`services/gateway/internal/directory/directory.go:68–111`). See *API Composition*.
 
 ## T09 The page tree
 
@@ -393,7 +415,13 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Project Structure* distinguishes domain service migrations from the gateway. *VCS & Repo* separates automatic Git signing from the rebase script and the required check from all checks queried by `gh pr checks`.
+
+- *Pipeline design* keeps three selection examples and the OS and runtime matrix. *Continuous Integration* explains how `success` treats skipped, cancelled and failed jobs without a fixed job count.
+
+- *Continuous Delivery* states the scope of QA-08. Images are already built when the installer timer starts. Installation and publication build separately and CI does not compare their digests.
+
+- *Dependencies and automation* keeps license checks, update policy and separate reporting workflows. *SemVer and releases* keeps the version table, worked example and digest check on retry.
 
 ### Notes from other threads
 
@@ -420,6 +448,8 @@ None yet.
 ### Notes from other threads
 
 - T01 → ADR-04, Consequences. Replace `/health` with the two endpoints `/health/live` and `/health/ready` or simply “health checks” (`packages/chassis/health/health.go:10–13` and `services/editing/src/adapters/http.ts:29–33`).
+
+- T02 → ADR-04, Compliance. Cross-language tests apply when producer and consumer use different runtimes. Member Invited and Comment Posted both reach a Go consumer from Go (`services/notification/internal/adapters/kafka/consumer.go:27–28`). See ADR-08.
 
 ## T15 Overview
 
@@ -456,6 +486,10 @@ None yet.
 - `_includes/tactical-design.md` › Building blocks says repositories store and load each aggregate whole. Editing keeps live sessions in memory and reconstructs page content from snapshots and the log (`services/editing/src/app/session.ts`).
 
 - T01 → *Context Map* and the Editing diagram in `docs/assets/components-and-connectors/hexagonal.drawio`. Limit the read/change distinction to page access. Show workspace export and its separate Admin check. Editing asks Membership directly because its local copy gives Admin and Editor the same access (`services/editing/src/main.ts:61–64` and `services/editing/src/adapters/membership.ts:45–47`).
+
+- T07 → *Context Map* in `_includes/strategic-design.md`. Account asks Membership for fellows (`services/membership/api/openapi.yaml:303`). The gateway also receives pending invitations. Membership needs the creator ID as well as the workspace ID (`services/account/api/contracts/membership/workspace-created.json:9`).
+
+- T02 and T07 → *Patterns* catalog. Limit the Access Token claim to authenticated client requests and upgrades (`services/gateway/internal/auth/auth.go:14–21`). Contract tests detect breaks in recorded interactions, as ADR-08 explains.
 
 ## T16 Closing
 

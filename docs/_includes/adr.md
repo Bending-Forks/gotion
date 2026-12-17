@@ -276,45 +276,21 @@ On the bad side:
 
 **Status:** Accepted.
 
-**Context.** Account, Membership and Discussion are the Go services that both change their own state and publish events on Kafka ([Decomposition](#decomposition), [Contracts](#contracts)). The two writes are in separate systems, and a service can stop between them. A lost Member Removed leaves a removed member able to edit, against QA-06; a lost Workspace Deleted leaves the membership and the pages of the workspace in place; a lost Comment Posted never notifies the mentioned users (US-10). The alternatives were:
+**Context.** If Membership commits a removal but crashes before publishing Member Removed, Editing can keep accepting edits from the former member (QA-06). The same gap can leave a deleted workspace's pages intact (US-02) or a mention without a notification (US-10).
 
-- publish before the commit;
-- publish after the commit;
-- a transaction across the database and Kafka;
-- a Transactional Outbox: the event written into a table of the same database, in the same transaction as the state, and published by a process that polls the table;
-- the same outbox, published by reading the transaction log of the database (change data capture), with a connector such as Debezium on Kafka Connect.
+Publishing before commit risks announcing a change that rolls back. Publishing directly afterwards leaves the crash window open. Kafka transactions cannot include the PostgreSQL commit. Both polling and change data capture can publish a durable outbox, but the latter would add a connector and Kafka Connect to our deployment.
 
-Publishing before the commit can announce a change that is rolled back. Publishing directly after the commit avoids that, but can lose the event if the service stops before Kafka acknowledges it. Kafka transactions alone do not make the database commit and the publication atomic. The outbox closes that gap by storing the event with the state. Polling uses the service's database and Kafka client; change data capture would also add Kafka Connect and a connector to the deployment.
+**Decision.** Account, Membership and Discussion write outgoing events to a Transactional Outbox in the same transaction as the aggregate change. When an incoming event triggers that change, the transaction also records its ID. The consumer commits its Kafka offset afterwards.
 
-**Decision.** Account, Membership and Discussion will each use a Transactional Outbox with a Polling Publisher:
+A Polling Publisher in each service forwards committed events in aggregate order. One replica publishes at a time. Another can take over once the database releases the lock. The [Watermill Forwarder](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) advances its position only after Kafka acknowledges the send. A crash between those steps can resend the same event ID, so [consumers deduplicate](#contracts).
 
-- The transaction that changes the aggregate also inserts its outgoing events, with their stable identifiers and payloads, into an outbox in the same database. This applies to client commands and to policies triggered by incoming events. For a consumed event, the record that it was applied is part of that transaction too; its Kafka offset is committed only afterwards.
-- A background task in the service polls committed, pending rows, publishes them on Kafka and marks each one as sent only after Kafka acknowledges it. Pending rows survive restarts and Kafka outages; sent rows are cleaned up afterwards. The task is an infrastructure adapter, not another service.
-- Changes to the same aggregate are serialized in their database transactions, including the insertion into the outbox. The publisher preserves that order and does not pass an unacknowledged event with a later one of the same aggregate. A database lock allows only one publisher per service to be active across its replicas; another replica takes over when the lock is released after a failure.
-- An event can be published again if the publisher stops after Kafka acknowledges it but before the row is marked as sent. It keeps the same identifier, and the idempotent consumers of [Contracts](#contracts) ignore the duplicate.
-- Notification has no outbox because it publishes no events. Editing is excluded: it still publishes directly after the operation is in its session log ([ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)) and applied to the Page Block Tree, retrying from memory until Kafka acknowledges it. A Page Deleted that a policy of Editing publishes while it handles an event, as on Workspace Deleted or on the Page Deleted of the parent page, goes out instead before that event is recorded as applied, once Kafka has acknowledged it: if Editing stops in between, the event is delivered again and the policy runs again, so Page Deleted can be repeated but not lost.
-- The library that realizes the outbox and its publisher, the Forwarder of Watermill, is chosen in [ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries).
+**Consequences.** Commands can commit during a broker outage. Restarts preserve pending events and rollbacks leave nothing to publish. Each service must clean up sent rows and monitor the [backlog](#observability). Polling and queueing consume part of the 1 s p99 budget for revocation in normal operation. An outage can exceed it.
 
-**Consequences.** On the good side:
+Notification publishes nothing. Editing [publishes directly](#event-delivery). A crash can lose Block Deleted even after the edit is durable. For a sub-page, Editing waits for Kafka to acknowledge Page Deleted before removing the page. Replay can retry an interrupted deletion. During a workspace deletion, Editing waits for the root's Page Deleted before committing the incoming event.
 
-- A committed change in Account, Membership or Discussion cannot lose its outgoing event merely because the service restarts. A rolled-back change publishes nothing.
-- Commands in those services do not wait for Kafka: an outage leaves events in the database until publication resumes.
-- No new deployment component is needed, and the event contracts and idempotent consumers stay the same.
+**Compliance.** Each Go publisher tests rollback of state and outbox together. Chassis tests point the Forwarder at an unreachable address, commit a change, restart the Forwarder and restore broker access. They also interrupt publication after acknowledgement, check that duplicates have one effect, and exercise concurrent writers, ordering and replica takeover.
 
-On the bad side:
-
-- Each of the three services needs a table and migration, the publisher, its lock and cleanup. A long Kafka outage grows the pending rows; their count and oldest age must be monitored.
-- Polling adds latency. Its interval and the backlog must fit the 1 s (p99) revocation bound of QA-06 in normal operation; durable publication alone cannot guarantee that bound during an outage.
-- Editing can still lose Page Deleted or Block Deleted if it stops before Kafka acknowledges them. The session log protects acknowledged edits, not the delivery of those events: Discussion can retain orphan threads, including after the chaos test of QA-04. Cascades through Editing that start from an edit retain that limit; the one from Workspace Deleted does not, since its Page Deleted goes out inside the transaction of the event, and neither do the levels below a deleted page, since the Page Deleted of each sub-page goes out before that of its parent is recorded as applied.
-
-**Compliance.**
-
-- For each of the three services, a failed transaction leaves neither the state change nor an outbox row, and publishes no event.
-- A test stops Kafka, commits a command, restarts the service and then Kafka, and checks that the pending event arrives.
-- A test stops the publisher after Kafka acknowledges an event but before it is marked as sent; after restart, the duplicate changes nothing in the consumer.
-- Concurrent commands and competing publishers are tested for publication in transaction order within each aggregate and takeover after the active publisher stops.
-- A repeated incoming event changes the state and enqueues its outgoing events only once, including when the consumer restarts before committing its offset.
-- The security test of QA-06 measures from the change in Membership to its application in Editing, including the wait in the outbox.
+The [authorization matrix](implementation.html#authorization-matrix) times revocation from the request to Membership until the client sees a session close or an edit refused. This includes the outbox delay. The [role lag metric](#observability) measures from the event timestamp until Editing applies it.
 
 ### ADR-06: Each service keeps its data in a PostgreSQL server of its own
 
@@ -369,86 +345,35 @@ Only Account, Membership and Discussion use the outbox. `TxFromPgx` shares the r
 
 **Status:** Accepted.
 
-**Context.** [Contracts](#contracts) gives each contract a specification kept with its service, OpenAPI for the REST APIs and AsyncAPI for the events, and makes the schema of each message the source of the types of both languages. [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) leaves the format of those schemas to choose: the events of Editing are produced in TypeScript and consumed in Go, and the reverse. It is also open whether a schema registry checks a new version before it is published. The alternatives were:
+**Context.** Editing produces events in TypeScript that Discussion reads in Go. Account and Membership send events the other way. Both runtimes need types derived from the same [contracts](#contracts). Avro and Protocol Buffers offer compact binary messages. JSON works with the schema tools we already use for HTTP and lets developers inspect an event directly.
 
-- JSON Schema, with JSON on the wire;
-- Avro;
-- Protocol Buffers.
+**Decision.** Messages travel as JSON. We describe REST payloads in OpenAPI 3.1 and reference the envelope and event body schemas from AsyncAPI 3.0. Go and TypeScript [generate their types](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) from the provider's specifications.
 
-Avro messages are binary, and are usually read through a schema registry, one more component to deploy. Protocol Buffers are binary too, with solid type generation in both languages, but they are less natural to describe in AsyncAPI, whose schemas are JSON Schema, as those of OpenAPI 3.1 are.
+We omit a schema registry. All producers and consumers live in one repository, so a pull request can check the provider against the examples its consumers maintain.
 
-**Decision.** We will write the contracts in JSON Schema:
+**Consequences.** We trade larger messages for a shared schema language and one fewer deployment component (QA-08). CI can catch a change that breaks a recorded interaction. It cannot cover assumptions missing from the examples or enforce compatibility at publication time. An external consumer would warrant revisiting this decision.
 
-- The payload of every event and query is a JSON Schema, inside the AsyncAPI specification of the events and the OpenAPI 3.1 specification of the REST APIs. The messages travel as JSON on Kafka and over HTTP, events in the envelope of Contracts.
-- Go generates its types with `go-jsonschema` and TypeScript with `json-schema-to-typescript`; Editing generates the types of its calls to Membership with `openapi-typescript`. The generated code is never edited by hand.
-- No schema registry. Every producer and consumer of an event lives in this repository, so the pipeline of a change sees the schema and all its consumers. The consumer-driven contract tests of Contracts, in the pipeline of each producer, refuse an incompatible version before it goes to production; a registry would refuse it only once a running producer publishes it.
-
-This settles the format left open by ADR-04.
-
-**Consequences.** On the good side:
-
-- A message can be read as it is, in a Kafka tool or a log.
-- One schema language for the REST APIs and the events, with generators in both languages.
-- An incompatible schema is caught in the pull request, before a release.
-- No registry to deploy (QA-08).
-
-On the bad side:
-
-- JSON messages are larger than binary ones.
-- Without a registry, nothing at run time stops an incompatible message: only the tests in the pipeline do.
-- The choice holds only while every consumer lives in this repository. A consumer outside it, such as a third-party integration, reopens it.
-
-**Compliance.**
-
-- The CI regenerates the types from the schemas and fails if they differ from the committed ones.
-- The contract test of each event checks a producer in one language against a consumer in the other (ADR-04).
+**Compliance.** CI regenerates the types and fails on any difference. [Contract tests](implementation.html#contract-tests) exercise both sides of each recorded interaction, including Go to TypeScript and TypeScript to Go wherever an event crosses runtimes.
 
 ### ADR-09: The sign-in token is a JWT signed with Ed25519, in an HttpOnly cookie
 
 **Status:** Accepted.
 
-**Context.** Sign in (US-01) gives the client a token, which the API gateway checks on every request without calling Account (Access Token, [Patterns](#patterns)) and which carries only the identity of the user ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). The client sends it on its REST requests and on the WebSocket of each open page, both through the gateway. Still open were the format of the token, how it is signed, how long it lasts, how it travels and the library that handles it. The alternatives were:
+**Context.** The gateway needs to identify the caller on REST requests and WebSocket upgrades (US-01). Looking up an opaque token would put Account on the path of every authenticated request. A signed token allows local verification, but a shared HMAC secret would also let the gateway issue tokens. An asymmetric key pair confines signing to Account. Ed25519 uses smaller keys and signatures than RSA.
 
-- an opaque token, looked up in Account, or a token signed by Account that carries the identity itself (a JWT);
-- for a signed token, a secret shared by Account and the gateway (HS256), or a key pair, RSA (RS256) or Ed25519 (EdDSA);
-- the token in an `Authorization` header, kept by the JavaScript of the client, or in an `HttpOnly` cookie;
-- a short access token renewed by a refresh token, or a single token that expires.
+The browser's WebSocket API cannot set an arbitrary `Authorization` header. A token in the URL could reach access logs. A cookie covers both transports and `HttpOnly` keeps the token out of JavaScript. Since browsers send cookies automatically, we also need to restrict where requests can originate.
 
-An opaque token puts Account on the path of every request. With a shared secret, whoever checks a token can also sign one, so the gateway could issue tokens; a key pair leaves signing to Account alone, and Ed25519 keys and signatures are much smaller than RSA ones. The `WebSocket` API of the browser cannot set a header, so the token would travel in the URL of the WebSocket, where the access logs of the Ingress and the gateway may record it, and a token kept by JavaScript can be read by any script injected into the page. A browser sends a cookie by itself, on the upgrade of a WebSocket too, and an `HttpOnly` cookie is out of reach of scripts. Being sent by itself, a cookie could ride on a request from another site, which `SameSite` prevents as long as the client and the API share one site, as the Ingress of [Deployment](devops.html#deployment) already serves them. A refresh token needs an endpoint of its own, a store of the issued tokens and their rotation.
+**Decision.** After a successful sign-in, Account's REST adapter signs a JWT with Ed25519 (`EdDSA`). It contains only the user ID (`sub`), issue time (`iat`) and expiry (`exp`), eight hours later. [Roles](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) can change during those hours and stay out of the token. Account sets `__Host-gotion-token` with `Secure`, `HttpOnly`, `SameSite=Strict`, `Path=/` and an eight-hour `Max-Age`.
 
-**Decision.** We will sign the identity of the user into a JWT with Ed25519 and carry it in a cookie:
+The gateway strips any client-supplied `X-User-Id`. Only ordinary POST requests for registration and sign-in pass without authentication. For other client requests the gateway requires an EdDSA signature under Account's public key, a non-empty subject and an unexpired `exp`. Failure returns 401. An upgrade also requires exactly one `Origin` matching `PUBLIC_ORIGIN`, otherwise the gateway returns 403. Services receive the verified subject in `X-User-Id`.
 
-- After a successful Sign in, the REST adapter of Account signs a JWT with `alg: EdDSA` whose claims are only `sub`, the `UserId`, `iat` and `exp`, 8 hours later: no role (ADR-03) and no email address. The domain and the application services of Account do not know the token.
-- Account sets it in the cookie `__Host-gotion-token`, with `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/` and a `Max-Age` of 8 hours.
-- The gateway checks the cookie on every REST request but Register and Sign in, and on the upgrade of every WebSocket: the signature against the public key of Account, `EdDSA` as the only algorithm accepted, and `exp`, which is required. A missing, invalid or expired token gets a 401, and the client shows the sign-in. The gateway also refuses the upgrade of a WebSocket whose `Origin` is not the one of Gotion.
-- The gateway removes any `X-User-Id` header from the request of the client and sets it to the `sub` of the token. The services take the identity of the user only from that header. For traffic from outside the cluster, the Ingress routes only to the web client and the gateway.
-- Only Account holds the private key, from a Secret; the gateway reads the public key from its configuration. The installation generates the key pair, which is never committed. The keys are not rotated. In the `kind` installation (`deploy/kubernetes/traefik/`), Traefik runs in a separate `traefik` namespace with `automountServiceAccountToken: false`, zero Kubernetes API RBAC, and the file provider reading its routes from a ConfigMap and only the copied `traefik/tls` Secret, rather than Traefik's `kubernetesIngress` provider: watching `Ingress` resources in `gotion` requires listing and watching Secrets across that namespace, which Kubernetes RBAC cannot restrict away from `secret/token`. `deploy/kubernetes/ingress.yaml` stays in place for external clusters that run their own Ingress controller.
-- Both sides use `golang-jwt/jwt/v5` with `crypto/ed25519`, in a `token/` package of the Go chassis ([ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries)) that only Account and the gateway import. Editing reads the header and has no JWT code.
-- Sign out clears the cookie in the current browser. JavaScript cannot delete an `HttpOnly` cookie, so the profile page sends `DELETE /v1/sessions` and Account replies with the same cookie attributes and `Max-Age=0`. There is no refresh token.
+The installation generates the key pair. Only Account receives the private key. The gateway receives the public key. On kind, Traefik reads routes from a file and mounts only its own TLS Secret, avoiding access to the signing key through the Kubernetes API ([Deployment](devops.html#kubernetes)).
 
-**Consequences.** On the good side:
+**Consequences.** The gateway can authenticate callers while Account is down. The client and API must share a site. Internal services trust the identity header, so [unrestricted traffic between pods](devops.html#kubernetes) remains a risk.
 
-- The gateway checks the identity of a request without calling Account, and a signed-in user still reaches the other services while Account is down.
-- No script in the page can read the token, and one mechanism covers the REST requests and the WebSocket.
-- Only Account can issue a token.
-- Editing, on Node.js, needs no JWT library (ADR-04).
+Sign-out (`DELETE /v1/sessions`) expires the cookie in this browser. We avoid storing and rotating refresh tokens. Users sign in again after expiry. Without a revocation list, a stolen token can remain valid for up to eight hours. Replacing the keys invalidates existing tokens. An open WebSocket can outlive sign-out or expiry because authentication occurs at upgrade. Editing still checks permission on each edit.
 
-On the bad side:
-
-- A token cannot be revoked before it expires: a stolen cookie works for up to 8 hours.
-- An open WebSocket can outlive sign-out or token expiry because the gateway checks the token only on upgrade. The role is still checked on every edit (ADR-03), so a removed member stops editing anyway.
-- The user signs in again every 8 hours.
-- The client and the API must stay on one site. Serving them from different sites reopens this record.
-- Changing the key pair signs every user out.
-- The services trust `X-User-Id`. Without NetworkPolicies, any pod inside the cluster can reach a service directly and supply another user's identity. A NetworkPolicy can restrict which pods may connect to each service and on which ports. A pod allowed to connect to a port can reach every HTTP route served on that port.
-
-**Compliance.**
-
-- The tests of `token/` refuse a token signed with another algorithm, `none` and `HS256` included, or with another key, and an expired token or one without `exp`.
-- A test of the gateway checks that an `X-User-Id` sent by the client never reaches a service.
-- Tests check that Sign in sets the cookie and Sign out expires it with the same scope.
-- A test checks that the gateway refuses the upgrade of a WebSocket from a foreign `Origin`.
-- Unit tests check that `deploy/kubernetes/traefik/` disables service account token automounting, defines no Kubernetes API RBAC resources, uses the file provider instead of `kubernetesIngress`, and mounts only `traefik/tls`.
+**Compliance.** Tests reject the wrong key, `none`, `HS256`, expired tokens and missing expiry. They check cookie scope on sign-in and sign-out, removal of forged identity headers, and rejection of foreign origins. Manifest tests verify that Traefik uses the file provider, has no API roles or mounted service account token, and mounts only the TLS Secret.
 
 ### ADR-10: A hash of the page picks its instance of Editing
 

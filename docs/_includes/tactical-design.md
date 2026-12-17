@@ -58,6 +58,7 @@ classDiagram
       <<Aggregate Root>>
       id: WorkspaceId
       name: WorkspaceName
+      deleted: Boolean
     }
     class WorkspaceName {
       <<Value Object>>
@@ -69,13 +70,16 @@ classDiagram
   class WorkspaceRepository {
     <<Repository>>
   }
-  class UserFactory {
+  class RegisterUser {
     <<Factory>>
-    create(email, password, name) User
+    create(id, email, hash, name) User
   }
   class EmailAvailability {
-    <<Domain Service>>
+    <<Port>>
     isAvailable(email) Boolean
+  }
+  class Register {
+    <<Application Service>>
   }
   class UserRegistered {
     <<Domain Event>>
@@ -88,25 +92,22 @@ classDiagram
   User ..> Workspace : mainWorkspace, by id
   UserRepository ..> User : stores
   WorkspaceRepository ..> Workspace : stores
-  UserFactory ..> User : creates
-  EmailAvailability ..> UserRepository : uses
+  Register ..> EmailAvailability : checks
+  Register ..> RegisterUser : calls
+  Register ..> UserRepository : saves
+  RegisterUser ..> User : creates
   UserRegistered ..> User : createFirstWorkspace
   User ..> Workspace : creates
 ```
 
 #### User
 
-The identity that signs in (US-01), and the owner of the user's main workspace (US-02).
+The User aggregate holds the credentials for sign-in (US-01) and the ID of the last workspace opened (US-02).
 
-- The email address is unique among users. The rule spans every User, so Register asks `EmailAvailability` to check the address against the `UserRepository` before the User factory creates the user. Checking and then creating is not atomic, so the store of the users also keeps the address unique, and of two concurrent registrations with the same address the second fails.
-- The password is kept only as a `PasswordHash`; signing in compares against it and changes no
-  state.
-- The first and last name form a `PersonName`, given on registration or later on the profile. Each part is optional, trimmed, at most 100 characters and without control characters. No other context keeps the name, so changing it raises no event.
-- The profile of a user, their name and email address, is shown only to their fellows: those who share a workspace with them, as members or one of the two invited. Who shares a workspace is Membership's to know, so Account asks it ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)), and when Membership does not answer a user reads only their own profile.
-- Opening a workspace checks that it exists and that the user is a member, then sets it as the user's main workspace (see [Roles](#roles) and [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). If Membership does not answer, the opening is refused and main stays as it was. This check only decides what Account saves as main; the pages of the workspace are guarded by Editing.
-- At login the client opens the main workspace. When main is unset, or the user no longer belongs to it, the client opens the first workspace of the *Workspace directory* instead, and that one becomes main. A user with no workspaces sees an empty directory, from which they can create a workspace or accept an invitation.
-- If the user loses the workspace they are working in, Editing makes them leave its sessions and the client opens the first workspace of the *Workspace directory*, as at login, and that one becomes main.
-- On Member Removed, Member Left or Workspace Membership Deleted, a policy clears main if it is the workspace the user lost. If the user has opened another workspace since, main already points there and stays.
+- Register checks the address through the `EmailAvailability` port before hashing the password. Two registrations can both pass that check, so a unique constraint settles the race. The same adapter implements `EmailAvailability` and `UserRepository`. The factory function `RegisterUser` takes the hash and returns the User and User Registered.
+- Sign in leaves the User unchanged. Account tracks [failed attempts](implementation.html#invariants) separately and retries the [first workspace policy](#rules-across-aggregates) on success.
+- A `PersonName` has two optional parts. Each is trimmed and limited to 100 characters, with no control characters. Users can change their name without raising an event.
+- Users can read their own profile and those of their [fellows](analysis.html#ubiquitous-language). Two members qualify, as do a member and an invitee of the same workspace. Two invitations alone do not suffice. If Membership is unavailable, a request that includes anyone else fails with 503. The user's own profile remains available separately.
 
 | Command | Issued by | Event |
 |---|---|---|
@@ -115,16 +116,11 @@ The identity that signs in (US-01), and the owner of the user's main workspace (
 | Change name | User | None |
 | Set main workspace | User, on opening a workspace; policy *when the user loses their main workspace, clear it* | Main Workspace Changed |
 
-The main workspace belongs to User, since login must remember it across sessions. Opening a workspace updates that one aggregate. The active workspace stays a navigation choice of each client, which takes the workspaces it can open from the *Workspace directory*, composed by the API gateway from Membership and Account ([API Composition](#api-composition)).
+Opening a workspace requires membership and saves it as main. The active workspace belongs to each client. At sign-in the client opens the saved workspace if available, otherwise the first membership in the [directory](#api-composition). Losing access also triggers this fallback. With no memberships, the user can create a workspace or accept an invitation. Clearing a lost workspace preserves any other workspace opened since.
 
 #### Workspace
 
-A separate space of pages (US-02). The name is a `WorkspaceName`, never blank.
-
-- A workspace is created by a user, through `createWorkspace` on User, so it always has a registered creator, whom Workspace Created carries. The user itself does not change, so one command still changes one aggregate: recording a visit stays a separate command.
-- Only an Admin of the workspace renames or deletes it.
-- A deleted workspace accepts no further command. Its root page and its Workspace Membership are
-  removed by policies, not in the same transaction.
+A User creates a Workspace without changing the User. Workspace Created identifies the registered creator. A workspace name must be non-blank, contain at most 100 characters and exclude NUL. Only an Admin can rename or delete a workspace. Deletion is final. [Policies](#rules-across-aggregates) remove its membership and pages asynchronously.
 
 | Command | Issued by | Event |
 |---|---|---|
@@ -551,22 +547,20 @@ A message telling one user about an invitation or a mention (US-10).
 
 ### Rules across aggregates
 
-The rules that span more than one aggregate, and the policies that keep them. Between the event
-and the reaction the rule does not hold yet: right after Workspace Created, for instance, the
-root page may not exist, and the read models must allow for it.
+Policies connect aggregates. Their effects can lag behind the initiating command. For example, the directory can list a new workspace before its root page exists.
 
-| Rule | Kept by | Traces to |
+| Rule | Policy | Traces to |
 |---|---|---|
-| A new user has a first workspace | *Whenever a user registers, create their first workspace* | US-01, US-02 |
-| Losing the main workspace clears it; users may have no workspaces | *On Member Removed, Member Left or Workspace Membership Deleted, clear main if it is the lost workspace* | US-02, US-03 |
-| A workspace has an Admin from its creation | *Whenever a workspace is created, accept the creator as Admin* | US-03 |
-| A workspace has exactly one root page | *Whenever a workspace is created, create its root page*, plus a unique constraint on the workspace of the root pages in the database of Editing | US-04 |
-| Every page block has its sub-page, and every sub-page its page block | *Whenever a page block is inserted, create the sub-page*, before Editing acknowledges the page block; *whenever a page block is deleted, delete the page as well* | US-04 |
-| Deleting a workspace deletes everything in it | *Whenever a workspace is deleted, delete its root page*, then the cascade below; *whenever a workspace is deleted, delete its membership* | US-02, PP-05 |
-| Deleting a page deletes its content, sub-pages, session and threads | *When a page is deleted, close its editing session*; *whenever a page is deleted, delete its sub-pages*, each page whose parent it is in the page tree; then *whenever a page is deleted, delete its block tree*; *whenever a page is deleted, delete its comment threads* | US-04, US-08, US-09, PP-05 |
-| Deleting a block deletes the threads anchored to it | *Whenever a block is deleted, delete its comment threads* | US-09, PP-05 |
-| A member who is no longer one stops following the edits | *When a member is removed or leaves, or the workspace membership is deleted, make them leave the sessions of the workspace* | US-03, QA-06 |
-| Invited and mentioned users are told | *When MemberInvited then send the invitation*; *when another user is mentioned* | US-10 |
+| First workspace | Account handles User Registered after registration commits. If creation fails, the user remains registered and the next successful sign-in retries the policy. | US-01, US-02 |
+| Main workspace | Member Removed, Member Left or Workspace Membership Deleted clears main only if it still names the lost workspace. | US-02, US-03 |
+| Initial Admin | On Workspace Created, Membership admits the creator as Admin. | US-03 |
+| One root page | On Workspace Created, Editing creates the root. A unique constraint prevents a second root in the same workspace. | US-04 |
+| Page blocks and sub-pages | Editing creates the sub-page before acknowledging insertion and schedules its deletion when the block disappears. | US-04 |
+| Workspace deletion | Membership deletes members and invitations. Editing deletes the root, starting the [page cascade](#event-delivery). | US-02, PP-05 |
+| Page deletion | Editing closes the session, deletes the direct children and drops the content. Discussion removes page and block threads independently. | US-04, US-08, US-09, PP-05 |
+| Block deletion | Discussion removes threads anchored to the block on receipt of Block Deleted. | US-09, PP-05 |
+| Loss of membership | Editing disconnects affected participants from the workspace's sessions. | US-03, QA-06 |
+| Invitations and mentions | Notification alerts invitees and mentioned users. Authors receive no alert for mentioning themselves. | US-10 |
 
 ### Roles
 
