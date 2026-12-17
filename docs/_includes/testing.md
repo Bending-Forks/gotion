@@ -68,22 +68,20 @@ Each consumer service is also stopped with `docker compose stop` and restarted m
 
 ### Browser tests
 
-In CI, the `system` job runs `deploy/compose/tests/browser/` after the cascade tests. [Playwright](https://playwright.dev) drives Chromium against the full system in Docker Compose. The tests exercise BlockNote, the adapter and the session together through the keyboard, clipboard and input method. They cover [real-time collaboration (US-08)](analysis.html#real-time-collaboration) and [convergence (QA-05)](analysis.html#data-consistency).
+The `system` CI job starts Gotion with Docker Compose, waits for readiness and runs `deploy/compose/tests/browser/` after the cascade tests. [Playwright](https://playwright.dev) exercises BlockNote, the adapter and the session in Chromium using the keyboard, clipboard and input method. Tests create users and workspaces through the gateway with `system.mjs`. Collaborators sign in through the form in separate browser contexts.
 
-Each test creates users and a workspace through the gateway with `system.mjs`. Collaborators sign in through the form in separate browser contexts. Playwright intercepts each session with `routeWebSocket`. Delaying incoming messages lets two users edit the same page concurrently. Dropping outgoing messages simulates lost edits. Tests can also disconnect a client and block reconnection. Playwright matches each operation to its acknowledgement or replay by page and operation ID. A refusal fails the check.
+For [US-08](analysis.html#real-time-collaboration), `routeWebSocket` holds replies until both clients have displayed and submitted their edits without seeing each other's changes. The test matches every submission to an acknowledgement or replay by page and operation ID, even when a concurrent deletion hides the edit. A refusal fails the test. Checking the final views alone could mistake a lost edit on both clients for [convergence (QA-05)](analysis.html#data-consistency). Playwright can also drop outgoing edits and block reconnection.
 
-The browser tests cover these cases.
-
-- **Collaboration.** Users see each other's avatars until one leaves. When both users type in the same block, both see all the text. Each [browser measurement](design.html#observability) reaches `editing_client_seconds` exactly once.
-- **Convergence.** Both clients agree on which move or type change wins. Editing a deleted block or changing a joined block's type has no visible effect. Moving a joined block moves only its children. The tests also check all four US-08 examples of splits and joins.
+- **Collaboration.** Avatars disappear when users leave. Both clients retain text typed concurrently in one block. Each [browser measurement](design.html#observability) reaches `editing_client_seconds` exactly once.
+- **Convergence.** Both clients agree on competing moves. For competing type changes, the greater operation ID wins. Edits to deleted blocks and type changes to joined blocks have no visible effect. Moving a joined block moves only its children. Tests cover all four US-08 split and join examples.
 - **Roles.** A Viewer sees an Editor's changes and cannot edit.
-- **Reconnection.** The disconnected client becomes read-only while the other keeps editing. When the session resumes, the client resends missing edits and both copies of the page converge.
+- **Reconnection.** One client becomes read-only while the other keeps editing. When Editing resumes the session, the client resends lost edits and both clients converge.
 - **Editing.** The cursor, selection and focus stay in place when a collaborator types before them. Undo removes the local insertion and keeps the collaborator's separate edits. Pasting two paragraphs splits a block while a peer types after the cursor.
 - **Input methods.** The test starts composition with the DevTools command `Input.imeSetComposition`. Incoming text appears when composition ends.
 - **Sub-pages.** A new page block opens its sub-page only after acknowledgement. Copying and pasting creates a link, while cutting and pasting moves the block. Selecting it shows no toolbar, and Backspace asks for confirmation.
 - **Export.** An Admin downloads the ZIP from Settings and follows relative links offline between pages with identical titles. An Editor sees no download button and receives 403 on a direct request.
 
-Run one test at a time on an isolated instance. Close any other pages on that instance because Editing counts every client's measurements. Parallel tests also compete for resources on small runners. Start the system as in [Acceptance scenarios](#acceptance-scenarios). From the repository root, run `npm ci` and install Chromium once with `npx playwright install chromium`. Add `--with-deps` on Debian or Ubuntu. CI uses `--only-shell`.
+Run tests serially on an isolated instance. Editing counts all clients' measurements, and parallel tests compete for resources on small runners. Start the system as in [Acceptance scenarios](#acceptance-scenarios). From the repository root, run `npm ci` and install Chromium once with `npx playwright install chromium`. Add `--with-deps` on Debian or Ubuntu. CI uses `--only-shell`.
 
 ```sh
 cd deploy/compose

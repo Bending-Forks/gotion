@@ -337,6 +337,8 @@ None yet.
 
 - `_includes/patterns.md` › Observability treats ack and relays as simultaneous. Distinguish the shared timing boundary from send order in **Submit edit** (`services/editing/src/app/session-log.ts` and `session.ts`).
 
+- T06 → `devops.md` › **Runtime scenario results**. Browser `ack` starts at `beforeinput` and ends when Editing acknowledges the last operation for that keystroke. The browser uses submission time to measure the round trip (`client/web/src/editor/Editor.tsx:49-74` and `client/web/src/session.ts:223-230,373-382` at benchmark commit `2db9dca`).
+
 ## T12 Tests and acceptance
 
 Blocked by T00. Weight S.
