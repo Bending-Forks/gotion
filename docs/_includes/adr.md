@@ -196,38 +196,15 @@ A dependency rule confines imports of generated Membership event modules in Edit
 
 **Status:** Accepted.
 
-**Context.** The other backend services are written in Go, the client in TypeScript with React. [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) runs our CRDT on both sides, in the client and in Editing, the real-time service of US-08, and leaves open whether Editing shares the runtime of the client or has a second implementation of the module that passes the same tests. With two implementations, QA-05 would rest on two pieces of code that must agree on every operation, and any difference between them would make the client and Editing diverge on the same page.
+**Context.** The other backend services use Go and the client uses TypeScript with React. [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) runs our CRDT in both Editing (US-08) and the client, but leaves Editing's runtime open. With a second CRDT implementation, two codebases would have to match on every operation for QA-05, or they could diverge.
 
-**Decision.** We will assign the runtimes as follows:
+**Decision.** Account, Membership, Discussion, Notification and the API gateway use Go with one [chassis](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries). Editing runs TypeScript on Node.js to relay open sessions (ADR-01), and the client uses TypeScript with React. One TypeScript package holds the CRDT, protocol and block schema with no browser, Node.js or editor dependencies. Editing and the client both import it. Each service builds into its own container image, so deployment treats Go and Node.js alike.
 
-- Account, Membership, Discussion and Notification are written in Go.
-- Editing is written in TypeScript and runs on Node.js. It holds the WebSocket of every open page and relays its operations (ADR-01).
-- The CRDT is one TypeScript package, with no dependency on the browser, on Node.js or on any editor. The client and Editing both import it. The protocol of the operations and the block schema are shared the same way.
-- The client is written in TypeScript with React.
-- The API gateway is written in Go too, on the same chassis as the four Go services ([ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries)).
-- Every service is built into its own container image, so the deployment handles a Go service and a Node.js one the same way.
+**Consequences.** Editing and the client share one CRDT, and the QA-05 convergence tests cover both. Shared protocol and schema types catch mismatches at compile time, though both sides upgrade together (ADR-01). Go services compile to static binaries and carry no runtime in their images.
 
-This settles the runtimes left open by ADR-01.
+Two runtimes duplicate builds, tests, linters, images and the service skeleton (hexagonal layout, `/health/live`, `/health/ready`, `/metrics`, idempotent consumers and QA-08 migrations). [ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) limits the repeated skeleton. Events between Editing and Go services cross runtimes and need shared schemas for type generation ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)). Node.js runs Editing on one event-loop thread, so CPU-heavy work like snapshot encoding must yield or it delays acknowledgements.
 
-**Consequences.** On the good side:
-
-- The CRDT is written once. The convergence test of QA-05 runs on the package both sides import, so it covers Editing as well as the client.
-- The client and Editing are upgraded together (ADR-01). With the protocol and the block schema as shared types, a change on one side that the other does not follow fails the type check.
-- A Go service compiles to one static binary, so its image is small and carries no runtime.
-
-On the bad side:
-
-- Each language has its own build, tests, linter and image, so the CI has jobs for both, and the team works in two languages.
-- Events between Editing and the Go services cross runtimes: Editing publishes and consumes them in TypeScript, the other services in Go. Each shared event schema generates types for both sides in the format of [ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry). Without it, a field renamed on one side breaks the other only at run time.
-- The skeleton of a service exists twice, in Go and in TypeScript: the hexagonal structure, `/health/live`, `/health/ready` and `/metrics`, the Kafka consumer that ignores a repeated event, the migrations of QA-08. ADR-07 reduces it to a thin chassis per runtime, assembled from libraries.
-- Node.js runs Editing on a single event-loop thread, so CPU-heavy work such as snapshot encoding must yield or it delays acknowledgements.
-
-**Compliance.**
-
-- A fitness function checks that the client and Editing import the CRDT only from the shared package.
-- The CI builds, tests and packages each service in its own runtime, and `success` collects the jobs of both.
-- A contract test checks that a consumer in one language reads what a producer in the other writes, against the shared schema, wherever an event crosses runtimes ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)).
-- Editing's PostgreSQL snapshot tests check that encoding a large snapshot keeps event-loop delay under 50 ms and that edits submitted during a multi-part snapshot write still receive acknowledgements within QA-01's 500 ms bound.
+**Compliance.** Dependency rules check that Editing and the client import the CRDT only from the shared package and keep that package free of external or `node:` imports. CI builds, tests and packages each runtime separately, and `success` collects both. Contract tests check producer and consumer wherever an event crosses runtimes ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)). Editing's PostgreSQL tests verify that encoding a large snapshot keeps event-loop delay under 50 ms and that Editing acknowledges edits during multi-part snapshot writes within QA-01's 500 ms bound.
 
 ### ADR-05: Go publishers use a Transactional Outbox with polling
 
