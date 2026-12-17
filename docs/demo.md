@@ -33,6 +33,48 @@ clips:
 {% assign path = '/assets/videos/' | append: clip.file | relative_url %}
 <h2 id="{{ clip.file }}">{{ clip.title }}</h2>
 <p id="{{ clip.file }}-description">{{ clip.description }}</p>
-<video controls playsinline preload="metadata" aria-labelledby="{{ clip.file }}" aria-describedby="{{ clip.file }}-description" src="{{ path }}.mp4"></video>
+<video controls muted playsinline preload="metadata" aria-labelledby="{{ clip.file }}" aria-describedby="{{ clip.file }}-description" src="{{ path }}.mp4"></video>
 <p class="demo-links"><a href="{{ path }}.mp4" aria-label="Open MP4 · {{ clip.title }}">Open MP4</a> · <a href="{{ path }}.gif" aria-label="View GIF · {{ clip.title }}">View GIF</a></p>
 {% endfor %}
+
+<script type="module">
+import { visibleVideo } from "{{ '/assets/demo.mjs' | relative_url }}";
+
+const videos = document.querySelectorAll('main video');
+const bar = document.querySelector('.breadcrumb');
+const sidebar = document.querySelector('.chapters');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let current;
+
+function update() {
+  const next = document.hidden ? undefined : visibleVideo(videos, bar.offsetHeight || sidebar.offsetHeight, innerHeight);
+  if (next === current) return; // Respect a manual pause until another demo takes over.
+  current?.pause();
+  current = next;
+  if (next && !reduced.matches) {
+    next.play().catch(error => {
+      // The browser may block autoplay or interrupt it during a fast scroll.
+      if (!['NotAllowedError', 'AbortError'].includes(error.name)) console.error(error);
+    });
+  }
+}
+
+const sizes = new ResizeObserver(update);
+sizes.observe(sidebar);
+for (const video of videos) {
+  sizes.observe(video);
+  video.addEventListener('play', () => {
+    if (video.paused || video === current) return;
+    current?.pause();
+    current = video;
+  });
+}
+addEventListener('scroll', update, { passive: true });
+addEventListener('resize', update);
+document.addEventListener('visibilitychange', update);
+reduced.addEventListener('change', () => {
+  current?.pause();
+  current = undefined;
+  update();
+});
+</script>
