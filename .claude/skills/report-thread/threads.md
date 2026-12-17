@@ -461,7 +461,11 @@ Owns:
 
 ### Decisions
 
-None yet.
+- ADR-04 uses `/health/live` and `/health/ready`, limits cross-language contract tests to interactions with Editing (matching ADR-08) and checks Editing's single-threaded snapshot yield through PostgreSQL integration tests rather than the QA-01 Prometheus SLI.
+
+- *Multiplatform* owns local runtime floors (`go.work`, `package.json`, `.nvmrc`), why Node.js 24 is bounded by jsdom and Confluent's native bindings, and how the shared TypeScript CRDT runs via type stripping and workspace symlinks. It avoids Renovate-bumped Dockerfile patch tags and links to *Pipeline design*, *Containerization* and *Testing*.
+
+- Keep *Deployment* in `devops.md` unchanged; every claim matches the Dockerfiles, Compose files, Kubernetes manifests, scripts and commit `dae264e`.
 
 ### Notes from other threads
 
@@ -511,6 +515,8 @@ None yet.
 
 - T08 → *Patterns* catalog in `_includes/patterns.md:14,17`. The CQRS view avoids a call only on a hit. On a miss Editing can query Membership before the ack (`services/editing/src/adapters/roles.ts:48–49`). Drop the count of five queries and link to *Dependencies at run time*.
 
+- T14 → *Decomposition* in `_includes/microservices.md:19`. Says each service is "built, tested, versioned and deployed alone". Build, test and SemVer releases are per component, but Kubernetes deploys and upgrades all seven images together under one commit tag (`deploy/kubernetes/kustomization.yaml:76–90`, `deploy/README.md:115`) and Editing and the client upgrade together (ADR-04). Soften "deployed alone".
+
 ## T16 Closing
 
 Blocked by T15. Weight M.
@@ -536,3 +542,5 @@ None yet.
 - Future works: the client does not show the threads of a joined block on the block that shows its text, as ADR-11 decides (`client/web/src/editor/Margin.tsx`).
 
 - T09 → `conclusions.md` › Future works. If still open, cover the race in *Session Closed*. The cascade waits for the notification to be sent, so a late append, snapshot or replica allocation can leave rows after cleanup (`services/editing/src/app/page-deleted.ts:7–10,27–31`).
+
+- T14 → `conclusions.md` › *Out of scope*. Both `devops.md:199` and ADR-09 (`_includes/adr.md:328`, plus `deploy/kubernetes/.claude/rules/kubernetes.md:34`) note that the cluster lacks `NetworkPolicy` isolation between pods, but *Out of scope* does not list it. Decide whether to add an entry there.

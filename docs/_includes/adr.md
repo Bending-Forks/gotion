@@ -196,7 +196,7 @@ A dependency rule confines imports of generated Membership event modules in Edit
 
 **Status:** Accepted.
 
-**Context.** The backend services are written in Go, the client in TypeScript with React. [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) runs our CRDT on both sides, in the client and in Editing, the real-time service of US-08, and leaves open whether Editing shares the runtime of the client or has a second implementation of the module that passes the same tests. With two implementations, QA-05 would rest on two pieces of code that must agree on every operation, and any difference between them would make the client and Editing diverge on the same page.
+**Context.** The other backend services are written in Go, the client in TypeScript with React. [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) runs our CRDT on both sides, in the client and in Editing, the real-time service of US-08, and leaves open whether Editing shares the runtime of the client or has a second implementation of the module that passes the same tests. With two implementations, QA-05 would rest on two pieces of code that must agree on every operation, and any difference between them would make the client and Editing diverge on the same page.
 
 **Decision.** We will assign the runtimes as follows:
 
@@ -218,15 +218,16 @@ This settles the runtimes left open by ADR-01.
 On the bad side:
 
 - Each language has its own build, tests, linter and image, so the CI has jobs for both, and the team works in two languages.
-- The events cross languages: Editing publishes and consumes them in TypeScript, the other services in Go. Each published language needs a schema from which both sides generate their types, in the format of [ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry). Without it, a field renamed on one side breaks the other only at run time.
-- The skeleton of a service exists twice, in Go and in TypeScript: the hexagonal structure, `/health` and `/metrics`, the Kafka consumer that ignores a repeated event, the migrations of QA-08. ADR-07 reduces it to a thin chassis per runtime, assembled from libraries.
+- Events between Editing and the Go services cross runtimes: Editing publishes and consumes them in TypeScript, the other services in Go. Each shared event schema generates types for both sides in the format of [ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry). Without it, a field renamed on one side breaks the other only at run time.
+- The skeleton of a service exists twice, in Go and in TypeScript: the hexagonal structure, `/health/live`, `/health/ready` and `/metrics`, the Kafka consumer that ignores a repeated event, the migrations of QA-08. ADR-07 reduces it to a thin chassis per runtime, assembled from libraries.
+- Node.js runs Editing on a single event-loop thread, so CPU-heavy work such as snapshot encoding must yield or it delays acknowledgements.
 
 **Compliance.**
 
 - A fitness function checks that the client and Editing import the CRDT only from the shared package.
 - The CI builds, tests and packages each service in its own runtime, and `success` collects the jobs of both.
-- A contract test of each event checks that a consumer in one language reads what a producer in the other writes, against the shared schema.
-- The SLI of QA-01 is also measured while Editing takes a snapshot, so a task that blocks the thread shows up as a slower ack.
+- A contract test checks that a consumer in one language reads what a producer in the other writes, against the shared schema, wherever an event crosses runtimes ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)).
+- Editing's PostgreSQL snapshot tests check that encoding a large snapshot keeps event-loop delay under 50 ms and that edits submitted during a multi-part snapshot write still receive acknowledgements within QA-01's 500 ms bound.
 
 ### ADR-05: Go publishers use a Transactional Outbox with polling
 
