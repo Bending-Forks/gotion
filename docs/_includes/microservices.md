@@ -52,13 +52,13 @@ What each service offers and needs. The *client API* goes through the API gatewa
 
 | Aspect | Description |
 |---|---|
-| Responsibility | Members, roles and invitations (`Workspace Membership`), US-03 |
-| Client API | Invite member, Accept and Decline invitation, Change member role, Remove member, Leave workspace; the members and invitations of a workspace |
-| Answers | The role of a user in a workspace, to Account and Editing; which of a set of users are members of a workspace, to Discussion; the workspaces of a user with the role in each, to the gateway for the [Workspace directory](#api-composition); which of a set of users share a workspace with a user, to Account. A workspace that does not exist is answered as one the user is not a member of (QA-06) |
-| Asks | Account: the `UserId` of an email address, before Invite member |
+| Responsibility | Members, roles and invitations (US-03) |
+| Client API | Invite, accept or decline, change a role, remove a member, leave, list members and pending invitations |
+| Answers | Roles for Account and Editing, fellows for Account, membership checks for Discussion, and separate lists of memberships and pending invitations with roles for the gateway's [Workspace directory](#api-composition) |
+| Asks | Account for the invitee's user ID by email |
 | Publishes | Member Joined, Member Role Changed, Member Removed, Member Left, Workspace Membership Deleted, Member Invited |
-| Consumes | Workspace Created and Workspace Deleted, as a conformist, to create and delete the membership of a workspace |
-| Owns | One Workspace Membership per workspace, as current state |
+| Consumes | Workspace Created and Workspace Deleted from Account as a conformist |
+| Owns | The current state of one Workspace Membership per workspace |
 
 #### Editing
 
@@ -72,65 +72,65 @@ What each service offers and needs. The *client API* goes through the API gatewa
 | Consumes | Editing follows Account's workspace events to create or delete the root page. Its anticorruption layer maps Membership roles to read or change access. Editing consumes its own Page Deleted to remove descendants, sessions and content. |
 | Owns | The [session log](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) and snapshots reconstruct page content. Separate tables hold page metadata and hierarchy, replica ownership, sub-page claims and access rights. |
 
-When a user opens a workspace, the client reads its page tree over REST, `GET /v1/workspaces/{workspaceId}/pages`: every page of the workspace, each with its parent, title, icon and cover. The root page is the one with no parent, and that is how the client learns its `PageId`, a UUID that Editing drew when Workspace Created arrived. The client draws the sidebar from the tree, and each page block shows from it the title, icon and cover of its sub-page. To open a page, the root page first and then any page of the sidebar, the client joins its session over its WebSocket, and the answer carries the snapshot ([Components and Connectors](#components-and-connectors)). The tree stays out of the session for two reasons. A session opens on a `PageId`, which for the root page is what the client is missing. And a session belongs to one instance of Editing, while the pages of a workspace are spread over all of them once there is more than one ([State and scaling](#state-and-scaling)). The gateway does not add the root page to the workspace directory either, which it composes from Account and Membership ([API Composition](#api-composition)): the directory would then depend on Editing, and a crash of Editing would also stop users from switching workspace (QA-04).
+When a user opens a workspace, the client requests `GET /v1/workspaces/{workspaceId}/pages`. The parentless page gives it the root ID it needs to [join the session](#components-and-connectors). REST also lets one query cover pages assigned to [different instances](#state-and-scaling). Keeping Editing out of the [Workspace directory](#api-composition) lets users switch workspaces during an Editing outage (QA-04).
 
-**The read model is the table of the pages.** Each page is one row of the store of Editing, with its workspace, its parent and its metadata, and the query of the page tree selects the rows of one workspace. Nothing else holds the metadata: the page block keeps only the `PageId` of its sub-page ([Page](#page)), so a new title changes one row and no tree. The other way was a projection of its own, fed by the events of Page, but it would hold the same columns as the table, only later. Any member may read the tree, whatever the role, and a non-member gets the same 404 as for a workspace that does not exist (QA-06). The query and Set title, icon, cover only read and write the store that the instances share, so any instance answers them ([State and scaling](#state-and-scaling)).
+**The read model is the table of the pages.** Any instance can query or update the shared table. A separate projection would duplicate the same columns and lag behind. A single query returns each [page](#page) with its parent, title, icon and cover for the sidebar, header and page blocks. Any member can read it. Non-members get the same 404 as for an unknown workspace (QA-06).
 
-**How current the tree is.** In Editing the tree is never stale: the store is one PostgreSQL server, not replicated, so a query that starts after Set title, icon, cover has committed reads the new metadata. The copy that the client keeps can be stale. The client reads the tree again each time it opens a page, alongside Join session, so that the open timed by QA-03 does not wait for it, and it writes its own Set title, icon, cover into its copy once Editing has answered. It keeps only the answer to its latest read, and drops one it asked for before its own change was answered, so an older tree never overwrites a newer one or the user's own change. The client that sent the change shows it at once; the other members, and the same user in another tab or on another device, see it once Editing has told their session that the tree changed and their read has come back (*Pushing the changes*, below). The policies leave three gaps, and the client bridges each. A page block may name a sub-page that the copy does not hold, either because the client has just inserted it and Editing has not acknowledged it yet, or because the copy is older than the page block: one that Editing acknowledged or relayed already has its sub-page, which the policy creates before the ack. The client shows it as untitled until its next read. During a deletion the tree may still hold the descendants of a page already deleted, since the policies delete them after it, one level at a time: the sidebar shows only the pages that reach the root page through their parents. Right after Workspace Created the tree may have no root page, until the policy creates it: the client asks again.
+**How current the tree is.** Each query sees the rows committed when its SQL statement starts. The [client](implementation.html#editing-client) uses request order to ignore responses older than the one on screen. When a save succeeds, the client updates its local copies and discards outstanding reads that started before the response. A late save response can still replace a newer value from another tab. Each PUT replaces all three fields, so changing an icon with an outdated title can undo a rename. Writing only changed fields would limit conflicts to the same field.
 
-**Pushing the changes.** Every session open on a page of the workspace shows the sidebar, so Editing tells each of them when the tree changes, and the client reads the tree again ([ADR-13](#adr-13-editing-tells-the-open-sessions-of-a-workspace-that-its-page-tree-changed)). The sessions of a workspace are spread over the instances, while the change may come from any of them, through Set title, icon, cover or through a policy, so it goes through the store they share: a trigger on the table of the pages sends the workspace of each row created, changed or deleted with `NOTIFY` on a channel of PostgreSQL, which every instance listens to with `LISTEN`, as it does for the exits of the members who lose the access ([Editing service](implementation.html#editing-service)). PostgreSQL delivers the notification once the transaction commits, so the read that follows finds the change, and never for a transaction rolled back. Each instance forwards it to its own connections of that workspace as Page Tree Changed, the only message of the session that is not about its page. The message carries nothing, since the read that follows brings the whole tree, so a message lost or late costs only the wait for the next one. A notification is lost while the connection of an instance to PostgreSQL is down, and a client misses those sent before its session joins: after each new connection every instance tells all its sessions, and the client reads the tree again at each join, the first one included. What is left is a window of a round trip or two, from the commit to the answer of the read. Set title, icon, cover writes the whole metadata and the last write to commit wins, so a member who changes the icon within that window, while another changes the title, sends back the title they still see and undoes the other change. Writing only the fields that changed would leave to the last write only the concurrent changes of the same field, at the price of a command that merges into the row: it is left for later.
+**Pushing the changes.** Editing asks open sessions to refresh the tree ([ADR-13](#adr-13-editing-tells-the-open-sessions-of-a-workspace-that-its-page-tree-changed), [Editing service](implementation.html#editing-service)). With a known page ID, the client can join while reading the tree (QA-03). It retries while the root is missing, shows *Untitled* for a missing child and hides pages cut off from the root during deletion.
 
-**Export workspace.** `GET /v1/workspaces/{workspaceId}/export` returns `application/zip` as a private, non-cacheable attachment. Any instance can reconstruct the pages from their committed operations in the shared store. The query opens no session, publishes no event and never changes the main workspace. Each page has a consistent version, but edits can commit between two page reads. If the tree and its links disagree, Editing fails the download so the Admin can retry. [Implementation](implementation.html#editing-service)
+**Export workspace.** After a fresh Admin check, any instance can serve `GET /v1/workspaces/{workspaceId}/export` as a private `application/zip` attachment with `no-store`. The query opens no session, publishes no event and leaves the main workspace unchanged. [Editing](implementation.html#editing-service) checks each page against the initial tree. Pages can reflect different commit times.
 
 #### Discussion
 
 | Aspect | Description |
 |---|---|
-| Responsibility | Comment threads on pages and blocks (`Comment Thread`), US-09 |
-| Client API | Post comment, which opens a new thread with its first comment or adds one to an open thread, Resolve thread; the threads of a page |
+| Responsibility | Page and block discussions (US-09) |
+| Client API | Open a thread, reply, resolve or list a page's threads |
 | Answers | Nothing |
-| Asks | Membership: whether the author, the users mentioned and whoever resolves are members, in one query per command, and whether whoever reads the threads of a page is one, when the page has any; Editing: the workspace of the page, once, when a thread opens on it |
+| Asks | Editing for the page's workspace on opening a thread. Membership checks the author and mentions together, the member resolving a thread or the reader of a nonempty thread list |
 | Publishes | Comment Posted, for Notification |
-| Consumes | Page Deleted and Block Deleted, as a conformist, to delete the threads anchored to them |
-| Owns | The comment threads, as current state |
+| Consumes | Page Deleted and Block Deleted as a conformist to remove anchored threads |
+| Owns | Current state of each Comment Thread |
 
 #### Notification
 
 | Aspect | Description |
 |---|---|
-| Responsibility | The in-app notifications of invitations and mentions (`Notification`), US-10 |
-| Client API | The notifications of the user, Mark as read |
+| Responsibility | In-app notifications for invitations and mentions (US-10) |
+| Client API | List notifications (delivers those still raised) and mark one as read |
 | Answers | Nothing |
 | Asks | Nothing |
 | Publishes | Nothing |
-| Consumes | Member Invited and Comment Posted, through an anticorruption layer that turns them into its own `Subject`, an invitation or a mention |
-| Owns | The notifications, as current state |
+| Consumes | An anticorruption layer translates Member Invited and Comment Posted into an invitation or mention in Notification's own `Subject` model |
+| Owns | Current state of each Notification |
 
 ### Dependencies at run time
 
-A synchronous call couples the caller to the callee in time: the caller's command can only complete while the callee is up, so the availability of the command is at most the product of the availabilities of the two services. An event couples them only eventually: the producer does not wait, and a consumer that is down reads the event from Kafka when it is back. Gotion keeps the synchronous calls between services to the six that check data owned by another context before a command or a read:
+A synchronous caller needs its callee to answer in time. An event producer can commit while the consumer is down.
 
 | Caller | Callee | Query | Before | If the callee fails |
 |---|---|---|---|---|
-| Account | Membership | Role of a user | Rename, Open, Delete workspace | The command is refused; an unanswered Open leaves the main workspace as it was |
-| Account | Membership | Which users share a workspace with the reader | The profiles of other users | The profiles are not answered; the user still reads their own |
-| Membership | Account | `UserId` of an email address | Invite member | The command is refused |
-| Editing | Membership | Role of a user, only without a row in the local copy | Join session, Submit edit, Set title, icon, cover, the page tree | The command is denied; the page tree is not answered |
-| Editing | Membership | Current role of the caller | Export workspace | No archive is sent |
-| Discussion | Membership | Which users are members | Post comment, Resolve thread, the threads of a page that has some | The command is refused; the threads are not answered |
-| Discussion | Editing | The workspace of a page | Post comment that opens a thread | The command is refused |
-| API Gateway | Membership, then Account | The workspaces of a user with their roles; the names of those workspaces and the main workspace | Workspace directory | The request fails |
+| Account | Membership | User's role | Rename, Open or Delete workspace | Refuse the command and keep the saved main workspace |
+| Account | Membership | Fellows of the reader | Read profiles of other users | Fail the whole request. Users can still request their own profile separately |
+| Membership | Account | User ID by email | Invite member | Refuse the invitation |
+| Editing | Membership | Role if both the local row and cached denial are absent | Join session, Submit edit, Set title, icon, cover or read the page tree | Refuse the operation |
+| Editing | Membership | Current role on every request | Export workspace | Send no archive |
+| Discussion | Membership | Membership of the caller and any mentioned users | Post a comment, resolve a thread, list threads if the page has any | Refuse the command or listing |
+| Discussion | Editing | Workspace of the page | Open a thread | Refuse the command |
+| API gateway | Membership, then Account as needed | Memberships and pending invitations with roles, workspace names for both lists, main workspace only for members | [Workspace directory](#api-composition) | Fail the request |
 
-Membership is the one service asked by three others and by the gateway. Editing is asked only by Discussion, for the workspace of a page, and no service calls Discussion or Notification. A crash of Membership therefore stops renaming and deleting workspaces, inviting, commenting, reading the comments of a page that has some, listing the workspaces of a user and reading the profiles of the others, but not the editing of the pages whose roles Editing already holds. A crash of Editing also stops opening threads, while comments on the threads already open go on. Account and Membership call each other, so each one's availability depends on the other's, as ADR-03 records.
+Account and Membership call each other on different operations. Neither needs a callback to answer a query. When Membership fails, Editing can still accept edits with a local grant. When Editing fails, members can still reply because each thread stores its workspace.
 
-Every call is made by the adapter of a port, before the command reaches the aggregate (see [Building blocks](#building-blocks)), so the policy for a failure lives in that adapter, and the domain never waits on the network:
+The adapters handle failures before commands reach the [aggregates](#building-blocks).
 
-- **Fail closed.** A call that fails, times out or finds the circuit open ends in a refused command, never in an allowed one, as QA-06 requires.
-- **Timeout.** Each call has a timeout well within the budget of the command that waits for it, so a slow callee never holds the caller's requests until they pile up. On the reference deployment, under the editing load of the benchmark, the 99.9th percentile of every query stayed within 25 ms, even over a new connection, and the slowest of 54 000 answers took 202 ms ([Benchmark](devops.html#queries-between-services)). Each timeout, retry included, is at least twice the slowest answer to its query, so a callee that is up does not reach it, and at most half the budget of the command. Editing asks Membership for a role when it checks an edit or a join whose role its copy does not hold yet, within the 500 ms of QA-01, so it waits 250 ms, against 110 ms for the slowest answer to that query. No scenario sets a time for the other callers, so their queries wait 500 ms. The commands of Account, Discussion and Membership are bounded only by the 10 s the API gateway waits for a service. The gateway composes the Workspace directory itself: it asks Membership once, and Account once for every 100 workspaces and once for the main workspace, so a user with up to 100 workspaces and invitations waits at most 1.5 s for it.
-- **One retry.** The queries only read, so the adapter retries a failed one once, within the same timeout.
-- **Circuit breaker.** When the calls to a callee keep failing, the adapter stops calling it for 5 s and refuses at once, then lets one call through to check whether the callee is back. A callee that is down then costs its callers a quick refusal instead of a timeout on every command. A Go service opens the circuit after six failed calls in a row; Editing, whose library counts in a window, after at least six calls in 10 s of which more than 99 % failed, which below a hundred calls means all of them. A callee that is up stays far from the timeout, and each call already retries once, so six failures with no answer between them mean the callee is down, while one slow answer or one dropped connection never opens the circuit. The pause is short because the callees come back quickly: on the reference deployment Membership answered again within 2.2 s of being killed, and Editing is ready again within 3.7 s of a crash (QA-04). A pause of a minute, the default of gobreaker, would keep refusing commands for most of a minute after the callee is back, while a trial call every 5 s during a long outage costs the callee nothing.
+- **Fail closed.** A failed query, timeout or open circuit never grants access (QA-06).
+- **Timeout.** In the [benchmark](devops.html#queries-between-services), every query's p99.9 stayed below 25 ms. We allowed at least twice each observed maximum, including any retry. Editing gives the role query 250 ms (maximum 110.1 ms), half the QA-01 acknowledgement budget. Go callers allow 500 ms per query (overall maximum 201.9 ms). For up to 100 memberships and invitations combined, the gateway budgets up to 1.5 s for three directory queries. It limits ordinary REST forwarding to 10 s.
+- **One retry.** Queries only read, so the adapter can retry a transport error or 5xx once if time remains and it can resend the body.
+- **Circuit breaker.** Each Go client opens its circuit after six consecutive failures per callee, excluding callers that cancel or reach their own deadline. Editing uses a 10 s window with at least six calls and over 99% failures. Each breaker refuses calls for 5 s before allowing one trial. This filters out occasional failures and allows an earlier recovery check than the `gobreaker` default of one minute. In restart tests Membership answered within 2.2 s and Editing reached readiness within 3.7 s (QA-04).
 
-Account, Membership and Discussion do not wait for Kafka to run a command: they store outgoing events with the state in their own Transactional Outbox, and a Polling Publisher sends them when Kafka is available (ADR-05). A consumer that is down catches up later. A removed member keeps editing until Editing applies Member Removed; QA-06 bounds that delay in normal operation, including the wait in the outbox, not during an outage. Editing still publishes directly and can lose an outgoing event if it stops before Kafka acknowledges it; its readiness also requires Kafka. [Event delivery](#event-delivery) describes that remaining limit.
+Account, Membership and Discussion write outgoing events to a Transactional Outbox in the same transaction as the state change (ADR-05). A Polling Publisher sends the events to Kafka and consumers can catch up after outages. QA-06 includes the outbox wait in normal operation. An outage can delay revocation longer. Editing publishes directly, can lose an outgoing event on a crash and needs Kafka for readiness. See [Event delivery](#event-delivery).
 
 ### API Composition
 

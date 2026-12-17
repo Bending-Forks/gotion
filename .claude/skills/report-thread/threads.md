@@ -276,7 +276,15 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Roles* lists page tree reads for all roles. *Workspace Membership* owns the last-Admin rule. A member and an invitee can be fellows. A mixed profile request fails if Membership is unavailable, while a separate self lookup still works.
+
+- *Membership* lists memberships and pending invitations separately. *API Composition* owns the conditional lookup of the main workspace.
+
+- ADR-03 explains why Editing shares a persistent access table across instances. A local grant takes precedence over a cached denial. Export always requires a current Admin check.
+
+- *Dependencies at run time* owns the failure policy, deadlines, retry and circuit thresholds. *Editing service* covers negative caching, revocation races and listener recovery. The query benchmark distinguishes handler time from round trips.
+
+- *Authorization matrix* keeps the profile and export checks and times the first refusal or disconnection. The 1 s threshold is diagnostic in CI, with a 30 s limit. *Experiments* distinguishes the client timings from the event-to-commit histogram and *Benchmark* gives the p99 verdict.
 
 ### Notes from other threads
 
@@ -304,7 +312,13 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Page* distinguishes the root invariant from the wait for Workspace Created. Insertion waits for the sub-page policy before the ack and relays. A parent deleted first leaves no child. Deletion also cascades from ancestors.
+
+- *Session Closed* distinguishes sending the notification from closing the session. *The deletion of a page* gives the order of the cascade. An edit can still get an ack after cleanup and late writes can leave unreachable rows.
+
+- *Editing* in Services distinguishes the committed tree from client copies. ADR-13 owns notification delivery, recovery and the limits of whole-page metadata replacement. *Editing service* covers validation. ADR-03 owns the access checks.
+
+- *Workspace export* in Editing service explains the initial index, the consistent read per page and the checks before the ZIP directory. *Testing* keeps the measurements and distinguishes the disappearance of an unread child from a change after the page was read.
 
 ### Notes from other threads
 
@@ -326,7 +340,11 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Comment Thread* distinguishes the page lookup from validation of a block anchor. *Discussion* in Services covers the membership check for a nonempty list.
+
+- *Discussion* in Go services explains the second read under the thread lock. Deletion can win and cause the reply to fail. Neither order recreates a thread.
+
+- *Notification* in Tactical Design owns the status transitions, including Raised directly to Read. The service table describes delivery on listing. *Go services* explains the conditional update that prevents a late delivery from reversing a read.
 
 ### Notes from other threads
 
@@ -443,7 +461,11 @@ Owns:
 
 ### Decisions
 
-None yet.
+- ADR-04 uses `/health/live` and `/health/ready`, limits cross-language contract tests to interactions with Editing (matching ADR-08) and checks Editing's single-threaded snapshot yield through PostgreSQL integration tests rather than the QA-01 Prometheus SLI.
+
+- *Multiplatform* owns local runtime floors (`go.work`, `package.json`, `.nvmrc`), why Node.js 24 is bounded by jsdom and Confluent's native bindings, and how the shared TypeScript CRDT runs via type stripping and workspace symlinks. It avoids Renovate-bumped Dockerfile patch tags and links to *Pipeline design*, *Containerization* and *Testing*.
+
+- Keep *Deployment* in `devops.md` unchanged; every claim matches the Dockerfiles, Compose files, Kubernetes manifests, scripts and commit `dae264e`.
 
 ### Notes from other threads
 
@@ -491,6 +513,10 @@ None yet.
 
 - T02 and T07 → *Patterns* catalog. Limit the Access Token claim to authenticated client requests and upgrades (`services/gateway/internal/auth/auth.go:14–21`). Contract tests detect breaks in recorded interactions, as ADR-08 explains.
 
+- T08 → *Patterns* catalog in `_includes/patterns.md:14,17`. The CQRS view avoids a call only on a hit. On a miss Editing can query Membership before the ack (`services/editing/src/adapters/roles.ts:48–49`). Drop the count of five queries and link to *Dependencies at run time*.
+
+- T14 → *Decomposition* in `_includes/microservices.md:19`. Says each service is "built, tested, versioned and deployed alone". Build, test and SemVer releases are per component, but Kubernetes deploys and upgrades all seven images together under one commit tag (`deploy/kubernetes/kustomization.yaml:76–90`, `deploy/README.md:115`) and Editing and the client upgrade together (ADR-04). Soften "deployed alone".
+
 ## T16 Closing
 
 Blocked by T15. Weight M.
@@ -514,3 +540,7 @@ None yet.
 - Future works: the deleted characters, the markers and the join points stay in the sequence for good (CRDT package › **The sequence**); no `ponytail:` comment marks it.
 
 - Future works: the client does not show the threads of a joined block on the block that shows its text, as ADR-11 decides (`client/web/src/editor/Margin.tsx`).
+
+- T09 → `conclusions.md` › Future works. If still open, cover the race in *Session Closed*. The cascade waits for the notification to be sent, so a late append, snapshot or replica allocation can leave rows after cleanup (`services/editing/src/app/page-deleted.ts:7–10,27–31`).
+
+- T14 → `conclusions.md` › *Out of scope*. Both `devops.md:199` and ADR-09 (`_includes/adr.md:328`, plus `deploy/kubernetes/.claude/rules/kubernetes.md:34`) note that the cluster lacks `NetworkPolicy` isolation between pods, but *Out of scope* does not list it. Decide whether to add an entry there.

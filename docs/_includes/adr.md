@@ -164,113 +164,47 @@ On the bad side:
 
 **Status:** Accepted.
 
-**Context.** Membership is the one writer of the roles and of who is a member, but three other contexts check them on their own commands, as the [Roles](#roles) table shows: Account lets only an Admin rename or delete a workspace, opens only workspaces the user belongs to and shows the profile of a user only to those who share a workspace with them, Editing lets a Viewer read but not change the content and reserves exports for Admins, and Discussion lets only members post, resolve and be mentioned. The [Context Map](#context-map) says *what* each of them gets from Membership; this record settles *how* it reaches them, which is [PP-04](analysis.html#open-pain-points). Notification is not part of it: it reacts to Member Invited and never checks a role or a membership.
+**Context.** The gateway authenticates the user. Account, Editing and Discussion enforce [access rules](#roles) using data that Membership owns. The [Context Map](#context-map) shows what they need. [PP-04](analysis.html#open-pain-points) asks how to obtain it. Notification reacts to Member Invited without checking permissions.
 
-The three contexts differ in what is at stake. Editing checks the role on every edit, on the path that QA-01 bounds at 500 ms (p95) from the edit to the ack, and inside a session that stays open for as long as the page is edited. Account checks it on renaming and deleting a workspace, rare commands that cannot be undone, and on opening one, where it only decides whether to save it as the main workspace. Discussion checks it on a comment, where a few milliseconds more change nothing. QA-06 asks that every request of a non-member or a Viewer is denied. The alternatives were:
+Editing checks every edit within the 500 ms p95 acknowledgement budget (QA-01). It must also revoke access during long sessions (QA-06). Viewers can read and discuss pages. Only Editors and Admins can change them. Workspace commands and comments can afford a synchronous lookup.
 
-- **a local copy of the roles**, kept by each context from the events of Membership (Member
-  Joined, Member Role Changed, Member Removed, Member Left, Workspace Membership Deleted): a CQRS
-  view of Membership's data inside the context that reads it, also called Event-Carried State
-  Transfer;
-- **a synchronous query to Membership** on every command that needs the role;
-- **the roles in a JWT** issued at sign-in, which each service verifies on its own;
-- **the local copy, with a query to Membership when the copy has no row** for the user and the
-  workspace.
+- Putting roles in the sign-in JWT would require Account to fetch every role at sign-in. A revoked grant could remain valid until expiry.
+- Querying Membership for every check would give a current answer but put a network call before every acknowledgement and stop editing during an outage.
+- An event-fed CQRS view would keep checks local but delay grants and revocations. Querying on a miss lets a new member work before the event arrives if Membership confirms the grant.
 
-The local copy costs nothing on the path of an edit and keeps Editing working while Membership is
-down, but a removed member keeps acting until the event arrives, and a member who has just joined
-is refused until it arrives. The query is always up to date, but it puts a call to another
-service before every ack, and when Membership is down nothing can be checked, so nothing is
-allowed. A JWT is checked at no cost, but it cannot be revoked before it expires, it would carry
-a role for every workspace of the user, and whoever issues it at sign-in would have to know the
-roles of Membership, adding a dependency to Account and Membership, already the tightest pair of
-the map.
+**Decision.** The token carries identity only. Each service checks access through its own ports.
 
-**Decision.** Each context reads the roles in the way that fits its commands:
+- **Editing** stores its CQRS view in the shared PostgreSQL table `accesses`. Only Membership events update the mapping from user and workspace to `read` or `change`, so a late query cannot restore a revoked grant. On a miss, `AccessLookupService` checks the instance's cached denials, then asks Membership. If it cannot establish access, it refuses the operation.
+- **Export** always requires a fresh Admin check before reading the tree. The local view gives Admins and Editors the same access. An export covers the whole workspace and is infrequent enough to justify the call. It bypasses cached denials. A later role change affects the next request.
+- **Revocation** must reach [every instance with open sessions](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing), although only one consumes the event. On removal, departure or workspace membership deletion, the same transaction deletes access and issues a PostgreSQL `NOTIFY`. Delivery at commit prevents rejoining on the old grant. A demoted Viewer stays connected. Checks that see the demotion refuse edits.
+- **Account** checks for Admin before renaming or deleting and for membership before saving an opened workspace as main. Removal, departure or membership deletion clears a lost main workspace. A failed fellows query fails the entire profile request. A separate self lookup still works.
+- **Discussion** uses `MembershipLookupService` to check the author and mentioned users or the member resolving a thread in one query per command.
 
-- **Editing keeps a local copy for page access.** Membership events update the table `(UserId, WorkspaceId) → read | change`. If a row is missing, `AccessLookupService` asks Membership once for that check. Only events write the table, so a late answer cannot undo a removal. The adapter denies access when Membership fails to answer and briefly caches negative replies to limit repeated probes (QA-06).
-- **Editing asks Membership on every export.** The copy gives an Admin and an Editor the same access to page content. An export is infrequent and covers the whole workspace, so we check the current role before reading the tree, even if a cached denial exists. Only an Admin may proceed. If Membership is unavailable, the export fails. A role change after this check applies to the next request.
-- **Editing removes a removed member from the open sessions.** On Member Removed, Member Left and Workspace Membership Deleted a policy makes the user leave the sessions of the workspace, so they stop receiving the operations of its pages. A change to Viewer needs no policy: the next edit is checked against the table and refused. The consumer group of Editing gives each event to one instance, while the sessions of a workspace are spread over all of them ([ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)), so the transaction that deletes the row also sends a `NOTIFY` of PostgreSQL, which every instance that listens receives once it commits. A user made to leave before the commit could join again with the row still in the table, and no later event would make them leave.
-- **Account asks Membership** whether the user is an Admin before renaming or deleting a workspace, and whether the user is a member before opening a workspace and saving it as main. If Membership does not answer, the command is refused and the saved main workspace stays unchanged. Before it gives the profiles of other users, Account asks Membership which of them share a workspace with the reader; if Membership does not answer, the reader gets only their own profile. Account listens to Member Removed, Member Left and Workspace Membership Deleted to clear a main workspace the user has lost.
-- **Discussion asks Membership** whether the author, every user mentioned and whoever resolves
-  are members, in one query per command for all of them. If Membership does not answer, the
-  command is refused. Discussion no longer listens to the events of Membership.
-- **For these command checks, Membership's open-host service answers two queries**, in the same published language as its events: the role of a user in a workspace, and which of a set of users are members of a workspace. For a workspace that does not exist it answers as for one the user is not a member of, so the query leaks nothing (QA-06).
-- The sign-in token carries only the identity of the user, never a role.
+Membership's open-host service answers role and member queries in its published language. A missing workspace looks like one the caller does not belong to (QA-06).
 
-This settles PP-04.
+**Consequences.** A local grant keeps Membership off the path to the [durable append](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log), even during an outage. Restarting Editing reuses the table. Discussion consumes page and block deletions from Editing and needs no Membership replica. The ports keep these choices outside the domain.
 
-**Consequences.** On the good side:
+**Eventual consistency.** A cached denial can delay a new grant for up to 5 s unless the event arrives first. A demoted or removed member may still edit while the event travels. Removed members can receive edits until disconnection. QA-06 targets 1 s at p99 in normal operation, including the [outbox](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) delay. If the listener misses an exit, Editing rechecks access on reconnection.
 
-- The check on an edit is a local read, so QA-01 keeps its whole budget for the append of
-  [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log), and Editing
-  keeps accepting edits while Membership is down.
-- A member who has just joined is not refused by Editing, and a new instance of Editing answers
-  while its table is still being rebuilt from the events.
-- Renaming, deleting and exporting a workspace check the current role. A demoted Admin cannot start another export even if the change has yet to reach Editing.
-- Discussion has no copy to keep, no consumer and nothing to rebuild.
-- The domain of Editing, Account and Discussion does not change: `AccessLookupService` and
-  `MembershipLookupService` are ports, and the choice is in their adapters.
+**[Runtime dependencies](#dependencies-at-run-time).** Each repeated export request by a non-member costs a query while the circuit is closed. Membership needs Account for invitations. Membership's queries need versioning like its events. Editing must test both access sources.
 
-On the bad side:
+**Compliance.** Adapter tests cover denials, slow and unreachable services, export after demotion and unavailable roles. A PostgreSQL test checks that revocation reaches two instances only after commit and that a disconnected listener recovers. The [authorization matrix](implementation.html#authorization-matrix) times removal until a 4403 close and demotion until the first refused edit. It flags delays over 1 s and enforces a 30 s limit. The [benchmark](devops.html#runtime-scenario-results) estimates p99 separately for both and measures QA-01 with access checks enabled.
 
-- **Editing is eventually consistent with Membership.** Between Member Removed and the moment Editing applies it, a removed member can still edit and still receives the operations of the session; between Member Role Changed and its event, a member demoted to Viewer can still edit. The window is the lag of the events, including their wait in the outbox of Membership ([ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling)), bounded by the response measure added to QA-06.
-- **Account and Discussion depend on Membership at run time.** When it is down, no workspace can be renamed or deleted, opening one leaves the main workspace as it was, the client shows the other users by the start of their identity instead of their name, and no comment can be posted. Account and Membership already depend on each other through events; now each one also calls the other (Membership asks Account for the user registered with an email address), so each one's availability depends on the other's.
-- Exports depend on Membership even when Editing can still accept edits. If Membership is down, no export can start. The export bypasses the denial cache, so each repeated request by a non-member costs a role query while the circuit is closed.
-- Editing has two adapters behind one port, the table and the query, both to be tested.
-- A notification sent while the connection on which an instance listens is down, or no longer answers, is lost. When the connection comes back, the instance reads again the role of every user with a page open there, so a lost notification delays the exit until then.
-- While a new instance of Editing rebuilds its table, every check falls back to Membership, so a
-  restart under load moves that load onto Membership for a moment.
-- Membership's queries are part of its published language: changing them is a change of its
-  contract, versioned like its events.
-
-**Compliance.**
-
-- An integration test of each adapter checks that a denied, an unreachable and a slow Membership all end in a refused command.
-- The export tests check a demotion between requests, an unverifiable role and the refusal of an Editor and a Viewer. The authorization matrix compares a non-member's answer with that for a missing workspace.
-- The security test of QA-06 removes a member while they are editing, demotes another to Viewer,
-  and checks that Editing refuses their edits and drops the removed one from the session within
-  the bound of QA-06.
-- A test against PostgreSQL keeps the transaction of a revocation open and checks that the user leaves the sessions of two instances only once it commits, and leaves the sessions of an instance whose connection dropped meanwhile once it connects again.
-- The SLI of QA-01 is measured with the table of the roles in place, so a call to Membership on
-  the path of an edit shows up as a slower ack.
-- A fitness function checks that in Editing only the Kafka consumer of the events of Membership names them, so they reach the copy of the roles behind `AccessLookupService` only through its anticorruption layer, and that Discussion consumes none of them.
+A dependency rule confines imports of generated Membership event modules in Editing to their consumer. A Go test checks that Discussion names no Membership event schema or type.
 
 ### ADR-04: Editing runs on Node.js with the CRDT of the client, the other services on Go
 
 **Status:** Accepted.
 
-**Context.** The backend services are written in Go, the client in TypeScript with React. [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) runs our CRDT on both sides, in the client and in Editing, the real-time service of US-08, and leaves open whether Editing shares the runtime of the client or has a second implementation of the module that passes the same tests. With two implementations, QA-05 would rest on two pieces of code that must agree on every operation, and any difference between them would make the client and Editing diverge on the same page.
+**Context.** The other backend services use Go and the client uses TypeScript with React. [ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations) runs our CRDT in both Editing (US-08) and the client, but leaves Editing's runtime open. With a second CRDT implementation, two codebases would have to match on every operation for QA-05, or they could diverge.
 
-**Decision.** We will assign the runtimes as follows:
+**Decision.** Account, Membership, Discussion, Notification and the API gateway use Go with one [chassis](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries). Editing runs TypeScript on Node.js to relay open sessions (ADR-01), and the client uses TypeScript with React. One TypeScript package holds the CRDT, protocol and block schema with no browser, Node.js or editor dependencies. Editing and the client both import it. Each service builds into its own container image, so deployment treats Go and Node.js alike.
 
-- Account, Membership, Discussion and Notification are written in Go.
-- Editing is written in TypeScript and runs on Node.js. It holds the WebSocket of every open page and relays its operations (ADR-01).
-- The CRDT is one TypeScript package, with no dependency on the browser, on Node.js or on any editor. The client and Editing both import it. The protocol of the operations and the block schema are shared the same way.
-- The client is written in TypeScript with React.
-- The API gateway is written in Go too, on the same chassis as the four Go services ([ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries)).
-- Every service is built into its own container image, so the deployment handles a Go service and a Node.js one the same way.
+**Consequences.** Editing and the client share one CRDT, and the QA-05 convergence tests cover both. Shared protocol and schema types catch mismatches at compile time, though both sides upgrade together (ADR-01). Go services compile to static binaries and carry no runtime in their images.
 
-This settles the runtimes left open by ADR-01.
+Two runtimes duplicate builds, tests, linters, images and the service skeleton (hexagonal layout, `/health/live`, `/health/ready`, `/metrics`, idempotent consumers and QA-08 migrations). [ADR-07](#adr-07-each-runtime-has-its-own-microservice-chassis-assembled-from-libraries) limits the repeated skeleton. Events between Editing and Go services cross runtimes and need shared schemas for type generation ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)). Node.js runs Editing on one event-loop thread, so CPU-heavy work like snapshot encoding must yield or it delays acknowledgements.
 
-**Consequences.** On the good side:
-
-- The CRDT is written once. The convergence test of QA-05 runs on the package both sides import, so it covers Editing as well as the client.
-- The client and Editing are upgraded together (ADR-01). With the protocol and the block schema as shared types, a change on one side that the other does not follow fails the type check.
-- A Go service compiles to one static binary, so its image is small and carries no runtime.
-
-On the bad side:
-
-- Each language has its own build, tests, linter and image, so the CI has jobs for both, and the team works in two languages.
-- The events cross languages: Editing publishes and consumes them in TypeScript, the other services in Go. Each published language needs a schema from which both sides generate their types, in the format of [ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry). Without it, a field renamed on one side breaks the other only at run time.
-- The skeleton of a service exists twice, in Go and in TypeScript: the hexagonal structure, `/health` and `/metrics`, the Kafka consumer that ignores a repeated event, the migrations of QA-08. ADR-07 reduces it to a thin chassis per runtime, assembled from libraries.
-
-**Compliance.**
-
-- A fitness function checks that the client and Editing import the CRDT only from the shared package.
-- The CI builds, tests and packages each service in its own runtime, and `success` collects the jobs of both.
-- A contract test of each event checks that a consumer in one language reads what a producer in the other writes, against the shared schema.
-- The SLI of QA-01 is also measured while Editing takes a snapshot, so a task that blocks the thread shows up as a slower ack.
+**Compliance.** Dependency rules check that Editing and the client import the CRDT only from the shared package and keep that package free of external or `node:` imports. CI builds, tests and packages each runtime separately, and `success` collects both. Contract tests check producer and consumer wherever an event crosses runtimes ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)). Editing's PostgreSQL tests verify that encoding a large snapshot keeps event-loop delay under 50 ms and that Editing acknowledges edits during multi-part snapshot writes within QA-01's 500 ms bound.
 
 ### ADR-05: Go publishers use a Transactional Outbox with polling
 
@@ -518,36 +452,29 @@ Deterministic tests on the CRDT module check that the rows of the table of ADR-0
 
 **Status:** Accepted.
 
-**Context.** The client keeps a copy of the page tree, from which the sidebar, the header of the page and the page blocks take the titles, icons and covers, and Set title, icon, cover replaces the whole metadata of a page, so the last write to commit wins ([Editing](#editing-1)). The copy was read only when a page opened: a member who renamed a page left the others, and the same user in another window, with the old title until they opened another page, and a change made from there sent the old metadata back and undid the rename. The content, instead, reaches every collaborator at once through the session of the page. The sessions of the pages of one workspace are spread over the instances of Editing ([ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)), while a change of the tree may come from any instance, through REST or through a policy. The alternatives were:
+**Context.** The sidebar, page header and page blocks share a local [page tree](#editing-1). Refreshing only on navigation left other tabs showing old titles. Saving an icon could then undo a rename. Any instance can change the tree through REST or a policy, while open sessions span [multiple instances](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing).
 
-- each client reads the tree again every few seconds;
-- Editing pushes the new metadata over the session;
-- Editing pushes over the session only the news that the tree changed, and the client reads it again;
-- the metadata becomes part of the content, with the title as text of the CRDT;
-- a Kafka topic of the changes of the pages, which every instance consumes.
+- Polling adds a read per client every interval, even when idle, and delays updates until the next poll.
+- Pushing metadata requires ordering incoming rows against local reads and saves. An empty notification reuses the existing read path.
+- A CRDT title would merge concurrent typing but require reading logs for sidebar pages the client has never joined.
+- A Kafka topic needs a consumer group per instance. Editing has no page outbox and already listens to PostgreSQL for session exits.
 
-Polling costs a read for each client every few seconds whether anything changed or not, and the period is the delay. Pushing the metadata needs the rows in the notification and an order between the pushed rows and the reads and writes of the client, which already keeps its reads and the answers to its own writes in order; a message with nothing in it lets the same reads carry everything, so a message lost or late costs one more read and nothing else. The title as text of the CRDT would merge concurrent typing instead of letting the last write win, but the sidebar shows the titles of pages whose sessions the client has not joined, so the tree would have to read them from the log of each page. A Kafka topic would need each instance in a consumer group of its own, and Editing writes the pages with no outbox; the instances already share PostgreSQL, and already listen on it for the session exits.
+**Decision.** Reuse the PostgreSQL listener and the page WebSocket.
 
-**Decision.** We will notify the changes of the page tree through PostgreSQL, and forward them to the clients as a message with no content:
+- On insert, update or delete, a trigger on `pages` sends the workspace ID on `page_trees`. PostgreSQL delivers one notification per workspace per transaction in commit order. Rollbacks send none.
+- Each instance sends Page Tree Changed without a payload to its connections in that workspace.
+- On each listener connection, including the first, the instance notifies all its clients to cover changes missed while disconnected.
+- Clients refresh on every join and Page Tree Changed. They discard superseded reads and repeat a refresh invalidated by a save.
 
-- A trigger on the table `pages` sends the workspace of each row inserted, updated or deleted with `NOTIFY` on the channel `page_trees`. PostgreSQL delivers it once the transaction commits, in the order of the commits, never for a transaction rolled back, and once for each workspace in a transaction.
-- Every instance listens on `page_trees` on the connection where it listens to the session exits, and sends Page Tree Changed to each connection of its sessions of that workspace.
-- After each new connection to PostgreSQL, the first one included, an instance sends Page Tree Changed to all its connections, since a notification sent while the connection was down is lost.
-- The client reads the tree again at each Page Tree Changed and at each join, the first one included, and drops an answer older than what it shows, as for any read; if a save of its own answered while the read was in flight and discarded it, it reads again.
+**Consequences.**
 
-**Consequences.** On the good side:
-
-- A rename, a new sub-page or a deletion reaches the sidebar, the header and the page blocks of every member with a page of the workspace open, on any instance, within a few round trips.
-- No writer of the table can leave the notification out, and a rollback sends none.
-- The protocol gains one message with no field; a client of the previous version reloads on it, as on any message it cannot read.
-
-On the bad side:
-
-- Each change costs one read of the whole tree for each open page of the workspace, and a burst of changes, such as a title being typed, one read for each write that commits.
-- Set title, icon, cover still writes the whole metadata: two members who change different fields of the same page within the same round trip undo each other's change, and the last commit wins.
-- A transaction that notifies takes the lock of the queue of the notifications of PostgreSQL as it commits, so the transactions that change a page commit one at a time. The pages change far less often than their content, which does not go through the table.
+- Members with an open session see changes without reloading. A failed read or missed message can leave stale values until the next successful refresh.
+- The trigger covers every writer. A client that predates Page Tree Changed reloads on the unknown message.
+- Each notification costs a full tree read per open page, even during a burst of title changes.
+- The last commit replaces all three metadata fields, even when users edited different ones. Refreshes narrow the window for lost changes.
+- PostgreSQL serializes notifying commits on the notification queue lock. Page rows change much less often than page content, which bypasses the trigger.
 
 **Compliance.**
 
-- The test of the session exits on PostgreSQL creates, renames and deletes pages, and checks that the sessions of the workspace on two instances hear of each change, only once its transaction commits, that a page of another workspace reaches none of them, and that after a dropped connection the sessions hear again.
-- A test of the session of the client against Editing checks that a change of the tree reaches every client of the workspace over the WebSocket; the tests of the client check the read at each join and at Page Tree Changed, that a page renamed elsewhere shows its new title in the header and in the sidebar, and that the client repeats a read that a save discarded.
+- PostgreSQL tests check creation, rename and deletion on two instances, workspace isolation and refresh after reconnect. The rename test holds the transaction open to check that neither instance hears before commit.
+- A WebSocket test reaches two clients. Client tests check refresh on join and notification, a remote rename in both header and sidebar, and retry after a save invalidates a read.

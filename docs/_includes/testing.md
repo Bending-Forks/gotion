@@ -28,15 +28,15 @@ Some [quality attributes](analysis.html#quality-attributes) pair a deadline with
 
 ### Workspace export
 
-Editing's unit tests cover nested blocks, overlapping styles, code fences, escaping and unsafe or duplicate titles. A PostgreSQL test reads a snapshot and the operations committed after it, a page without a snapshot and an empty page. It compares the pages, replica numbers, snapshots and log before and after the request. HTTP tests interrupt a download from either end to check that a deletion cannot yield a complete archive and that cancelling a request stops the reads.
+Unit tests cover nested blocks, overlapping styles, code fences, escaping and unsafe or duplicate titles. A PostgreSQL test exports a snapshot with later edits, a page without a snapshot and an empty page. It checks that pages, replica numbers, snapshots and logs stay unchanged. One HTTP test simulates an unread child disappearing after HTTP 200 and verifies that reading the body fails. Another cancels during a read and checks that traversal stops before the next page.
 
-We used the [load generator](#load-generator-and-reference-dataset) with `--pages 1000 --blocks 100000 --shards 1` to test the download through the gateway. We timed the full response, sampled the resident memory of the Editing process every 20 ms, checked every ZIP checksum and matched the file names against the manifest.
+We ran the [load generator](#load-generator-and-reference-dataset) with `--pages 1000 --blocks 100000 --shards 1`. We timed full downloads through the gateway, sampled Editing's resident memory every 20 ms, verified ZIP checksums and compared filenames with the manifest.
 
-On a local Compose instance with PostgreSQL and Kafka on tmpfs, three individual downloads took 8.18, 8.21 and 7.99 s. The largest increase over the resident memory at the start of a request was 3.84 MiB. The process was already warm from seeding the workspace. Two simultaneous exports both stopped at the gateway's 10 s deadline. We raised the deadline for the export alone to 2 minutes to allow for a slower reader or concurrent work.
+With PostgreSQL and Kafka on tmpfs in local Compose, single downloads took 8.18, 8.21 and 7.99 s. Seeding had warmed Editing. Its resident memory rose by at most 3.84 MiB. Two concurrent downloads both hit the gateway's 10 s deadline, so we raised the export deadline alone to 2 minutes.
 
-With fresh Compose images and the longer deadline, three single transfers took 5.94, 5.98 and 5.87 s. Both concurrent downloads finished, in 10.03 and 10.08 s. The peak resident memory of Editing was 424.81 MiB. The largest increase was 3.63 MiB for one download and 4.25 MiB for the pair. All five archives contained the same Markdown, and the 999 relative links reached all 1,000 pages from the root. The storage setup changed between runs, so the times cannot establish a speedup.
+With fresh Compose images, single downloads took 5.94, 5.98 and 5.87 s. Concurrent downloads took 10.03 and 10.08 s. Editing peaked at 424.81 MiB, rising by at most 3.63 MiB for one download and 4.25 MiB for two. All five archives had identical Markdown and 999 relative links connecting all 1,000 pages from the root. The storage setup changed, so the timings cannot establish a speedup.
 
-A regression test in the gateway uses a service that sends response headers and a first chunk immediately, then delays the rest of the body past the ordinary deadline. The page tree request breaks at that deadline. The export receives both chunks.
+A gateway regression test delays the body after the headers and first chunk. The ordinary deadline interrupts the page tree response. The export delivers both chunks.
 
 ### Acceptance scenarios
 
@@ -58,7 +58,11 @@ For a named instance, set `COMPOSE_PROJECT_NAME` and point `GOTION_URL` to its p
 
 ### Authorization matrix
 
-`deploy/compose/tests/authorization.test.mjs` checks the table of roles ([Roles](design.html#roles)) against the whole system, through the gateway, in the `system` job of the CI once every service is ready. It signs up an Admin, who gets the first workspace, and members with each role, and runs every operation of the table as each of them: renaming, exporting and deleting a workspace, inviting, changing a role, removing a member and leaving, reading the page tree, setting the metadata of the root page, joining its session and submitting an edit there. A user who is no member gets, on the workspace, the page and a thread of the page, the same status, content type and body, byte for byte, as on ones that do not exist, for those commands and for reading the page tree and reading, opening, commenting and resolving threads, and a session of theirs closes with the same 4403; Discussion answers the threads of their page as those of a page with none. A member removed while their session is open is closed with 4403 and gets nothing after it, and a member made a Viewer has their next edit refused; the test first waits for the member to be in the copy of the roles of Editing, so the change goes through the events, then measures both from the request to Membership, so the wait in its outbox counts. It prints the time and flags it past the 1 s of QA-06, which is a 99th percentile that one sample cannot check, and fails only if the member can still edit after 30 s. The test finds the root page in the page tree, and reads the copy of the roles from the database of Editing with `docker compose exec`, since no API shows it.
+The `system` CI job runs `deploy/compose/tests/authorization.test.mjs` through the gateway once the Compose services are ready. It exercises the [role matrix](design.html#roles) as Admin, Editor and Viewer. After export, the Admin's other workspace is still main and the Editor's open session still acknowledges edits. Profile checks cover fellow members and outsiders.
+
+An outsider gets identical status, content type and body for forbidden and missing resources. Discussion returns an empty thread list. Other REST operations return 404. Both WebSockets close with 4403 without a message.
+
+The test waits for `change` in Editing's `accesses` table via `docker compose exec` so revocation goes through events. It times both cases from the request to Membership, including the outbox wait. Removal must close the session with 4403, stop delivery and prevent rejoining. After demotion the test submits edits until the first `forbidden` refusal. It also checks metadata writes for 404 after removal and 403 after demotion. Delays over 1 s trigger a diagnostic. Both cases must finish within 30 s. The [benchmark](devops.html#runtime-scenario-results) estimates p99 for QA-06.
 
 ### Cross-service cascades
 

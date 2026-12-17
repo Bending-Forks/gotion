@@ -179,32 +179,23 @@ classDiagram
 
 #### Workspace Membership
 
-Who belongs to one workspace, with which role, and who has been invited to it (US-03). It is
-identified by the `WorkspaceId` of its workspace.
+A Workspace Membership records the members, their roles and the pending invitations for one `WorkspaceId` (US-03).
 
-- **A workspace always keeps at least one Admin.** Change member role, Remove member and Leave
-  workspace are refused when they would leave no Admin: the last Admin has to promote another
-  member before stepping down or leaving. The board had this rule as a purple sticky, but it
-  forbids an operation rather than reacting to an event, so it is an invariant, not a policy.
-- The membership starts with the creator of the workspace as its only member, an Admin. The `WorkspaceMembershipFactory` creates it that way, with no invitation, so there is no moment without an Admin.
-- A user is a member at most once, with exactly one role.
-- Only an Admin invites, changes roles and removes members. This check is local, since the roles
-  live here.
-- Remove member and Leave workspace may leave the user with no workspaces (US-03); only the last-Admin invariant prevents either operation.
-- An invitation is addressed to a registered user, who receives it as an in-app notification (US-10), and who is neither a member nor already invited. It carries the role the invitee will have, chosen by the Admin.
-- The Admin invites by email. Before the command reaches the membership, the `UserLookupService` asks Account whether the address belongs to a registered user and gets their `UserId`; only then does the membership add the invitation. The other checks are local to the membership.
-- Only the invitee accepts or declines an invitation, and either answer ends it. An invitation does not expire: it stays pending until the invitee answers. It never changes in between, and a user has at most one pending invitation per workspace, so it is a value object told apart by its invitee.
+- The factory makes the creator the first Admin. Changing a role, removing a member or leaving must preserve at least one Admin. The aggregate checks this before each change, so the board's last-Admin rule is an invariant.
+- Each member has one role. Only Admins can invite users, change roles or remove members. Leaving or removal can cost a user their last workspace.
+- Invite member checks the Admin's role, then uses `UserLookupService` to look up the invitee's email in Account. The aggregate accepts a registered user who is neither a member nor already invited. The Admin chooses the role. The invitee receives an in-app notification (US-10).
+- An invitation is an immutable value object. Each user can have only one pending invitation per workspace. It never expires. Only the invitee can accept or decline. Acceptance grants the chosen role. Either answer ends the invitation.
 
 | Command | Issued by | Event |
 |---|---|---|
-| Create workspace membership | Policy *whenever a workspace is created, accept the creator as Admin*, carried out by the factory | Member Joined |
+| Create workspace membership | Policy on Workspace Created, via the factory | Member Joined |
 | Invite member | Admin | Member Invited |
 | Accept invitation | Invitee | Member Joined |
 | Decline invitation | Invitee | Invitation Declined |
 | Change member role | Admin | Member Role Changed |
 | Remove member | Admin | Member Removed |
 | Leave workspace | Member | Member Left |
-| Delete workspace membership | Policy *whenever a workspace is deleted, delete its membership* | Workspace Membership Deleted |
+| Delete workspace membership | Policy on Workspace Deleted | Workspace Membership Deleted |
 
 ### Editing
 
@@ -341,17 +332,14 @@ classDiagram
 
 A document of a workspace, with its metadata and its place in the page tree (US-04, US-05).
 
-- **A page is either the root page of its workspace or a sub-page.** `RootPage` and `SubPage` are the two forms of the one root of the Page aggregate, and a page never turns from one into the other. Only a sub-page has a parent, and it always has one.
-- **Each workspace has exactly one root page.** It is created only by the policy on Workspace Created and deleted only by the policy on Workspace Deleted. Its `PageId` is a new UUID like that of any other page, so the rule rests on the database of Editing: a unique constraint on the workspace of the root pages refuses a second root page of the same workspace, for instance when Workspace Created is delivered again.
-- **Editing keeps the workspace of every page.** A `PageId` is a UUID and does not tell the workspace of its page: a sub-page's is a new UUID, and the sub-page gets the workspace of its parent. A page never changes workspace, so another context that needs it asks Editing once and keeps the answer, as Discussion does when it opens a thread.
-- **A sub-page is created and deleted only through its page block.** Inserting the page block in the tree of the parent page fires Create page, and deleting it fires Delete page. Each sub-page therefore has exactly one page block, and nothing flows back from Page to the block, so the loop raised while reviewing the board cannot happen. Moving the page block fires nothing on Page: a page block moves only inside the tree of its page, so its sub-page keeps its parent, and the page tree that the sidebar shows keeps no order among the sub-pages of a page for a move to change.
-- The parent of a sub-page is the page whose tree holds its page block, in the same workspace. The parent creates it, through `createSubPage` on Page, so the sub-page always gets the workspace of its parent, and the `PageId` that its page block already holds. The parent itself does not change, so one command still changes one aggregate.
-- **A sub-page exists before anyone learns of its page block.** The policy on Block Inserted creates it once the page block is in the session log, and Editing acknowledges and relays the page block only after that, so a client that opens the sub-page from a page block that Editing acknowledged or relayed finds it, unless a later operation, such as one among those a rejoin missed, has deleted the page block since. A page block whose sub-page could not be created, because the database failed or Editing stopped in between, is in the log without an ack; the replay of the log, when the page opens again, creates the sub-pages its page blocks still miss. The policy on Block Deleted runs after the relay instead, since it waits for Kafka: it publishes Page Deleted before it removes the page, so a stop in between leaves the page to be deleted again rather than losing the event.
-- Deleting a page is final (US-04): its sub-pages, its session and its content are deleted with it, by the policy on its Page Deleted. A page knows its parent but not its sub-pages, so the deletion goes through the page tree, where Editing keeps the parent of every page: the policy deletes each page whose parent is the deleted page, and the Page Deleted of each one takes the deletion a level down, to the last level. The Page Block Tree of the page would not find them all: a sub-page whose page block was deleted, and whose own deletion a stop cut off, is no longer among the page blocks of the tree but still names its parent, and the tree is in memory only on the instance of Editing that holds its page.
-- A sub-page is created only while its parent is stored. The database orders the creation of a sub-page and the removal of its parent, so the deletion either finds the sub-page or the sub-page is never stored, and a page block inserted in a page that is being deleted leaves no sub-page behind.
-- The metadata is set only on the page itself. The page block shows the title, icon and cover through the read model, the table of the pages that the client reads as the page tree ([Editing](#editing-1)), without keeping a copy, so nothing in the block has to follow it.
-- Setting the metadata on the page itself needs a role that may change the content. The roles live in Membership, so the `AccessLookupService` is asked before the command reaches Page. It only says whether a user of the workspace can read the content or also change it. It reads a local copy of the roles, fed by the events of Membership, and asks Membership only when the copy has no row ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)).
-- The title is plain text. Icon and cover are optional. The icon is the name of an icon from the Lucide set, which the client draws, so the page stores no image. The cover is a link to an image, because no story asks for uploading files.
+- **Identity.** A page UUID carries no workspace information. Editing stores the workspace on each page. It never changes, so Discussion can look it up once when opening a thread.
+- **One root per workspace.** The Page aggregate has two permanent forms. Only a `RootPage` has no parent. Workspace Created triggers its creation with a fresh UUID. Until then the tree can be empty. A unique index prevents a second root. Only Workspace Deleted can remove it.
+- **One parent per sub-page.** The parent's `createSubPage` builds a separate `SubPage` in the same workspace using the UUID from the new page block. The parent stays unchanged. Moving a block within its page preserves both the parent and the unordered set of children.
+- **Creation.** After logging a page block, Editing runs the Block Inserted policy before the ack and relays so collaborators can open the child. If creation fails, replay repairs the missing child before the page reopens. If deletion wins the lock on the parent, creation ends without a child. Otherwise the cascade finds it.
+- **Permanent deletion (US-04).** Removing a page block schedules deletion after the relays. Editing waits for Kafka to acknowledge Page Deleted before removing the child so a crash leaves the deletion recoverable. The child can briefly outlive its block.
+- **Descendants.** Page Deleted triggers an asynchronous [cascade](#event-delivery). Editing signals session closure, removes direct children and drops content. Each child's event continues the cascade. Stored parent IDs also find children whose blocks disappeared before an interrupted deletion. The in-memory Page Block Tree would miss them and may belong to another instance.
+- **Metadata.** A page owns its plain-text title, optional icon and optional cover. The client draws recognized Lucide icons. A cover uses an image URL because no story requires uploads. Each page block reads the metadata from the [page tree](#editing-1) by ID. Changes require no update to the block, avoiding a cycle between the two aggregates.
+- **Permission.** Before replacing metadata, `AccessLookupService` checks for permission to change content under [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership).
 
 | Command | Issued by | Event |
 |---|---|---|
@@ -479,22 +467,19 @@ classDiagram
 
 #### Comment Thread
 
-A conversation attached to a page or to one of its blocks (US-09).
+A Comment Thread starts with one comment and a fixed anchor (US-09).
 
-- The anchor is fixed when the thread opens and never changes. A page anchor holds a thread on the whole page, a block anchor a thread on one block. Both name the page, because a `BlockId` alone does not tell Discussion which page the block is on, and the threads of a page must be found when it is shown or deleted.
-- The workspace of a thread is the one Editing gives for the page of its anchor, never one stated by the client: a member of one workspace could otherwise open a thread on a page of another and pass the membership check (QA-06). Before the factory opens a thread, the `PageLookupService` asks Editing, the owner of the pages, for the workspace of the page; the thread keeps it, since a page never changes workspace, so the later comments and Resolve thread do not ask again.
-- A thread is never empty: the `CommentThreadFactory` opens it together with its first comment and the mentions in it.
-- A resolved thread accepts no new comments and cannot be resolved again.
-- A comment is never blank and holds at most 10 000 characters. It mentions each member once and at most 99 of them, so that with its author Membership is asked about at most 100 users, the most its query takes.
-- A mention names a member of the workspace. The members live in Membership, so before the thread or its factory is called, the `MembershipLookupService` is asked whether the author of a comment, every user it mentions and whoever resolves the thread are members, all in one query to Membership ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). A user who is not a member gets, as author or as resolver, the same answer as for a page or thread that does not exist (QA-06), and a comment that mentions a non-member is refused.
-- Any member of the workspace posts and resolves, whatever their role: a comment does not
-  change the content of the page, so a Viewer can take part in the discussion too.
+- Both page and block anchors identify the page. A `BlockId` alone cannot locate its page when Discussion lists or deletes threads.
+- At creation, `PageLookupService` asks Editing for the page's workspace. Trusting a client-supplied workspace would let a member post on another workspace's page (QA-06). A page never changes workspace, so the thread stores the workspace ID for later replies and resolution. Discussion does not verify that the block exists.
+- Any member, including a Viewer, can post or resolve because comments leave page content unchanged. Resolution is final and closes the thread to replies.
+- A comment must contain nonblank text, at most 10,000 characters, with no NUL. It can mention up to 99 distinct members, leaving room for the author in Membership's 100-user query.
+- `MembershipLookupService` checks the author and mentions together or the member resolving the thread ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). A non-member gets the same response as for a missing page or thread (QA-06). Mentioning a non-member invalidates the comment.
 
 | Command | Issued by | Event |
 |---|---|---|
 | Post comment | Collaborator | Comment Posted |
 | Resolve thread | Collaborator | — |
-| Delete thread | Policies *whenever a page is deleted, delete its comment threads* and *whenever a block is deleted, delete its comment threads* | Thread Deleted |
+| Delete thread | Policy on Page Deleted or Block Deleted | Thread Deleted |
 
 ### Notification
 
@@ -531,19 +516,16 @@ classDiagram
 
 #### Notification
 
-A message telling one user about an invitation or a mention (US-10).
+An invitation or mention raises a notification for its recipient (US-10). Mentioning yourself raises none.
 
-- The status only moves forward: Raised, then Delivered, then Read.
-- Delivery is best effort and may be repeated: delivering an already delivered notification
-  changes nothing.
-- Only the recipient marks it as read.
-- Mentioning oneself raises nothing: the policy fires only when *another* user is mentioned.
+- Delivery is best effort. Listing notifications advances Raised to Delivered.
+- Only the recipient can mark a notification as Read, even directly from Raised. Repeating either action has no effect. The events below describe local state changes. Notification publishes none of them.
 
 | Command | Issued by | Event |
 |---|---|---|
-| Raise notification | Policies *when MemberInvited then send the invitation* and *when another user is mentioned* | Notification Raised |
-| Deliver notification | Policy *notification delivery with best effort* | Notification Delivered |
-| Mark as read | User | Notification Read |
+| Raise notification | Policy on Member Invited or Comment Posted with mentions | Notification Raised |
+| Deliver notification | Recipient lists notifications | Notification Delivered |
+| Mark as read | Recipient | Notification Read |
 
 ### Rules across aggregates
 
@@ -564,7 +546,7 @@ Policies connect aggregates. Their effects can lag behind the initiating command
 
 ### Roles
 
-Membership owns the roles. The table shows which roles each operation permits. The [Context Map](#context-map) shows which contexts use them and [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) explains how those contexts check access.
+Membership owns the roles. The [Context Map](#context-map) shows who uses them and [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) explains how services check them.
 
 | Operation | Context | Admin | Editor | Viewer |
 |---|---|---|---|---|
@@ -572,10 +554,10 @@ Membership owns the roles. The table shows which roles each operation permits. T
 | Invite member, Change member role, Remove member | Membership | ✓ | | |
 | Leave workspace | Membership | ✓ | ✓ | ✓ |
 | Export workspace | Editing | ✓ | | |
-| Set title, icon, cover; Submit edit | Editing | ✓ | ✓ | |
-| Join session | Editing | ✓ | ✓ | ✓ |
+| Set title, icon, cover and Submit edit | Editing | ✓ | ✓ | |
+| Read the page tree, Join session | Editing | ✓ | ✓ | ✓ |
 
-Four more checks read Membership without a role: opening a workspace requires membership, only a member posts a comment or resolves a thread, a mention names a member of the workspace, and only the fellows of a user read their profile.
+Any member can open the workspace, read and post comments, resolve threads and receive mentions. Users can read their own profile and those of their fellows. Two users are fellows if they share a workspace as members or as a member and an invitee. Two pending invitations alone do not qualify.
 
 ### Changes from the board
 
