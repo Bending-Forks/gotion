@@ -16,6 +16,25 @@ We give each service, the web client and each shared library a directory and a d
 
 Each service owns its database migrations and publishes its specifications under `api/`. Consumers keep examples of the messages they rely on under the provider's `api/contracts/`. This layout makes dependencies visible to the [pipeline](#pipeline-design) without a second list of provider and consumer pairs. The [hexagonal architecture](design.html#hexagonal-architecture) determines where the generated code belongs inside a service.
 
+On 17 December 2026, [`01c81f4`](https://github.com/Bending-Forks/gotion/tree/01c81f441906b04ca2781491f3c73e6faefa41c8) on `main` held 776 text files with 111,105 lines. SLOC (source lines of code) counts the lines that are neither blank nor only a comment, so a line of code with a trailing comment counts. In Markdown, JSON and lockfiles, which have no comments, it counts every line that is not blank. The count leaves out images, videos, the web font and symbolic links.
+
+| Category | What it holds | Files | Lines | Share | SLOC |
+|---|---|---:|---:|---:|---:|
+| Tests | Unit, integration, contract, end-to-end, load and Kubernetes tests with their helpers, and the tests of the repository's own scripts and checks | 194 | 38,559 | 34.7% | 33,534 |
+| Production code | Services, shared packages and web client, SQL included | 204 | 20,514 | 18.5% | 15,621 |
+| Generated code | Go and TypeScript generated from OpenAPI, JSON Schema and SQL | 48 | 13,882 | 12.5% | 10,325 |
+| Lockfiles | `package-lock.json`, `go.sum`, `go.work.sum` | 9 | 13,503 | 12.2% | 13,503 |
+| Report and documentation | `docs/` with the SVG and draw.io sources of its pictures, READMEs, `CONTRIBUTING.md` | 83 | 8,544 | 7.7% | 7,043 |
+| DevOps | Workflows and their scripts, Dockerfiles, Compose, Kubernetes and monitoring, Git hooks, linter, Renovate and Codecov configuration | 68 | 5,782 | 5.2% | 5,020 |
+| Agent setup | Rules, skills and subagents for coding agents | 50 | 3,918 | 3.5% | 2,859 |
+| Test data | Contract examples, fitness function fixtures, benchmark results | 51 | 2,585 | 2.3% | 2,560 |
+| API specifications | OpenAPI, AsyncAPI and the JSON Schemas of events | 22 | 2,429 | 2.2% | 2,429 |
+| Configuration and build | Go modules, npm manifests, TypeScript, Vite and code generator configuration | 41 | 1,136 | 1.0% | 1,083 |
+| shadcn/ui | Components copied into the web client | 6 | 253 | 0.2% | 232 |
+| **Total** | | **776** | **111,105** | **100%** | **94,209** |
+
+Tests hold 33,534 SLOC, more than twice the 15,621 of production code. Of these, 24,080 test the services, the shared packages and the client. The rest drive the whole system through browsers, Compose and Kubernetes, generate load, or check the specifications, the fitness functions and the scripts of the repository. Generators turn 2,429 lines of specifications, plus the SQL queries and schemas, into 13,882 lines that nobody edits by hand, and [CI](#quality-assurance) fails when regenerating them changes a committed file.
+
 ## VCS & Repo
 
 We use trunk-based development. `main` is the only long-lived branch. We open a short-lived branch for each change, such as `feat/…` or `docs/…`, and submit a pull request. Separate Git worktrees let us work on several tasks in parallel, including tasks we give to coding agents, without sharing uncommitted files.
