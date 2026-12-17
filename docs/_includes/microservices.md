@@ -40,13 +40,13 @@ What each service offers and needs. The *client API* goes through the API gatewa
 
 | Aspect | Description |
 |---|---|
-| Responsibility | Users, their profiles and workspaces (`User`, `Workspace`), US-01, US-02 |
-| Client API | Register, Sign in, Sign out, Change name, the profile of the user and those of a batch of users, Create, Rename, Open and Delete workspace. Sign in sets the token the gateway checks, a JWT in an `HttpOnly` cookie that carries only the identity of the user (ADR-03, ADR-09), and is rate limited per account (QA-07) |
-| Answers | The `UserId` registered with an email address, to Membership; the names of a batch of workspaces and the main workspace of a user, to the gateway for the [Workspace directory](#api-composition) |
-| Asks | Membership: the role of the user in the workspace, which must be Admin before Rename and Delete workspace, and any role before Open workspace, which saves it as the main workspace; which users of a batch share a workspace with the reader, before their profiles |
-| Publishes | Workspace Created, Workspace Deleted |
-| Consumes | Member Removed, Member Left and Workspace Membership Deleted, as a conformist, to clear a main workspace the user has lost |
-| Owns | The users, with their names, and the workspaces, as current state; the store keeps the email address unique |
+| Responsibility | Identities, profiles and workspaces (US-01, US-02) |
+| Client API | Register, Sign in and Sign out, read profiles, change name, create, open, rename and delete workspaces |
+| Answers | User ID by email for Membership, workspace names and a user's main workspace for the [directory](#api-composition) |
+| Asks | Membership for roles and for the users who share a workspace with the reader |
+| Publishes | Workspace Created and Workspace Deleted |
+| Consumes | Member Removed, Member Left and Workspace Membership Deleted to clear a lost main workspace |
+| Owns | Users, credentials, failed sign-ins (QA-07) and workspace records |
 
 #### Membership
 
@@ -134,13 +134,13 @@ Account, Membership and Discussion do not wait for Kafka to run a command: they 
 
 ### API Composition
 
-The API gateway builds the *Workspace directory* on demand, so the client gets the workspaces of the signed-in user in one request (US-02). The gateway takes the `UserId` from the verified sign-in token, never from a user identifier supplied by the client (QA-06), then:
+The gateway builds the *Workspace directory* on demand for `GET /v1/directory` (US-02). One request gives the client both the workspaces it can open and the invitations it can act on.
 
-1. asks Membership for the `WorkspaceId` and role of each workspace the user belongs to;
-2. asks Account for the names of those workspaces, in batches of at most 100, and for the user's main workspace;
-3. joins the answers by `WorkspaceId` and returns the directory, marking the main workspace only if it is among the user's memberships.
+1. The gateway asks Membership for memberships and pending invitations using the [authenticated user ID](#adr-09-the-sign-in-token-is-a-jwt-signed-with-ed25519-in-an-httponly-cookie). Each entry carries a workspace ID and a role.
+2. It asks Account for names in batches of up to 100 IDs across both lists. Only users with memberships need a main workspace lookup. An unknown user in Account has no main workspace.
+3. It joins by workspace ID, omitting deleted workspaces whose names Account no longer returns. Only a membership can be marked as main. Invitations carry the authenticated user's ID as invitee.
 
-The gateway keeps no copy of this view and reads each service through its API. It holds no business rule either: joining by `WorkspaceId` and leaving out a main workspace the user no longer belongs to only shape the answer, since Account itself clears a main workspace the user has lost when Member Removed, Member Left or Workspace Membership Deleted arrives, and every rule on workspaces and roles stays in Account and Membership. A workspace already deleted in Account is omitted while its membership is being removed by policy. If either service fails to answer, the directory request fails rather than returning an incomplete list. Account owns the workspace data and the main workspace, and Membership owns the memberships and roles.
+The gateway stores no copy. If a required query fails, it returns 503. Filtering the join keeps a deleted workspace out of the directory even before Membership processes the deletion.
 
 ### State and scaling
 
@@ -176,31 +176,23 @@ Each PostgreSQL server, the single Kafka broker (replication factor 1) and the s
 
 ### Contracts
 
-The services are deployed and versioned separately, so what one of them shows to the others is a contract: the client API, the queries it answers and the events it publishes. Inside a service the model can change freely, and only a change of the contract concerns another service.
+Each provider keeps its specifications in `api/`. Consumers generate types from those specifications and keep [examples](implementation.html#contract-tests) in the provider's `api/contracts/<consumer>/`. This lets CI test a change against the consumers that depend on it. [ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry) explains the choice of JSON Schema.
 
-- **Each contract has a specification kept with its service.** The REST APIs, the client API and the queries alike, are described in OpenAPI; the events and their channels in AsyncAPI. The schema of each message is the source from which Go and TypeScript generate their types, since an event of Editing is published in TypeScript and consumed in Go, and the reverse (ADR-04). The schemas are JSON Schema, with no schema registry ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)).
-- **Every event has the same envelope,** one JSON Schema for the whole system, `api/envelope.schema.json` at the root of the repository: `eventId`, its own identifier; `type` and `version`, the name of the event and the version of the schema of its body; `aggregateId`, the identity of its aggregate, which is also its Kafka key; `occurredAt`, when it happened, in UTC; and `data`, the body. The body carries the identities and values the consumers need, never an object of the producer's model, and repeats the identity of the aggregate under its own name, such as `workspaceId`, so that it reads on its own. Since the envelope is the same for every event, a consumer reads it first, skips an event it has already applied and picks the handler by `type` and `version`, and only then reads the body.
-- **A compatible change keeps the version.** Adding an optional field is compatible: a consumer ignores a field it does not know. Removing or renaming a field, changing its type or its meaning is not: the producer publishes the new version next to the old one until every consumer has moved, then stops the old one. The queries follow the same rule, with the version in their path.
-- **Every consumer is idempotent.** Kafka delivers an event at least once, so a consumer may read it twice, for instance after a restart of the consumer, or of a publisher that sent the event but had not marked it as sent (ADR-05). A consumer commits its offset only once the change the event causes is stored, and keeps the identifiers of the events it has applied, so a repeated one changes nothing. Many policies are idempotent anyway: deleting the threads of a page that has none changes nothing.
-- **A contract test guards each contract.** The consumer states what it reads, and the test runs in the pipeline of the producer, so a change that breaks a consumer fails before it is merged. For the events, it checks that a consumer in one language reads what a producer in the other writes (ADR-04). [Contract tests](implementation.html#contract-tests) describes how.
+**HTTP.** `openapi.yaml` (OpenAPI 3.1) describes the client API under `/v1/` and service queries under `/internal/v1/`. The gateway supplies `X-User-Id` on authenticated requests and never exposes internal queries such as the lookup by email. Errors use `application/problem+json` (RFC 9457).
 
-Every service keeps its specifications in the `api/` folder at its root, Account for instance:
+| Status | Meaning |
+|---|---|
+| 400 | Invalid request |
+| 403 | The member's role does not allow the action |
+| 404 | Missing resource or a workspace the caller cannot access (QA-06) |
+| 409 | Conflict with the current state, such as removing the last Admin |
+| 422 | Valid request referring to an unknown value, such as an unregistered invitee |
+| 503 | Required service unavailable or page tree temporarily incomplete |
 
-```text
-api/
-└── envelope.schema.json          the envelope of every event
-services/account/api/
-├── openapi.yaml                  the client API and the queries
-├── asyncapi.yaml                 the channel of Account and its events
-├── events/
-│   ├── workspace-created.v1.json the body of each version of an event
-│   └── workspace-deleted.v1.json
-└── contracts/<consumer>/         what each consumer reads
-```
+**Kafka.** Each publisher's `asyncapi.yaml` (AsyncAPI 3.0) describes one topic named after its context. All events for an aggregate share a topic and key so they reach the same partition. For example, Member Joined and Member Removed for a workspace must retain their order.
 
-- **`openapi.yaml`** is in OpenAPI 3.1. The client API is under `/v1/`, and the gateway forwards it with the identity of the signed-in user in `X-User-Id` (ADR-09). The queries for other services are under `/internal/v1/` and take the user as a parameter; the gateway never forwards them, so a client cannot ask, for instance, which user an email address belongs to. The version in the path is the major one, raised only by a change that is not compatible. Errors are answered as `application/problem+json` (RFC 9457), and a status code means the same in every service: 400, a request that does not match its schema; 403, a member whose role does not allow the command; 404, something that does not exist, and equally a workspace the user is not a member of, so that a non-member cannot tell the two apart (QA-06); 409, a command the rules of the aggregate refuse in its present state, such as removing the last Admin; 422, a well-formed request that names something another service does not know, such as an email address no user is registered with; 503, a required service did not answer or the page tree is temporarily incomplete ([fail closed](#dependencies-at-run-time)).
-- **`asyncapi.yaml`** is in AsyncAPI 3.0, with one channel: a Kafka topic named after the context (`account`, `membership`) that carries all its events. Kafka keeps the order only within a partition of one topic, so the events of one aggregate, of whatever type, stay in order only if they share the topic as well as the key: Member Joined and Member Removed for the same workspace, for instance. Each message is the envelope with its `type` and `version` fixed and the schema of its body as `data`.
-- **`events/<event>.v<version>.json`** holds the JSON Schema of the body of one version of an event, the file from which Go and TypeScript generate their types. A new version is a new file next to the old one. The envelope has one type in each runtime, in its chassis.
-- **`contracts/<consumer>/`** holds the examples of each consumer ([Contract tests](implementation.html#contract-tests)).
+The shared `api/envelope.schema.json` defines the event ID (`eventId`), the body schema (`type` and `version`), the Kafka key (`aggregateId`), the UTC timestamp (`occurredAt`) and the body (`data`). Each `events/<event>.v<version>.json` describes the values consumers need, including the aggregate ID under its domain name, such as `workspaceId`.
 
-The protocol between the client and Editing is not one of these contracts: both import it from the same package as the CRDT, and they are upgraded together (ADR-01, ADR-04). The operations in the session log are the exception, because they outlive the version that wrote them: each one carries the version of the protocol, so that the older ones can still be replayed (ADR-02).
+**Redelivery.** Consumers select a handler by topic, type and version, then check `eventId` before applying the event. They record completion before committing the offset. Most handlers commit the change and the ID together. The [page deletion cascade](#event-delivery) commits its steps separately, so each step must tolerate repetition.
+
+**Evolution.** Consumers ignore unknown optional fields. A change to a field's name, type or meaning, or its removal, calls for a new version. Publish both event versions until consumers migrate. HTTP uses a major version in the path. The client and Editing upgrade their shared [document protocol](implementation.html#crdt-package) together, but persisted operations carry their version so Editing can replay older logs.

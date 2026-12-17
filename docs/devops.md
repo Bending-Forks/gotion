@@ -4,31 +4,31 @@ icon: rocket
 nav_order: 5
 ---
 
-A change to Membership can break Editing even when nobody has touched the TypeScript code. Revising this paragraph triggers the report build without starting Kafka on the pull request. Both arrive as pull requests in the same repository. This chapter follows how we decide what to test, what can reach `main` and what an administrator can install from a given commit.
+Changing a Membership contract can break Editing without touching TypeScript. Revising this paragraph adds just the report build to the common pull request checks. The same pipeline decides what to test on a pull request and what to publish from `main`.
 
 ## Project Structure
 
-We keep the services, web client, shared libraries, deployment manifests and report in one Git repository. A pull request can change a service's API, update its consumers and revise the acceptance scenarios together. The commit also identifies the source of every image in an installation.
+A single Git repository lets us change a service API, its consumers and their acceptance scenarios in one pull request. The commit identifies the source of every image in an installation.
 
 ![Go modules, npm workspaces and contracts in the Gotion repository]({{ '/assets/devops/monorepo.svg' | relative_url }})
 
-We give each service, the web client and each shared library a directory and a dependency manifest. `go.work` joins the four Go domain services, the gateway and the chassis. The npm workspaces in `package.json` join Editing, the CRDT package and the web client. Editing runs the CRDT on Node.js and the client bundles it for the browser ([Multiplatform](implementation.html#multiplatform)).
+Each module has its own dependency manifest. `go.work` joins the four Go domain services, gateway and chassis. npm workspaces join Editing, the web client and their [shared CRDT](implementation.html#multiplatform).
 
-Each service owns its database migrations and publishes its specifications under `api/`. Consumers keep examples of the messages they rely on under the provider's `api/contracts/`. This layout makes dependencies visible to the [pipeline](#pipeline-design) without a second list of provider and consumer pairs. The [hexagonal architecture](design.html#hexagonal-architecture) determines where the generated code belongs inside a service.
+The five domain services own their database migrations. Each provider keeps specifications in `api/` and consumers contribute [examples](implementation.html#contract-tests) under `api/contracts/`. The [pipeline](#pipeline-design) reads these directories to find affected consumers.
 
 ## VCS & Repo
 
-We use trunk-based development. `main` is the only long-lived branch. We open a short-lived branch for each change, such as `feat/…` or `docs/…`, and submit a pull request. Separate Git worktrees let us work on several tasks in parallel, including tasks we give to coding agents, without sharing uncommitted files.
+We use trunk-based development. Short-lived branches such as `feat/…` and `docs/…` reach `main` through pull requests. Separate Git worktrees isolate concurrent tasks, including work with coding agents.
 
-We sign our commits and follow Conventional Commits. A local hook checks the title as we commit. CI repeats the check for every commit in the pull request because contributors can skip local hooks. The [release job](#semver-and-releases) uses the same titles to decide which components to release.
+We configure Git to sign commits. A local hook checks Conventional Commit titles and CI repeats the check for every commit in the pull request. The [release job](#semver-and-releases) uses commit messages to select version changes.
 
 ![From a pull request through review and a fast-forward merge to delivery on main]({{ '/assets/devops/pull-request.svg' | relative_url }})
 
-GitHub protects `main` against deletion and force pushes. It requires a linear history, signed commits, one approval, resolved review threads and a passing `success` check from GitHub Actions on a branch up to date with `main`. Once a pull request is ready for review and passes CI, the `review` job asks the other team members to review it. Pushing another commit dismisses the approval.
+GitHub prevents deletion and force pushes on `main`. It requires signed commits, linear history, one approval, resolved review threads and a green `success` check on an up-to-date branch. After CI passes on a non-draft pull request, `review` requests a review from the other team members. A new push dismisses approval.
 
-We integrate our changes with [`scripts/ff-merge.sh`](https://github.com/Bending-Forks/gotion/blob/main/scripts/ff-merge.sh). If `main` has advanced, the script rebases the topic branch. Rebasing changes commit identities and signs the new commits with the operator's key, so the script asks before rewriting someone else's commits. It pushes the updated branch with `--force-with-lease` and stops for another CI run and review.
+If the base has advanced, [`ff-merge.sh`](https://github.com/Bending-Forks/gotion/blob/main/scripts/ff-merge.sh) rebases the branch. With automatic signing enabled, Git signs the rewritten commits with the operator's key. The script asks before rewriting another author's commits, pushes with `--force-with-lease` and stops for fresh checks and approval.
 
-Once the branch is current, the script checks CI and approval and advances `main` to the reviewed commit by fast-forward. This preserves the signatures of the commits that passed review. Renovate handles its own pull requests by squash after the required checks and approval.
+Once current, the script checks approval and advances the base by fast-forward, preserving the reviewed signatures. It runs `gh pr checks` without `--required`, so even an optional check can delay this step. Renovate squash-merges its own approved updates after checks pass.
 
 ## Quality Assurance
 
@@ -74,27 +74,25 @@ At the same commit, Bundle Analysis measured 6.1 MB of client files (1.9 MB gzip
 
 ## CI/CD
 
-We use [GitHub Actions](https://github.com/Bending-Forks/gotion/blob/main/.github/workflows/ci.yml) to answer two questions. On a pull request, can we integrate this change safely? On `main`, can someone install the resulting system? The first determines whether we can merge. The second determines whether we publish.
+[GitHub Actions](https://github.com/Bending-Forks/gotion/blob/main/.github/workflows/ci.yml) checks whether a proposed change can merge. On `main` it verifies installation before publishing the report and images.
 
 ![GitHub Actions jobs for pull requests, delivery on main and the separate coverage workflow]({{ '/assets/devops/ci-cd.svg' | relative_url }})
 
 ### Pipeline design
 
-Opening, reopening or updating a pull request starts CI. Marking a draft ready for review also starts a run, with a wider test matrix. A newer run cancels unfinished work on the same pull request. Each push to `main` gets its own run so a later push cannot interrupt a publication.
+Opening, reopening, updating or marking a pull request ready starts CI. A newer run cancels unfinished work on that pull request. Each push to `main` gets a separate run so publication can finish.
 
-We select work **inside the workflow**. If a path filter prevented the workflow from starting, even a documentation change could wait indefinitely for the required `success` check. Instead, `changes` compares the branch with its merge base and passes the selected modules and jobs to GitHub Actions. A move counts at both paths, so the module that lost a file also gets tested.
-
-The [selection rules](https://github.com/Bending-Forks/gotion/blob/main/.github/scripts/changes.mjs) use the workspaces and the contract directories. Three changes illustrate the difference.
+We select jobs inside the workflow so even a documentation change receives the required `success` check. [`changes.mjs`](https://github.com/Bending-Forks/gotion/blob/main/.github/scripts/changes.mjs) compares the branch with its merge base, counting both paths of a move. It reads module manifests and contract directories to select the work below.
 
 | Change in a pull request | Work selected in addition to the common checks |
 |---|---|
-| A paragraph in `docs/devops.md` | Build the report with Jekyll. A change to a Gherkin feature also runs the system tests because they execute those scenarios. |
-| [Editing’s role lookup example](https://github.com/Bending-Forks/gotion/blob/main/services/membership/api/contracts/editing/get-role.json) in Membership | Test Membership and the consumers of its API, including Editing. Both language suites run, along with code generation, system and Kubernetes checks. |
-| The shared CRDT package | Test all npm workspaces. Build and exercise the system because both Editing and the client use the package. |
+| A paragraph in `docs/devops.md` | Build the report. A change to a Gherkin feature also runs the system tests. |
+| [Editing's role lookup example](https://github.com/Bending-Forks/gotion/blob/main/services/membership/api/contracts/editing/get-role.json) | Test Membership and its consumers across Go and TypeScript. Regenerate code and run system and Kubernetes checks. |
+| The shared CRDT | Test all npm workspaces and run system and Kubernetes checks. |
 
-A change to `ci.yml` or the selection script enables every group of checks. We also test the selection rules themselves. A mistake there could make a pull request look healthy simply by skipping the test that would expose a regression.
+Changing `ci.yml` or the selection script enables every group. Tests cover the selection rules themselves because a skipped suite can hide a regression.
 
-**Build matrix.** For each selected language, one job per operating system and runtime version tests all selected modules together. A job per module would repeat checkout, tool installation and database startup. We cache downloaded dependencies and let the test runners parallelize work within each job.
+**Build matrix.** Each combination of language, operating system and runtime version shares one job across the selected modules. That way the modules share setup and database startup costs while their tests can run in parallel.
 
 | Pull request | Systems | Runtime versions |
 |---|---|---|
@@ -102,11 +100,11 @@ A change to `ci.yml` or the selection script enables every group of checks. We a
 | Ready for review | Linux | Go 1.26.0 and latest stable Go, Node.js 24.15.0 and latest 24.x |
 | `full-matrix` label, including drafts | Linux, macOS, Windows | Both versions of each runtime |
 
-We request the full matrix for changes sensitive to paths, processes or build tools. Adding the label alone starts no run. The next push picks it up. On Linux, Docker Compose starts PostgreSQL and Kafka for integration tests. On macOS and Windows the jobs skip tests that need these Linux containers. The matrix therefore checks portability of the build and the remaining tests across all three systems.
+We use `full-matrix` for platform-sensitive changes. Adding the label does not start a run. It takes effect on the next one. Only Linux starts PostgreSQL and Kafka for integration tests. macOS and Windows check build portability and run the remaining tests.
 
 ### Continuous Integration
 
-On every pull request, `changes`, `licenses` and `commits` can start independently. The repository tests in `test` run after `changes` even when it selects no application modules. Jobs that depend only on the selection can then run in parallel.
+The selection, license and commit checks can start together. Repository tests always follow selection, even when no application module changed. Other selected jobs can run in parallel.
 
 | Job | Responsibility |
 |---|---|
@@ -121,45 +119,38 @@ On every pull request, `changes`, `licenses` and `commits` can start independent
 | `install` | Exercise the [installation procedure](#installation-and-upgrades), monitoring and backup restoration on a clean runner. |
 | `site` | Build the report with Jekyll in strict front matter mode. |
 
-The two cluster jobs cover different risks. For example, changing Editing's source selects `kubernetes`. It loads the pull request's images into kind and runs the [chaos test](implementation.html#chaos-test-of-editing) while collaborators type. Changing the load generator also selects this job because the chaos test uses it. Changes to the Kubernetes manifests select both cluster jobs. The installer must still be able to provision a cluster from scratch.
+Editing and load generator changes trigger `kubernetes` because the [chaos test](implementation.html#chaos-test-of-editing) uses both. Changes to the manifests also trigger `install` to check provisioning from scratch.
 
-The `success` job always evaluates its 13 dependencies. A failed or cancelled job fails the check. A job skipped by the selection rules is acceptable. This gives the branch ruleset one stable check even when we extend the matrix. On a green pull request ready for review, `review` requests approval.
+`success` evaluates all dependencies even after a failure. It accepts skipped jobs but fails on any failure or cancellation. This keeps the required check stable as the matrix evolves.
 
 ### Continuous Delivery
 
-The protected branch already carries the change checked on the pull request. In `ci.yml`, every push to `main` runs `site` and `install` before `success`. A documentation change goes through the same installation check as a service change because we publish a complete set of images for each commit.
+Every push to `main` runs `site` and `install`, even for documentation changes. To check [QA-08](analysis.html#deployability), `install` builds the seven images locally, removes the runner's `kind` and `kubectl`, then runs `deploy/kubernetes/install.sh --local --tag <commit>`. The 600 s budget covers installation with images already available. Image builds and subsequent tests fall outside it.
 
-The `install` job builds the seven images locally, removes the runner's preinstalled `kind` and `kubectl`, then runs `deploy/kubernetes/install.sh --local --tag <commit>`. The 600 s budget applies to the installer. The preceding image builds and subsequent tests run outside that budget.
+A smoke test registers a user and opens their root page over HTTPS. The job checks Prometheus targets, Grafana panels and alerts under deliberately slow renders. It then backs up data from all five services, recreates the cluster and checks that users can read the restored data.
 
-After the administrator can sign in, a smoke test registers a user and opens the root page of their first workspace over HTTPS. Another test checks Prometheus targets, the Grafana dashboard and alert rules, including whether deliberately slow renders trigger alerts. Finally, the job writes data across all five services, backs it up, recreates the cluster and checks that the users can read the restored data.
+After `success`, `deploy` publishes the report to GitHub Pages. In parallel, `publish` pushes all seven images to GitHub Container Registry (GHCR) under the same commit tag. A rerun skips images already published under that tag.
 
-Once `success` passes, two jobs can publish in parallel.
-
-- `deploy` sends the report built by `site` to GitHub Pages.
-- `publish` builds the seven images in parallel and pushes them to GitHub Container Registry (GHCR). Every image receives the same commit tag, so one identifier selects the entire system. Existing commit tags are left in place on a rerun.
-
-The cluster checks and `publish` share a [composite action](https://github.com/Bending-Forks/gotion/blob/main/.github/actions/image/action.yml) and a layer cache per image. **Installation and publication are separate builds of the same commit.** The pipeline does not compare their digests. The subsequent `release` job reuses the image already in GHCR.
-
-The workflow starts with read access to repository contents. Only `publish` and `release` receive package write access, and both run on `main`. Pull requests can exercise the build without publishing a package. Each self-hosting administrator decides when to upgrade their installation.
+The cluster jobs and `publish` reuse a [composite action](https://github.com/Bending-Forks/gotion/blob/main/.github/actions/image/action.yml) and a layer cache per image. **Installation and publication build the same commit separately.** CI does not compare their digests. Only `publish` and `release` can write packages, both on `main`. Administrators decide when to [upgrade](#installation-and-upgrades).
 
 ### Dependencies and automation
 
-We commit `package-lock.json` so `npm ci` installs the resolved versions of direct and transitive dependencies and rejects a manifest that disagrees with the lockfile. Go selects module versions from the requirements in `go.mod` across `go.work`. We track `go.sum` and `go.work.sum` to verify downloads. For container bases we pin release tags or digests. A maintainer can republish a release tag, so only a digest fixes the exact image.
+`npm ci` installs the versions in `package-lock.json` and rejects inconsistent manifests. Go resolves requirements across the workspace and verifies downloads against `go.sum` and `go.work.sum`. For container bases, only a digest fixes the exact image because publishers can move tags.
 
-[Renovate](https://github.com/Bending-Forks/gotion/blob/main/renovate.json) groups routine non-major updates weekly and refreshes the npm lockfile. Major updates require a decision in the Dependency Dashboard before a pull request opens. We keep Node.js on the 24 series because Editing depends on native Kafka bindings. Dependabot alerts prompt separate security fixes from Renovate. Each update goes through CI and review.
+[Renovate](https://github.com/Bending-Forks/gotion/blob/main/renovate.json) groups routine non-major updates weekly, refreshes the npm lockfile and handles Dependabot alerts separately. Major updates require dashboard approval before a pull request opens. Editing's native Kafka binding keeps Node.js on 24.
 
-GitHub Dependency Review checks new dependencies against our AGPL-3.0 license policy. An unknown license blocks the check until we review the dependency and record an exception or remove it. CodeQL reports findings independently of `success`. Secret scanning with push protection can stop a push containing a recognized credential.
+Dependency Review checks license compatibility with AGPL-3.0. Unknown licenses on third-party Go and npm dependencies require investigation and an explicit exception or removal. CodeQL runs independently of `success`. Push protection can block recognised secrets.
 
-Two other workflows run independently so an outage of either external service cannot block the required check.
+Two workflows report on development independently of `success`.
 
-- [`coverage.yml`](https://github.com/Bending-Forks/gotion/blob/main/.github/workflows/coverage.yml) runs on every push to `main` and on pull requests changing the measurement itself. `measure` runs all module suites. `coverage` uploads complete reports from passing runs, `tests` sends test results including failures, and `bundle` measures the client build. Forks without the Codecov secret skip uploads.
-- [`notion.yml`](https://github.com/Bending-Forks/gotion/blob/main/.github/workflows/notion.yml) labels pull requests and links them to the tasks in their descriptions. The team can see the CI result, review and time to merge alongside each task. A merge closes a linked task once it has no open pull requests left. Coding agents help summarize the changes on the page. The workflow maintains the status from GitHub.
+- [`coverage.yml`](https://github.com/Bending-Forks/gotion/blob/main/.github/workflows/coverage.yml) runs on `main` and on changes to [coverage measurement](#test-coverage). It reports coverage after passing suites, test results even on failure, and client bundle size. Forks without the Codecov secret skip uploads.
+- [`notion.yml`](https://github.com/Bending-Forks/gotion/blob/main/.github/workflows/notion.yml) labels pull requests and links them to tasks named in their descriptions. It records reviews, CI results and time to merge. Merging closes a linked task when no related pull request remains open.
 
 ## SemVer and releases
 
-The commit tag identifies a set of images we can deploy together. Each component also has a semantic version that tells consumers what changed. We publish one image per component at each commit and version the six services, including the gateway, and the web client independently. Editing and the client still upgrade together because they share the document protocol and block schema.
+A commit tag selects a complete installation. Semantic versions describe changes to each service, gateway and web client independently. Editing and the client still upgrade together because they share the document protocol and block schema.
 
-After publication, [`release.mjs`](https://github.com/Bending-Forks/gotion/blob/main/.github/scripts/release.mjs) looks at the commits since each component's last release. It considers the component directory, shared packages of its language and common build inputs. For example, a security fix marked `fix(deps)` that changes `package-lock.json` can release both Editing and the web client. A documentation change alone produces no new semantic version.
+After all images reach GHCR, [`release.mjs`](https://github.com/Bending-Forks/gotion/blob/main/.github/scripts/release.mjs) examines commits since each component's last release, considering its directory, shared packages of its language and common build inputs. A `fix(deps)` change to `package-lock.json` can release both Editing and the web client. A report change alone produces no semantic version.
 
 | Highest-impact change since the previous release | Version change |
 |---|---|
