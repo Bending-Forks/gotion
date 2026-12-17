@@ -1,10 +1,10 @@
 # Run the whole system
 
-Gotion runs on one host with Docker Compose, or from the Kubernetes manifests on a cluster. The images, and how each is built, are in [Container images](../README.md#container-images); the servers the services run against during development, in [Development environment](../README.md#development-environment).
+Gotion runs on one host with Docker Compose, or from the Kubernetes manifests on a cluster. The images, and how each is built, are in [Container images](../CONTRIBUTING.md#container-images); the servers the services run against during development, in [Development environment](../CONTRIBUTING.md#development-environment).
 
 ## The whole system with Docker Compose
 
-`deploy/compose/compose.yaml` runs all of Gotion on one host: every service, the gateway and the client, built from their Dockerfiles, on the Kafka and PostgreSQL servers of [`compose.yaml`](../README.md#development-environment), in an instance of their own, `gotion-system`, next to the development one. From the root of the repository:
+`deploy/compose/compose.yaml` runs all of Gotion on one host: every service, the gateway and the client, built from their Dockerfiles, on the Kafka and PostgreSQL servers of [`compose.yaml`](../CONTRIBUTING.md#development-environment), in an instance of their own, `gotion-system`, next to the development one. From the root of the repository:
 
 ```sh
 deploy/compose/secrets.sh
@@ -15,7 +15,7 @@ Then open <http://localhost:8080>, as `localhost`: the gateway refuses a WebSock
 
 `secrets.sh` writes `deploy/compose/.env`, which git ignores and Compose reads: a random password for each database, and the Ed25519 key pair of the sign-in token, the private key for Account and the public one for the gateway. It needs an OpenSSL that makes Ed25519 keys, 1.1.1 or later: the `openssl` of macOS is LibreSSL, which cannot, so on a Mac put the one of Homebrew first in `PATH` (`brew install openssl`, then `export PATH="$(brew --prefix openssl)/bin:$PATH"`). It keeps a file that already exists, since a server takes its password only on its first start and a new key would sign every user out. Every worktree shares the instance and its volumes, so they share the file too: it lives in the main checkout, and in a worktree `deploy/compose/.env` is a link to it.
 
-During development, `SENTRY_DSN_GO` and `SENTRY_DSN_EDITING` in that file send the errors of the services to Sentry ([Development environment](../README.md#development-environment)). `secrets.sh` writes neither and the Kubernetes manifests set no DSN, so an installation sends nothing.
+During development, `SENTRY_DSN_GO` and `SENTRY_DSN_EDITING` in that file send the errors of the services to Sentry ([Development environment](../CONTRIBUTING.md#development-environment)). `secrets.sh` writes neither and the Kubernetes manifests set no DSN, so an installation sends nothing.
 
 Only the client is published, on 127.0.0.1: its nginx serves the static files and forwards `/v1` to the gateway, as the Ingress does on Kubernetes, so the client and the API share one origin and the services are reachable only through the gateway. Each service runs its migrations when it starts and restarts if it fails. Once it is up, `cd deploy/compose && GOTION_URL=http://localhost:8080 node --test --test-concurrency=1 "tests/*.test.mjs"` runs the authorization matrix and the cross-service cascade tests against it. `--test-concurrency=1` runs one file at a time because `cascades.test.mjs` stops and restarts consumer containers; only run the cascade tests against the shared `gotion-system` instance when no other session or worktree is using it. To run them in isolation, start a second instance with its own project name and port prefix (below) and pass the same `COMPOSE_PROJECT_NAME` and matching `GOTION_URL`, for example `COMPOSE_PROJECT_NAME=gotion-cascades GOTION_PORT_PREFIX=4 docker compose -f deploy/compose/compose.yaml up -d --build` followed by `cd deploy/compose && COMPOSE_PROJECT_NAME=gotion-cascades GOTION_URL=http://localhost:48080 node --test --test-concurrency=1 "tests/*.test.mjs"`.
 
@@ -25,7 +25,7 @@ The browser tests drive the client in Chromium with Playwright against the same 
 
 `docker compose -f deploy/compose/compose.yaml down` stops the system and keeps the data, `down -v` deletes the data too: delete the `.env` of the main checkout only together with the data, or the servers keep passwords the services no longer have.
 
-`COMPOSE_PROJECT_NAME` and `GOTION_PORT_PREFIX` run a second instance, as with [`compose.yaml`](../README.md#development-environment), with the same `.env`: its servers take the same passwords, so to start one instance afresh, `down -v` it alone and keep the file. A browser sends the sign-in cookie to every port of `localhost`, so sign in to a second instance from another browser profile. A second clone of the repository, unlike a worktree, has a `.env` of its own: give it its own `COMPOSE_PROJECT_NAME` too, or it opens the volumes of the first with other passwords.
+`COMPOSE_PROJECT_NAME` and `GOTION_PORT_PREFIX` run a second instance, as with [`compose.yaml`](../CONTRIBUTING.md#development-environment), with the same `.env`: its servers take the same passwords, so to start one instance afresh, `down -v` it alone and keep the file. A browser sends the sign-in cookie to every port of `localhost`, so sign in to a second instance from another browser profile. A second clone of the repository, unlike a worktree, has a `.env` of its own: give it its own `COMPOSE_PROJECT_NAME` too, or it opens the volumes of the first with other passwords.
 
 ## Kubernetes
 
@@ -50,7 +50,7 @@ Choose how to supply the seven Gotion images with the options below. For an exis
 | `--local` | Local Docker images tagged with the checkout commit, or the pinned tag without Git | Install images you already built for this checkout. |
 | `--local --tag <tag>` | Local Docker images with the exact tag you specify | Load an existing build by name, as the CI does. |
 
-With no image options, `install.sh` checks that all seven images are on GHCR. If publication is incomplete, it tries earlier commits in the local history, newest first, and reports the tag it uses. It stops at the first change outside `docs/`, the root `README.md` and the root `.claude/` directory. If no matching set is available, the installer stops before changing the cluster. Check access to GHCR, wait for `publish` to finish or use `--build` to include local changes.
+With no image options, `install.sh` checks that all seven images are on GHCR. If publication is incomplete, it tries earlier commits in the local history, newest first, and reports the tag it uses. It stops at the first change outside `docs/`, the root `README.md` and `CONTRIBUTING.md`, and the root `.claude/` directory. If no matching set is available, the installer stops before changing the cluster. Check access to GHCR, wait for `publish` to finish or use `--build` to include local changes.
 
 When Git or the checkout metadata is absent, the installer prints and uses the tag pinned in `deploy/kubernetes/kustomization.yaml`. An explicit `--tag` takes precedence in every mode.
 

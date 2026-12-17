@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Measures the test coverage of every Go module and npm workspace, with all their tests, into coverage/<module>/: coverage.out, the
 # profile of go test, or lcov.info, and junit.xml, the results of the tests. The integration tests run against the servers of compose.yaml,
-# which must be up (README); GOTION_PORT_PREFIX picks a second instance. Every suite runs even when another fails, and the script fails at
+# which must be up (CONTRIBUTING.md); GOTION_PORT_PREFIX picks a second instance. Every suite runs even when another fails, and the script fails at
 # the end if one did, or if its report could not be written. .github/workflows/coverage.yml runs it on main.
 set -uo pipefail
 cd "$(dirname "$0")/.."

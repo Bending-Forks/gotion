@@ -500,16 +500,18 @@ test('the seven images follow the installer checkout even when called from anoth
   assert.deepEqual(s.tags(), Array(7).fill(head));
 });
 
-test('a partially published documentation change uses one complete ancestor for all seven images', (t) => {
-  const s = installerCheckout(t);
-  const published = s.commit('source');
-  const head = s.commit('README.md');
-  const r = s.run({ FAKE_MISSING_IMAGE: 'web:' + head, GHCR_TOKEN: 'test-token' });
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(s.tags(), Array(7).fill(published));
-  assert.ok(r.stderr.includes(published));
-  assert.doesNotMatch(s.calls(), /test-token/);
-});
+for (const doc of ['README.md', 'CONTRIBUTING.md']) {
+  test(`a partially published change to ${doc} uses one complete ancestor for all seven images`, (t) => {
+    const s = installerCheckout(t);
+    const published = s.commit('source');
+    const head = s.commit(doc);
+    const r = s.run({ FAKE_MISSING_IMAGE: 'web:' + head, GHCR_TOKEN: 'test-token' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(s.tags(), Array(7).fill(published));
+    assert.ok(r.stderr.includes(published));
+    assert.doesNotMatch(s.calls(), /test-token/);
+  });
+}
 
 test('a missing image stops installation before changing the cluster if the manifests changed', (t) => {
   const s = installerCheckout(t);

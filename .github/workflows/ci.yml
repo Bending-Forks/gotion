@@ -270,7 +270,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      # The command of the README; kafka-topics starts once Kafka is healthy
+      # The command of CONTRIBUTING.md; kafka-topics starts once Kafka is healthy
       - run: docker compose up -d --quiet-pull
       # Exits with the code of the topic creation
       - run: docker compose wait kafka-topics

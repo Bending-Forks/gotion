@@ -1,6 +1,6 @@
 # Notification
 
-- The tests of `main_test.go` need a PostgreSQL in `TEST_DATABASE_URL`, that of the consumers also a Kafka in `TEST_KAFKA_BROKERS` (README, *Development environment*), and are skipped without them; they create their own database and topics.
+- The tests of `main_test.go` need a PostgreSQL in `TEST_DATABASE_URL`, that of the consumers also a Kafka in `TEST_KAFKA_BROKERS` (`CONTRIBUTING.md`, *Development environment*), and are skipped without them; they create their own database and topics.
 - In-app notifications of invitations and mentions (US-10); how each part works is in the Notification paragraph of *Go services and API gateway* in `docs/_includes/go-services.md`.
 - It publishes nothing, so it has no outbox (ADR-05), and it asks no other service. Only the gateway calls it, at `/v1/notifications`.
 - The client API (`internal/adapters/rest`) lists the notifications of the user, delivering those still raised, and marks one as read; a notification of someone else is answered with the 404 of one that does not exist. The status only moves forward, also in the `UPDATE` of the store, so two requests at once never take it back.

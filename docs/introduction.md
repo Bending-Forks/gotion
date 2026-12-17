@@ -27,6 +27,6 @@ Gotion runs on infrastructure controlled by the organization. Its microservice a
 
 | Deliverable | Description | Resources |
 |---|---|---|
-| **Working prototype** | Web client, API gateway, five domain services and shared libraries. | [Source code](https://github.com/Bending-Forks/gotion) · [Build and test](https://github.com/Bending-Forks/gotion#build-and-test) |
+| **Working prototype** | Web client, API gateway, five domain services and shared libraries. | [Source code](https://github.com/Bending-Forks/gotion) · [Build and test](https://github.com/Bending-Forks/gotion/blob/main/CONTRIBUTING.md#build-and-test) |
 | **Deployment** | Containerized deployment with Docker Compose and Kubernetes, including installation, upgrades and backups. | [Deployment guide](https://github.com/Bending-Forks/gotion/blob/main/deploy/README.md) |
 | **Evaluation** | Load generation, performance benchmarks and experimental validation of quality attributes. | [Load generator](https://github.com/Bending-Forks/gotion/tree/main/tests/load) · [Benchmarks](devops.html#benchmark) |

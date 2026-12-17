@@ -507,7 +507,7 @@ elif [[ -n $CHECKOUT_TAG ]]; then
   # Only main publishes. Never cross a code or manifest change to get past a missing or partial publication.
   TAG=""
   while read -r candidate; do
-    git -C "$REPO_ROOT" diff --quiet "$CHECKOUT_TAG" "$candidate" -- . ':!docs' ':!README.md' ':!.claude' || break
+    git -C "$REPO_ROOT" diff --quiet "$CHECKOUT_TAG" "$candidate" -- . ':!docs' ':!README.md' ':!CONTRIBUTING.md' ':!.claude' || break
     for img in "${IMAGES[@]}"; do
       run_with_budget_quiet docker --config "$TMP_DIR" manifest inspect "$img:$candidate" || continue 2
     done
