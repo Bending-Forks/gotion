@@ -144,7 +144,6 @@ button[aria-expanded="false"] svg:has(+ svg) { display: none; }
 @media (width > 720px) {
   .closed { width: 56px; }
   .closed :is(h2, .toc, .sections) { display: none; }
-  .closed #pages > ol { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; }
   .closed a { width: 36px; }
   .closed a span { display: none; }
   .chapters footer { padding-block: 10px; }
