@@ -58,11 +58,11 @@ For a named instance, set `COMPOSE_PROJECT_NAME` and point `GOTION_URL` to its p
 
 ### Authorization matrix
 
-`deploy/compose/tests/authorization.test.mjs` runs through the gateway in the `system` job once every service is ready. It exercises the [Roles](design.html#roles) table with an Admin, an Editor and a Viewer. After the Admin downloads the workspace, a different workspace is still the Admin's main one and the Editor can still submit an edit in the open session. The test also checks which profiles a member and an outsider can read.
+The `system` CI job runs `deploy/compose/tests/authorization.test.mjs` through the gateway once the Compose services are ready. It exercises the [role matrix](design.html#roles) as Admin, Editor and Viewer. After export, the Admin's other workspace is still main and the Editor's open session still acknowledges edits. Profile checks cover fellow members and outsiders.
 
-For an outsider, the test compares the status, content type and body byte for byte with those for missing resources. Discussion returns an empty list for a thread listing. Other REST operations return 404. Both WebSockets close with 4403 without a message.
+An outsider gets identical status, content type and body for forbidden and missing resources. Discussion returns an empty thread list. Other REST operations return 404. Both WebSockets close with 4403 without a message.
 
-The test waits for `change` in Editing's `accesses` table, queried with `docker compose exec`, to exercise event propagation. It times each change from the request to Membership, including the outbox delay. Removal closes the session with 4403. The user receives no later edits and cannot rejoin. After a demotion, the test keeps submitting edits while Editing acknowledges them and stops at the first `forbidden` refusal. Both tests flag delays over 1 s and enforce a 30 s limit. The [benchmark](devops.html#runtime-scenario-results) estimates p99 for QA-06.
+The test waits for `change` in Editing's `accesses` table via `docker compose exec` so revocation goes through events. It times both cases from the request to Membership, including the outbox wait. Removal must close the session with 4403, stop delivery and prevent rejoining. After demotion the test submits edits until the first `forbidden` refusal. It also checks metadata writes for 404 after removal and 403 after demotion. Delays over 1 s trigger a diagnostic. Both cases must finish within 30 s. The [benchmark](devops.html#runtime-scenario-results) estimates p99 for QA-06.
 
 ### Cross-service cascades
 

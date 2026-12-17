@@ -179,32 +179,23 @@ classDiagram
 
 #### Workspace Membership
 
-Who belongs to one workspace, with which role, and who has been invited to it (US-03). It is
-identified by the `WorkspaceId` of its workspace.
+A Workspace Membership records the members, their roles and the pending invitations for one `WorkspaceId` (US-03).
 
-- **A workspace always keeps at least one Admin.** Change member role, Remove member and Leave
-  workspace are refused when they would leave no Admin: the last Admin has to promote another
-  member before stepping down or leaving. The board had this rule as a purple sticky, but it
-  forbids an operation rather than reacting to an event, so it is an invariant, not a policy.
-- The membership starts with the creator of the workspace as its only member, an Admin. The `WorkspaceMembershipFactory` creates it that way, with no invitation, so there is no moment without an Admin.
-- A user is a member at most once, with exactly one role.
-- Only an Admin invites, changes roles and removes members. This check is local, since the roles
-  live here.
-- Remove member and Leave workspace may leave the user with no workspaces (US-03); only the last-Admin invariant prevents either operation.
-- An invitation is addressed to a registered user, who receives it as an in-app notification (US-10), and who is neither a member nor already invited. It carries the role the invitee will have, chosen by the Admin.
-- The Admin invites by email. Before the command reaches the membership, the `UserLookupService` asks Account whether the address belongs to a registered user and gets their `UserId`; only then does the membership add the invitation. The other checks are local to the membership.
-- Only the invitee accepts or declines an invitation, and either answer ends it. An invitation does not expire: it stays pending until the invitee answers. It never changes in between, and a user has at most one pending invitation per workspace, so it is a value object told apart by its invitee.
+- The factory makes the creator the first Admin. Changing a role, removing a member or leaving must preserve at least one Admin. The aggregate checks this before each change, so the board's last-Admin rule is an invariant.
+- Each member has one role. Only Admins can invite users, change roles or remove members. Leaving or removal can cost a user their last workspace.
+- Invite member checks the Admin's role, then uses `UserLookupService` to look up the invitee's email in Account. The aggregate accepts a registered user who is neither a member nor already invited. The Admin chooses the role. The invitee receives an in-app notification (US-10).
+- An invitation is an immutable value object. Each user can have only one pending invitation per workspace. It never expires. Only the invitee can accept or decline. Acceptance grants the chosen role. Either answer ends the invitation.
 
 | Command | Issued by | Event |
 |---|---|---|
-| Create workspace membership | Policy *whenever a workspace is created, accept the creator as Admin*, carried out by the factory | Member Joined |
+| Create workspace membership | Policy on Workspace Created, via the factory | Member Joined |
 | Invite member | Admin | Member Invited |
 | Accept invitation | Invitee | Member Joined |
 | Decline invitation | Invitee | Invitation Declined |
 | Change member role | Admin | Member Role Changed |
 | Remove member | Admin | Member Removed |
 | Leave workspace | Member | Member Left |
-| Delete workspace membership | Policy *whenever a workspace is deleted, delete its membership* | Workspace Membership Deleted |
+| Delete workspace membership | Policy on Workspace Deleted | Workspace Membership Deleted |
 
 ### Editing
 
@@ -564,7 +555,7 @@ Policies connect aggregates. Their effects can lag behind the initiating command
 
 ### Roles
 
-Membership owns the roles. The table shows which roles each operation permits. The [Context Map](#context-map) shows which contexts use them and [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) explains how those contexts check access.
+Membership owns the roles. The [Context Map](#context-map) shows who uses them and [ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) explains how services check them.
 
 | Operation | Context | Admin | Editor | Viewer |
 |---|---|---|---|---|
@@ -572,10 +563,10 @@ Membership owns the roles. The table shows which roles each operation permits. T
 | Invite member, Change member role, Remove member | Membership | ✓ | | |
 | Leave workspace | Membership | ✓ | ✓ | ✓ |
 | Export workspace | Editing | ✓ | | |
-| Set title, icon, cover; Submit edit | Editing | ✓ | ✓ | |
+| Set title, icon, cover and Submit edit | Editing | ✓ | ✓ | |
 | Read the page tree, Join session | Editing | ✓ | ✓ | ✓ |
 
-Opening a workspace requires membership. Any member can read its discussions, post, resolve a thread or be mentioned. Users can read their own profile and those of their fellows. Two members are fellows, as are a member and a pending invitee of the same workspace. Two invitations alone do not make their recipients fellows.
+Any member can open the workspace, read and post comments, resolve threads and receive mentions. Users can read their own profile and those of their fellows. Two users are fellows if they share a workspace as members or as a member and an invitee. Two pending invitations alone do not qualify.
 
 ### Changes from the board
 

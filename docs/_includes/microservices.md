@@ -52,13 +52,13 @@ What each service offers and needs. The *client API* goes through the API gatewa
 
 | Aspect | Description |
 |---|---|
-| Responsibility | Members, roles and invitations (`Workspace Membership`), US-03 |
-| Client API | Invite member, Accept and Decline invitation, Change member role, Remove member, Leave workspace; the members and invitations of a workspace |
-| Answers | The role of a user in a workspace, to Account and Editing; which of a set of users are members of a workspace, to Discussion; memberships and pending invitations in separate lists, each entry with its workspace and role, to the gateway for the [Workspace directory](#api-composition); which users are fellows of the reader, to Account. A workspace that does not exist is answered as one the user is not a member of (QA-06) |
-| Asks | Account: the `UserId` of an email address, before Invite member |
+| Responsibility | Members, roles and invitations (US-03) |
+| Client API | Invite, accept or decline, change a role, remove a member, leave, list members and pending invitations |
+| Answers | Roles for Account and Editing, fellows for Account, membership checks for Discussion, and separate lists of memberships and pending invitations with roles for the gateway's [Workspace directory](#api-composition) |
+| Asks | Account for the invitee's user ID by email |
 | Publishes | Member Joined, Member Role Changed, Member Removed, Member Left, Workspace Membership Deleted, Member Invited |
-| Consumes | Workspace Created and Workspace Deleted, as a conformist, to create and delete the membership of a workspace |
-| Owns | One Workspace Membership per workspace, as current state |
+| Consumes | Workspace Created and Workspace Deleted from Account as a conformist |
+| Owns | The current state of one Workspace Membership per workspace |
 
 #### Editing
 
@@ -108,29 +108,29 @@ When a user opens a workspace, the client reads its page tree over REST, `GET /v
 
 ### Dependencies at run time
 
-A synchronous query couples two services in time. The caller needs an answer before it can complete the operation. With events, the producer can commit while the consumer is down and the consumer can catch up from Kafka. The table shows which operations depend on a synchronous answer.
+A synchronous caller needs its callee to answer in time. An event producer can commit while the consumer is down.
 
 | Caller | Callee | Query | Before | If the callee fails |
 |---|---|---|---|---|
-| Account | Membership | Role of a user | Rename, Open, Delete workspace | The command is refused; an unanswered Open leaves the main workspace as it was |
-| Account | Membership | Which users share a workspace with the reader | The profiles of other users | The profiles are not answered; the user still reads their own |
-| Membership | Account | `UserId` of an email address | Invite member | The command is refused |
-| Editing | Membership | Role on a miss of both the local copy and the denial cache | Join session, Submit edit, Set title, icon, cover, the page tree | Editing refuses the operation |
-| Editing | Membership | Current role of the caller | Export workspace | No archive is sent |
-| Discussion | Membership | Which users are members | Post comment, Resolve thread, the threads of a page that has some | The command is refused; the threads are not answered |
-| Discussion | Editing | The workspace of a page | Post comment that opens a thread | The command is refused |
-| API gateway | Membership, then Account as needed | Memberships and pending invitations with roles, workspace names for both lists, main workspace only for users with memberships | [Workspace directory](#api-composition) | The request fails if any required query fails |
+| Account | Membership | User's role | Rename, Open or Delete workspace | Refuse the command and keep the saved main workspace |
+| Account | Membership | Fellows of the reader | Read profiles of other users | Fail the whole request. Users can still request their own profile separately |
+| Membership | Account | User ID by email | Invite member | Refuse the invitation |
+| Editing | Membership | Role if both the local row and cached denial are absent | Join session, Submit edit, Set title, icon, cover or read the page tree | Refuse the operation |
+| Editing | Membership | Current role on every request | Export workspace | Send no archive |
+| Discussion | Membership | Membership of the caller and any mentioned users | Post a comment, resolve a thread, list threads if the page has any | Refuse the command or listing |
+| Discussion | Editing | Workspace of the page | Open a thread | Refuse the command |
+| API gateway | Membership, then Account as needed | Memberships and pending invitations with roles, workspace names for both lists, main workspace only for members | [Workspace directory](#api-composition) | Fail the request |
 
-An outage of Membership affects three services and the gateway. Editing can still accept edits for users whose local row grants change access, but cannot start an export. If Editing goes down, Discussion cannot open new threads. Members can still reply to existing threads because each thread stores its workspace. Account and Membership call each other for different operations. Neither needs to call back to answer the other's query.
+Account and Membership call each other on different operations. Neither needs a callback to answer a query. When Membership fails, Editing can still accept edits with a local grant. When Editing fails, members can still reply because each thread stores its workspace.
 
-Every call is made by the adapter of a port, before the command reaches the aggregate (see [Building blocks](#building-blocks)), so the policy for a failure lives in that adapter, and the domain never waits on the network:
+The adapters handle failures before commands reach the [aggregates](#building-blocks).
 
-- **Fail closed.** A call that fails, times out or finds the circuit open ends in a refused command, never in an allowed one, as QA-06 requires.
-- **Timeout.** On the reference deployment under the editing load of the [benchmark](devops.html#queries-between-services), every query had a p99.9 below 25 ms, even over new connections. The slowest of 54,000 responses took 201.9 ms. We chose deadlines at least twice the slowest observed response for each query, including any retry in the deadline. Editing allows 250 ms for the role query (observed maximum 110.1 ms), half the 500 ms QA-01 budget for an edit. Go callers allow 500 ms per query. The gateway gives ordinary REST requests 10 s. For the [Workspace directory](#api-composition), up to 100 memberships and invitations combined require at most three queries, with a total query budget of 1.5 s.
-- **One retry.** The queries only read. After a transport error or a 5xx, the adapter can retry once if the deadline has time left and it can resend the request body.
-- **Circuit breaker.** Go callers open the circuit after six consecutive failed calls to a service. A caller cancellation or its own expired deadline does not count. Editing opens the circuit after at least six calls in a 10 s window with more than 99% failures. Each breaker refuses calls for 5 s, then admits one trial. This limits the time spent waiting on a failing service while allowing occasional errors. On the reference deployment Membership answered within 2.2 s of a restart and Editing was ready within 3.7 s of a crash (QA-04). The default minute of `gobreaker` would have blocked calls long after recovery.
+- **Fail closed.** A failed query, timeout or open circuit never grants access (QA-06).
+- **Timeout.** In the [benchmark](devops.html#queries-between-services), every query's p99.9 stayed below 25 ms. We allowed at least twice each observed maximum, including any retry. Editing gives the role query 250 ms (maximum 110.1 ms), half the QA-01 acknowledgement budget. Go callers allow 500 ms per query (overall maximum 201.9 ms). For up to 100 memberships and invitations combined, the gateway budgets up to 1.5 s for three directory queries. It limits ordinary REST forwarding to 10 s.
+- **One retry.** Queries only read, so the adapter can retry a transport error or 5xx once if time remains and it can resend the body.
+- **Circuit breaker.** Each Go client opens its circuit after six consecutive failures per callee, excluding callers that cancel or reach their own deadline. Editing uses a 10 s window with at least six calls and over 99% failures. Each breaker refuses calls for 5 s before allowing one trial. This filters out occasional failures and allows an earlier recovery check than the `gobreaker` default of one minute. In restart tests Membership answered within 2.2 s and Editing reached readiness within 3.7 s (QA-04).
 
-Account, Membership and Discussion do not wait for Kafka to run a command: they store outgoing events with the state in their own Transactional Outbox, and a Polling Publisher sends them when Kafka is available (ADR-05). A consumer that is down catches up later. A removed member keeps editing until Editing applies Member Removed; QA-06 bounds that delay in normal operation, including the wait in the outbox, not during an outage. Editing still publishes directly and can lose an outgoing event if it stops before Kafka acknowledges it; its readiness also requires Kafka. [Event delivery](#event-delivery) describes that remaining limit.
+Account, Membership and Discussion write outgoing events to a Transactional Outbox in the same transaction as the state change (ADR-05). A Polling Publisher sends the events to Kafka and consumers can catch up after outages. QA-06 includes the outbox wait in normal operation. An outage can delay revocation longer. Editing publishes directly, can lose an outgoing event on a crash and needs Kafka for readiness. See [Event delivery](#event-delivery).
 
 ### API Composition
 
