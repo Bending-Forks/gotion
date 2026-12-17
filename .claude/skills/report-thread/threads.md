@@ -276,7 +276,15 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Roles* lists page tree reads for all roles. *Workspace Membership* owns the last-Admin rule. A member and an invitee can be fellows. A mixed profile request fails if Membership is unavailable, while a separate self lookup still works.
+
+- *Membership* lists memberships and pending invitations separately. *API Composition* owns the conditional lookup of the main workspace.
+
+- ADR-03 explains why Editing shares a persistent access table across instances. A local grant takes precedence over a cached denial. Export always requires a current Admin check.
+
+- *Dependencies at run time* owns the failure policy, deadlines, retry and circuit thresholds. *Editing service* covers negative caching, revocation races and listener recovery. The query benchmark distinguishes handler time from round trips.
+
+- *Authorization matrix* keeps the profile and export checks and times the first refusal or disconnection. The 1 s threshold is diagnostic in CI, with a 30 s limit. *Experiments* distinguishes the client timings from the event-to-commit histogram and *Benchmark* gives the p99 verdict.
 
 ### Notes from other threads
 
@@ -490,6 +498,8 @@ None yet.
 - T07 → *Context Map* in `_includes/strategic-design.md`. Account asks Membership for fellows (`services/membership/api/openapi.yaml:303`). The gateway also receives pending invitations. Membership needs the creator ID as well as the workspace ID (`services/account/api/contracts/membership/workspace-created.json:9`).
 
 - T02 and T07 → *Patterns* catalog. Limit the Access Token claim to authenticated client requests and upgrades (`services/gateway/internal/auth/auth.go:14–21`). Contract tests detect breaks in recorded interactions, as ADR-08 explains.
+
+- T08 → *Patterns* catalog in `_includes/patterns.md:14,17`. The CQRS view avoids a call only on a hit. On a miss Editing can query Membership before the ack (`services/editing/src/adapters/roles.ts:48–49`). Drop the count of five queries and link to *Dependencies at run time*.
 
 ## T16 Closing
 

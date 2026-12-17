@@ -164,9 +164,9 @@ On the bad side:
 
 **Status:** Accepted.
 
-**Context.** Membership is the one writer of the roles and of who is a member, but three other contexts check them on their own commands, as the [Roles](#roles) table shows: Account lets only an Admin rename or delete a workspace, opens only workspaces the user belongs to and shows the profile of a user only to those who share a workspace with them, Editing lets a Viewer read but not change the content and reserves exports for Admins, and Discussion lets only members post, resolve and be mentioned. The [Context Map](#context-map) says *what* each of them gets from Membership; this record settles *how* it reaches them, which is [PP-04](analysis.html#open-pain-points). Notification is not part of it: it reacts to Member Invited and never checks a role or a membership.
+**Context.** Membership owns roles and membership. Account, Editing and Discussion need them to enforce the [access rules](#roles). The [Context Map](#context-map) shows what each needs. PP-04 in [Open pain points](analysis.html#open-pain-points) asks how to obtain it. Notification reacts to Member Invited without checking membership.
 
-The three contexts differ in what is at stake. Editing checks the role on every edit, on the path that QA-01 bounds at 500 ms (p95) from the edit to the ack, and inside a session that stays open for as long as the page is edited. Account checks it on renaming and deleting a workspace, rare commands that cannot be undone, and on opening one, where it only decides whether to save it as the main workspace. Discussion checks it on a comment, where a few milliseconds more change nothing. QA-06 asks that every request of a non-member or a Viewer is denied. The alternatives were:
+Editing checks permissions on every edit, within the 500 ms p95 budget for acknowledgement (QA-01), and must revoke access during long-lived sessions. Account needs current answers for occasional workspace commands, especially deletion. Discussion can afford a query on each comment. QA-06 protects pages from non-members and prevents Viewers from changing them. Viewers may still read and discuss them.
 
 - **a local copy of the roles**, kept by each context from the events of Membership (Member
   Joined, Member Role Changed, Member Removed, Member Left, Workspace Membership Deleted): a CQRS
@@ -188,10 +188,10 @@ the map.
 
 **Decision.** Each context reads the roles in the way that fits its commands:
 
-- **Editing keeps a local copy for page access.** Membership events update the table `(UserId, WorkspaceId) → read | change`. If a row is missing, `AccessLookupService` asks Membership once for that check. Only events write the table, so a late answer cannot undo a removal. The adapter denies access when Membership fails to answer and briefly caches negative replies to limit repeated probes (QA-06).
+- **Editing keeps a local copy for page access.** All instances share the persistent PostgreSQL table `(UserId, WorkspaceId) → read | change`. Only Membership events update the table, so a late query response cannot restore a revoked grant. When a row is missing, `AccessLookupService` checks the instance's short-lived cache of denials, then asks Membership on a miss. Failure to establish access stops the operation (QA-06).
 - **Editing asks Membership on every export.** The copy gives an Admin and an Editor the same access to page content. An export is infrequent and covers the whole workspace, so we check the current role before reading the tree, even if a cached denial exists. Only an Admin may proceed. If Membership is unavailable, the export fails. A role change after this check applies to the next request.
-- **Editing removes a removed member from the open sessions.** On Member Removed, Member Left and Workspace Membership Deleted a policy makes the user leave the sessions of the workspace, so they stop receiving the operations of its pages. A change to Viewer needs no policy: the next edit is checked against the table and refused. The consumer group of Editing gives each event to one instance, while the sessions of a workspace are spread over all of them ([ADR-10](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)), so the transaction that deletes the row also sends a `NOTIFY` of PostgreSQL, which every instance that listens receives once it commits. A user made to leave before the commit could join again with the row still in the table, and no later event would make them leave.
-- **Account asks Membership** whether the user is an Admin before renaming or deleting a workspace, and whether the user is a member before opening a workspace and saving it as main. If Membership does not answer, the command is refused and the saved main workspace stays unchanged. Before it gives the profiles of other users, Account asks Membership which of them share a workspace with the reader; if Membership does not answer, the reader gets only their own profile. Account listens to Member Removed, Member Left and Workspace Membership Deleted to clear a main workspace the user has lost.
+- **Editing ends sessions on loss of access.** Member Removed, Member Left and Workspace Membership Deleted each reach one consumer, but the user's sessions may span [several instances](#adr-10-a-hash-of-the-page-picks-its-instance-of-editing). The transaction that deletes the access sends a PostgreSQL `NOTIFY` to all listeners at commit. Closing sessions earlier could let the user rejoin on the old grant. A Viewer keeps the session. Editing refuses new changes once the check sees the demotion.
+- **Account asks Membership** for the role before Rename, Delete and Open workspace. A failed Open leaves the saved main workspace unchanged. Member Removed, Member Left and Workspace Membership Deleted clear a lost main workspace. Requests that include other users' profiles require a fellows query. If it fails, the whole request fails. A separate request for the reader's own profile still works.
 - **Discussion asks Membership** whether the author, every user mentioned and whoever resolves
   are members, in one query per command for all of them. If Membership does not answer, the
   command is refused. Discussion no longer listens to the events of Membership.
@@ -202,25 +202,21 @@ This settles PP-04.
 
 **Consequences.** On the good side:
 
-- The check on an edit is a local read, so QA-01 keeps its whole budget for the append of
-  [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log), and Editing
-  keeps accepting edits while Membership is down.
-- A member who has just joined is not refused by Editing, and a new instance of Editing answers
-  while its table is still being rebuilt from the events.
+- When the local row grants change access, the check needs no network call to Membership before the [durable append](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) (QA-01). These edits can continue during a Membership outage.
+- A new member can get access before Member Joined arrives if Membership confirms the role. Restarting an instance replays page logs and reuses the shared access table.
 - Renaming, deleting and exporting a workspace check the current role. A demoted Admin cannot start another export even if the change has yet to reach Editing.
-- Discussion has no copy to keep, no consumer and nothing to rebuild.
+- Discussion needs no replica of Membership data or consumer for Membership events. It still consumes page and block deletions from Editing.
 - The domain of Editing, Account and Discussion does not change: `AccessLookupService` and
   `MembershipLookupService` are ports, and the choice is in their adapters.
 
 On the bad side:
 
-- **Editing is eventually consistent with Membership.** Between Member Removed and the moment Editing applies it, a removed member can still edit and still receives the operations of the session; between Member Role Changed and its event, a member demoted to Viewer can still edit. The window is the lag of the events, including their wait in the outbox of Membership ([ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling)), bounded by the response measure added to QA-06.
-- **Account and Discussion depend on Membership at run time.** When it is down, no workspace can be renamed or deleted, opening one leaves the main workspace as it was, the client shows the other users by the start of their identity instead of their name, and no comment can be posted. Account and Membership already depend on each other through events; now each one also calls the other (Membership asks Account for the user registered with an email address), so each one's availability depends on the other's.
+- **Editing is eventually consistent with Membership.** A demoted member can still edit until the local copy changes. A removed member can also receive operations until the session closes. QA-06 targets refusal or disconnection within 1 s at p99 in normal operation, including the wait in the [outbox](#adr-05-go-publishers-use-a-transactional-outbox-with-polling).
+- **Account and Discussion depend on Membership at run time.** Membership in turn needs Account for invitations. [Dependencies at run time](#dependencies-at-run-time) lists the operations affected by an outage.
 - Exports depend on Membership even when Editing can still accept edits. If Membership is down, no export can start. The export bypasses the denial cache, so each repeated request by a non-member costs a role query while the circuit is closed.
 - Editing has two adapters behind one port, the table and the query, both to be tested.
 - A notification sent while the connection on which an instance listens is down, or no longer answers, is lost. When the connection comes back, the instance reads again the role of every user with a page open there, so a lost notification delays the exit until then.
-- While a new instance of Editing rebuilds its table, every check falls back to Membership, so a
-  restart under load moves that load onto Membership for a moment.
+- A denial cached just before a user joins can delay page access. A new local grant takes precedence immediately. Otherwise the cached denial expires after 5 s.
 - Membership's queries are part of its published language: changing them is a change of its
   contract, versioned like its events.
 
@@ -228,13 +224,11 @@ On the bad side:
 
 - An integration test of each adapter checks that a denied, an unreachable and a slow Membership all end in a refused command.
 - The export tests check a demotion between requests, an unverifiable role and the refusal of an Editor and a Viewer. The authorization matrix compares a non-member's answer with that for a missing workspace.
-- The security test of QA-06 removes a member while they are editing, demotes another to Viewer,
-  and checks that Editing refuses their edits and drops the removed one from the session within
-  the bound of QA-06.
+- The [authorization matrix](implementation.html#authorization-matrix) times removal until a 4403 close and demotion until the first refused edit. A delay over 1 s triggers a diagnostic. The test allows 30 s for enforcement. The [benchmark](devops.html#runtime-scenario-results) estimates p99 separately for removals and demotions.
 - A test against PostgreSQL keeps the transaction of a revocation open and checks that the user leaves the sessions of two instances only once it commits, and leaves the sessions of an instance whose connection dropped meanwhile once it connects again.
 - The SLI of QA-01 is measured with the table of the roles in place, so a call to Membership on
   the path of an edit shows up as a slower ack.
-- A fitness function checks that in Editing only the Kafka consumer of the events of Membership names them, so they reach the copy of the roles behind `AccessLookupService` only through its anticorruption layer, and that Discussion consumes none of them.
+- A dependency rule restricts imports of generated Membership event modules in Editing to the consumer that translates roles into access. A Go test scans Discussion for references to Membership event schemas and types.
 
 ### ADR-04: Editing runs on Node.js with the CRDT of the client, the other services on Go
 

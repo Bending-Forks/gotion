@@ -573,9 +573,9 @@ Membership owns the roles. The table shows which roles each operation permits. T
 | Leave workspace | Membership | ✓ | ✓ | ✓ |
 | Export workspace | Editing | ✓ | | |
 | Set title, icon, cover; Submit edit | Editing | ✓ | ✓ | |
-| Join session | Editing | ✓ | ✓ | ✓ |
+| Read the page tree, Join session | Editing | ✓ | ✓ | ✓ |
 
-Four more checks read Membership without a role: opening a workspace requires membership, only a member posts a comment or resolves a thread, a mention names a member of the workspace, and only the fellows of a user read their profile.
+Opening a workspace requires membership. Any member can read its discussions, post, resolve a thread or be mentioned. Users can read their own profile and those of their fellows. Two members are fellows, as are a member and a pending invitee of the same workspace. Two invitations alone do not make their recipients fellows.
 
 ### Changes from the board
 
