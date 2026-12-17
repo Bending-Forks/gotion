@@ -335,8 +335,8 @@ classDiagram
   PageBlockContent ..> SubPage : subPage, by id
   RealTimeEditingSession ..> Page : page, by id
   PageRepository ..> Page : stores
-  PageBlockTreeRepository ..> PageBlockTree : stores
-  RealTimeEditingSessionRepository ..> RealTimeEditingSession : stores
+  PageBlockTreeRepository ..> PageBlockTree : restores from log
+  RealTimeEditingSessionRepository ..> RealTimeEditingSession : holds in memory
   Page ..> SubPage : creates
   Page ..> RealTimeEditingSession : creates
 ```
@@ -405,23 +405,20 @@ A new block type needs a `BlockContent` variant, decoding and rendering. Storing
 
 #### Real-time Editing Session
 
-The shared editing of one page (US-08). It is identified by the `PageId` of its page. As agreed
-while reviewing the board, the session exists even with a single collaborator: the first Join
-session opens it, so editing alone and editing together follow the same path.
+Everyone editing a page shares one session (US-08). When the page is absent from memory, even a single user joining it triggers `Page.openSession`. The session takes its identity and workspace from the page without changing it.
 
-- Opening goes through `openSession` on Page, so a session exists only for a page that exists; the Join session that opens it then adds its collaborator, who starts its presence. It keeps the workspace of its page, which never changes, for the checks on later joins and edits. The page itself does not change, so one command still changes one aggregate.
-- Join session gives the replica of the collaborator its number, the next one of the page, and the session records the user it gave it to, so two replicas of the same page never share one ([CRDT package](implementation.html#crdt-package)). A replica that reconnects keeps its number if the session gave it to the same user, even after Editing restarts; an older connection of that replica still open is closed first. Submit edit refuses an operation that carries another number than the one of its replica, or a counter that does not grow past the last one of its replica, unless the operation is already in the log: Editing acknowledges it again if it is the same operation, without checking it again, and closes the connection as malformed otherwise (ADR-02).
-- Only a collaborator who has joined can submit edits, and only with a role that may change the content. A Viewer can join to follow the edits and appear in the presence, but cannot submit. Before Join session and Submit edit reach the session, or Page when it opens one, the `AccessLookupService` is asked whether whoever joins can read the content and whoever submits an edit can also change it.
-- The presence is the set of users who have the page open: Join session adds the user, and Leave session removes them, as does the end of their connection without one. A user with the page open in two tabs appears once, until the last of the two leaves. The users are listed in the order they came, each keeping their place while one of their tabs stays, so every collaborator sees the same list. The presence is neither stored nor in the session log: it is not content of the page, so no replay and no replica needs it, and after a crash of Editing it would be stale anyway, since the connections are gone and the clients that join again build it anew.
-- The session does not merge. Every replica merges concurrent edits on its own with a CRDT of ours, which settles PP-01 ([ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)), so the `change` carried by an `Edit` is an operation of that CRDT. Submit edit checks that the author has joined the open session, once the role has been checked, then hands the operation to the [Page Block Tree](#page-block-tree), which checks it against its own rules and applies it. The session only records in memory the last counter of the replica, which it can always read again from the log, so the content of the page changes in one aggregate, the Page Block Tree. An accepted operation is appended to the session log, and only then acknowledged to its author and relayed to the other collaborators, both at the same instant ([ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)). Every collaborator converges to the same content, and no acknowledged edit is dropped except where QA-05 allows it: an edit of a block deleted or joined at the same time, and the losing one of two concurrent updates, or of two concurrent moves, of the same block.
-- A closed session accepts no join and no edit. It is closed when its page is deleted, on whichever instance of Editing holds it, and the collaborators learn it from Session Closed itself: the *notify its participants* of the policy is that event, not an in-app notification, which US-10 keeps for invitations and mentions. A join that found the page before its deletion is refused as well, so no session opens again on a deleted page.
+- **Access.** `AccessLookupService` checks read access on join and permission to edit on submission. A Viewer can follow edits and appear in the presence list.
+- **Replicas.** Each tab gets a distinct replica number. Editing records its owner per page so the same user can [resume that replica](implementation.html#editing-service) after a disconnect or restart. Only one connection at a time can use the number.
+- **Presence.** Users appear once, in arrival order, until their last tab leaves or disconnects. After a crash, clients rebuild the list by rejoining. Replaying old connections would show users who may have left.
+- **Edits.** The session checks that a new operation comes from a joined replica and advances its counter. Only the [Page Block Tree](#page-block-tree) changes the content. Each replica merges concurrent edits under the same [CRDT rules](implementation.html#crdt-package) (PP-01, QA-05). Once the log entry commits and any new sub-page exists, Editing acknowledges the edit, then relays it to the other replicas. A retry of the same edit gets the original acknowledgement ([ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
+- **Closure.** Deleting the page closes the session and prevents pending joins from reopening it. Participants receive Session Closed over the WebSocket. The notification inbox remains for invitations and mentions (US-10).
 
 | Command | Issued by | Event |
 |---|---|---|
 | Join session | Collaborator | Session Joined |
-| Leave session | Collaborator; policy *when a member is removed or leaves, or the workspace membership is deleted, make them leave the sessions of the workspace* | Session Left |
-| Submit edit | Editor | The events of the Page Block Tree |
-| Close session | Policy *when a page is deleted, close its editing session and notify its participants* | Session Closed |
+| Leave session | Collaborator or policy on loss of workspace access | Session Left |
+| Submit edit | Editor | Events of the Page Block Tree |
+| Close session | Policy on page deletion | Session Closed |
 
 ### Discussion
 

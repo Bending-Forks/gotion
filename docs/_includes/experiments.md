@@ -70,11 +70,19 @@ Two conclusions directly shaped the real implementation:
 
 ### Crash recovery before and after seeding the workspace
 
-**Question.** How does recovery of `editing-0` after an ungraceful process crash (QA-04) behave at the pre-seed and post-seed database sizes, and which phase dominates total recovery time?
+**Question.** After `editing-0` crashed, how long did it take the server to restart and the clients to rejoin?
 
-**Method.** Executed `deploy/kubernetes/tests/chaos.test.mjs` (`SIGSTOP` until every editor of `editing-0` has an edit in flight, then `SIGKILL` from the `kind` node, recreating `editing-0` before each run so kubelet restart backoff starts from zero) once on the nearly empty cluster before seeding (11 MB `editing-db`) and twice after seeding the 100 000-block workspace (117 MB `editing-db`).
+**Method.** We ran the [QA-04 chaos test](#chaos-test-of-editing) once before seeding 100 000 blocks and twice afterwards. We recreated the pod before each run to reset kubelet backoff. All times are in milliseconds.
 
-**Result.** Server restart with replay changed modestly between the two tested database sizes: 3 201 ms at 11 MB (`bench-chaos-baseline-1`) against 3 633 ms (`bench-chaos-seeded-1`) and 3 682 ms (`bench-chaos-seeded-2`) at 117 MB. On startup, `SnapshotStore.behind()` (`services/editing/src/adapters/snapshot-store.ts`) groups the full `session_log` table against `page_snapshots` to find pages ahead of their last snapshot, and Editing then replays only qualifying pages belonging to its own shard (`services/editing/src/app/session.ts`). Among the 659 observations retained in Prometheus's `editing_replay_seconds` histogram at the end of the session (restarting and recreating `editing-0` for the chaos runs reset its process-local histogram, so this subset does not cover every page opened during seeding), all 659 finished within 1.0 s (bucket-interpolated p95 515.4 ms). The measured timings therefore establish the observed startup cost at 11 MB and 117 MB rather than proving independence from database size at larger scales. Detection took 86–90 ms in all three runs, and nearest-rank total recovery across the small sample (`n = 3`, via `tests/load/stats.ts`) was 6 134 ms min, 8 784 ms p50 and 11 464 ms p95/p99/max, well under the 60 s bound; the spread came from the clients' randomized exponential reconnect backoff (`clientRejoinMs` 2 923–7 770 ms). Every run kept `editing-1` writable with zero reconnections (`maxAckGapMs` 231–271 ms), lost zero acknowledged edits and converged cleanly. Earlier development runs of the same chaos harness also caught the short-DNS loopback bug fixed by using absolute names in `EDITING_INSTANCES` ([Chaos test of Editing](#chaos-test-of-editing)).
+| Seed | `editing-db` | Detection | Restart with replay | Client rejoin | Recovery |
+|---|---:|---:|---:|---:|---:|
+| `bench-chaos-baseline-1` | 11 MB | 88 | 3 201 | 2 923 | 6 134 |
+| `bench-chaos-seeded-1` | 117 MB | 90 | 3 633 | 7 770 | 11 464 |
+| `bench-chaos-seeded-2` | 117 MB | 86 | 3 682 | 5 049 | 8 784 |
+
+**Result.** In both seeded runs, clients took longer to rejoin than the server took to restart. Restart times differed by 49 ms and rejoin times by 2 721 ms. Clients retry with [randomized backoff](design.html#state-and-scaling). Recovery ends when every affected editor has an ack for a new edit.
+
+Three runs cannot establish how recovery scales. [Editing](#editing-service) scans the whole log at startup but replays only its own pages with outdated or missing snapshots. Restarts reset the process histogram. All 659 retained `editing_replay_seconds` observations fell within 1 s (estimated p95 of 515.4 ms).
 
 ### Membership event lag to Editing's role copy
 

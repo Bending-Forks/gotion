@@ -261,9 +261,7 @@ For QA-03 we opened each of the ten pages twice with a cold cache. Ten editors w
 
 ### QA-04 crash recovery
 
-We killed the process on `editing-0` with edits in flight on both replicas. Recovery took 6.134 s before seeding and 11.464 s and 8.784 s after seeding. Every acknowledged edit survived and `editing-1` continued accepting edits. In the slowest run, clients spent 7.770 s rejoining after the server spent 3.633 s restarting and replaying edits.
-
-These three trials cover a process crash on a reachable node. They tell us little about recovery with a much larger database. They also explain why the [chaos test](implementation.html#chaos-test-of-editing) follows clients through reconnection. The server can be ready several seconds before clients resume editing.
+Recovery met the 60 s target after all three [process crashes](implementation.html#crash-recovery-before-and-after-seeding-the-workspace) on a reachable node. In the slowest run, `editing-0` was ready 3.633 s after the crash. The last affected editor received an acknowledgement for a new edit 11.464 s after the crash. All acknowledged edits survived. On `editing-1`, no client reconnected and the longest gap between acknowledgements was 271 ms.
 
 ### Observed Prometheus histograms and SLOs
 

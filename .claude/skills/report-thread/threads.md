@@ -115,20 +115,26 @@ Owns:
 - `_includes/tactical-design.md` › Editing (the introduction of the bounded context); Real-time Editing Session
 - `_includes/microservices.md` › Services › Editing: the table
 - `_includes/adr.md` › ADR-02
-- `_includes/editing-service.md` › the opening paragraph and the table; **Start and readiness.**; **The append to the session log**; **The session of a page**; **One queue per page.**; **Join session.**; **Submit edit.**; **A failed append.**; **Snapshots.** and the three paragraphs after it; **Leave session**; **Presence.**; **Bounds.**; **Tests.**
+- `_includes/editing-service.md` › the opening paragraph and table through **The append to the session log**, **The session of a page** through **Presence.**, **Bounds.** and **Tests.** including the list
 - `_includes/testing.md` › Chaos test of Editing
 - `_includes/experiments.md` › Crash recovery before and after seeding the workspace
 - `devops.md` › Benchmark › QA-04 crash recovery
 
 ### Decisions
 
-None yet.
+- **Real-time Editing Session** owns replica identity, presence and closure. **Editing** in Services distinguishes event-sourced content from the other tables.
+
+- Keep accepted ADR-02 intact. **Submit edit** gives the send order after commit and any sub-page creation. Editing sends the ack first, then the relays. A missing ack can still mean the edit committed.
+
+- **Join session** distinguishes a fresh snapshot from resumed delivery. Presence follows catch-up. **CRDT package** lists the close codes and client responses.
+
+- **Snapshots** explains compaction, incremental writes, sub-page repairs and startup replay. The full log remains available for retries and older replicas.
+
+- **Tests** groups the checks by boundary. **Chaos test of Editing** measures recovery until every affected editor gets an ack for a new edit. **Experiments** compares the three runs and **Benchmark** reports the QA-04 verdict.
 
 ### Notes from other threads
 
-- `_includes/editing-service.md` › **Snapshots** (line 37) links ADR-01 for the history the CRDT keeps; *CRDT package* tells it.
-
-- `_includes/editing-service.md` line 47: presence reaches a resumed replica after the Relayed messages that catch it up, not right after Session Joined (`services/editing/src/app/session.ts`, `#present` after `joined`).
+None yet.
 
 ## T05 Routing and scaling of Editing
 
@@ -150,7 +156,7 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- `_includes/microservices.md` › State and scaling uses short DNS names. Both lists in `deploy/kubernetes/kustomization.yaml` use absolute names with the final dot. **Chaos test of Editing** explains the failure that prompted the change.
 
 ## T06 Web client
 
@@ -293,7 +299,9 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- `_includes/patterns.md` › Observability equates readiness with QA-04 recovery. The chaos test waits for every affected editor to get a new ack (`deploy/kubernetes/tests/chaos.test.mjs`, lines 130–156). Compose can forward joins before readiness.
+
+- `_includes/patterns.md` › Observability treats ack and relays as simultaneous. Distinguish the shared timing boundary from send order in **Submit edit** (`services/editing/src/app/session-log.ts` and `session.ts`).
 
 ## T12 Tests and acceptance
 
@@ -386,6 +394,10 @@ None yet.
 ### Notes from other threads
 
 - `_includes/architecture.md` line 40 repeats the failure of an append and the rebuild, told in ADR-02 and Page Block Tree; and "at the same instant" is wrong: the ack goes before the relays (`services/editing/src/app/session-log.ts`, `append`).
+
+- `_includes/architecture.md` › Data flow assumes every reconnect preserves pending edits. A fresh join discards them (`client/web/src/session.ts`, lines 348 to 363). **Bounds** in Editing service explains the exceptions to the 1 MiB output limit for join replies, an empty buffer and Session Closed.
+
+- `_includes/tactical-design.md` › Building blocks says repositories store and load each aggregate whole. Editing keeps live sessions in memory and reconstructs page content from snapshots and the log (`services/editing/src/app/session.ts`).
 
 ## T16 Closing
 
