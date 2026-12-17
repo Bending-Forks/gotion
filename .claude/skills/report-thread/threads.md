@@ -164,7 +164,15 @@ Owns:
 
 ### Decisions
 
-None yet.
+- **State and scaling** links ADR-10 for the routing rule, the thresholds of the heartbeat, the change of `N` and the alternatives to one relay per page. It keeps what ADR-10 does not say: the scaling of the other services, the three layers against two relays for one page, why a heartbeat rather than a timeout on the ack, and the fault model with its CP choice.
+
+- State and scaling no longer spells the DNS names of the instances, so the note below needs no change there: the absolute names and their reason stay in **The API gateway** (Go services) and **Chaos test of Editing**.
+
+- The single points of failure and the plan for several hosts are told in Future works › **Replicated stores**; State and scaling names them and links there.
+
+- Keep accepted ADR-10 intact. Its Compliance says that the gateway and Editing test the same expected instances: the gateway test derives them from `hash/fnv` of Go, and Editing pins them on the same page ids, which is the same check in effect.
+
+- The headless Service paragraph of Kubernetes gives the names, `Parallel` pod management and the probes, and leaves to State and scaling that a crash keeps the other instance writable.
 
 ### Notes from other threads
 
@@ -186,7 +194,19 @@ Owns:
 
 ### Decisions
 
-None yet.
+- **Editing client** keeps each mechanism of the adapter and the session with its reason, and drops the walk-through of each edge case: the code and its tests hold the cases.
+
+- The close codes and their meaning are in the table of **CRDT package**; Editing client gives only what the client adds: a 1000 it did not ask for, the one reload, the navigation after 4403.
+
+- The thresholds of the ping are in ADR-10; Editing client says only that the session counts messages rather than reading the clock.
+
+- The definitions of the measures are in **Application Metrics** (Observability) and Monitoring; Editing client keeps how the browser times the paint and sends the measures.
+
+- The cost of the adapter and the undo history emptied after a refusal are limits told in Future works › **Shortcuts in the code**, which Editing client links.
+
+- **Headless network and CRDT latency** keeps the comparison of the headless and browser figures; the verdicts of the scenarios are in **Benchmark**.
+
+- **Browser tests** keeps the browser part of the export test; the check that an export leaves the main workspace and an open session alone belongs to the authorization matrix (note to T08).
 
 ### Notes from other threads
 
@@ -213,7 +233,7 @@ None yet.
 
 ### Notes from other threads
 
-None yet.
+- `_includes/go-services.md` › **The API gateway** repeats the hash of ADR-10 (FNV-1a of the page id in lower case, so another spelling reaches the same instance): a link to ADR-10 says it.
 
 ## T08 Roles and authorization
 
@@ -241,6 +261,8 @@ None yet.
 ### Notes from other threads
 
 - T12 → *Authorization matrix*. Editing can still acknowledge edits while the demotion event travels from Membership. The test submits edits until the first refusal and measures the delay (`deploy/compose/tests/authorization.test.mjs:187–201`). Avoid promising that the very next edit fails.
+
+- `_includes/testing.md` › Authorization matrix lists the export among the operations of the table, but not what `deploy/compose/tests/authorization.test.mjs` (the test at line 80) also checks: the download leaves the main workspace and an open session alone. Browser tests no longer says it.
 
 ## T09 The page tree
 

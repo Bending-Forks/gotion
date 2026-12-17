@@ -68,40 +68,29 @@ Each consumer service is also stopped with `docker compose stop` and restarted m
 
 ### Browser tests
 
-`deploy/compose/tests/browser/` drives the web client with [Playwright](https://playwright.dev) in Chromium, against the whole system in Docker Compose, in the `system` job of the CI after the cascade tests. Each test registers its users and makes its workspace through the gateway with the helpers of `system.mjs`: an Admin of its own, and the collaborators as Editors or Viewers. It then signs each collaborator in through the sign-in form, in a browser context of its own, and opens the same page. The suites follow the scenarios of US-08 in [Real-time collaboration](analysis.html#real-time-collaboration) and the convergence of QA-05 ([Data Consistency](analysis.html#data-consistency)) where only a browser can show them: the editor of BlockNote, the adapter and the session in a real page, with real keys, clipboard and input method.
+`deploy/compose/tests/browser/` drives the web client with [Playwright](https://playwright.dev) in Chromium, against the whole system in Docker Compose, in the `system` job of the CI after the cascade tests. Each test makes its users and its workspace through the gateway with the helpers of `system.mjs`, signs each collaborator in through the sign-in form in a browser context of its own, and opens the same page. The suites cover the scenarios of US-08 in [Real-time collaboration](analysis.html#real-time-collaboration) and the convergence of QA-05 ([Data Consistency](analysis.html#data-consistency)) where only a browser can show them: BlockNote, the adapter and the session in a real page, with real keys, clipboard and input method.
 
-The workspace export test creates two pages named *Notes* and an empty page below one of them. It downloads the ZIP in Settings, extracts the files, checks the text and follows the relative links offline. An Editor sees no download button and receives 403 on a direct request. The authorization matrix also checks that exporting another workspace leaves the main workspace unchanged and an open session can still submit an edit.
-
-Playwright sits on the WebSocket of each session (`routeWebSocket`), between the page and the gateway, so a test can control the network of a client without touching the client:
-
-- it can hold what Editing sends to a client and release it later. The edits two clients make while both are held are concurrent: neither saw the other's before making its own, and Editing orders them on its own, as with two users typing at the same moment far apart;
-- it can drop what a client sends, so its edits never reach Editing and have no ack;
-- it can cut the connection, as a network failure would, and refuse every new one until it is restored.
-
-It also records the messages each client exchanges with Editing. When the clients converge, the tests wait for Editing to acknowledge every operation each client submitted, and fail if it refuses one. That includes the edits whose effect the merge cancels, since the scenario asks for them to be acknowledged. When the outcome alone cannot show an edit, as with an edit to a block the other client deleted, each client first has to show its own edits and submit them to Editing while everything Editing sends back is held. The tests match an operation to its ack by its identity and its page, since an identity is unique only within its page.
+Playwright sits on the WebSocket of each session (`routeWebSocket`). A test can hold what Editing sends to a client and release it later, so that the edits of two held clients are concurrent; drop what a client sends, so that its edits never reach Editing; or cut the connection and refuse new ones until it is restored. It records the messages, matches each operation to its ack by its identity and its page, and fails when Editing refuses one.
 
 The tests check that:
 
-- two collaborators see each other's avatar, and one no longer sees the other once the other leaves the page; what both type in the same block at once is kept on both sides; and each measure the two browsers send, `render`, `ack`, `remoteRender` and `interactive` ([Application Metrics](design.html#observability)), reaches the histogram `editing_client_seconds` of Editing, no more and no fewer, counted from the requests of each browser since it opened the page, once both have sent every kind;
-- concurrent changes to the same blocks end the same for both: an edit to a block the other deleted has no effect, of two changes of type of the same block the one with the greater identity wins on both sides, of two moves of it one wins, the same one on both sides, a change of type of a block the other joined has no effect, and a move of it moves only the blocks nested in it;
-- the four examples of the scenario on divided and joined blocks end with the blocks it gives;
-- a Viewer sees the edits of an Editor, and what the Viewer types changes nothing on either side;
-- a client whose connection is cut shows that the page is read-only and accepts no input while the other collaborator keeps editing; once the connection is back it rejoins, resubmits the edits Editing never received, and both clients show the same page with the edits of both;
-- the cursor of a collaborator stays between the same characters, and a selection on the same text, while the other types before them, and the editor keeps the focus;
-- undo takes back what the user typed and leaves what the other typed in the same block and in another one;
-- a paste of two paragraphs in the middle of a block divides it, while the other collaborator types at its end, after the cursor of the paste;
-- a composition of an input method, made through `Input.imeSetComposition` of the DevTools protocol of Chromium, goes on while the other collaborator types in its block: the remote text reaches the page but does not show until the composition ends, the composition starts and ends once, and both clients end with the composed text once and the remote text;
-- in the root page of a new workspace, a page block inserted from the slash menu opens nothing while the ack of Editing is held, neither the address nor a session of the sub-page, and opens its sub-page once the ack is released; the sidebar then opens the root page and the sub-page again, with what was typed there;
-- a page block copied with the keys of the browser pastes as a link to its sub-page, a page block cut and pasted further down moves there, no toolbar shows over a selected page block, and Backspace on one asks first: if declined the page block stays, if confirmed it goes, and Editing refuses nothing.
+- two collaborators see each other's avatar until one leaves, what both type at once in one block is kept, and each measure the browsers send ([Application Metrics](design.html#observability)) reaches `editing_client_seconds` exactly once;
+- concurrent changes to the same blocks end the same on both sides: an edit to a deleted block and a change of type of a joined one have no effect, a move of a joined block moves only the blocks nested in it, and of two changes of type, or two moves, of one block the same one wins; the four examples of the scenario on divided and joined blocks end as it says;
+- a Viewer sees the edits of an Editor and changes nothing;
+- a client whose connection is cut turns read-only while the other keeps editing, then rejoins, submits again the edits Editing never got, and both show the same page;
+- the cursor, a selection and the focus hold while the other types before them, undo takes back only what the user typed, and a paste of two paragraphs divides a block while the other types after it;
+- a composition, made through `Input.imeSetComposition` of the DevTools protocol, goes on while remote text comes into its block, which shows once it ends;
+- a page block opens its sub-page only once its ack arrives, pastes as a link when copied, moves when cut and pasted, shows no toolbar when selected, and asks before Backspace deletes it;
+- an Admin downloads the workspace export from Settings and follows its relative links offline through pages with the same title, while an Editor sees no button and gets 403 on a direct request.
 
-The tests run one at a time: the measures of Editing count the clients of the whole system, and two tests at once would also slow each other down on a small runner. For the same reason, nobody else can have a page open on the instance they run against. Start the system as in [Acceptance scenarios](#acceptance-scenarios), then, from the repository root after `npm ci`, download the browser once with `npx playwright install chromium` (add `--with-deps` on Debian and Ubuntu for its system libraries; the CI downloads only the headless shell with `--only-shell`, since it needs no window) and run the suites from `deploy/compose`:
+The tests run one at a time: the measures of Editing count every client of the system, and two tests at once would slow each other down on a small runner. For the same reason, nobody else can have a page open on the instance they run against. Start the system as in [Acceptance scenarios](#acceptance-scenarios), download the browser once from the repository root after `npm ci` with `npx playwright install chromium` (add `--with-deps` on Debian and Ubuntu; the CI takes only the headless shell with `--only-shell`), and run the suites:
 
 ```sh
 cd deploy/compose
 GOTION_URL=http://localhost:8080 npx playwright test -c tests/browser
 ```
 
-For a named Compose instance, pass its `COMPOSE_PROJECT_NAME`, since the tests read the metrics of Editing from the `web` container of that project, and set `GOTION_URL` to its published origin. A failed test keeps its trace in `deploy/compose/tests/browser/test-results/`, which `npx playwright show-trace` opens, and the CI uploads it as the artifact `browser-traces`.
+For a named Compose instance, set its `COMPOSE_PROJECT_NAME`, since the tests read the metrics of Editing from the `web` container of that project, and set `GOTION_URL` to its origin. A failed test keeps its trace in `deploy/compose/tests/browser/test-results/`, which `npx playwright show-trace` opens, and the CI uploads it as the artifact `browser-traces`.
 
 ### Load generator and reference dataset
 
