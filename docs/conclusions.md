@@ -6,15 +6,23 @@ nav_order: 6
 
 ## Benchmark findings
 
-In the [reference benchmark](devops.html#benchmark), all five clients converged on the same page content. Editing recovered every acknowledged edit in three crash tests. We tested 100,000 blocks because [a million would exceed the 1 GiB volume](implementation.html#workspace-sizing-and-seeding-footprint) of `editing-db`.
+We ran the [reference benchmark](devops.html#benchmark) with 100,000 blocks. We estimated that [a million would exceed the 1 GiB volume](implementation.html#workspace-sizing-and-seeding-footprint) of `editing-db`. In the headless run, Editing acknowledged all 587 operations and the five clients converged on the same page content.
 
-**Local rendering (QA-01) missed its target during collaboration.** The browser displayed 99.34% of keystrokes within 50 ms with one editor and 70.13% with five. The combined rate was 84.56%, below the 95% objective. We would repeat both runs on the same page with [browser tracing](implementation.html#headless-network-and-crdt-latency-versus-browser-paint-on-500-block-pages) to investigate the slowdown.
+**Local rendering missed QA-01 with five editors.** In the browser, 99.34% of keystrokes appeared within 50 ms with one editor and 70.13% with five. The combined rate was 84.56%, below the 95% objective. The runs used different 500-block pages. We would repeat both on the same page with [browser tracing](implementation.html#headless-network-and-crdt-latency-versus-browser-paint-on-500-block-pages) to investigate the slowdown.
 
-The other five [service level indicators](implementation.html#slis-slos-error-budgets-and-promql-rules) recorded 100% good events. One benchmark cannot establish compliance over 30 days.
+The other five [service level indicators](implementation.html#slis-slos-error-budgets-and-promql-rules) reached 100% during the benchmark. Prometheus can miss short outages between scrapes, and a single run cannot establish compliance over 30 days.
+
+**Recovery met QA-04 in all three crash tests.** Every affected editor received an acknowledgement for a new edit within 11.464 s of the crash, against a 60 s limit. No acknowledged edit was lost.
 
 ## Future works
 
 **Large pastes.** Editing commits one `INSERT` per operation in the session log. Pasting many blocks can queue hundreds of commits on one page. The last acknowledgement waits for all of them. Editing could write consecutive operations for the same page in one transaction, preserve their order and acknowledge each only after the transaction commits ([ADR-02](design.html#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
+
+**Page deletion.** [Editing](implementation.html#editing-service) can finish cleanup before the instance hosting the page receives the close notification. An edit can still get an acknowledgement, and late writes to the log, snapshots or replica table can leave unreachable rows. Each write could lock the page row until commit and abort if the page no longer exists.
+
+**Comments after a join.** When block B joins A, the client displays B’s text in A but hides B’s comment threads. The client could follow the join point to display the threads beside A while keeping B as their anchor, as [ADR-11](design.html#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before) specifies.
+
+**Sequence growth.** The [CRDT sequence](implementation.html#crdt-package) retains deleted characters, block markers and join points even after snapshot compaction. Reclaiming space would require preserving which block owns each character and accounting for references from replicas that can still reconnect.
 
 **Dependency updates.** At release 1.0.0, four Dependabot alerts concerned the same indirect dependency, `google.golang.org/grpc` 1.83.1, in Account, Membership, Discussion and Notification. The [update to 1.83.2](https://github.com/Bending-Forks/gotion/pull/102) failed the [CI check for generated files](https://github.com/Bending-Forks/gotion/actions/runs/50062661959/job/154337433748) because regeneration added a checksum to `go.work.sum`. The update needs that checksum and a fresh CI run.
 
@@ -26,9 +34,11 @@ The other five [service level indicators](implementation.html#slis-slos-error-bu
 
 **Replicated stores.** Each [PostgreSQL server](design.html#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own), the single Kafka broker and the gateway are [single points of failure](design.html#state-and-scaling). Replicas on the same host would fail together. On several hosts we could run gateway replicas behind the Ingress, give each PostgreSQL primary a standby on another host and run at least three Kafka brokers with replication factor 3.
 
-**Availability of the relay.** A [hash of the page ID](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) selects one Editing instance per page, with no automatic failover. Consistent hashing would move fewer pages when the replica count changes. A standby could follow the session log and take over through a Kubernetes Lease or PostgreSQL lock. Active relays for the same page would need to agree on operation order and preserve read-your-writes and monotonic reads across relays. The fault model excludes Byzantine failures within the controlled cluster.
+**Availability of the relay.** A [hash of the page ID](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) selects one Editing instance per page, with no automatic failover. Consistent hashing would move fewer pages when the replica count changes. A standby could follow the session log and take over through a Kubernetes Lease or PostgreSQL lock. Active relays for the same page would need to agree on operation order and preserve read-your-writes and monotonic reads across relays.
 
-**Observability.** Each service writes structured logs to standard output. The [current scenarios](design.html#observability) require neither centralized logs nor distributed traces. We also left out audit logging.
+**Pod isolation.** Services [trust the identity header](design.html#adr-09-the-sign-in-token-is-a-jwt-signed-with-ed25519-in-an-httponly-cookie) even when a pod bypasses the gateway. The [Kubernetes deployment](devops.html#kubernetes) lacks `NetworkPolicy` rules to restrict traffic to the pods each service needs to reach.
+
+**Observability.** We could extend [monitoring](design.html#observability) with centralized logs and distributed traces for diagnosis across hosts, and an audit log for administrative actions.
 
 ### Shortcuts in the code
 
@@ -40,7 +50,7 @@ Each paragraph below corresponds to one `ponytail:` comment in the code.
 
 **Withdrawing deletions.** After a refusal, the sequence scans all deletions to withdraw one. If refusals become frequent, a deletion count per element would avoid the scan.
 
-**Text styles.** To find the styles of text read out of order, the replica scans backwards to the nearest known styles, sometimes as far as the start of the page. Indexing style marks by their anchors would avoid that scan.
+**Text styles.** When reading blocks out of order, the replica can scan back to the start of the page and then forward through the style marks. It already indexes their endpoints. An interval index could find the marks covering a position directly.
 
 **Deleted blocks.** Checking one block collects deletion marks for the entire tree. A deletion count per block would make the check independent of the number of deleted blocks.
 
@@ -50,11 +60,11 @@ Each paragraph below corresponds to one `ponytail:` comment in the code.
 
 **Comparing page content.** The editor adapter compares every character and its styles after each change. It could restrict the comparison to blocks that BlockNote reports as changed.
 
-**Reordering siblings.** Finding the longest subsequence of siblings that kept their order takes quadratic time. Patience sorting would reduce the cost to *O(n log n)* for *n* siblings.
+**Reordering siblings.** The adapter chooses the highest-weight subsequence of siblings that kept their order. It gives priority to blocks the user did not select or move. Finding that subsequence takes quadratic time. A Fenwick tree storing the best score for each prefix could preserve those priorities in *O(n log n)* time for *n* siblings.
 
 **Replacing long selections.** The text diff compares pairs of old and new characters. Above a million pairs it replaces the whole changed run, even if some characters match. A diff that uses less memory could preserve those matches on long pastes.
 
-**Opening a page.** [Editing](implementation.html#editing-service) looks up each page block’s sub-page separately, even for deleted blocks. An index on the parent would let one query fetch all the sub-pages.
+**Opening a page.** [Editing](implementation.html#editing-service) looks up each page block’s sub-page separately, even for deleted blocks. It could fetch all child IDs in one query using the existing `pages_parent_id` index and check which sub-pages need repair.
 
 **Restarting Editing.** At startup, Editing groups the entire session log by page to find snapshots that need replay. A table recording the last sequence number per page would avoid scanning the log as it grows. The [crash tests](devops.html#qa-04-crash-recovery) covered only two workspace sizes.
 

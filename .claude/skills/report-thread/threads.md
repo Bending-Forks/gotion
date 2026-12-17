@@ -551,7 +551,17 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Benchmark findings* separates headless convergence from browser rendering. Keep the QA-01 shortfall, the page difference, the QA-04 recovery bound and the limits of the sample. *Benchmark* holds the full results.
+
+- *Future works* covers late writes after page deletion and the gap between the client and ADR-11 on comments after a join. *Editing service* explains the race. Keep the accepted ADR and the current behaviour in *Page Block Tree*.
+
+- *Future works* keeps sequence growth separate from the block update and move histories. Only the 17 limits marked with `ponytail:` belong in *Shortcuts in the code*, one paragraph each.
+
+- *Out of scope* keeps the plan for several hosts and adds pod isolation. *State and scaling* owns the fault model, *Observability* in Design the logging choices and ADR-09 the trust boundary.
+
+- *Shortcuts in the code* distinguishes the existing style endpoints and parent index from the proposed interval lookup and batch query. Reordering siblings must preserve weights even when a longer subsequence exists.
+
+- Check links against the rendered chapters, including the anchors that the Overview indexes generate. All internal targets resolve.
 
 ### Notes from other threads
 
