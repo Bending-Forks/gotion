@@ -312,7 +312,13 @@ Owns:
 
 ### Decisions
 
-None yet.
+- *Page* distinguishes the root invariant from the wait for Workspace Created. Insertion waits for the sub-page policy before the ack and relays. A parent deleted first leaves no child. Deletion also cascades from ancestors.
+
+- *Session Closed* distinguishes sending the notification from closing the session. *The deletion of a page* gives the order of the cascade. An edit can still get an ack after cleanup and late writes can leave unreachable rows.
+
+- *Editing* in Services distinguishes the committed tree from client copies. ADR-13 owns notification delivery, recovery and the limits of whole-page metadata replacement. *Editing service* covers validation. ADR-03 owns the access checks.
+
+- *Workspace export* in Editing service explains the initial index, the consistent read per page and the checks before the ZIP directory. *Testing* keeps the measurements and distinguishes the disappearance of an unread child from a change after the page was read.
 
 ### Notes from other threads
 
@@ -528,3 +534,5 @@ None yet.
 - Future works: the deleted characters, the markers and the join points stay in the sequence for good (CRDT package › **The sequence**); no `ponytail:` comment marks it.
 
 - Future works: the client does not show the threads of a joined block on the block that shows its text, as ADR-11 decides (`client/web/src/editor/Margin.tsx`).
+
+- T09 → `conclusions.md` › Future works. If still open, cover the race in *Session Closed*. The cascade waits for the notification to be sent, so a late append, snapshot or replica allocation can leave rows after cleanup (`services/editing/src/app/page-deleted.ts:7–10,27–31`).

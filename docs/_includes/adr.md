@@ -482,7 +482,7 @@ Deterministic tests on the CRDT module check that the rows of the table of ADR-0
 - the metadata becomes part of the content, with the title as text of the CRDT;
 - a Kafka topic of the changes of the pages, which every instance consumes.
 
-Polling costs a read for each client every few seconds whether anything changed or not, and the period is the delay. Pushing the metadata needs the rows in the notification and an order between the pushed rows and the reads and writes of the client, which already keeps its reads and the answers to its own writes in order; a message with nothing in it lets the same reads carry everything, so a message lost or late costs one more read and nothing else. The title as text of the CRDT would merge concurrent typing instead of letting the last write win, but the sidebar shows the titles of pages whose sessions the client has not joined, so the tree would have to read them from the log of each page. A Kafka topic would need each instance in a consumer group of its own, and Editing writes the pages with no outbox; the instances already share PostgreSQL, and already listen on it for the session exits.
+Polling costs a read for each client every few seconds whether anything changed or not, and the period is the delay. Pushing the metadata needs the rows in the notification and an order between the pushed rows and the reads and writes of the client, which already keeps its reads and the answers to its own writes in order; a message with nothing in it lets the same reads carry everything, so a late message triggers another read. A lost message can leave the tree stale until a later refresh succeeds. The title as text of the CRDT would merge concurrent typing instead of letting the last write win, but the sidebar shows the titles of pages whose sessions the client has not joined, so the tree would have to read them from the log of each page. A Kafka topic would need each instance in a consumer group of its own, and Editing writes the pages with no outbox; the instances already share PostgreSQL, and already listen on it for the session exits.
 
 **Decision.** We will notify the changes of the page tree through PostgreSQL, and forward them to the clients as a message with no content:
 
@@ -493,14 +493,14 @@ Polling costs a read for each client every few seconds whether anything changed 
 
 **Consequences.** On the good side:
 
-- A rename, a new sub-page or a deletion reaches the sidebar, the header and the page blocks of every member with a page of the workspace open, on any instance, within a few round trips.
+- With a working listener, session and REST query, a change reaches other open pages without a manual reload. A failed read can leave stale metadata until another refresh succeeds.
 - No writer of the table can leave the notification out, and a rollback sends none.
 - The protocol gains one message with no field; a client of the previous version reloads on it, as on any message it cannot read.
 
 On the bad side:
 
 - Each change costs one read of the whole tree for each open page of the workspace, and a burst of changes, such as a title being typed, one read for each write that commits.
-- Set title, icon, cover still writes the whole metadata: two members who change different fields of the same page within the same round trip undo each other's change, and the last commit wins.
+- Each save replaces all three fields. The last commit wins even when users edit different fields. A delayed save response can also overwrite a newer value in the local copy.
 - A transaction that notifies takes the lock of the queue of the notifications of PostgreSQL as it commits, so the transactions that change a page commit one at a time. The pages change far less often than their content, which does not go through the table.
 
 **Compliance.**

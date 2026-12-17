@@ -28,7 +28,7 @@ Some [quality attributes](analysis.html#quality-attributes) pair a deadline with
 
 ### Workspace export
 
-Editing's unit tests cover nested blocks, overlapping styles, code fences, escaping and unsafe or duplicate titles. A PostgreSQL test reads a snapshot and the operations committed after it, a page without a snapshot and an empty page. It compares the pages, replica numbers, snapshots and log before and after the request. HTTP tests interrupt a download from either end to check that a deletion cannot yield a complete archive and that cancelling a request stops the reads.
+Editing's unit tests cover nested blocks, overlapping styles, code fences, escaping and unsafe or duplicate titles. A PostgreSQL test reads a snapshot and the operations committed after it, a page without a snapshot and an empty page. It compares the pages, replica numbers, snapshots and log before and after the request. One HTTP test simulates a child disappearing before Editing reads it. The client gets HTTP 200 but cannot finish reading the body. Another cancels during a read and verifies that Editing never requests the next page.
 
 We used the [load generator](#load-generator-and-reference-dataset) with `--pages 1000 --blocks 100000 --shards 1` to test the download through the gateway. We timed the full response, sampled the resident memory of the Editing process every 20 ms, checked every ZIP checksum and matched the file names against the manifest.
 
