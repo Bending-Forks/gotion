@@ -9,6 +9,8 @@ The report is too long to review together with its code in one session, so `thre
 
 `docs/index.md`, `docs/introduction.md` and the includes of `docs/analysis.md` belong to no thread: every thread reads them and reports what it finds there, none changes them.
 
+`docs/devops.md` is final as it is: its threads still check it against the code, but change it only to fix a serious inconsistency. No other point and no condensation touches it.
+
 ## Rules
 
 - **The report follows the code as it is.** Where they disagree, the point changes the report. When the code has a serious problem that deserves a fix of its own, the point also proposes a Bug task (below); whether the report meanwhile describes the current behaviour is the user's call on that point.
