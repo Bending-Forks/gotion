@@ -28,5 +28,9 @@ Gotion runs on infrastructure controlled by the organization. Its microservice a
 | Deliverable | Description | Resources |
 |---|---|---|
 | **Working prototype** | Web client, API gateway, five domain services and shared libraries. | [Source code](https://github.com/Bending-Forks/gotion) · [Build and test](https://github.com/Bending-Forks/gotion/blob/main/CONTRIBUTING.md#build-and-test) |
-| **Deployment** | Containerized deployment with Docker Compose and Kubernetes, including installation, upgrades and backups. | [Deployment guide](https://github.com/Bending-Forks/gotion/blob/main/deploy/README.md) |
-| **Evaluation** | Load generation, performance benchmarks and experimental validation of quality attributes. | [Load generator](https://github.com/Bending-Forks/gotion/tree/main/tests/load) · [Benchmarks](devops.html#benchmark) |
+| **Report** | Requirements, architecture decisions, implementation and delivery process. | [GitHub Pages](https://bending-forks.github.io/gotion/) |
+| **Container images** | GitHub Container Registry hosts all seven images as `ghcr.io/bending-forks/gotion/<name>:1.0.0`. Replace `<name>` with `web`, `gateway`, `account`, `membership`, `editing`, `discussion` or `notification`. | [Releases](https://github.com/Bending-Forks/gotion/releases) |
+| **Deployment** | Kubernetes manifests, a one-command installer for kind and a Docker Compose setup. | [Deployment guide](https://github.com/Bending-Forks/gotion/blob/main/deploy/README.md) |
+| **Evaluation** | Workload, environment, commands and measurements from the reference deployment. | [Load generator](https://github.com/Bending-Forks/gotion/tree/main/tests/load) · [Raw results](https://github.com/Bending-Forks/gotion/tree/main/tests/load/results) · [Benchmark](devops.html#benchmark) |
+
+Run `deploy/kubernetes/install.sh` from the repository root to install the version that matches your checkout. To reproduce release 1.0.0, check out the [commit shared by all seven releases](https://github.com/Bending-Forks/gotion/commit/276f9cc7033a92f65e58009640e59f3991252da1) and run `deploy/kubernetes/install.sh --tag 1.0.0`.

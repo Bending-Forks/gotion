@@ -22,9 +22,9 @@ This report follows Gotion from interviews with teams that use Notion to the dep
 
 ## Reading guide
 
-- [**Introduction**](introduction.html) presents the team and explains why small organizations want to host their own documentation.
+- [**Introduction**](introduction.html) introduces the team, explains why small organizations want to host their own documentation and links to the [deliverables](introduction.html#deliverables).
 - [**Analysis**](analysis.html) connects business goals to user stories, quality attributes and the Event Storming workshop.
 - [**Design**](design.html) describes the domain model, service boundaries and the decisions behind the architecture.
 - [**Implementation**](implementation.html) explains how the services and editor work, how we test them and what we learned from experiments.
 - [**DevOps**](devops.html) follows a change from pull request to deployment and reports benchmark results.
-- [**Conclusions**](conclusions.html) identifies the prototype’s limitations and outlines future work.
+- [**Conclusions**](conclusions.html) summarizes what the benchmark showed, where the prototype fell short and what we would change next.

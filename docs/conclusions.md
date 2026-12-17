@@ -4,38 +4,66 @@ icon: flag
 nav_order: 6
 ---
 
+## Benchmark findings
+
+In the [reference benchmark](devops.html#benchmark), all five clients converged on the same page content. Editing recovered every acknowledged edit in three crash tests. We tested 100,000 blocks because [a million would exceed the 1 GiB volume](implementation.html#workspace-sizing-and-seeding-footprint) of `editing-db`.
+
+**Local rendering (QA-01) missed its target during collaboration.** The browser displayed 99.34% of keystrokes within 50 ms with one editor and 70.13% with five. The combined rate was 84.56%, below the 95% objective. We would repeat both runs on the same page with [browser tracing](implementation.html#headless-network-and-crdt-latency-versus-browser-paint-on-500-block-pages) to investigate the slowdown.
+
+The other five [service level indicators](implementation.html#slis-slos-error-budgets-and-promql-rules) recorded 100% good events. One benchmark cannot establish compliance over 30 days.
+
 ## Future works
 
-The prototype leaves some features and some guarantees out of its scope, and its code takes some shortcuts with a known limit. This section lists both and says how each could be lifted.
+**Large pastes.** Editing commits one `INSERT` per operation in the session log. Pasting many blocks can queue hundreds of commits on one page. The last acknowledgement waits for all of them. Editing could write consecutive operations for the same page in one transaction, preserve their order and acknowledge each only after the transaction commits ([ADR-02](design.html#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
+
+**Dependency updates.** At release 1.0.0, four Dependabot alerts concerned the same indirect dependency, `google.golang.org/grpc` 1.83.1, in Account, Membership, Discussion and Notification. The [update to 1.83.2](https://github.com/Bending-Forks/gotion/pull/102) failed the [CI check for generated files](https://github.com/Bending-Forks/gotion/actions/runs/50062661959/job/154337433748) because regeneration added a checksum to `go.work.sum`. The update needs that checksum and a fresh CI run.
 
 ### Out of scope
 
-**Stories.** Five stories written before the Event Storming are out of scope ([Out of scope](analysis.html#out-of-scope-for-now)): a trash from which deleted pages come back, the history of a page with its revisions and their authors, synced blocks, and permissions on single pages, which the roles of a workspace replaced. Full-text search of the workspace left with them, together with its scenario of response time; it can come back as a new service that listens to the events Editing already publishes.
+**Stories.** We set aside [five stories](analysis.html#out-of-scope-for-now). Deleted pages cannot be restored, readers cannot browse past revisions, and blocks cannot stay in sync across pages. Roles apply to a whole workspace. Full-text search and its [latency target](analysis.html#out-of-scope-for-now-1) would require an index that tracks changes to page content.
 
-**Offline editing.** Editing a page needs a connection to Editing ([Out of scope](analysis.html#out-of-scope-for-now-1)). The CRDT could merge edits made offline, but the client would have to keep the operations not yet acknowledged across sessions, and the user would have to recover from the conflicts, since Editing checks each operation against the rules of the page before it acknowledges it ([ADR-02](design.html#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
+**Offline editing.** Editing a page requires a connection. The CRDT could merge offline edits, but the client would need to retain unacknowledged operations across sessions and help authors recover edits that fail validation on reconnect ([ADR-02](design.html#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log)).
 
-**Replicated stores.** The reference deployment is a single node, so no store is replicated or partitioned ([ADR-06](design.html#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own)): each PostgreSQL server is a single point of failure of its service, and so are Kafka, on one broker with replication factor 1, and the gateway, with one replica ([State and scaling](design.html#state-and-scaling)). Replicas on one host fail together with the host. On several hosts the gateway, which keeps no state, scales out behind the Ingress, each PostgreSQL runs a primary and a standby on separate hosts, and Kafka runs at least three brokers with replication factor 3.
+**Replicated stores.** Each [PostgreSQL server](design.html#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own), the single Kafka broker and the gateway are [single points of failure](design.html#state-and-scaling). Replicas on the same host would fail together. On several hosts we could run gateway replicas behind the Ingress, give each PostgreSQL primary a standby on another host and run at least three Kafka brokers with replication factor 3.
 
-**Availability of the relay.** Each page has one instance of Editing that relays it, with no automatic failover, and `FNV-1a(P) mod N` picks it ([ADR-10](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)). Consistent hashing would move only about `1/N` of the pages when `N` changes. A standby that follows the session log could take over a page, elected through a Kubernetes Lease or a PostgreSQL lock. Several instances relaying the same page would need consensus on the total order of its operations, and would have to keep read-your-writes and monotonic reads across them. The fault model also leaves out arbitrary (Byzantine) failures, since every service runs inside one controlled cluster.
+**Availability of the relay.** A [hash of the page ID](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) selects one Editing instance per page, with no automatic failover. Consistent hashing would move fewer pages when the replica count changes. A standby could follow the session log and take over through a Kubernetes Lease or PostgreSQL lock. Active relays for the same page would need to agree on operation order and preserve read-your-writes and monotonic reads across relays. The fault model excludes Byzantine failures within the controlled cluster.
 
-**Observability.** Log aggregation, distributed tracing and audit logging are left out, since no scenario depends on them ([Observability](design.html#observability)); each service writes structured logs to its standard output.
+**Observability.** Each service writes structured logs to standard output. The [current scenarios](design.html#observability) require neither centralized logs nor distributed traces. We also left out audit logging.
 
 ### Shortcuts in the code
 
-Some parts of the prototype take a shortcut that holds at the size of the reference workspace ([Benchmark](devops.html#benchmark)) but has a known limit past it. The code marks each one with a comment that starts with `ponytail:`, next to the code that would change, with the limit and the way past it.
+Each paragraph below corresponds to one `ponytail:` comment in the code.
 
-**The history of the CRDT.** A replica keeps every update of the content of a block, so that a refusal can take one back and return to the one before, and the tree keeps every move, since a move with a smaller identity may still arrive and undo the later ones ([CRDT package](implementation.html#crdt-package)). Both grow with the edits of the page, whatever its content. Dropping the old ones needs to know which operations every replica already holds, which nothing tracks yet.
+**Block content history.** A [CRDT replica](implementation.html#crdt-package) keeps every update so it can restore the previous content after a refusal. Pruning this history requires tracking which updates every replica has received.
 
-**Reads of the CRDT that scan.** Four reads go through more of the page than they need. A withdrawal looks through every deletion of the sequence. The marks of a text read before the texts in front of it are found by sweeping back to the nearest text whose marks are known, the start of the page at worst. Telling whether a block is deleted gathers every deletion of the tree. The children of every block are built again at each read of the tree, so a change of the editor that inserts or moves k blocks reads the whole tree k times. Only a refusal causes a withdrawal, while the other three grow with the page. Each one has its index: a count of the deletions of each element, an index of the marks by their anchors, a count of the deletions of each block, and the children of each block kept as moves are applied, undone and redone.
+**Move history.** The tree retains every move because a late move with a smaller ID can undo later ones. Discarding old moves requires knowing which moves all replicas have seen.
 
-**The undo history after a refusal.** When Editing refuses an operation, the client takes it back and empties the undo history, the edits Editing accepted included ([Editing client](implementation.html#editing-client)). Keeping them needs an undo history of our own, which drops the refused steps.
+**Withdrawing deletions.** After a refusal, the sequence scans all deletions to withdraw one. If refusals become frequent, a deletion count per element would avoid the scan.
 
-**The work of the editor adapter.** At each change the adapter compares the text and the styles of every character of the page; comparing only the blocks that BlockNote reports as changed would make the work as long as the change. Two of its steps are quadratic. Finding the blocks that keep their place, the longest run of them still in order, is quadratic in the number of siblings, and patience sorting makes it n log n. The text diff is quadratic in the length of the run that changed, so above a million pairs of characters, as for a long paste over a long selection, it keeps no character and replaces the whole run.
+**Text styles.** To find the styles of text read out of order, the replica scans backwards to the nearest known styles, sometimes as far as the start of the page. Indexing style marks by their anchors would avoid that scan.
 
-**Opening a page and starting Editing.** Each time a page opens, Editing looks up the sub-page of each of its page blocks, deleted ones included; one query of the sub-pages of the page, on an index of their parent, would replace those lookups if pages come to hold many page blocks. At start, Editing finds the pages whose log goes past their snapshot by grouping the whole session log ([Editing service](implementation.html#editing-service)), which grows with the log; a table of the last `seq` of each page would replace the scan. The [QA-04 crash recovery](devops.html#qa-04-crash-recovery) runs measured that start only at the two sizes of the benchmark.
+**Deleted blocks.** Checking one block collects deletion marks for the entire tree. A deletion count per block would make the check independent of the number of deleted blocks.
 
-**Gateway deadlines.** Most REST requests share a 10 s deadline. The [workspace export](implementation.html#workspace-export) gets 2 minutes to finish streaming, based on local tests with 1,000 pages. A larger workspace or a slow connection can still cut a download short. Measure each route on the reference deployment, including concurrent exports of different sizes at different download speeds, before tuning these limits.
+**Child lists.** The tree rebuilds every block’s list of children on each read. Inserting or moving *k* blocks can therefore traverse the tree *k* times. The tree could maintain these lists as it applies, undoes and redoes moves.
 
-**Monitoring.** Prometheus pulls each stateless service through its Service, as one target, which holds while each one runs a single replica; scaling one out needs Prometheus to find its pods, with `kubernetes_sd_configs` and a Role that lets it list them ([Monitoring](implementation.html#monitoring)). The burn rates average 5-minute rates over their window, so the events of its first and last 5 minutes weigh less, and a burst counts in full only 5 minutes later; recording the rates of each window from the counters removes that delay.
+**Undo after a refusal.** The [client](implementation.html#editing-client) clears the whole undo history when Editing refuses an operation. A client-managed history could remove only the refused steps and keep accepted edits available for undo.
 
-**The check of QA-09.** ESLint keeps the CRDT, the session log and the repositories of Editing from importing a type of block ([Scenarios without an SLO](implementation.html#scenarios-without-an-slo)), but it does not see a type imported as `import('...').X`, nor a comparison with the tag of a type, such as `content.type === 'code'`, which the CRDT and the session log make for code blocks and page blocks, as the rules of the Page Block Tree ask. Reviewers check those. If a third type of block needs such a comparison, a test on the types and a `no-restricted-syntax` rule on the tags would replace the review.
+**Comparing page content.** The editor adapter compares every character and its styles after each change. It could restrict the comparison to blocks that BlockNote reports as changed.
+
+**Reordering siblings.** Finding the longest subsequence of siblings that kept their order takes quadratic time. Patience sorting would reduce the cost to *O(n log n)* for *n* siblings.
+
+**Replacing long selections.** The text diff compares pairs of old and new characters. Above a million pairs it replaces the whole changed run, even if some characters match. A diff that uses less memory could preserve those matches on long pastes.
+
+**Opening a page.** [Editing](implementation.html#editing-service) looks up each page block’s sub-page separately, even for deleted blocks. An index on the parent would let one query fetch all the sub-pages.
+
+**Restarting Editing.** At startup, Editing groups the entire session log by page to find snapshots that need replay. A table recording the last sequence number per page would avoid scanning the log as it grows. The [crash tests](devops.html#qa-04-crash-recovery) covered only two workspace sizes.
+
+**Gateway deadlines.** The [gateway](implementation.html#go-services-and-api-gateway) sets a 10 s deadline for ordinary REST requests and allows 10 s each for connecting and waiting for response headers during a WebSocket upgrade. Measuring each route on the reference deployment would let us set separate deadlines.
+
+**Workspace downloads.** The gateway allows two minutes to stream a [workspace export](implementation.html#workspace-export), based on local tests with 1,000 pages. Larger exports or slow connections could exceed that limit. We would measure concurrent downloads across workspace sizes and connection speeds before adjusting it.
+
+**Monitoring replicas.** [Prometheus](implementation.html#monitoring) scrapes one target per stateless service. With multiple replicas, it would need to discover individual pods through `kubernetes_sd_configs` and a Role that permits listing them.
+
+**Burn rates.** Averaging five-minute rates gives less weight to events near the edges of a window. A burst takes five minutes to count in full. Computing each window’s rate directly from the counters would remove that delay.
+
+**Checking new block types.** [The QA-09 rule](implementation.html#scenarios-without-an-slo) prevents direct imports of block types in the CRDT, session log and Editing repositories. Reviewers still check inline types such as `import('...').X` and tag comparisons such as `content.type === 'code'`. If another block type needs special handling alongside code and page blocks, a type test and an ESLint `no-restricted-syntax` rule for tags could automate those checks.
