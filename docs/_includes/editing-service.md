@@ -66,7 +66,7 @@ At startup, `behind()` groups the [entire log](conclusions.html#future-works) by
 
 **Access revocation.** One consumer handles Member Removed, Member Left, Workspace Membership Deleted or an unknown role. PostgreSQL notifies every listening [instance](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing) on commit. The same listener handles page deletion and tree changes.
 
-![The consumer removes grants and issues NOTIFY in one transaction. After commit each listening Editing instance revokes access outside the page queue and updates presence.]({{ '/assets/components-and-connectors/revocation.svg' | relative_url }})
+![The consumer removes grants and issues NOTIFY in one transaction. After commit each listening Editing instance revokes access outside the page queue and updates presence.]({{ '/assets/components-and-connectors/revocation.svg' | relative_url }} "Revoking access to open pages")
 
 | Race or failure | Outcome |
 |---|---|

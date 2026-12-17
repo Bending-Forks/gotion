@@ -244,6 +244,15 @@ main img[src$="editor.png"] { border: 1px solid var(--border); border-radius: 10
 figure.diagram { margin: 24px 0; overflow-x: auto; text-align: center; }
 figure.diagram, main img[src$=".svg"] { background: white; border-radius: 8px; }
 
+.indexes details { border-top: 1px solid var(--border); }
+.indexes summary { cursor: pointer; font-weight: 550; padding-block: 12px; }
+.indexes summary::marker { color: var(--muted-foreground); }
+.indexes summary span { color: var(--muted-foreground); font-size: .9em; margin-left: .5em; }
+.indexes h3 { margin-top: .75em; font-size: 1em; }
+.indexes ol { padding-left: 2em; margin-bottom: 1.5em; }
+.indexes li::marker { color: var(--muted-foreground); }
+.indexes [role=status]:empty { display: none; }
+
 @media (max-width: 720px) {
   body { display: block; }
   .chapters {

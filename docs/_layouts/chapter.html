@@ -111,6 +111,14 @@ for (const table of document.querySelectorAll('main table')) {
   wrapper.append(table);
 }
 
+async function readChapter(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(response.statusText);
+  const template = document.createElement('template');
+  template.innerHTML = await response.text();
+  return template.content;
+}
+
 for (const row of nav.querySelectorAll('.row')) {
   const chapter = row.querySelector('a');
   const button = row.querySelector('button');
@@ -148,11 +156,7 @@ for (const row of nav.querySelectorAll('.row')) {
     status.textContent = 'Loading sections…';
     list.replaceChildren(status);
     try {
-      const response = await fetch(chapter.href);
-      if (!response.ok) throw new Error(response.statusText);
-      const template = document.createElement('template');
-      template.innerHTML = await response.text();
-      populate(template.content);
+      populate(await readChapter(chapter.href));
     } catch {
       status.textContent = 'Could not load sections. Reopen to retry.';
       loaded = false;
@@ -204,18 +208,27 @@ for (const code of document.querySelectorAll('.language-gherkin code, code.langu
 </script>
 
 <script type="module">
-// ```mermaid fences come out of kramdown as plain code blocks, wrapped in a div when rouge
-// highlights them (GitHub Pages) and bare otherwise: hand their source to Mermaid
-const diagrams = document.querySelectorAll('div.language-mermaid, pre:has(> code.language-mermaid)');
+import { indexChapter, setupIndexes } from "{{ '/assets/indexes.mjs' | relative_url }}";
+
+// Keep the link target in place while Mermaid replaces the source with an SVG.
+const diagrams = [...document.querySelectorAll('div.language-mermaid, pre:has(> code.language-mermaid)')].map(source => {
+  const figure = document.createElement('figure');
+  figure.className = 'diagram';
+  source.replaceWith(figure);
+  figure.append(source);
+  return figure;
+});
+
+const entries = indexChapter(document);
+const indexes = document.querySelector('.indexes');
+if (indexes) setupIndexes(indexes, entries, nav.querySelectorAll('.row a'), readChapter);
+
 if (diagrams.length) {
   const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
   mermaid.initialize({ startOnLoad: false });
   // one at a time: class diagrams with namespaces rendered in one batch overlap each other
-  for (const [i, d] of diagrams.entries()) {
-    const figure = document.createElement('figure');
-    figure.className = 'diagram';
-    figure.innerHTML = (await mermaid.render('diagram-' + i, d.textContent)).svg;
-    d.replaceWith(figure);
+  for (const [i, figure] of diagrams.entries()) {
+    figure.innerHTML = (await mermaid.render('diagram-' + i, figure.textContent)).svg;
   }
 }
 </script>

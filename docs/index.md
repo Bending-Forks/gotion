@@ -8,7 +8,7 @@ Gotion lets small teams edit pages together in real time and keep their document
 
 This report follows Gotion from interviews with teams that use Notion to the deployment and evaluation of a working prototype. It explains how we used Domain-Driven Design to define service boundaries, how the microservices exchange events and how we built a conflict-free replicated data type (CRDT) to merge concurrent edits.
 
-![Two collaborators in a sample Gotion workspace discuss a survey plan in the margin beside a list of field observations.]({{ '/assets/editor.png' | relative_url }})
+![Two collaborators in a sample Gotion workspace discuss a survey plan in the margin beside a list of field observations.]({{ '/assets/editor.png' | relative_url }} "Collaborative editor")
 
 ## Project
 
@@ -29,3 +29,12 @@ This report follows Gotion from interviews with teams that use Notion to the dep
 - [**DevOps**](devops.html) follows a change from pull request to deployment and reports benchmark results.
 - [**Conclusions**](conclusions.html) summarizes what the benchmark showed, where the prototype fell short and what we would change next.
 - [**Demo**](demo.html) shows how people work together and what happens when access changes or a service fails.
+
+<section class="indexes" aria-labelledby="indexes">
+  <h2 id="indexes">Indexes</h2>
+  <details data-kind="figure"><summary>Figures</summary></details>
+  <details data-kind="table"><summary>Tables</summary></details>
+  <details data-kind="listing"><summary>Code listings and Gherkin scenarios</summary></details>
+  <details data-kind="adr"><summary>Architecture Decision Records</summary></details>
+  <p role="status"></p>
+</section>

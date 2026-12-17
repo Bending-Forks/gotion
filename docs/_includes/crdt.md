@@ -16,7 +16,7 @@ Inserting or withdrawing a text marker reassigns the affected run up to the next
 
 **Join points.** Even neighbouring blocks join by reference ([ADR-11](design.html#adr-11-joining-a-block-leaves-a-join-point-in-the-text-of-the-block-before)). The joined block keeps its marker. Its children appear in its place. Reading the destination expands references recursively.
 
-![Splitting sunflowerpots after flower divides the joined text and moves the trailing s into pots through another join point.]({{ '/assets/components-and-connectors/join-points.svg' | relative_url }})
+![Splitting sunflowerpots after flower divides the joined text and moves the trailing s into pots through another join point.]({{ '/assets/components-and-connectors/join-points.svg' | relative_url }} "Splitting joined text")
 
 For nested splits the client works outwards, repeating the last step for each trailing segment. Replicas process joins by ascending ID, reporting ownerless, duplicate or cyclic references. [Editing](design.html#page-block-tree) rejects a join that fails or invalidates an earlier one.
 

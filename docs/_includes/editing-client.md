@@ -17,7 +17,7 @@ The React client in `client/web/` loads [BlockNote](https://www.blocknotejs.org)
 
 **The adapter.** BlockNote identifies changed blocks. The adapter [compares their contents with the replica](#comparing-blocknote-slate-and-plain-prosemirror-behind-one-adapter) and maps new BlockNote IDs to CRDT IDs. Existing blocks use CRDT IDs directly.
 
-![Local changes pass from BlockNote through the adapter to the replica and session. Incoming operations update the replica before the editor, outside local undo.]({{ '/assets/components-and-connectors/editor-adapter.svg' | relative_url }})
+![Local changes pass from BlockNote through the adapter to the replica and session. Incoming operations update the replica before the editor, outside local undo.]({{ '/assets/components-and-connectors/editor-adapter.svg' | relative_url }} "Editor adapter")
 
 | Problem | How the adapter handles it |
 |---|---|
@@ -38,7 +38,7 @@ The React client in `client/web/` loads [BlockNote](https://www.blocknotejs.org)
 
 **The session.** `src/session.ts` implements the `@gotion/crdt` protocol over the browser's WebSocket. `src/measures.ts` sends timings via `fetch`. Both run independently of React and BlockNote, so Editing tests them against its adapters on Node.js.
 
-![A resumed replica replays missed edits and resends outstanding operations. A new snapshot discards pending edits absent from the log.]({{ '/assets/components-and-connectors/reconnect.svg' | relative_url }})
+![A resumed replica replays missed edits and resends outstanding operations. A new snapshot discards pending edits absent from the log.]({{ '/assets/components-and-connectors/reconnect.svg' | relative_url }} "Rejoining a page")
 
 - **Opening and retrying.** Join session goes through the same-origin WebSocket. Incoming edits wait for the editor to attach. The page becomes read-only during reconnection. The client counts incoming messages between ping deadlines to tolerate background timer delays and clock changes ([ADR-10](design.html#adr-10-a-hash-of-the-page-picks-its-instance-of-editing)).
 - **Submission.** The client caps unacknowledged sends at 100 to avoid overflowing the page queue on every retry. If splitting still leaves a message over 1 MiB, the client withdraws the change to prevent repeated 1009 closures.
