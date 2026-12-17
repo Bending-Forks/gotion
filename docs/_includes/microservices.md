@@ -4,7 +4,7 @@ Each bounded context of the [strategic design](#bounded-contexts) runs as one mi
 
 ### Decomposition
 
-The system is decomposed by subdomain. Each [subdomain](analysis.html#subdomains) belongs to one bounded context, and each bounded context is one service, with its own process, container image, database and deployment.
+The system is decomposed by subdomain. Each [subdomain](analysis.html#subdomains) belongs to one bounded context, and each bounded context is one service, with its own process, container image and database.
 
 | Service | Subdomains | Type | User stories | Runtime |
 |---|---|---|---|---|
@@ -16,7 +16,7 @@ The system is decomposed by subdomain. Each [subdomain](analysis.html#subdomains
 
 The runtimes are settled by [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go).
 
-With one service per bounded context, the boundary of a model is also the boundary of a deployment: a change to a model is a change to one service, which is built, tested, versioned and deployed alone. Three scenarios rely on it:
+Each service has its own build, tests and version. Kubernetes deploys all seven images under one commit tag. Editing and the client upgrade together (ADR-04). Three scenarios rely on it:
 
 - **QA-09.** A new block type changes Editing and the client, and no other service.
 - **QA-08.** Each service migrates its own schema, so no migration needs two services at once.
@@ -29,12 +29,12 @@ With one service per bounded context, the boundary of a model is also the bounda
 
 **Why not fewer services.** Two merges were worth weighing:
 
-- **Account with Membership.** They are the tightest pair of the [context map](#context-map): each publishes events the other consumes, and each queries the other while it runs a command ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). One service would drop both queries. They stay apart because Membership is the upstream of four contexts, all of them through the roles, while the identity in Account may be replaced by an existing component: together, replacing identity would touch the service that every other context asks for the roles. If the two keep changing together, the merge is the first decision to revisit.
+- **Account with Membership.** They are the tightest pair of the [context map](#context-map): each publishes events the other consumes, and each queries the other while it runs a command ([ADR-03](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership)). One service would drop both queries. They stay apart because Membership supplies role and membership data to three contexts and invitations to Notification, while the identity in Account may be replaced by an existing component: together, replacing identity would touch the service that other contexts ask for access decisions. If the two keep changing together, the merge is the first decision to revisit.
 - **Notification inside Discussion,** which raises the mentions. Notification also tells about invitations, which come from Membership, so inside Discussion it would make Discussion consume the events of Membership again, which ADR-03 removed. On its own, Notification only subscribes, and no service depends on it at run time.
 
 ### Services
 
-What each service offers and needs. The *client API* goes through the API gateway; the queries answered to other services, the events and the channels they travel on are its published language ([context map](#context-map)). Every event is published on Kafka keyed by the identity of its aggregate. A service publishes only the events that another context subscribes to: the policies that react to events of the same service, such as the deletion cascade inside Editing, run inside it and are not part of its published language.
+What each service offers and needs. The *client API* goes through the API gateway; the queries answered to other services, the events and the channels they travel on are its published language ([context map](#context-map)). Every event is published on Kafka keyed by the identity of its aggregate. A service publishes only the events that another context subscribes to: Editing also consumes its own Page Deleted events from Kafka to continue the deletion cascade.
 
 #### Account
 

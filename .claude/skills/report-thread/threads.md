@@ -30,6 +30,8 @@ Owns:
 
 ### Decisions
 
+- The hexagonal diagram distinguishes access to a page from the live Admin check for export and shows Account asking about fellows.
+
 - ADR-06 explains how `PageLog` assigns consecutive sequence numbers, the primary key rejects duplicates and the commit makes the append durable.
 
 - ADR-07 distinguishes the facilities shared by both runtimes from those used only by callers, consumers or publishers. Only Account, Membership and Discussion use the outbox.
@@ -104,6 +106,8 @@ Owns:
 
 ### Decisions
 
+- *Join points* illustrates the extra marker and join needed to split nested text. The test table keeps the outcomes of conflict resolution and withdrawal.
+
 - **The sequence follows Fugue** explains non-interleaving. **The sequence** covers insertion positions and skips page markers when assigning text. Without a preceding text block, Editing accepts the character but hides it. The client never produces one. No Bug task.
 
 - **Join points** explains every join, including neighbours, and resolves conflicts by identity. **Identities** defines QA-05 ordering and move timestamps (counter, then replica number).
@@ -145,6 +149,8 @@ Owns:
 - `devops.md` › Benchmark › QA-04 crash recovery
 
 ### Decisions
+
+- *Join session* distinguishes resume from replacement. The client diagram shows the consequences for pending edits. The listener diagram shows the commit boundary for revocations and the table keeps recovery and race conditions.
 
 - **Real-time Editing Session** owns replica identity, presence and closure. **Editing** in Services distinguishes event-sourced content from the other tables.
 
@@ -205,6 +211,8 @@ Owns:
 - `_includes/testing.md` › Browser tests
 
 ### Decisions
+
+- The adapter diagram shows both directions of the edit path. The table retains identity, composition, selection and undo constraints. The reconnect diagram shows which operations survive.
 
 - **Editing client** keeps each mechanism of the adapter and the session with its reason, and drops the walk-through of each edge case: the code and its tests hold the cases.
 
@@ -403,6 +411,8 @@ Owns:
 
 ### Decisions
 
+- *Browser tests* keeps the acknowledgement check and visible outcomes. The export table separates the two storage setups and retains the deadline regression.
+
 - ADR-12 records the minimum of three US-02 cases tagged `@export`. The count alone cannot guarantee one case per role.
 
 - *Quality Assurance* describes the representative paths tested by the QA-09 ESLint fixtures. Reviewers still check tag comparisons and schema changes.
@@ -494,6 +504,16 @@ Owns:
 - `_includes/adr.md` › the opening paragraph
 
 ### Decisions
+
+- *Bounded Contexts* maps subdomains to aggregates. *Decomposition* owns the trade-offs, including per-component releases and a coordinated Kubernetes deployment.
+
+- *Context Map* distinguishes the creator ID, fellows and access translation. *API Composition* owns the directory including pending invitations.
+
+- *Components and Connectors* shows the ack before relay, the self-subscription for deletion and the limits of replay. *Editing service* owns queue exceptions and failed appends. ADR-02 stays as accepted.
+
+- *Building blocks* distinguishes live sessions from persistent state. *Changes from the board* keeps the changes and their reasons.
+
+- The pattern catalog links to the evidence for local access misses, token checks, recorded interactions, page routing and estimated measurements.
 
 None yet.
 

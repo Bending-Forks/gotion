@@ -70,13 +70,13 @@
         <mxCell id="r-editor-ic" value="" style="shape=component;jettyWidth=6;jettyHeight=3;fillColor=#ffffff;strokeColor=#c05621;html=0;" vertex="1" parent="1">
           <mxGeometry x="1780" y="131" width="14" height="12" as="geometry" />
         </mxCell>
-        <mxCell id="e-check" value=":Check and apply&#10;Page Block Tree rules,&#10;role: local copy (ADR-03)" style="rounded=0;fillColor=#bee3f8;strokeColor=#2b6cb0;fontSize=11;verticalAlign=middle;html=0;" vertex="1" parent="1">
+        <mxCell id="e-check" value=":Check and apply&#10;Page Block Tree rules,&#10;access check (ADR-03)" style="rounded=0;fillColor=#bee3f8;strokeColor=#2b6cb0;fontSize=11;verticalAlign=middle;html=0;" vertex="1" parent="1">
           <mxGeometry x="730" y="560" width="150" height="84" as="geometry" />
         </mxCell>
         <mxCell id="e-check-ic" value="" style="shape=component;jettyWidth=6;jettyHeight=3;fillColor=#ffffff;strokeColor=#2b6cb0;html=0;" vertex="1" parent="1">
           <mxGeometry x="860" y="566" width="14" height="12" as="geometry" />
         </mxCell>
-        <mxCell id="e-append" value=":Append&#10;to the session log" style="rounded=0;fillColor=#bee3f8;strokeColor=#2b6cb0;fontSize=11;verticalAlign=middle;html=0;" vertex="1" parent="1">
+        <mxCell id="e-append" value=":Commit edit&#10;Create sub-page if needed" style="rounded=0;fillColor=#bee3f8;strokeColor=#2b6cb0;fontSize=11;verticalAlign=middle;html=0;" vertex="1" parent="1">
           <mxGeometry x="960" y="560" width="150" height="84" as="geometry" />
         </mxCell>
         <mxCell id="e-append-ic" value="" style="shape=component;jettyWidth=6;jettyHeight=3;fillColor=#ffffff;strokeColor=#2b6cb0;html=0;" vertex="1" parent="1">
@@ -285,7 +285,7 @@
         <mxCell id="e17" value="events" style="endArrow=block;endFill=1;strokeColor=#b7791f;strokeWidth=1.5;fontSize=10;labelBackgroundColor=#ffffff;html=0;" edge="1" parent="1" source="e-publish-out75" target="k">
           <mxGeometry x="0.2" y="0" relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="t-ack" value="Ack and relays sent at once:&#10;QA-01 ends, ≤ 500 ms (p95);&#10;QA-02 starts" style="rounded=1;arcSize=20;fillColor=#fff5f5;strokeColor=#c53030;fontColor=#9b2c2c;fontSize=10;dashed=1;html=0;" vertex="1" parent="1">
+        <mxCell id="t-ack" value="Ack first, then relay&#10;QA-01 ends at ack (p95 ≤ 500 ms)&#10;QA-02 starts at ack" style="rounded=1;arcSize=20;fillColor=#fff5f5;strokeColor=#c53030;fontColor=#9b2c2c;fontSize=10;dashed=1;html=0;" vertex="1" parent="1">
           <mxGeometry x="1045" y="440" width="185" height="56" as="geometry" />
         </mxCell>
         <mxCell id="t-remote" value="QA-02 stops at the remote render:&#10;≤ 300 ms (p95), ≤ 1 s (p99)" style="rounded=1;arcSize=20;fillColor=#fff5f5;strokeColor=#c53030;fontColor=#9b2c2c;fontSize=10;dashed=1;html=0;" vertex="1" parent="1">
