@@ -1,6 +1,6 @@
 ---
 name: report-thread
-description: Review one or more threads of the Gotion report - a topic followed across the chapters of docs/ and the code that implements it - for inconsistencies with the code or between chapters, passages a reader could misread and repetitions to keep, cut or replace with a link, then apply the points the user approves. Use it for the "Report: revisione thread" tasks of the Tasks Tracker, when asked to check part of the report against the code or to slim it down, and to list the threads that can be taken now.
+description: Review one or more threads of the Gotion report - a topic followed across the chapters of docs/ and the code that implements it - for inconsistencies with the code or between chapters, passages a reader could misread and repetitions to keep, cut or replace with a link, then apply the points the user approves, condense the sections the thread owns as far as they go and commit locally for the user to read the diff. Use it for the "Report: revisione thread" tasks of the Tasks Tracker, when asked to check part of the report against the code or to slim it down, and to list the threads that can be taken now.
 ---
 
 # A thread of the report
@@ -8,6 +8,8 @@ description: Review one or more threads of the Gotion report - a topic followed 
 The report is too long to review together with its code in one session, so `threads.md`, next to this file, splits it into threads: a topic followed through every chapter that tells it and the code that implements it. Each section of `docs/`, or each paragraph where a long section has no subheadings, belongs to exactly one thread, the only one that changes it; the other threads read it. Each thread has a task in the Tasks Tracker, named `Report: revisione thread Txx <name>`, with its "Blocked by": a thread comes after the threads that own the concepts it links to, so it finds their home already decided.
 
 `docs/index.md`, `docs/introduction.md` and the includes of `docs/analysis.md` belong to no thread: every thread reads them and reports what it finds there, none changes them.
+
+`docs/devops.md` is final as it is: its threads still check it against the code, but change it only to fix a serious inconsistency. No other point and no condensation touches it.
 
 ## Rules
 
@@ -53,6 +55,15 @@ A thread can be taken when it is Not started and its count of open blockers is 0
    Then list apart the points on the home page, the introduction and the analysis, which stay a report for the user, and the notes for threads not done yet. **Stop:** the user approves, drops or changes each point.
 7. **Apply** the approved points. In `threads.md`, under the thread: one line per decision in *Decisions* (a fact and the section that tells it, or a repetition kept and why), and the notes for other threads in theirs, each separated from the next by a blank line so that git merges the pull requests of different threads. Replace the `None yet.` of a list with its first line.
 8. **Bug tasks.** Create in the Tasks Tracker the approved ones: `Task name` naming the service, `Target` the service or package, `Task type` 🐞 Bug, `Status` Not started, `Priority` by how serious it is, and in the body the `file:line` and what is wrong.
-9. **Prose.** Pass the changed files of `docs/` through the `humanize` subagent, with the worktree. Without subagents (Codex, agy): `claude -p --agent humanize "<files and worktree>"`.
-10. **Check.** `jekyll build --strict_front_matter --source docs --destination "$(mktemp -d)"` builds the report; `node --test "tests/*.test.mjs"` runs `tests/`.
-11. **Wrap up** and stop before committing, unless the user already asked for the commit: the points applied, the words of the owned files before and after (`git show HEAD:<file> | wc -w` and `wc -w <file>`), the Bug tasks created, the notes left for other threads. When asked to commit: a signed commit `docs(report): ...`, a pull request whose description links the Notion task of every thread taken (the `notion.yml` workflow moves them to Done when it reaches `main`), then the `pr-page` subagent.
+9. **Commit the points.** A signed commit `docs(report): ...` with the approved points of every thread taken, not pushed, so that the condensation gets a diff of its own.
+10. **Condense.** Rewrite each owned section, the approved points included, in the fewest words that keep what it tells: summarize until a further cut would lose a fact the reader needs. Keep:
+    - the facts a reader comes to the section for, and those that other sections link to or that a test, a scenario or a decision depends on;
+    - the reason of each choice, and the links to user stories, QA scenarios, ADRs and other sections;
+    - the terms of the glossary and of the domain model, with the meaning they have there;
+    - what the *Decisions* of the thread keep on purpose.
+
+    Cut first a sentence that restates the heading or the sentence before, a lead-in or a closing summary, a second example of the same rule, a detail of the code that nothing above depends on, a list of names the code already holds. Only the text of the paragraphs changes: headings, anchors and the links between sections stay. There are no points to approve: the user reads the diff of the commit.
+11. **Prose.** Pass the files of `docs/` changed since `origin/main` (`git diff --name-only origin/main -- docs`) through the `humanize` subagent, with the worktree. Without subagents (Codex, agy): `claude -p --agent humanize "<files and worktree>"`.
+12. **Check.** `jekyll build --strict_front_matter --source docs --destination "$(mktemp -d)"` builds the report; `node --test "tests/*.test.mjs"` runs `tests/`.
+13. **Commit the condensation.** A signed commit `docs(report): condense ...` with the condensation and the changes of the humanizer, not pushed.
+14. **Wrap up** and stop: the points applied, the words of the owned files before and after (`git show origin/main:<file> | wc -w` and `wc -w <file>`), the Bug tasks created, the notes left for other threads, and the two commits for the user to read with `git show`. What the user asks to change goes in a new commit. When asked to publish: push, open a pull request whose description links the Notion task of every thread taken (the `notion.yml` workflow moves them to Done when it reaches `main`), then the `pr-page` subagent.
