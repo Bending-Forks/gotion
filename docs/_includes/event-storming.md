@@ -164,7 +164,7 @@ Decision Record, the others in the [domain model](design.html#tactical-design); 
 says where each one was settled. The session also fed back into the requirements: the answers to
 PP-02 and PP-03 refined [US-03](#functional-requirements), and the domain model implements them.
 
-<!-- TODO: verify this table against the pain points of step 3 when steps 1-8 are updated. -->
+The pain points on the board carry no ID, and three are worded more narrowly there: PP-03 asks only about an Admin, PP-04 reads *need to check the role of the user*, and PP-05 covers only a deleted page or block.
 
 | Pain point | Context | Traces to | Settled in |
 |---|---|---|---|

@@ -544,10 +544,16 @@ Any member can open the workspace, read and post comments, resolve threads and r
 
 | Board | Design |
 |---|---|
+| Account commands | US-01 adds Change name. Sign in leaves the User unchanged, so User Signed In disappears. |
 | Switch workspace | Opening a workspace sets the User's main workspace and emits Main Workspace Changed. |
 | Workspace commands | US-02 adds Rename workspace and Workspace Renamed. |
+| Initial Admin | The policy on Workspace Created issues Create workspace membership, not Accept invitation: the creator has no invitation to accept. |
 | Invitations and departures | Decline invitation emits Invitation Declined (PP-02). Leave workspace emits Member Left unless the caller is the last Admin (PP-03). |
 | Deletion policies | Workspace Membership Deleted and Thread Deleted record cleanup (PP-05). |
+| Loss of a workspace | Member Removed, Member Left and Workspace Membership Deleted trigger two new policies: one clears the main workspace, the other disconnects the member from the workspace's sessions. |
 | Delete page | The Editor deletes the page block. Policies remove the sub-page and its descendants. |
+| Block commands | Submit edit also carries Join block and Edit text. Update block emits no Block Updated, and the policy that updated the page metadata from it disappears: a page block reads the metadata of its page. |
 | Edits Merged | Each replica merges independently. Submit edit calls the Page Block Tree directly ([ADR-01](#adr-01-replicas-merge-concurrent-edits-with-our-own-crdt-editing-relays-the-operations)). |
+| Close session | Participants learn of the closure from Session Closed over the WebSocket, not from a notification. |
+| Resolve thread | No policy reacts to it, so Thread Resolved disappears. |
 | Move page | Moving a block keeps its sub-page under the same parent. The page tree stores no sibling order, so Move page and Page Moved disappear. |
