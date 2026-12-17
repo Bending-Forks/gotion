@@ -1,30 +1,30 @@
 ## Testing
 
-The tests of a service follow the boundaries of its [hexagon](design.html#hexagonal-architecture). The unit and integration tests live beside the code they exercise. Go uses `testing`, Editing and the CRDT package use `node:test`, and the web client uses Vitest ([Editing client](#editing-client)).
+Unit and integration tests follow the [hexagon](design.html#hexagonal-architecture) and live alongside the code. Go uses `testing`, Editing and the CRDT use `node:test`, and the [web client](#editing-client) uses Vitest.
 
-**Unit tests** exercise the domain objects together. To test an application service in isolation, we keep the domain rules and supply in-memory implementations of the outbound ports. For example, an in-memory session log lets the tests of `EditingSessions` check that Editing appends an edit before acknowledging it. These tests need neither PostgreSQL nor a WebSocket ([Editing service](#editing-service)).
+**Unit tests** exercise domain rules with substitutes for outbound adapters. An in-memory log lets [Editing](#editing-service) tests verify that `EditingSessions` appends an edit before acknowledging it.
 
-**Integration tests** exercise adapters against real infrastructure. Tests that need PostgreSQL create their own databases, and those that need Kafka create their own topics. A test is skipped if a required variable (`TEST_DATABASE_URL` or `TEST_KAFKA_BROKERS`) is missing. On Linux the [CI jobs](devops.html#cicd) start the servers with Docker Compose. In `services/account/consumer_test.go`, for example, the test publishes Member Removed twice on Kafka and checks in PostgreSQL that Account clears the main workspace of the user who lost it. [Contract tests](#contract-tests) check separately that Membership produces events Account can read.
+**Integration tests** use isolated PostgreSQL databases and Kafka topics. [Linux CI](devops.html#cicd) starts both servers with Compose. Tests skip if a required variable (`TEST_DATABASE_URL` or `TEST_KAFKA_BROKERS`) is missing. `services/account/consumer_test.go` publishes Member Removed twice and checks that Account clears the user's main workspace. [Contract tests](#contract-tests) check that Account can read Membership's events.
 
-**End-to-end tests** run against the whole system in Docker Compose. The [acceptance scenarios](#acceptance-scenarios) exercise workspace export and membership through the gateway, the [cross-service cascades](#cross-service-cascades) follow events across consumer restarts, and the [browser tests](#browser-tests) bring the editor and its WebSocket session into the same test.
+**End-to-end tests** run in Compose. They check [exports and membership](#acceptance-scenarios), [event delivery across consumer restarts](#cross-service-cascades) and [browser collaboration](#browser-tests).
 
-**Architecture tests** reject forbidden imports. For example, importing an adapter from an application service fails the build in both Go and Editing. [Quality Assurance](devops.html#quality-assurance) explains how CI tests the rules themselves.
+**Architecture tests** fail the build if an application service imports an adapter in Go or Editing. [Quality Assurance](devops.html#quality-assurance) explains how CI tests the rules.
 
 ### Invariants
 
-Some [quality attributes](analysis.html#quality-attributes) combine an invariant with a timing target. Editing, for instance, has 60 s to recover from a process crash but cannot lose a single acknowledged edit. We test the requirements that must hold in 100 % of cases as invariants. An SLO with an error budget would allow some violations ([Scenarios without an SLO](#scenarios-without-an-slo)).
+Some [quality attributes](analysis.html#quality-attributes) pair a deadline with an invariant. An invariant allows [no error budget](#scenarios-without-an-slo).
 
-- **QA-04 — Durability.** The [chaos test](#chaos-test-of-editing) kills an Editing process under [load](#load-generator-and-reference-dataset). After recovery a fresh session must show every acknowledged keystroke. Comparing only the clients that reconnected could miss a loss common to all of them.
-- **QA-05 — Convergence.** The [CRDT package](#crdt-package) tests concurrent edits in every delivery order for fixed examples, including splits and joins. In each of 1 000 seeded runs, a property-based test requires every replica to show the same page and each surviving character to appear exactly once. The [browser tests](#browser-tests) match submitted edits to acknowledgements and check that both collaborators see the expected result in Chromium, including when a concurrent deletion hides an edit. The [single-block experiment](#single-block-collaboration-without-yjs) timed ten clients on a prototype. These suites do not establish the 2 s bound for ten clients on the full system.
-- **QA-06 — Authorization.** The [authorization matrix](#authorization-matrix) checks each role and operation. For a non-member it compares the responses for a forbidden resource and a missing one, down to the bytes of the body. The test reports a delay over 1 s and fails if the member can still edit after 30 s. The [benchmark](devops.html#runtime-scenario-results) estimates the 99th percentile separately for 50 removals and 50 demotions.
-- **QA-07 — Sign-in throttling.** After five failed sign-ins on one account within 15 minutes, the sixth attempt must return 429. Four tests in Account cover different ways this rule could fail.
+- **QA-04 — Durability.** The [chaos test](#chaos-test-of-editing) kills one Editing process under [load](#load-generator-and-reference-dataset). Editing must recover within 60 s. A fresh session must show every acknowledged keystroke, since reconnecting clients could all miss the same edit.
+- **QA-05 — Convergence.** [CRDT tests](#crdt-package) try every delivery order for fixed examples, including splits and joins. In 1 000 seeded runs, replicas must agree and retain each surviving character exactly once. [Chromium tests](#browser-tests) check acknowledgements and both collaborators' views after concurrent edits and deletions. We timed convergence for ten clients on a [single-block prototype](#single-block-collaboration-without-yjs). The 2 s bound for ten clients remains unverified on the full system.
+- **QA-06 — Authorization.** The [matrix](#authorization-matrix) checks permissions by role. For non-members, forbidden and missing resources must return the same status, content type and body. The test flags revocation delays over 1 s and fails if editing remains possible after 30 s. The [benchmark](devops.html#runtime-scenario-results) estimates p99 separately for 50 removals and 50 demotions.
+- **QA-07 — Sign-in throttling.** After five failures on one account within 15 minutes, the sixth attempt must return 429.
 
 | Test in `services/account/` | What it checks |
 |---|---|
-| `internal/domain/sign_in_test.go` | If the oldest of the five failures was 10 minutes ago, the caller must wait 5 minutes. At exactly 15 minutes that failure no longer counts. |
-| `internal/app/sign_in_test.go` | Even with the right password on the sixth attempt, the application service refuses it without calling the password verifier. The test counts calls to a fake verifier. |
-| `internal/adapters/postgres/sign_in_test.go` | Ten adapters share one database and start concurrent attempts on the same account. Exactly five attempts reach the point where Account can check a password. |
-| `main_test.go` | The test sends `POST /v1/sessions` to Account's HTTP handler with PostgreSQL and Argon2id. Five wrong passwords return 401. The sixth attempt with a wrong password and the next with the right one both return 429 with a `Retry-After` of 1 to 900 seconds and no session cookie. |
+| `internal/domain/sign_in_test.go` | The oldest failure expires after 15 minutes. If it occurred 10 minutes ago, the caller must wait 5 more. |
+| `internal/app/sign_in_test.go` | Account rejects the sixth attempt without checking the password, even if correct. |
+| `internal/adapters/postgres/sign_in_test.go` | Ten adapters start concurrent attempts on one account. Exactly five may proceed to password verification. |
+| `main_test.go` | With PostgreSQL and Argon2id, `POST /v1/sessions` returns 401 five times, then 429 for both wrong and correct passwords, with `Retry-After` (1 to 900 s) and no cookie. |
 
 ### Workspace export
 
@@ -40,18 +40,21 @@ A regression test in the gateway uses a service that sends response headers and 
 
 ### Acceptance scenarios
 
-After every service is ready, the `system` job runs three US-02 export cases and all 18 cases of the eight US-03 scenarios. In US-02 an Admin downloads the ZIP and follows a link to a sub-page another member created. An Editor and a Viewer each get a refusal. Each case registers fresh users and prepares its workspaces through the gateway. The steps check pending invitations, accepted memberships, refused commands, and the effects of role and membership changes on pages, WebSocket edits, discussions and the main workspace stored by Account. [Membership and roles](analysis.html#membership-and-roles) · [ADR-12](design.html#adr-12-godog-runs-the-reports-acceptance-scenarios)
+After Compose reports readiness, the `system` job runs [Godog](design.html#adr-12-godog-runs-the-reports-acceptance-scenarios) with fresh users and workspaces per case.
 
-To automate another story, add its ID and step initializer to `TestAcceptance` in `deploy/compose/tests/gherkin/gherkin_test.go`. Register the step patterns and Go functions there. Read values from steps and example rows, reset fixtures for each case and check the results on the running system. Poll for asynchronous effects until a deadline and report the scenario and last observation on failure.
+- **US-02** covers three export requests. An Admin follows a link in the ZIP to another member's sub-page. Neither an Editor nor a Viewer can export.
+- **[US-03](analysis.html#membership-and-roles)** covers all 18 cases in eight scenarios. They check invitations, role changes and membership restrictions across pages, WebSocket edits, discussions and Account's main workspace.
 
-Start the whole system in Compose. Once it is ready, run the suite from the repository root with Go 1.26 or later. [Compose instructions](https://github.com/Bending-Forks/gotion/blob/main/deploy/README.md#the-whole-system-with-docker-compose)
+To automate a story, register its ID and step initializer in `TestAcceptance` (`deploy/compose/tests/gherkin/gherkin_test.go`). Bind patterns to Go functions and read values from steps and examples. Reset fixtures per case and poll for asynchronous effects until a deadline. Report the scenario and last observation on failure.
+
+The suite requires Go 1.26 or later. Once [Compose](https://github.com/Bending-Forks/gotion/blob/main/deploy/README.md#the-whole-system-with-docker-compose) is ready, run these commands from the repository root.
 
 ```sh
 cd deploy/compose/tests/gherkin
 GOWORK=off go test -count=1 -v ./...
 ```
 
-For a named Compose instance, pass its `COMPOSE_PROJECT_NAME` and set `GOTION_URL` to its published origin. Account's internal query runs from the `web` container in that project. To run one registered feature, add `-run 'TestAcceptance/US-03'`.
+For a named instance, set `COMPOSE_PROJECT_NAME` and point `GOTION_URL` to its published origin. The `web` container queries Account internally. Add `-run 'TestAcceptance/US-03'` to select one feature.
 
 ### Authorization matrix
 

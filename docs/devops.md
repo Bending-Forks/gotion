@@ -32,24 +32,24 @@ Once the branch is current, the script checks CI and approval and advances `main
 
 ## Quality Assurance
 
-We use the [quality attributes](analysis.html#quality-attributes) to decide what a build must demonstrate. Some failures, such as an incompatible event schema, are visible before a service starts. Others require a running system. The table groups the checks by the failure they catch. [Testing](implementation.html#testing) describes the test cases and their fixtures.
+CI checks the [quality attributes](analysis.html#quality-attributes) with static analysis and [automated tests](implementation.html#testing).
 
 | Check | What fails the build |
 |---|---|
-| Static analysis and race detection | `go vet`, golangci-lint or ESLint reports a violation, or `go test -race` detects a race during a test. |
-| Architecture | depguard or dependency-cruiser finds a forbidden import, such as an application service importing an adapter. The build also fails if a rule misses its deliberately invalid example. |
-| Specifications and generated code | Redocly rejects an OpenAPI or AsyncAPI specification, or regenerating code from the specifications and SQL leaves a difference in the working tree. |
-| [Contract tests](implementation.html#contract-tests) | A provider or consumer breaks an example of the data exchanged across their boundary. |
-| Dependencies | A changed dependency fails the project's license policy (BR-06), or `npm find-dupes` identifies a copy that deduplication would remove. |
-| Collaboration | Browser clients disagree on the page or lose an acknowledged edit after concurrent changes or a disconnection (QA-05). |
-| Recovery | An Editing process crashes and loses an acknowledged edit, interrupts editing on the other replica or takes over 60 s to recover (QA-04). |
-| Installation and restore | The installation misses its 600 s deadline (QA-08), or restoring a backup on a fresh cluster fails to return the saved data to the same users (BR-04). |
+| Code | `go vet`, golangci-lint or ESLint reports a violation, or `go test -race` detects a race. |
+| Architecture | depguard or dependency-cruiser flags a forbidden import or misses a deliberate violation. |
+| Specifications and generation | Redocly rejects an OpenAPI or AsyncAPI specification, or regenerating code from specifications and SQL changes committed files. |
+| [Contracts](implementation.html#contract-tests) | A provider or consumer breaks a shared example. |
+| Dependencies | A changed dependency violates BR-06's license policy or `npm find-dupes` finds a removable duplicate. |
+| Collaboration (QA-05) | Browsers disagree on page content or lose acknowledged edits after concurrent changes or a disconnection. |
+| Recovery (QA-04) | After a crash, Editing loses acknowledged edits, interrupts the other replica or needs over 60 s to recover. |
+| Deployment | Installation exceeds 600 s (QA-08) or a fresh cluster fails to restore users' data from backup (BR-04). |
 
-**Adding a block type (QA-09)** shows where automation stops. An ESLint rule rejects imports of individual block types in the CRDT, session log and Editing repositories. A developer could still compare a block's tag directly or change the database schema. Reviewers check that the new type only needs changes to its definition and rendering. We test the rule with forbidden imports in representative files from each protected area.
+**Adding a block type (QA-09)** should affect only its definition and rendering. ESLint forbids imports of individual block types in the CRDT, session log and Editing repositories. Fixtures test forbidden imports in representative files from each area. Reviewers check for direct tag comparisons and schema changes.
 
 ### Test coverage
 
-On 15 December 2026, Codecov reported **89.8% line coverage** for [`49909b2`](https://app.codecov.io/gh/Bending-Forks/gotion/commit/49909b2eac17b5ff39eea18b8c8d59e11f8e3c20) on `main`. Of 11,272 lines, tests covered 10,119 fully and 310 partially, leaving 843 untouched. Codecov counts only fully covered lines in the percentage.
+On 15 December 2026, Codecov reported **89.8% line coverage** for [`49909b2`](https://app.codecov.io/gh/Bending-Forks/gotion/commit/49909b2eac17b5ff39eea18b8c8d59e11f8e3c20) on `main`. Only the 10,119 fully covered lines count toward that percentage. Tests partially covered 310 lines and missed 843.
 
 | Module | Codecov | Module tool |
 |---|---:|---|
@@ -64,13 +64,13 @@ On 15 December 2026, Codecov reported **89.8% line coverage** for [`49909b2`](ht
 | Web client (2,241 lines) | 87.4% | 92.9% lines, 85.4% branches |
 | **Total** (**11,272** lines) | **89.8%** | — |
 
-[`scripts/coverage.sh`](https://github.com/Bending-Forks/gotion/blob/main/scripts/coverage.sh) runs every module's suite, including integration tests against PostgreSQL and Kafka. It includes sources the tests never load and excludes generated code and test helpers. Go measures statements. For TypeScript, c8 measures Editing and the CRDT, and Vitest measures the client. Both map the JavaScript executed by V8 back to TypeScript.
+[`scripts/coverage.sh`](https://github.com/Bending-Forks/gotion/blob/main/scripts/coverage.sh) includes PostgreSQL and Kafka integration tests and counts source files the tests never load. It excludes generated code and test helpers. Go measures statements. For TypeScript, c8 (Editing and CRDT) and Vitest (client) map V8 coverage back to source lines.
 
-The largest gaps reflect where we run the tests. In the four Go domain services and the gateway, 221 of 423 missed lines are in `main.go`. The tests exercise HTTP handlers but leave process startup to the smoke tests, which run outside the coverage measurement. The gateway has the lowest coverage because its entry point alone occupies 61 of 208 lines. In the client, 147 of 171 missed lines are in `.tsx` files. Chromium exercises parts of the interface that the module tests never render.
+In the Go services and gateway, `main.go` accounts for 221 of 423 missed lines. Coverage excludes startup smoke tests. The gateway's entry point alone spans 61 of 208 lines. Of the client's 171 missed lines, 147 are in `.tsx` files. Chromium tests cover some separately.
 
-We use these figures to decide where to inspect the tests. A line can execute without an assertion checking its effect, so we set no percentage threshold for merging. The [Codecov dashboard](https://app.codecov.io/gh/Bending-Forks/gotion) tracks later commits.
+[Coverage](https://app.codecov.io/gh/Bending-Forks/gotion) guides test reviews. We set no merge threshold because a test can execute a line without checking its effect.
 
-At the same commit, Bundle Analysis measured 6.1 MB of client files (1.9 MB compressed with gzip). Opening an editor page required 1.9 MB of JavaScript and CSS (0.58 MB compressed). The difference includes emoji translations and syntax highlighting resources loaded on demand.
+At the same commit, Bundle Analysis measured 6.1 MB of client files (1.9 MB gzipped). Opening the editor loaded 1.9 MB of JavaScript and CSS (0.58 MB gzipped). Emoji translations and syntax highlighting load on demand.
 
 ## CI/CD
 

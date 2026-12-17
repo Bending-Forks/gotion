@@ -56,10 +56,10 @@ No pipe has to keep what it carries. An operation without an ack is still in the
 
 ### Hexagonal Architecture
 
-The five domain services follow the ports and adapters style. The inner hexagon contains the domain model from [Tactical Design](#tactical-design) and the application services. Their commands, queries and policies form the inbound ports. REST and WebSocket handlers and Kafka consumers call these operations directly. For each outbound port, the application declares an interface for something it needs, such as a repository, an event publisher or `AccessLookupService`. Adapters in the outer hexagon implement these interfaces.
+In each of the five domain services, the hexagon contains the [domain model](#tactical-design) and application services. REST handlers, WebSocket handlers and Kafka consumers call inbound ports (commands, queries and policies) directly. The application declares outbound interfaces for repositories and services such as `AccessLookupService`. Adapters implement these ports.
 
 ![Hexagonal architecture of each service]({{ '/assets/components-and-connectors/hexagonal.svg' | relative_url }})
 
-Account, Membership and Editing answer queries from other services, so only they have a Query API. Notification publishes nothing and queries no other context, so it needs neither an outbox nor an HTTP client. Editing writes the session log of ADR-02 and sends operations to collaborators over the WebSocket. HTTP clients handle [timeouts, retries and circuit breaking](#dependencies-at-run-time). Kafka consumers translate events where the context map calls for an anticorruption layer. Unit tests can substitute in-memory adapters for the database and broker. [Integration tests](implementation.html#testing) exercise the adapters against PostgreSQL and Kafka.
+Only Account, Membership and Editing expose a Query API. Callers handle [timeouts, retries and circuit breaking](#dependencies-at-run-time). Notification needs no HTTP client or outbox because it neither queries other services nor publishes events. Kafka consumers translate events where the context map calls for an anticorruption layer.
 
-Metrics are collected in the HTTP and WebSocket adapters, where requests arrive and acknowledgements leave, so the domain model never depends on Prometheus ([Monitoring](implementation.html#monitoring)).
+Editing logs operations (ADR-02) and relays them over WebSockets. HTTP and WebSocket adapters record [metrics](implementation.html#monitoring), keeping Prometheus outside the domain. Unit tests can replace adapters with in-memory implementations. [Integration tests](implementation.html#testing) use PostgreSQL and Kafka.

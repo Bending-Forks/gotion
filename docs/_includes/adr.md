@@ -320,102 +320,50 @@ On the bad side:
 
 **Status:** Accepted.
 
-**Context.** Only the service that owns a store reads and migrates it (Database per Service, [Repository view](#components-and-connectors)). Under [ADR-02](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log), Editing must append operations in sequence for each page, reject an append from an instance that has fallen behind and make the write durable before acknowledging it. [ADR-05](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) requires Account, Membership and Discussion to commit an aggregate change and its outbox row together. Editing also stores a [copy of the roles](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership). QA-08 requires automatic schema migrations on a clean host. QA-01 allows 500 ms (p95) from an edit to its ack, including the append. We considered four options.
+**Context.** Each domain service owns its [data and schema](#components-and-connectors). [Editing](#adr-02-editing-acknowledges-an-operation-once-it-is-in-a-durable-log) needs a durable, ordered log per page that rejects stale writers. [Go publishers](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) must commit aggregate changes and outbox rows together. QA-08 requires automatic migrations on a fresh install.
 
-- a dedicated event store for the session log, such as EventStoreDB (now KurrentDB), next to the database of the other stores;
-- Kafka as the session log;
-- a database of a different technology for each service;
-- PostgreSQL for every store, the session log included.
+Kafka cannot make an append conditional on the expected sequence number. A dedicated event store such as KurrentDB can, but each additional engine needs its own installation, backups and migrations.
 
-An event store has the append the log needs: it takes the version the stream is expected to have and refuses the append otherwise. But it is a second engine to install, configure, back up and migrate next to the one of the other services, for a single store. Kafka is already deployed, but it has no append conditional on the expected sequence number, so it cannot refuse the append of an instance that fell behind. A different database for each service adds technologies that QA-08 must install, migrate and back up.
+**Decision.** Each of the five domain services runs its own unreplicated PostgreSQL server (Database per Service). The gateway has no database.
 
-**Decision.** We will keep every store in PostgreSQL, with one server for each service:
+- Editing serializes operations per page. `PageLog` increments the last known `seq`. If a [competing writer](#state-and-scaling) already used that number, the primary key `(page_id, seq)` rejects the insert. Editing acknowledges the operation once the PostgreSQL commit makes it durable.
+- Editing stores the log, snapshots, pages, [replica assignments](implementation.html#crdt-package) and [local roles](#adr-03-editing-keeps-a-local-copy-of-the-roles-account-and-discussion-ask-membership) in one database behind separate [log and database ports](#hexagonal-architecture).
+- At startup a PostgreSQL advisory lock serializes migrations across instances. Go services embed SQL migrations and run them with goose. Editing uses node-pg-migrate.
 
-- Account, Membership, Editing, Discussion and Notification each have their own PostgreSQL server, holding the schema of that service only, with no replica. The API gateway has no database.
-- Editing processes one operation at a time per page. `PageLog` adds one to the last `seq` it knows for that page. The primary key `(page_id, seq)` rejects the `INSERT` if another instance has already used that number ([State and scaling](#state-and-scaling)). Editing waits for PostgreSQL to commit the write before sending the ack.
-- The session log, the snapshots, the pages, the numbered replicas of each page with their users ([CRDT package](implementation.html#crdt-package)) and the copy of the roles are all in the one server of Editing. The Log store and Database adapters of [Hexagonal Architecture](#hexagonal-architecture) implement two different ports on the same database.
-- Each service migrates its own schema when it starts, under a PostgreSQL advisory lock, so that two instances starting together never run the same migration twice. The Go services use goose, with the migrations embedded in the binary; Editing uses node-pg-migrate.
+**Consequences.** One engine supports both the session log and atomic updates to aggregates, outbox rows and consumer records. On the reference node, each server is a single point of failure with a Kubernetes memory limit of 256 MiB. Migrations delay readiness. Each edit requires a commit and the growing log needs snapshots and compaction (ADR-02).
 
-This settles the store of the log that ADR-02 left open.
-
-**Consequences.** On the good side:
-
-- One database engine to install, configure and back up for all the services, and a fresh install creates every schema with no manual step (QA-08).
-- The commit makes the append durable. If two instances try to extend the same page at the same `seq`, only one can commit.
-- The change of an aggregate, its outbox row and the record of an applied event commit in one transaction, as ADR-05 needs.
-
-On the bad side:
-
-- Every operation of a page waits for a commit before its ack: one write to the database on the path that QA-01 bounds, to be measured.
-- Five PostgreSQL servers run on the single-node reference host, next to Kafka and the services, so their memory must be sized to fit (each limited to 256 MiB in the Kubernetes manifests).
-- The log grows with every operation, and needs the snapshots and the compaction that ADR-02 already lists.
-- An instance that starts with a new migration runs it before it becomes ready, so a long migration delays its readiness.
-- Each server is a single point of failure of its service. The reference deployment is a single node, so replicating the stores is out of scope.
-
-**Compliance.**
-
-- A test appends two operations with the same `seq` to the log of a page: the second is refused.
-- The fresh install test of QA-08 starts from empty databases and runs no manual step on them.
-- The SLI of QA-01 is measured with the append on PostgreSQL.
+**Compliance.** The log test checks that PostgreSQL rejects duplicate sequence numbers per page. The QA-08 test starts with empty databases and requires no manual migration. We include commit time when checking edit acknowledgements against QA-01's 500 ms p95 target.
 
 ### ADR-07: Each runtime has its own microservice chassis, assembled from libraries
 
 **Status:** Accepted.
 
-**Context.** [ADR-04](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) puts four services on Go and Editing on Node.js. Both runtimes need configuration, logs, REST APIs, [health checks and metrics](#observability). The gateway shares these needs. The five domain services also need database access, [migrations](#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own) and [event consumers](#contracts). Only callers of other services need [query timeouts, retries and circuit breakers](#dependencies-at-run-time). Publishers key events by aggregate, and only Account, Membership and Discussion use an [outbox](#adr-05-go-publishers-use-a-transactional-outbox-with-polling). Kubernetes already provides service discovery through DNS and polls the health checks. Both Kubernetes and Compose supply configuration through environment variables. We considered four options.
+**Context.** Both [runtimes](#adr-04-editing-runs-on-nodejs-with-the-crdt-of-the-client-the-other-services-on-go) need HTTP, logging, [probes and metrics](#observability). Kubernetes provides DNS and polls the health endpoints. Compose and Kubernetes supply environment variables. Only domain services need storage and [event consumers](#contracts), and only callers need [query timeouts, retries and circuit breakers](#dependencies-at-run-time).
 
-- a framework for Go: go-kit, go-micro, or one that generates the code of a service, such as go-zero or Kratos;
-- NestJS for Editing;
-- Dapr, a sidecar that offers the same building blocks to both runtimes;
-- one chassis per runtime, assembled from libraries that each cover one concern.
+Go-kit and go-micro duplicate service discovery. The go-micro Kafka plugin also omits the message key needed for per-aggregate ordering. Go-zero and Kratos prescribe a directory layout. NestJS couples Editing to decorators and KafkaJS. Dapr adds a control plane and a sidecar per service.
 
-The last release of go-kit is v0.13.0, of August 2023, and its last commit is of March 2024; its packages for service discovery and tracing cover what Kubernetes already does or what the prototype leaves out. go-micro has a registry and a broker of its own, which overlap with Kubernetes and Kafka; its Kafka broker is in a separate repository of plugins and does not set the key of a message, which the order of the events of an aggregate needs. go-zero and Kratos impose a folder structure of their own on the code they generate. The Kafka transport of NestJS is built on KafkaJS, whose last release is of February 2023, and a NestJS application is built around its decorators. Dapr gives both runtimes one sidecar, but adds a control plane and a sidecar for every service to the deployment, in Kubernetes and in Compose.
-
-**Decision.** Each runtime will have a thin chassis of its own, assembled from libraries:
-
-- One shared Go module is the chassis of the API gateway and of Account, Membership, Discussion and Notification, on Go 1.26 or later. Fastify with its plugins is the chassis of Editing.
-- Each concern is covered by these libraries:
+**Decision.** The gateway and four Go domain services share a chassis module. Editing uses Fastify and its plugins. The services use infrastructure libraries only through the chassis, `main` and [adapters](#hexagonal-architecture).
 
 | Concern | Go services and API gateway | Editing |
 |---|---|---|
-| HTTP server and REST APIs | `net/http` and `oapi-codegen`. The four domain services generate strict servers from OpenAPI. The gateway generates only the models for its own API. | Handwritten routes in `fastify` |
-| WebSocket | The gateway forwards it with `net/http/httputil.ReverseProxy` | `@fastify/websocket` |
-| Kafka: keyed publisher, router of the consumers | `ThreeDotsLabs/watermill` with `watermill-kafka` | `@confluentinc/kafka-javascript` |
-| Transactional Outbox and Polling Publisher (ADR-05) | `watermill-sql`, with its standard PostgreSQL schema, and the Forwarder of Watermill | None: Editing publishes directly |
-| PostgreSQL driver and data access | `jackc/pgx/v5`, with the code generated by `sqlc` | `pg` |
-| Migrations (ADR-06) | `pressly/goose` | `node-pg-migrate` |
-| Metrics | `prometheus/client_golang` | `fastify-metrics`, on `@prometheus-io/client` |
-| Timeout, retry, circuit breaker | `context` of the standard library, `sony/gobreaker/v2` | `opossum` |
-| Types of the messages ([ADR-08](#adr-08-contracts-are-json-schema-with-no-schema-registry)) | `go-jsonschema` | `json-schema-to-typescript`, `openapi-typescript` |
-| Logs | `log/slog` of the standard library, JSON on the standard output | pino, part of Fastify |
-| Health checks, configuration | Two handlers, environment variables read with `os.Getenv` | Two routes, environment variables |
+| REST | `net/http`, `oapi-codegen`. Strict OpenAPI servers for domain services, models only for the gateway's own API | Handwritten Fastify routes |
+| WebSocket | Gateway's `net/http/httputil.ReverseProxy` | `@fastify/websocket` |
+| Kafka | `ThreeDotsLabs/watermill`, `watermill-kafka` | `@confluentinc/kafka-javascript` |
+| [Outbox](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) | `watermill-sql`, Watermill Forwarder | Direct publication |
+| PostgreSQL | `jackc/pgx/v5`, `sqlc` | `pg` |
+| [Migrations](#adr-06-each-service-keeps-its-data-in-a-postgresql-server-of-its-own) | `pressly/goose` | `node-pg-migrate` |
+| Metrics | `prometheus/client_golang` | `fastify-metrics`, `@prometheus-io/client` |
+| Query timeout, retry and circuit breaker | `context`, `sony/gobreaker/v2` | `opossum` |
+| [Contract types](#adr-08-contracts-are-json-schema-with-no-schema-registry) | `go-jsonschema`, `oapi-codegen` | `json-schema-to-typescript`, `openapi-typescript` |
+| JSON logs | `log/slog` | Fastify's `pino` |
 
-- The libraries appear only in `main` and in the adapters of [Hexagonal Architecture](#hexagonal-architecture), never in the domain model or in the application services.
-- No OpenTelemetry: distributed tracing is left out of the prototype ([Observability](#observability)), and Prometheus scrapes the metrics of each service directly.
+Only Account, Membership and Discussion use the outbox. `TxFromPgx` shares the repository's `pgx.Tx`. Writers lock each aggregate before writing so transaction IDs (`xid8`) follow change order. Watermill waits for earlier transactions to finish. A `FOR UPDATE` lock on the group's offset row lets one replica publish at a time. The Forwarder advances the offset after Kafka acknowledges delivery. Its [500 ms poll](implementation.html#go-services-and-api-gateway) leaves time for propagation within QA-06's 1 s p99 target.
 
-The [outbox](#adr-05-go-publishers-use-a-transactional-outbox-with-polling) publisher uses `TxFromPgx` from `watermill-sql` to share the repository’s `pgx.Tx`. The PostgreSQL schema orders rows by transaction ID (`xid8`) and waits for earlier transactions to finish. Each writer locks its aggregate before its first write so that transaction IDs reflect the order of changes to that aggregate. A `FOR UPDATE` lock on the consumer group's offset row lets only one replica publish at a time. The Forwarder advances the offset after Kafka acknowledges the send. Its 500 ms polling interval leaves time for delivery within the 1 s (p99) revocation target of QA-06. [Go services and API gateway](implementation.html#go-services-and-api-gateway) describes polling, retries and cleanup.
+`NewWithPartitioningMarshaler` keys messages by aggregate ID. Consumers deduplicate by the event ID in the [envelope](#contracts) because Editing publishes without a Watermill `UUID`.
 
-`NewWithPartitioningMarshaler` sets the Kafka key to the aggregate ID. Consumers deduplicate by the event ID in the [envelope](#contracts). Editing publishes directly to Kafka, so its messages have no Watermill `UUID`.
+**Consequences.** Watermill handles ordering and coordination. We maintain outbox cleanup and [metrics](#observability) for the pending row count and age of the oldest row. Prometheus scrapes services directly. The prototype omits distributed tracing. Renovate tracks both dependency sets. Confluent's native binding requires a compatible Node.js image.
 
-**Consequences.** On the good side:
-
-- Two thin chassis, each a set of libraries that cover one concern each, while discovery, configuration and probes stay with the platform.
-- The outbox of ADR-05 is not written by hand: the order, the lock between replicas and the offset of what is sent come from `watermill-sql`.
-- The four Go domain services generate REST servers from OpenAPI and data access code from SQL. Both runtimes generate event types from JSON Schema.
-
-On the bad side:
-
-- More dependencies to keep up to date. Renovate finds them in `go.mod` and `package.json`.
-- The `Message` type of Watermill must stay inside the adapters.
-- The Kafka client of Confluent for Node.js is a native binding, so the image of Editing is built from an official Node.js image.
-- Every Go module needs Go 1.26 or later.
-- The cleanup of the outbox and its metrics, the pending rows and the age of the oldest one promised in [Observability](#observability), stay our code, which reads the tables of Watermill.
-
-**Compliance.**
-
-- A fitness function in the CI forbids importing these libraries from the domain and application packages: the depguard rules of golangci-lint for Go, dependency-cruiser for TypeScript.
-- The Compliance tests of ADR-05 run against the publisher built on Watermill.
-- A test checks that the Kafka key of every event is the identity of its aggregate.
+**Compliance.** CI uses depguard in Go and dependency-cruiser in TypeScript to enforce domain and application boundaries. Tests exercise the Watermill publisher against ADR-05 and check that each Kafka key matches the aggregate ID.
 
 ### ADR-08: Contracts are JSON Schema, with no schema registry
 
@@ -633,13 +581,13 @@ Deterministic tests on the CRDT module check that the rows of the table of ADR-0
 
 **Status:** Accepted.
 
-**Context.** The functional requirements already give the acceptance scenarios in Gherkin. US-03 exercises Membership, Account, Editing and Discussion, including effects delivered through Kafka. The report and CI need to agree on which behavior the system verifies when a story or one of its examples changes.
+**Context.** The report and CI must agree on what each story verifies, including effects that cross services through Kafka.
 
-**Decision.** Write the scenarios of each story once, in `docs/_includes/features/<ID>.feature`. The functional requirements include that file in their Gherkin block, and a standalone Go 1.26 module passes the same file to Godog by story ID. The runner can select a tagged subset when a story has other scenarios without step definitions. US-02 selects `@export` and US-03 runs in full. Strict mode makes undefined, ambiguous and pending steps fail. The CI runs the suite against the whole system in Compose after readiness. The steps use `net/http` through the gateway and `coder/websocket` for Editing, which lets them check the acknowledgement of a block edit. They query Account inside the Compose network to observe its stored main workspace. [Godog](https://pkg.go.dev/github.com/cucumber/godog) · [coder/websocket](https://pkg.go.dev/github.com/coder/websocket)
+**Decision.** The report and a standalone Go module share Gherkin scenarios in `docs/_includes/features/<ID>.feature`. [Godog](https://pkg.go.dev/github.com/cucumber/godog) runs US-02 cases tagged `@export` and all of US-03. Strict mode rejects undefined, ambiguous or pending steps. Tests use `net/http` through the gateway, [`coder/websocket`](https://pkg.go.dev/github.com/coder/websocket) for edit acknowledgements and an internal Account query for the main workspace.
 
-**Consequences.** Changes to a feature file can fail the same system job as changes to the services. Each case needs fresh users and workspaces, and event-driven assertions have to allow bounded time for propagation. To confirm that Account handled a removal before asserting that another workspace remains the main one, the test observes the effect of a later removal on the same Kafka partition.
+**Consequences.** Each case needs fresh data and bounded waits. To check that a removal leaves another workspace selected, the test waits for Account to process a later removal on the same Kafka partition.
 
-**Compliance.** A change to a feature file selects the `system` job. The runner rejects missing, malformed or empty features and runs selected cases without the Go test cache. `TestExportCases` requires at least three US-02 cases tagged `@export`. It checks the count, so two cases for the same role could mask a missing role. [Acceptance scenarios](implementation.html#acceptance-scenarios)
+**Compliance.** Feature changes trigger the `system` job, which runs the [acceptance suite](implementation.html#acceptance-scenarios) without Go's test cache. The runner rejects missing, malformed or empty features. `TestExportCases` requires at least three US-02 cases tagged `@export`. Duplicate cases for one role can mask a missing role.
 
 ### ADR-13: Editing tells the open sessions of a workspace that its page tree changed
 
