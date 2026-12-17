@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { bump, changelog, latest, paths } from '../.github/scripts/release.mjs';
+import { bump, changelog, latest, paths, releaseAs } from '../.github/scripts/release.mjs';
 
 const commit = (title, body = '', sha = 'abcdef1234567890') => ({ sha, title, body });
 
@@ -33,6 +33,19 @@ test('a breaking change makes a major release, or a minor one while the major is
   assert.equal(bump('1.4.2', [commit('docs: show the footer', 'For example:\n\n```\nBREAKING CHANGE: the field is now name\n```')]), null);
   assert.equal(bump('1.4.2', [commit('docs: show the footers', 'For example:\n\n```\nfix: rename the field\n\nRefs: #12\nBREAKING CHANGE: the field is now name\n```')]), null);
   assert.equal(bump('1.4.2', [commit('fix: rename the field', 'Why.\n\nRefs: #12\nBREAKING CHANGE: the field is now name')]), '2.0.0');
+});
+
+test('a Release-As footer sets the next version, if higher than the last one, whatever the type of the commit', () => {
+  assert.equal(releaseAs('0.26.0', [commit('ci: release with a footer', 'Why.\n\nRelease-As: 1.0.0'), commit('docs: explain it')]), '1.0.0');
+  assert.equal(releaseAs(null, [commit('chore: mark the delivery', 'release-as: 1.0.0')]), '1.0.0');
+  assert.equal(releaseAs('0.1.0', [commit('chore: a', 'Release-As: 0.5.0'), commit('chore: b', 'Release-As: 1.0.0')]), '1.0.0');
+  assert.equal(releaseAs('0.1.0', [commit('docs: show the footer', 'For example:\n\n```\nRelease-As: 1.0.0\n```')]), null);
+  assert.equal(releaseAs('0.1.0', [commit('docs: explain it', 'Release-As: 1.0.0\n\nis how a release gets a version')]), null);
+  assert.equal(releaseAs('0.1.0', [commit('docs: mention Release-As: 1.0.0 in passing')]), null);
+  assert.equal(releaseAs('0.1.0', []), null);
+  assert.throws(() => releaseAs('1.0.0', [commit('chore: again', 'Release-As: 1.0.0')]), /1\.0\.0/);
+  assert.throws(() => releaseAs('1.2.0', [commit('chore: back', 'Release-As: 1.1.9')]), /1\.1\.9/);
+  assert.throws(() => releaseAs('0.1.0', [commit('chore: short', 'Release-As: 1.0')]), /1\.0/);
 });
 
 test('the last release is the highest version among the tags of the service', () => {
@@ -76,16 +89,16 @@ test('an image is built from its folder, the packages of its language and the fi
   assert.ok(!web.includes('go.work.sum'));
 });
 
-test('release.mjs releases the commits since the last tag that touch the image, and nothing without one', () => {
+test('release.mjs releases the commits since the last tag that touch the image, or the version of a Release-As footer, and nothing without either', () => {
   const dir = mkdtempSync(join(tmpdir(), 'release-'));
   // Outside the repository, so no commit takes it along
   const notes = join(mkdtempSync(join(tmpdir(), 'notes-')), 'notes.md');
   const git = (...args) => spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } });
-  const change = (file, title, content = title) => {
+  const change = (file, title, content = title, body = '') => {
     mkdirSync(join(dir, file, '..'), { recursive: true });
     writeFileSync(join(dir, file), content);
     git('add', '.');
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', title);
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', title, ...(body ? ['-m', body] : []));
   };
   const release = () => spawnSync('node', [fileURLToPath(new URL('../.github/scripts/release.mjs', import.meta.url)), 'services/account', notes], { cwd: dir, encoding: 'utf8' });
   git('init', '-q');
@@ -115,4 +128,11 @@ test('release.mjs releases the commits since the last tag that touch the image, 
   git('checkout', '-q', 'account/v0.1.1');
   assert.equal(release().stdout, 'name=account\nversion=0.1.1\ntag=account/v0.1.1\n');
   assert.match(readFileSync(notes, 'utf8'), /chassis: stop on SIGTERM/);
+  // A Release-As footer on a commit outside the image sets the version once; the next release follows the commits again
+  git('checkout', '-q', '-');
+  change('docs/release.md', 'docs: mark the delivered version', 'x', 'Release-As: 1.0.0');
+  assert.equal(release().stdout, 'name=account\nversion=1.0.0\ntag=account/v1.0.0\n');
+  git('tag', 'account/v1.0.0');
+  change('services/account/main.go', 'feat(account): rename a user');
+  assert.equal(release().stdout, 'name=account\nversion=1.1.0\ntag=account/v1.1.0\n');
 });

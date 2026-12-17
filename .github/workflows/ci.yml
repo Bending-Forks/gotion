@@ -619,7 +619,7 @@ jobs:
           dir: ${{ matrix.dir }}
           push: true
 
-  # Once every image of the commit is published, a release of each service and of the client that has a feature or a fix since its last one, with the rules of .github/scripts/release.mjs: it tags the commit <name>/v<version>, writes the changelog into a GitHub Release and adds the version to the image already published for the commit, without building it again
+  # Once every image of the commit is published, a release of each service and of the client that has a feature or a fix since its last one, or of all of them at the version of a Release-As: footer, with the rules of .github/scripts/release.mjs: it tags the commit <name>/v<version>, writes the changelog into a GitHub Release and adds the version to the image already published for the commit, without building it again
   release:
     needs: publish
     if: ${{ !cancelled() && github.event_name == 'push' && needs.publish.result == 'success' }}

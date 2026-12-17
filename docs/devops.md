@@ -170,6 +170,8 @@ After publication, [`release.mjs`](https://github.com/Bending-Forks/gotion/blob/
 
 The first qualifying release is `0.1.0`. For example, a feature after `account/v0.1.0` produces `account/v0.2.0` and adds `0.2.0` to the Account image in GHCR. The GitHub Release contains the changelog grouped by breaking changes, features and fixes.
 
+The major version stayed at 0 during the whole prototype, so a breaking change raised only the minor version and `release.mjs` could not reach `1.0.0` on its own. A `Release-As: <version>` footer sets the version directly. On the next push to `main`, every component gets that version, whether or not its files changed, and its changelog lists what changed since its previous release. The release job fails if the version is not higher than a component's last release. The commit that taught `release.mjs` the footer also carried `Release-As: 1.0.0`, which released the delivered version. After that, a breaking change raises the major version.
+
 Release jobs run one at a time per component. Creating the Git tag and GitHub Release first lets a retry find the version assigned to that commit and finish tagging the image without rebuilding it. If the version already exists in GHCR, the job compares its digest with the commit tag and fails on a mismatch.
 
 ## Deployment

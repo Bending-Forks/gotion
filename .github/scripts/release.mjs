@@ -1,4 +1,4 @@
-// Works out the next release of a service or of the client from its Conventional Commits, for the release job of ci.yml. Each one is versioned on its own: its releases are the tags <name>/v<version>, and the commits that count are those since the last one that touch what its image is built from. A tag already on the commit is a release the job made before it failed, so a rerun finishes that release, even once later ones exist. A feature makes a minor release, a fix or a performance improvement a patch, a breaking change (a ! after the type, or a BREAKING CHANGE: footer, in the last paragraph of the body) a major one, or a minor one while the major is 0; the other types make none. The first release is 0.1.0.
+// Works out the next release of a service or of the client from its Conventional Commits, for the release job of ci.yml. Each one is versioned on its own: its releases are the tags <name>/v<version>, and the commits that count are those since the last one that touch what its image is built from. A tag already on the commit is a release the job made before it failed, so a rerun finishes that release, even once later ones exist. A feature makes a minor release, a fix or a performance improvement a patch, a breaking change (a ! after the type, or a BREAKING CHANGE: footer, in the last paragraph of the body) a major one, or a minor one while the major is 0; the other types make none. The first release is 0.1.0. A Release-As: <version> footer on any commit since the last release, whatever it changes, sets the version instead, if higher than the last one.
 // node release.mjs DIR NOTES writes the changelog of the release into NOTES and prints name=, version= and tag= for $GITHUB_OUTPUT; with nothing to release it prints nothing.
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -12,9 +12,11 @@ const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 function parse({ sha, title, body }) {
   const [, type, scope, bang, description] = title.match(TITLE) ?? [];
   // The footers are the last paragraph outside the code blocks, when it starts with one, such as Refs: #12
-  const footers = body.replace(/^```[^]*?^```/gm, '').trim().split(/\n\s*\n/).pop();
-  const breaking = Boolean(bang) || (/^(BREAKING CHANGE|[\w-]+)(: | #)/.test(footers) && /^BREAKING[ -]CHANGE: /m.test(footers));
-  return { sha, type, scope, description, breaking };
+  const last = body.replace(/^```[^]*?^```/gm, '').trim().split(/\n\s*\n/).pop();
+  const footers = /^(BREAKING CHANGE|[\w-]+)(: | #)/.test(last) ? last : '';
+  const breaking = Boolean(bang) || /^BREAKING[ -]CHANGE: /m.test(footers);
+  const releaseAs = footers.match(/^Release-As: *(.*)$/im)?.[1].trim();
+  return { sha, type, scope, description, breaking, releaseAs };
 }
 
 // The files outside the modules that every image of a language copies, as the pathspecs of git log: the workspace with the manifests of all its modules, and the files its images share, as changes.mjs lists them: the Dockerfile the Go services share, the .dockerignore Docker reads and the action of the CI that builds them
@@ -50,6 +52,15 @@ export function bump(previous, commits) {
   return `${major}.${minor}.${patch + 1}`;
 }
 
+// The version of the latest Release-As: footer among these commits, whatever they change, or null; it must be higher than previous
+export function releaseAs(previous, commits) {
+  const version = commits.map(parse).findLast((c) => c.releaseAs)?.releaseAs ?? null;
+  if (version && (version === previous || latest([previous, version].filter(Boolean)) !== version)) {
+    throw new Error(`Release-As: ${version} is not a version higher than ${previous}`);
+  }
+  return version;
+}
+
 export function changelog(commits) {
   const parsed = commits.map(parse);
   const sections = [
@@ -74,16 +85,19 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const previous = latest(list(...(done.length ? ['--merged', 'HEAD'] : [])).filter((tag) => !done.includes(tag)));
   const since = previous ? [`${name}/v${previous}..HEAD`] : ['HEAD'];
   // Fields split by the unit separator, commits by the record separator, which no title or body holds
-  const commits = git('log', '--format=%H%x1f%s%x1f%b%x1e', ...since, '--', ...paths(dir))
-    .split('\x1e')
-    .map((record) => record.trim())
-    .filter(Boolean)
-    .map((record) => {
-      const [sha, title, body] = record.split('\x1f');
-      return { sha, title, body };
-    })
-    .reverse();
-  const version = done.length ? latest(done) : bump(previous, commits);
+  const log = (...pathspec) =>
+    git('log', '--format=%H%x1f%s%x1f%b%x1e', ...since, ...pathspec)
+      .split('\x1e')
+      .map((record) => record.trim())
+      .filter(Boolean)
+      .map((record) => {
+        const [sha, title, body] = record.split('\x1f');
+        return { sha, title, body };
+      })
+      .reverse();
+  const commits = log('--', ...paths(dir));
+  // A Release-As: footer counts on any commit, since it names the version of every image
+  const version = done.length ? latest(done) : (releaseAs(previous, log()) ?? bump(previous, commits));
   if (version) {
     writeFileSync(notes, changelog(commits));
     console.log(`name=${name}\nversion=${version}\ntag=${name}/v${version}`);
