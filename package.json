@@ -12,26 +12,26 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@playwright/test": "1.66.0",
-    "@redocly/openapi-core": "2.79.0",
+    "@playwright/test": "1.66.1",
+    "@redocly/openapi-core": "2.98.0",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "c8": "12.0.0",
-    "dependency-cruiser": "18.8.0",
-    "eslint": "10.15.0",
+    "dependency-cruiser": "18.9.1",
+    "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "fflate": "0.8.4",
     "husky": "9.1.7",
-    "typescript-eslint": "8.73.0"
+    "typescript-eslint": "8.77.0"
   },
   "overrides": {
     "@confluentinc/kafka-javascript": {
       "@mapbox/node-pre-gyp": "https://codeload.github.com/mapbox/node-pre-gyp/tar.gz/3134dbcf11ad8e0b1cee751694ee45d275544237",
-      "tar": "8.1.9"
+      "tar": "8.1.12"
     },
     "test-exclude": {
       "glob": "14.0.9",
-      "minimatch": "11.0.13"
+      "minimatch": "11.0.22"
     }
   },
   "allowScripts": {
